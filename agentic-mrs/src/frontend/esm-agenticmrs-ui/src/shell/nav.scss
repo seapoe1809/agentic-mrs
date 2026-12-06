@@ -1,0 +1,152 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// Top-left menu contents (TASK-0013). Frame = kit Drawer; rows = Smoother .menu-item rhythm (44 px+).
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--touch);
+}
+.whoAvatar {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 700 14px / 1 var(--font-sans);
+  color: var(--on-moss);
+  background: var(--moss);
+}
+.whoText {
+  display: grid;
+  min-width: 0;
+
+  b {
+    font: 600 var(--fs-md) / 1.25 var(--font-sans);
+    color: var(--ink);
+  }
+  small {
+    @include t.amrs-label;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+}
+
+.group {
+  padding: 10px 0 4px;
+
+  & + & {
+    border-top: 1px solid var(--hairline);
+    margin-top: 6px;
+  }
+}
+.groupTitle {
+  @include t.amrs-label;
+  font-size: 11px;
+  margin: 0;
+  padding: 4px 10px 2px;
+}
+.groupHint {
+  margin: 0;
+  padding: 0 10px 4px;
+  font: 400 var(--fs-sm) / 1.35 var(--font-sans);
+  color: var(--ink-3);
+}
+.items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  font: 500 var(--fs-md) / 1.25 var(--font-sans);
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+
+  &:link,
+  &:visited,
+  &:hover {
+    color: var(--ink);
+    text-decoration: none;
+  }
+  @media (hover: hover) {
+    &:hover {
+      background: var(--tint);
+    }
+  }
+  &:active {
+    background: var(--tint-2);
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 3px var(--focus);
+  }
+}
+.itemCurrent {
+  background: var(--surface);
+  box-shadow: var(--sh-xs);
+  font-weight: 600;
+}
+.itemIcon {
+  flex: none;
+  width: 28px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-2);
+
+  svg {
+    fill: none;
+  }
+}
+.miniAvatar {
+  width: 28px !important;
+  height: 28px !important;
+  font-size: 10px !important;
+  border-radius: 9px !important;
+}
+.itemText {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+
+  small {
+    font: 400 var(--fs-sm) / 1.3 var(--font-sans);
+    color: var(--ink-3);
+  }
+}
+.itemEnd {
+  flex: none;
+  color: var(--ink-3);
+  display: grid;
+
+  svg {
+    fill: none;
+  }
+}
+.signOut {
+  color: var(--danger) !important;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

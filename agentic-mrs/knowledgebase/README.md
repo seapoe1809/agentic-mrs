@@ -1,0 +1,23 @@
+# Knowledgebase
+
+Human-editable source of truth for content the system loads automatically. Replaces CPT (no AMA license needed).
+Edit JSON here → `make kb-sync` → OpenMRS picks it up (via the Initializer module; see `sync/`).
+
+| Folder | File | What it controls | Loaded into OpenMRS as |
+|---|---|---|---|
+| `billing/` | `unit-rates.json` | Money value of 1 work unit per currency (e.g. 1 unit = ₹5000 or $100) and the active currency | `jsonkeyvalues` + every price in `cashieritemprices` |
+| `billing/` | `work-units.json` | Billable encounter codes (OP-NEW = 2 units, OP-FU = 1, IP-D1 = 2, IP-FU = 1) | `billableservices` + `cashieritemprices` |
+| `billing/` | `modifiers.json` | Procedure / circumstance modifiers that add units | `billableservices` + `cashieritemprices` |
+| `billing/` | `payment-modes.json` | Cash, card, UPI, insurance, Bitcoin… | `paymentmodes` |
+| `labs/` | `reference-ranges.json` | Standard adult lab ranges (normal / critical / absolute), by sex where needed | `conceptreferencerange` (on CIEL concepts) |
+| `clinical/` | `flowsheet-fields.json` | Vitals+ field set: groups (vitals, glucose, intake & output, mental status, CIWA-Ar), enabled/order, units, min/max, score items + bands, per-location presets | frontend config `flowsheet` (concepts: `docker/initializer/concepts/agenticmrs-flowsheet.csv`) |
+| `ui/` | `buttons.json` | Which action buttons each persona sees: every button 1 (shown) or 0 (hidden) per persona; persona = existing O3 role names; no match = `default` (1). Display only, the server still checks every request | frontend config `buttons` |
+| `credentialing/` | `attribute-types.json` | Credential fields on providers (licence no., council, expiry, …) | `attributetypes` (Provider) |
+| `credentialing/` | `providers.json` | Credentialed doctors, nurses and other staff (**synthetic in dev**) | REST loader `sync/load_providers.py` |
+
+## Rules
+- Every file has `version` and `status` (`draft` | `approved`). Clinical files (labs) and money files (billing) need human sign-off: set `approved_by` + `approved_on`.
+- Codes and UUIDs are **stable**: never reuse or renumber; retire with `"active": false`.
+- Price = `units × rate[active_currency]`; never type prices by hand.
+- `make kb-check` validates everything (`sync/kb_sync.py --check`); it runs as a gate. When OpenMRS is reachable it also compares lab units with the concept units (BUG-0003); offline it prints SKIP.
+- Dev data only: providers in `providers.json` are fictitious.

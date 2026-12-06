@@ -1,0 +1,193 @@
+{
+  "version": 1,
+  "status": "approved",
+  "approved_by": "project owner (approved in session 2026-12-03)",
+  "approved_on": "2026-12-03",
+  "description": "Standard ADULT reference ranges (>= 18 y) for common labs. Textbook values — every lab must confirm against its own analyser before go-live. Units must match the OpenMRS concept's units (sync checks this). Haemoglobin is omitted because the reference distro already ships age/sex/pregnancy ranges for it.",
+  "source": "General adult reference intervals (Tietz / common hospital lab panels); to be replaced by the local lab's validated ranges.",
+  "recovery_note": "2026-12-03: restored from the last synced values (sync/generated/conceptreferencerange/agenticmrs-adult-labs.csv) after the file was corrupted outside the session. A 64-test expansion with garbled values is kept in labs/_recovery/ for re-entry.",
+  "ranges": [
+    {
+      "test": "White blood cells",
+      "ciel": 678,
+      "units": "10^3/uL",
+      "uuid": "a9e1c004-0000-4000-8000-000000000001",
+      "normal": [
+        4,
+        11
+      ],
+      "critical": [
+        2,
+        30
+      ],
+      "absolute": [
+        0,
+        500
+      ]
+    },
+    {
+      "test": "Platelets",
+      "ciel": 729,
+      "units": "10^3/mL",
+      "uuid": "a9e1c004-0000-4000-8000-000000000002",
+      "normal": [
+        150,
+        400
+      ],
+      "critical": [
+        50,
+        1000
+      ],
+      "absolute": [
+        0,
+        5000
+      ]
+    },
+    {
+      "test": "Serum glucose",
+      "ciel": 887,
+      "units": "mg/dL",
+      "uuid": "a9e1c004-0000-4000-8000-000000000003",
+      "normal": [
+        70,
+        140
+      ],
+      "critical": [
+        40,
+        500
+      ],
+      "absolute": [
+        0,
+        3000
+      ]
+    },
+    {
+      "test": "Serum creatinine",
+      "ciel": 790,
+      "units": "umol/L",
+      "uuid": "a9e1c004-0000-4000-8000-000000000004",
+      "sex": "M",
+      "normal": [
+        62,
+        115
+      ],
+      "critical": [
+        null,
+        600
+      ],
+      "absolute": [
+        0,
+        3000
+      ]
+    },
+    {
+      "test": "Serum creatinine",
+      "ciel": 790,
+      "units": "umol/L",
+      "uuid": "a9e1c004-0000-4000-8000-000000000005",
+      "sex": "F",
+      "normal": [
+        53,
+        97
+      ],
+      "critical": [
+        null,
+        600
+      ],
+      "absolute": [
+        0,
+        3000
+      ]
+    },
+    {
+      "test": "Serum sodium",
+      "ciel": 1132,
+      "units": "mmol/L",
+      "uuid": "a9e1c004-0000-4000-8000-000000000006",
+      "normal": [
+        135,
+        145
+      ],
+      "critical": [
+        120,
+        160
+      ],
+      "absolute": [
+        80,
+        200
+      ]
+    },
+    {
+      "test": "Serum potassium",
+      "ciel": 1133,
+      "units": "mmol/L",
+      "uuid": "a9e1c004-0000-4000-8000-000000000007",
+      "normal": [
+        3.5,
+        5.1
+      ],
+      "critical": [
+        2.5,
+        6.5
+      ],
+      "absolute": [
+        0.5,
+        15
+      ]
+    },
+    {
+      "test": "ALT (SGPT)",
+      "ciel": 654,
+      "units": "IU/L",
+      "uuid": "a9e1c004-0000-4000-8000-000000000008",
+      "normal": [
+        7,
+        56
+      ],
+      "critical": [
+        null,
+        1000
+      ],
+      "absolute": [
+        0,
+        20000
+      ]
+    },
+    {
+      "test": "AST (SGOT)",
+      "ciel": 653,
+      "units": "IU/L",
+      "uuid": "a9e1c004-0000-4000-8000-000000000009",
+      "normal": [
+        10,
+        40
+      ],
+      "critical": [
+        null,
+        1000
+      ],
+      "absolute": [
+        0,
+        20000
+      ]
+    },
+    {
+      "test": "HbA1c",
+      "ciel": 159644,
+      "units": "%",
+      "uuid": "a9e1c004-0000-4000-8000-000000000010",
+      "normal": [
+        4,
+        5.6
+      ],
+      "critical": [
+        null,
+        15
+      ],
+      "absolute": [
+        2,
+        25
+      ]
+    }
+  ]
+}

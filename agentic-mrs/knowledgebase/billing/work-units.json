@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "status": "approved",
+  "approved_by": "project owner (approved in session 2026-12-03)",
+  "approved_on": "2026-12-03",
+  "description": "Work-unit billing codes used instead of CPT. Units are multiplied by the active unit rate.",
+  "codes": [
+    { "code": "OP-NEW", "name": "Outpatient - new episode",       "setting": "outpatient", "units": 2, "uuid": "a9e1c001-0000-4000-8000-000000000001", "active": true,
+      "rule": "First outpatient visit that opens a new episode of care." },
+    { "code": "OP-FU",  "name": "Outpatient - follow-up",          "setting": "outpatient", "units": 1, "uuid": "a9e1c001-0000-4000-8000-000000000002", "active": true,
+      "rule": "Any later outpatient visit within an open episode of care." },
+    { "code": "IP-D1",  "name": "Inpatient - first day",           "setting": "inpatient",  "units": 2, "uuid": "a9e1c001-0000-4000-8000-000000000003", "active": true,
+      "rule": "Admission day of an inpatient stay." },
+    { "code": "IP-FU",  "name": "Inpatient - each following day",  "setting": "inpatient",  "units": 1, "uuid": "a9e1c001-0000-4000-8000-000000000004", "active": true,
+      "rule": "Each subsequent inpatient day (charged per day)." }
+  ]
+}

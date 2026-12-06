@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public License,
+  v. 2.0. If a copy of the MPL was not distributed with this file, You can
+  obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+  under the terms of the Healthcare Disclaimer in the LICENSE file.
+  Copyright (C) AgenticMRS contributors.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>org.agenticmrs.module</groupId>
+  <artifactId>agenticmrsepisodes</artifactId>
+  <version>1.0.0</version>
+  <packaging>pom</packaging>
+  <name>AgenticMRS Episodes</name>
+  <description>Episode of care to encounter links (TASK-0031, ADR 0009)</description>
+  <modules>
+    <module>api</module>
+    <module>omod</module>
+  </modules>
+  <properties>
+    <openmrsPlatformVersion>2.8.10</openmrsPlatformVersion>
+    <webservicesRestVersion>3.6.0</webservicesRestVersion>
+    <maven.compiler.source>1.8</maven.compiler.source>
+    <maven.compiler.target>1.8</maven.compiler.target>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>org.openmrs.api</groupId>
+        <artifactId>openmrs-api</artifactId>
+        <version>${openmrsPlatformVersion}</version>
+        <scope>provided</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.openmrs.module</groupId>
+        <artifactId>webservices.rest-omod-common</artifactId>
+        <version>${webservicesRestVersion}</version>
+        <scope>provided</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+  <repositories>
+    <repository>
+      <id>openmrs-repo</id>
+      <name>OpenMRS public repository</name>
+      <url>https://mavenrepo.openmrs.org/public</url>
+    </repository>
+  </repositories>
+</project>

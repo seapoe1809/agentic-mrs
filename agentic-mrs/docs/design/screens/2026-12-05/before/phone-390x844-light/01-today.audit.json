@@ -1,0 +1,77 @@
+[
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__shell__me___d40XG \"Menu\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__shell__me___d40XG \"Account menu, Super User\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"This location (Outpatient Clinic)\"",
+  "size": "233x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"All locations\"",
+  "size": "108x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__moss___KyC5r \"Check in Sherwood961 Whitney250 Shanahan\"",
+  "size": "84x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__moss___KyC5r \"Check in Jerold208 Jeromy156 Nolan344\"",
+  "size": "84x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__moss___KyC5r \"Check in Solomon675 Nikolaus26\"",
+  "size": "84x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"All appointments today (12)\"",
+  "size": "358x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"All 14\"",
+  "size": "68x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"Waiting 6\"",
+  "size": "106x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"In consult 3\"",
+  "size": "120x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"In visit 3\"",
+  "size": "100x36"
+ },
+ {
+  "kind": "overflow",
+  "what": "off-screen button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"In visit 3\"",
+  "size": "334..434"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"Finished 2\"",
+  "size": "114x36"
+ },
+ {
+  "kind": "overflow",
+  "what": "off-screen button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"Finished 2\"",
+  "size": "442..556"
+ }
+]

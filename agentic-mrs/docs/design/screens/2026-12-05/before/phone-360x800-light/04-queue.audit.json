@@ -1,0 +1,37 @@
+[
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__shell__me___d40XG \"Menu\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__shell__me___d40XG \"Account menu, Super User\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"Outpatient Triage 2\"",
+  "size": "155x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"Outpatient Consultation 4\"",
+  "size": "193x36"
+ },
+ {
+  "kind": "overflow",
+  "what": "off-screen button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"Outpatient Consultation 4\"",
+  "size": "179..372"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__moss___KyC5r \"Call in Alysha630 Fritsch593\"",
+  "size": "68x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__moss___KyC5r \"Call in Antonio44 Angelita915 Lubowitz58\"",
+  "size": "68x36"
+ }
+]

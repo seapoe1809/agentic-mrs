@@ -1,0 +1,235 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+import { openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { useTrackedSWR } from './use-tracked-swr';
+
+// Programs (TASK-0026 P3; desktop @openmrs/esm-patient-programs-app). Existing REST resources only:
+//   GET  /program                         programs, their workflows and states
+//   GET  /programenrollment?patient=      the patient's enrolments
+//   POST /programenrollment               enrol (program, date, location, optional first state per workflow)
+//   POST /programenrollment/{uuid}        complete (dateCompleted) or change state (states: [{state, startDate}])
+// Payloads verified live 2026-12-05 (completing ends the open states; the server refuses a change to the same state).
+// Nothing is written except from a sheet's confirm tap. Which program fits a patient is the clinician's choice:
+// the phone only offers programs the patient is not already active in (as desktop does).
+
+export interface ProgramStateOption {
+  uuid: string;
+  name: string;
+  initial: boolean;
+  terminal: boolean;
+}
+
+export interface ProgramWorkflow {
+  uuid: string;
+  name: string;
+  states: Array<ProgramStateOption>;
+}
+
+export interface ProgramOption {
+  uuid: string;
+  name: string;
+  workflows: Array<ProgramWorkflow>;
+}
+
+export interface CurrentState {
+  workflowUuid: string;
+  workflowName: string;
+  stateUuid: string;
+  stateName: string;
+  since: string;
+}
+
+export interface EnrolmentRow {
+  uuid: string;
+  programUuid: string;
+  program: string;
+  enrolled: string;
+  completed?: string;
+  location?: string;
+  outcome?: string;
+  /** The open state of each workflow (none = no state recorded). */
+  current: Array<CurrentState>;
+  workflows: Array<ProgramWorkflow>;
+}
+
+interface RestState {
+  uuid: string;
+  concept?: { display?: string };
+  initial?: boolean;
+  terminal?: boolean;
+  retired?: boolean;
+}
+
+interface RestWorkflow {
+  uuid: string;
+  concept?: { display?: string };
+  retired?: boolean;
+  states?: Array<RestState>;
+}
+
+interface RestProgram {
+  uuid: string;
+  display?: string;
+  retired?: boolean;
+  allWorkflows?: Array<RestWorkflow>;
+}
+
+interface RestEnrolment {
+  uuid: string;
+  display?: string;
+  voided?: boolean;
+  dateEnrolled: string;
+  dateCompleted?: string | null;
+  location?: { display?: string } | null;
+  outcome?: { display?: string } | null;
+  program?: RestProgram;
+  states?: Array<{
+    uuid: string;
+    startDate?: string | null;
+    endDate?: string | null;
+    voided?: boolean;
+    state?: { uuid: string; concept?: { display?: string }; programWorkflow?: { uuid?: string } };
+  }>;
+}
+
+const WORKFLOWS_REP =
+  'allWorkflows:(uuid,concept:(display),retired,states:(uuid,concept:(display),initial,terminal,retired))';
+export const PROGRAM_REP = `custom:(uuid,display,retired,${WORKFLOWS_REP})`;
+export const ENROLMENT_REP = `custom:(uuid,display,voided,dateEnrolled,dateCompleted,location:(display),outcome:(display),program:(uuid,display,${WORKFLOWS_REP}),states:(uuid,startDate,endDate,voided,state:(uuid,concept:(display),programWorkflow:(uuid))))`;
+
+export function mapWorkflows(raw: Array<RestWorkflow> | undefined): Array<ProgramWorkflow> {
+  return (raw ?? [])
+    .filter((w) => !w.retired)
+    .map((w) => ({
+      uuid: w.uuid,
+      name: w.concept?.display ?? '',
+      states: (w.states ?? [])
+        .filter((s) => !s.retired)
+        .map((s) => ({
+          uuid: s.uuid,
+          name: s.concept?.display ?? '',
+          initial: Boolean(s.initial),
+          terminal: Boolean(s.terminal),
+        })),
+    }));
+}
+
+export function mapPrograms(raw: { results?: Array<RestProgram> } | undefined): Array<ProgramOption> {
+  return (raw?.results ?? [])
+    .filter((p) => !p.retired)
+    .map((p) => ({ uuid: p.uuid, name: p.display ?? '', workflows: mapWorkflows(p.allWorkflows) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function mapEnrolment(e: RestEnrolment): EnrolmentRow {
+  const workflows = mapWorkflows(e.program?.allWorkflows);
+  const open = (e.states ?? []).filter((s) => !s.voided && !s.endDate && s.state);
+  const current: Array<CurrentState> = open
+    .map((s) => {
+      const wf = workflows.find((w) => w.uuid === s.state!.programWorkflow?.uuid);
+      return {
+        workflowUuid: s.state!.programWorkflow?.uuid ?? '',
+        workflowName: wf?.name ?? '',
+        stateUuid: s.state!.uuid,
+        stateName: s.state!.concept?.display ?? '',
+        since: s.startDate ?? '',
+      };
+    })
+    .sort((a, b) => a.workflowName.localeCompare(b.workflowName));
+  return {
+    uuid: e.uuid,
+    programUuid: e.program?.uuid ?? '',
+    program: e.program?.display ?? e.display ?? '',
+    enrolled: e.dateEnrolled,
+    completed: e.dateCompleted ?? undefined,
+    location: e.location?.display,
+    outcome: e.outcome?.display,
+    current,
+    workflows,
+  };
+}
+
+/** Active first (newest enrolment first), then completed (newest completion first). */
+export function mapEnrolments(raw: { results?: Array<RestEnrolment> } | undefined): Array<EnrolmentRow> {
+  return (raw?.results ?? [])
+    .filter((e) => !e.voided)
+    .map(mapEnrolment)
+    .sort(
+      (a, b) =>
+        Number(Boolean(a.completed)) - Number(Boolean(b.completed)) ||
+        (b.completed ?? '').localeCompare(a.completed ?? '') ||
+        b.enrolled.localeCompare(a.enrolled),
+    );
+}
+
+export function usePrograms(enabled = true) {
+  return useTrackedSWR<{ results?: Array<RestProgram> }, Array<ProgramOption>>(
+    enabled ? `${restBaseUrl}/program?v=${PROGRAM_REP}` : null,
+    mapPrograms,
+  );
+}
+
+export function usePatientEnrolments(patientUuid: string) {
+  return useTrackedSWR<{ results?: Array<RestEnrolment> }, Array<EnrolmentRow>>(
+    patientUuid ? `${restBaseUrl}/programenrollment?patient=${patientUuid}&v=${ENROLMENT_REP}` : null,
+    mapEnrolments,
+  );
+}
+
+/** Programs the patient can be enrolled in now: not retired, and not already active (desktop rule). */
+export function availablePrograms(programs: Array<ProgramOption>, enrolments: Array<EnrolmentRow>): Array<ProgramOption> {
+  const active = new Set(enrolments.filter((e) => !e.completed).map((e) => e.programUuid));
+  return programs.filter((p) => !active.has(p.uuid));
+}
+
+/**
+ * States a workflow can move to (the server's legal transitions): with no current state only an initial state;
+ * otherwise any other non-retired state.
+ */
+export function nextStates(e: EnrolmentRow, workflowUuid: string): Array<ProgramStateOption> {
+  const wf = e.workflows.find((w) => w.uuid === workflowUuid);
+  const cur = e.current.find((c) => c.workflowUuid === workflowUuid)?.stateUuid;
+  return (wf?.states ?? []).filter((s) => (cur ? s.uuid !== cur : s.initial));
+}
+
+export interface EnrolInput {
+  programUuid: string;
+  dateEnrolled: string;
+  locationUuid?: string;
+  /** First state per workflow, chosen by the user (optional). */
+  states: Array<{ stateUuid: string }>;
+}
+
+export function buildEnrolPayload(patientUuid: string, i: EnrolInput) {
+  return {
+    patient: patientUuid,
+    program: i.programUuid,
+    dateEnrolled: i.dateEnrolled,
+    ...(i.locationUuid ? { location: i.locationUuid } : {}),
+    ...(i.states.length ? { states: i.states.map((s) => ({ state: s.stateUuid, startDate: i.dateEnrolled })) } : {}),
+  };
+}
+
+const post = (url: string, body: unknown) =>
+  openmrsFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+
+// SEC[P2|AUTHZ|SEC-0486]: program enrol / complete / state change from the phone rely on the server's "Manage Patient Programs" privilege only; the per-persona buttons are display only, and no audit beyond core created/changed-by — review against the persona matrix before production
+/** The ONE write of the Enrol sheet. */
+export function enrolInProgram(patientUuid: string, i: EnrolInput) {
+  return post(`${restBaseUrl}/programenrollment`, buildEnrolPayload(patientUuid, i));
+}
+
+/** The ONE write of the Complete sheet (the server ends the open states on that date). */
+export function completeEnrolment(enrolmentUuid: string, dateCompleted: string) {
+  return post(`${restBaseUrl}/programenrollment/${enrolmentUuid}`, { dateCompleted });
+}
+
+/** The ONE write of the Change state sheet (the server closes the workflow's previous state). */
+export function changeProgramState(enrolmentUuid: string, stateUuid: string, startDate: string) {
+  return post(`${restBaseUrl}/programenrollment/${enrolmentUuid}`, { states: [{ state: stateUuid, startDate }] });
+}

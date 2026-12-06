@@ -1,0 +1,381 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License,
+# v. 2.0. If a copy of the MPL was not distributed with this file, You can
+# obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+# under the terms of the Healthcare Disclaimer in the LICENSE file.
+# Copyright (C) AgenticMRS contributors.
+"""Config loading, the provider call (Ollama chat with JSON-schema `format`) and the /v1/assist pipeline."""
+import datetime
+import json
+import os
+import re
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+import yaml
+
+from . import contract, engine as engines, rules
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def load_config(path=None):
+    path = path or os.environ.get("AI_GATEWAY_CONFIG") or os.path.join(ROOT, "config.yaml")
+    with open(path, encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh)["ai"]
+    server = cfg.setdefault("server", {})
+    server["host"] = os.environ.get("AI_GATEWAY_BIND_HOST") or server.get("host", "127.0.0.1")
+    server["port"] = int(os.environ.get("AI_GATEWAY_PORT") or server.get("port", 8765))
+    sess = cfg.setdefault("session", {})
+    sess["check_url"] = os.environ.get("AI_GATEWAY_SESSION_URL") or sess.get("check_url")
+    cfg.setdefault("persona", {})
+    cfg["_base"] = os.path.dirname(os.path.abspath(path))
+    return cfg
+
+
+def load_prompt(cfg):
+    rel = cfg["features"]["assistant"]["prompt"]
+    with open(os.path.join(cfg["_base"], rel), encoding="utf-8") as fh:
+        text = fh.read()
+    body = text.split("---PROMPT---", 1)[1]
+    system, user = body.split("---USER---", 1)
+    return {"version": os.path.basename(rel), "system": system.strip(), "user": user.strip()}
+
+
+def route(cfg, engine=None):
+    """Ordered provider names to try for the assistant; [] = AI off (rules parser only).
+
+    mode local: only the local provider. mode cloud|hybrid: by engine (TASK-0019; None = config engine.default):
+    auto = features.assistant.provider, then .fallback; claude-code = cloud first, then the fallback;
+    medgemma = local only (picked as "on this computer": the message must not leave the host, so no cloud fallback).
+    The rules parser is always the last resort (not a provider).
+    """
+    feat = cfg["features"]["assistant"]
+    if cfg.get("mode") == "off" or not feat.get("enabled"):
+        return []
+    if cfg.get("mode") == "local":
+        return ["local"]
+    engine = engine if engine in engines.ENGINES else engines.default_engine(cfg)
+    if engine == "medgemma":
+        return [engines.provider_of(cfg, "medgemma")]
+    names = [feat.get("provider", "local")] + ([feat["fallback"]] if feat.get("fallback") else [])
+    if engine == "claude-code":
+        names = [engines.provider_of(cfg, "claude-code")] + names
+    return list(dict.fromkeys(names))
+
+
+def engine_available(cfg, engine):
+    """Whether `engine` can be chosen: auto always; otherwise its provider is enabled here and on the route."""
+    if engine == "auto":
+        return True
+    prov = engines.provider_of(cfg, engine)
+    try:
+        _provider(cfg, prov)
+    except ProviderError:
+        return False
+    return prov in route(cfg, engine)
+
+
+def allowed_tools(cfg, privileges, roles=()):
+    """Tools this user may be offered (persona, TASK-0018): config persona.tool_privileges vs session privileges."""
+    p = cfg.get("persona") or {}
+    superuser = bool(set(roles or ()) & set(p.get("superuser_roles") or ()))
+    return contract.allowed_tools(p.get("tool_privileges") or {}, privileges, superuser)
+
+
+def status(cfg, allowed=None, engine=None):
+    """GET /v1/status body (ADR 0006): the primary provider and its model, contract version, the caller's tools."""
+    feat = cfg["features"]["assistant"]
+    names = route(cfg, engine)
+    provider = names[0] if names else None
+    p = cfg["providers"].get(provider) or {}
+    return {"mode": cfg.get("mode"), "provider": provider, "model": (p.get("model") or p.get("runner")) if provider else None,
+            "features": {"assistant": bool(feat.get("enabled"))}, "contractVersion": contract.CONTRACT_VERSION,
+            "tools": [t for t in contract.TOOLS if allowed is None or t in allowed],
+            "engine": engine if engine in engines.ENGINES else engines.default_engine(cfg)}
+
+
+class ProviderError(Exception):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason  # fixed vocabulary only: timeout | unavailable | invalid_json | all_invalid | disabled
+
+
+def _provider(cfg, name):
+    p = cfg["providers"].get(name) or {}
+    if name == "cloud":
+        if not p.get("enabled") or p.get("runner") != "claude-code":
+            raise ProviderError("disabled")
+        # Without a BAA only a dev_only provider may run, and never when AGENTICMRS_ENV=production (ADR 0006 amendment).
+        if not p.get("baa_signed") and (not p.get("dev_only") or os.environ.get("AGENTICMRS_ENV") == "production"):
+            raise ProviderError("disabled")
+        return p
+    if p.get("api") != "ollama" or not p.get("endpoint") or not p.get("model"):
+        raise ProviderError("disabled")
+    return p
+
+
+def render_user(prompt, message, context):
+    # Prompt-injection hygiene: the message is JSON-encoded (quotes/newlines escaped) and '<' is escaped so it
+    # cannot close the <user_message> delimiter; the system prompt tells the model it is data.
+    # SEC[P2|AI-PROMPT|SEC-0120]: delimiting + "treat as data" instruction is mitigation, not a guarantee — a crafted message can still steer the model to any tool in the allow-list (outputs are tier-gated + human-confirmed); add injection eval cases and an output classifier before production
+    msg_json = json.dumps(message, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
+    return (prompt["user"].replace("{{screen}}", context.get("screen") or "unknown")
+            .replace("{{patient_open}}", "yes" if context.get("patientUuid") else "no")
+            .replace("{{message_json}}", msg_json))
+
+
+def _checked(out):
+    if not isinstance(out, dict) or not isinstance(out.get("actions"), list) or not isinstance(out.get("reply"), str):
+        raise ProviderError("invalid_json")
+    return out
+
+
+def _call_ollama(p, prompt, message, context, model):
+    body = {
+        "model": model or p["model"],
+        "stream": False,
+        "format": contract.llm_schema(),
+        "keep_alive": p.get("keep_alive", "30m"),
+        "options": {"temperature": float(p.get("temperature", 0.1)), "num_predict": int(p.get("num_predict", 400))},
+        "messages": [{"role": "system", "content": prompt["system"]},
+                     {"role": "user", "content": render_user(prompt, message, context)}],
+    }
+    if p.get("think") is not None:
+        body["think"] = p["think"]
+    req = urllib.request.Request(p["endpoint"].rstrip("/") + "/api/chat", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=float(p.get("timeout_s", 8))) as r:
+            data = json.loads(r.read())
+    except (socket.timeout, TimeoutError):
+        raise ProviderError("timeout")
+    except urllib.error.URLError as e:
+        raise ProviderError("timeout" if isinstance(getattr(e, "reason", None), (socket.timeout, TimeoutError))
+                            else "unavailable")
+    except (OSError, ValueError):
+        raise ProviderError("unavailable")
+    try:
+        out = json.loads(data["message"]["content"])
+    except (KeyError, TypeError, ValueError):
+        raise ProviderError("invalid_json")
+    return _checked(out), {"model": body["model"], "cost_usd": None}
+
+
+_CC_DIR = []
+
+
+def _call_claude(p, prompt, message, context, model):
+    """Headless Claude Code as a pure intent -> JSON call: no tools, no MCP, no settings/CLAUDE.md, no session saved."""
+    # SEC[P1|PHI-ACCESS|SEC-0125]: claude-code provider sends the user's message (may name a patient, vitals, note text) to a cloud model through the developer's Claude Code login — no BAA, no zero-retention guarantee; dev with synthetic data only, must never be used with real PHI; production needs a BAA-covered provider + human approval
+    if not _CC_DIR:
+        _CC_DIR.append(tempfile.mkdtemp(prefix="agenticmrs-cc-"))  # empty cwd: no project files or CLAUDE.md in reach
+    cmd = [os.environ.get("AI_GATEWAY_CLAUDE_BIN") or p.get("command") or "claude", "-p",
+           "--output-format", "json", "--json-schema", json.dumps(contract.llm_schema()),
+           "--system-prompt", prompt["system"], "--tools", "", "--no-session-persistence",
+           "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]
+    if model or p.get("model"):
+        cmd += ["--model", model or p["model"]]
+    if p.get("effort"):
+        cmd += ["--effort", str(p["effort"])]
+    try:
+        r = subprocess.run(cmd, input=render_user(prompt, message, context), capture_output=True, text=True,
+                           timeout=float(p.get("timeout_s", 30)), cwd=_CC_DIR[0])
+    except subprocess.TimeoutExpired:
+        raise ProviderError("timeout")
+    except OSError:
+        raise ProviderError("unavailable")
+    if r.returncode != 0:
+        raise ProviderError("unavailable")  # stdout/stderr never logged: they may echo the message
+    try:
+        d = json.loads(r.stdout)
+    except ValueError:
+        raise ProviderError("invalid_json")
+    if not isinstance(d, dict) or d.get("is_error") or d.get("subtype") != "success":
+        raise ProviderError("unavailable")
+    out = d.get("structured_output")
+    if out is None:
+        try:
+            out = json.loads(d.get("result") or "")
+        except ValueError:
+            raise ProviderError("invalid_json")
+    used = next(iter(d.get("modelUsage") or {}), None) or model or p.get("model") or "claude-code"
+    return _checked(out), {"model": used, "cost_usd": d.get("total_cost_usd")}
+
+
+def call_provider(cfg, name, prompt, message, context, model=None):
+    """Call one provider; returns (parsed JSON object, {model, cost_usd}) or raises ProviderError."""
+    p = _provider(cfg, name)
+    if name == "cloud":
+        return _call_claude(p, prompt, message, context, model)
+    return _call_ollama(p, prompt, message, context, model)
+
+
+def _isnum(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _words(s):
+    return set(re.findall(r"[a-z0-9]+", str(s).lower()))
+
+
+def ground(proposed, message, today):
+    """Deterministic grounding of proposed (raw, unvalidated) actions in the user's own words. Returns (list, fixes).
+
+    - vitals: numbers the user never typed are dropped; where the rules parser reads a labelled value it wins, and a
+      model value the rules parser assigned to a different field is removed (an action left empty is dropped)
+    - book_appointment: date/time come only from the message (relative dates vs the server date); model values ignored
+    - add_to_queue: priority comes only from the message's words
+    - free text (service, providerName, visitType, queue): kept only if every word appears in the message
+    - search_by_phone: the digits must appear in the message
+    """
+    if not isinstance(proposed, list):
+        return proposed, 0
+    typed = {float(x) for x in re.findall(r"\d+(?:\.\d+)?", message)}
+    ruled = {}
+    for p in rules.parse(message):
+        if p["tool"] == "record_vitals":
+            ruled.update({k: v for k, v in p["args"]["values"].items() if k not in ruled})
+    msg_words, msg_digits = _words(message), re.sub(r"\D", "", message)
+    date, clock, prio = rules.resolve_date(message, today), rules.resolve_time(message), rules.resolve_priority(message)
+    out, fixes = [], 0
+    for p in proposed:
+        if not isinstance(p, dict) or not isinstance(p.get("args"), dict):
+            out.append(p)
+            continue
+        tool, args = p.get("tool"), dict(p["args"])
+        if tool == "record_vitals" and isinstance(args.get("values"), dict):
+            llm_vals = args["values"]
+            if not all(_isnum(v) for v in llm_vals.values() if v is not None):
+                out.append(p)  # leave it to validation (drops it)
+                continue
+            vals = {k: v for k, v in llm_vals.items() if v is not None and float(v) in typed
+                    and not any(rk != k and float(rv) == float(v) for rk, rv in ruled.items())}
+            vals.update(ruled)
+            fixes += sum(1 for k in set(llm_vals) | set(vals) if llm_vals.get(k) != vals.get(k))
+            if vals:
+                out.append({"tool": tool, "args": {**args, "values": vals}})
+            continue
+        if tool == "search_by_phone":
+            digits = re.sub(r"\D", "", str(args.get("phone") or ""))
+            if not digits or digits not in msg_digits:
+                fixes += 1
+                continue
+        if tool == "book_appointment":
+            before = (args.pop("date", None), args.pop("time", None))
+            if date:
+                args["date"] = date
+            if clock:
+                args["time"] = clock
+            fixes += before != (args.get("date"), args.get("time")) and any(before)
+        if tool == "add_to_queue":
+            if args.get("priority") != prio:
+                fixes += 1 if args.get("priority") else 0
+                args.pop("priority", None)
+                if prio:
+                    args["priority"] = prio
+        # "to" (send_message, TASK-0021): a recipient the user never named is dropped (local models copy the prompt's example)
+        for k in ("service", "providerName", "visitType", "queue", "to"):
+            v = args.get(k)
+            if isinstance(v, str) and v.strip() and not _words(v) <= msg_words:
+                del args[k]
+                fixes += 1
+        out.append({**p, "args": args})
+    return out, fixes
+
+
+def build(proposed, message, patient, allowed, today):
+    """Ground then validate into a v2 plan. Returns (plan, fixes)."""
+    grounded, fixes = ground(proposed, message, today)
+    return contract.build_plan(grounded, patient, allowed, today), fixes
+
+
+ONE_TAP_REPLY = "Ready. Check the details, then tap Confirm & save. Nothing is saved until you do."
+# The button the human taps differs per tool; the reply names it (one_tap only, single-tool plans).
+ONE_TAP_REPLY_BY_TOOL = {
+    "send_message": "Ready. Check the message, then tap Send. Nothing goes out until you do.",
+    "draft_order": "Ready. Check the order, then tap Sign order. Nothing is ordered until you do.",
+}
+REVIEW_REPLY = "Prefilled for your review. Nothing is saved until you tap Save."
+RULES_REPLY = {True: "Here is what I found.", False: "Sorry, I didn't catch that. Try \"open patient <name>\", "
+               "\"vitals BP 120/80 pulse 72\", \"note: ...\", \"start visit\", \"add to queue\", \"tasks\" or "
+               "\"checkout\"."}
+
+
+def _label(tools):
+    return ", ".join(t.replace("_", " ") for t in tools)
+
+
+def _reply(base, plan):
+    acts = plan["actions"]
+    if any(a["confirm"] == "review" for a in acts):
+        base = REVIEW_REPLY  # models say "booked"/"recorded"; nothing is saved until a human confirms
+    elif any(a["confirm"] == "one_tap" for a in acts):
+        writes = {a["tool"] for a in acts if a["confirm"] == "one_tap"}
+        base = ONE_TAP_REPLY_BY_TOOL.get(writes.pop(), ONE_TAP_REPLY) if len(writes) == 1 else ONE_TAP_REPLY
+    notes = []
+    if plan["no_patient"]:
+        notes.append("Open a patient first to: " + _label(plan["no_patient"]) + ".")
+    if plan["denied"]:
+        notes.append("Your role can't: " + _label(plan["denied"]) + ".")
+    if notes and not acts:
+        return " ".join(notes)
+    return " ".join([base] + notes)
+
+
+def assist(cfg, prompt, message, context, model=None, caller=call_provider, providers=None, allowed=None, today=None,
+           engine=None):
+    """Full /v1/assist pipeline: providers in route order (by engine, TASK-0019), then the rules parser.
+
+    Both engines (medgemma via Ollama, claude-code via the CLI) only propose {reply, actions}; the same ground() +
+    contract.build_plan() validation, tiers and persona filter apply to whichever answered.
+
+    allowed: tools this user may be offered (None = no persona filter; the server always passes a set).
+    today: server date for relative dates (default: date.today()).
+    Returns (response_body, log_meta). log_meta never contains message text or args values.
+    """
+    t0 = time.monotonic()
+    today = today or datetime.date.today()
+    patient = contract.valid_uuid(context.get("patientUuid"))
+    ctx = {"screen": context.get("screen") if context.get("screen") in contract.SCREENS else None,
+           "patientUuid": patient}
+    names = route(cfg, engine) if providers is None else providers
+    meta = {"prompt": prompt["version"], "provider": None, "model": None, "cost_usd": None, "fallbacks": [],
+            "dropped": 0, "corrected": 0}
+    plan = None
+    for name in names:
+        try:
+            out, info = caller(cfg, name, prompt, message, ctx, model=model)
+            proposed = out.get("actions") or []
+            p, corrected = build(proposed, message, patient, allowed, today)
+            if proposed and not (p["actions"] or p["denied"] or p["no_patient"]):
+                raise ProviderError("all_invalid")
+        except ProviderError as e:
+            meta["fallbacks"].append(f"{name}:{e.reason}")
+            continue
+        plan, source = p, "llm"
+        meta.update(provider=name, model=info.get("model"), cost_usd=info.get("cost_usd"), dropped=p["dropped"],
+                    corrected=corrected)
+        # SEC[P3|AI-OUTPUT|SEC-0121]: model `reply` text is shown to the user verbatim (length-capped, rendered as plain text by the UI) — could carry injected/misleading wording; consider a fixed reply vocabulary
+        reply = _reply(" ".join(str(out.get("reply") or "").split())[:200] or RULES_REPLY[bool(p["actions"])], p)
+        break
+    if plan is None:
+        source = "rules" if names else "off"
+        plan, corrected = build(rules.parse(message), message, patient, allowed, today)
+        meta["dropped"] += plan["dropped"]
+        reply = _reply(RULES_REPLY[bool(plan["actions"])], plan)
+        if source == "off":
+            reply = "AI assistant is off. " + reply
+    actions = plan["actions"]
+    meta.update(source=source, tools=[a["tool"] for a in actions], intent=actions[0]["tool"] if actions else "none",
+                denied=plan["denied"], no_patient=plan["no_patient"], latency_ms=int((time.monotonic() - t0) * 1000))
+    body = {"contractVersion": contract.CONTRACT_VERSION, "source": source, "reply": reply, "actions": actions}
+    body["deniedTools"] = plan["denied"]
+    # TASK-0019: who answered. provider = engine id (medgemma | claude-code) or null (rules parser / AI off).
+    body["engine"] = engine if engine in engines.ENGINES else engines.default_engine(cfg)
+    body["provider"] = engines.engine_of(cfg, meta["provider"]) if source == "llm" else None
+    body["model"] = meta["model"] if source == "llm" else None
+    return body, meta

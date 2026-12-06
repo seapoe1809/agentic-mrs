@@ -1,0 +1,32 @@
+{
+  "@openmrs/esm-styleguide": {
+    "Brand color #1": "#b0502c",
+    "Brand color #2": "#6b4a35",
+    "Brand color #3": "#9c4424"
+  },
+  "@openmrs/esm-primary-navigation-app": {
+    "logo": {
+      "src": "/openmrs/spa/agenticmrs-logo.svg",
+      "alt": "AgenticMRS",
+      "name": "AgenticMRS"
+    },
+    "externalRefLinks": [
+      {
+        "title": "About: AgenticMRS is built on OpenMRS",
+        "redirect": "https://openmrs.org"
+      }
+    ]
+  },
+  "@openmrs/esm-login-app": {
+    "logo": {
+      "src": "/openmrs/spa/agenticmrs-logo-on-light.svg",
+      "alt": "AgenticMRS"
+    },
+    "Translation overrides": {
+      "en": {
+        "builtWith": "Built on",
+        "poweredBySubtext": "Built on OpenMRS, an open-source medical record system. AgenticMRS is not affiliated with or endorsed by OpenMRS Inc."
+      }
+    }
+  }
+}

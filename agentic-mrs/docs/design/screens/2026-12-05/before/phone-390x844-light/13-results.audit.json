@@ -1,0 +1,27 @@
+[
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Back to summary\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__shell__me___d40XG \"Menu\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"All tests 10\"",
+  "size": "104x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"Flagged only 0\"",
+  "size": "129x36"
+ },
+ {
+  "kind": "target",
+  "what": "a.-esm-agenticmrs-ui__kit__link___w8NNA \"Open results and trends in the full char\"",
+  "size": "290x44"
+ }
+]

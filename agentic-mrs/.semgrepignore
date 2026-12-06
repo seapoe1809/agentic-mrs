@@ -1,0 +1,23 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License,
+# v. 2.0. If a copy of the MPL was not distributed with this file, You can
+# obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+# under the terms of the Healthcare Disclaimer in the LICENSE file.
+# Copyright (C) AgenticMRS contributors.
+#
+# Semgrep ignore (owner: security). A .semgrepignore replaces Semgrep's defaults,
+# so the usual build/vendor dirs are listed explicitly.
+# Upstream O3 distro is excluded (we do not modify it; Trivy still scans its config, report-only).
+src/distro/
+node_modules/
+dist/
+build/
+target/
+.gradle/
+__pycache__/
+knowledgebase/sync/generated/
+harness/cron/logs/
+refdata-local/
+# packaged layout (agentic-mrs/ inside the distro clone, TASK-0032), scanned from the distro repo root
+agentic-mrs/knowledgebase/sync/generated/
+agentic-mrs/harness/cron/logs/
+agentic-mrs/refdata-local/

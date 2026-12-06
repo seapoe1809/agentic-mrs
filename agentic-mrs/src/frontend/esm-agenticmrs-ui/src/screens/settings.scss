@@ -1,0 +1,39 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// Settings (TASK-0019): layout only; rows are the kit choice list (.choice), badges are the one alert design.
+
+.engines {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+
+  // read-only (non-admin) or engine off on this server: same rows, no pointer, never colour alone (the text says so)
+  [aria-disabled='true'] {
+    cursor: default;
+  }
+}
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.model {
+  font-variant-numeric: tabular-nums;
+}
+.readOnly {
+  @include t.amrs-small;
+  color: var(--ink-2);
+  margin-top: 8px;
+}
+.order {
+  margin: 12px 0 8px;
+}

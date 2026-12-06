@@ -1,0 +1,128 @@
+# Screen spec: Patient summary (phone)
+
+Status: **draft** · Owner: humanizer · Build: feature agent (chart) · Test: ui-tester (`test-plan.md` §3)
+
+## Purpose
+In one look, without a tap, tell the clinician **who this is, what could hurt them, and what is going on now**. Then offer the next action for
+this visit (vitals, note, checkout) in the thumb zone.
+
+## Personas
+- Doctor and nurse: full summary.
+- Front desk / biller: banner + visit status + "Checkout". Clinical sections are hidden per the permission matrix (Persona agent). The safety strip is still shown if their role may see allergies. That is a decision for the permission matrix (see Handoffs).
+- Pharmacist / lab tech: banner + safety strip + their own section (later specs).
+
+## Extends
+- `@openmrs/esm-patient-chart-app`: chart shell, dashboards and extension slots. Phone layout = a single "Summary" dashboard.
+- `@openmrs/esm-patient-banner-app`: banner (compact on phone).
+- `@openmrs/esm-patient-allergies-app`, `esm-patient-flags-app`, `esm-patient-medications-app`, `esm-patient-conditions-app`, `esm-patient-vitals-app`, `esm-patient-tests-app` (results): their **summary widgets**, restyled through the shared mobile components. Data logic is unchanged.
+- `@openmrs/esm-active-visits-app` / visit context: current visit and queue status.
+- Later (Phase 3): AI chart summary card from `agenticmrs-cds`, placed **below** the deterministic sections.
+
+## Data shown (priority order, top to bottom)
+
+Above the fold at 360 × 800, 100% text: items 1–4 and the first 3 medicines.
+
+1. **Patient banner (sticky, compact)**: full name · sex · age · DOB · patient ID. Visit status line: "OPD visit · started 09:12 · Waiting for doctor". Two identifiers are always visible while scrolling.
+2. **Safety strip, never collapsible, never behind a tap:**
+   - **Allergies**: every active allergy on its own line: allergen · reaction · severity word ("Penicillin · rash, wheeze · Severe"). Severe/life-threatening first. If more than 4, the first 4 show and "View all 6 allergies" appears. The count is always visible, and **all severe ones always show** whatever the count.
+     - Three distinct states: allergies listed / "No known allergies" (recorded, with date) / "Allergies not recorded" + "Record" action.
+   - **Critical results**: unacknowledged lab results outside the **critical** range (deterministic thresholds from concept reference ranges, loaded from `knowledgebase/labs/reference-ranges.json`): test · value · unit · status word · time. "K⁺ 6.9 mmol/L · Critical high · Today 08:15". Acknowledge action for clinicians.
+   - **Patient flags** (`esm-patient-flags-app`): text + icon.
+3. **Active medicines**: name · dose · route · frequency ("Metformin 500 mg · oral · twice daily"). Anticoagulants, insulin and other high-alert medicines are sorted first. Which drugs count as high-alert comes from a configured concept set (clinical config, handoff). The first 3 show, then "View all 7 medicines".
+4. **Latest vitals**: one compact grid with value + unit + flag word for each: BP, HR, Temp, RR, SpO₂, weight, BMI, plus the time recorded ("Today 09:20 by Nurse R. Sample"). Abnormal and critical values use tokens §1.3. Stale vitals (> `{config}` hours) say "Last recorded 3 days ago".
+5. **Active conditions / problems** (`esm-patient-conditions-app`): up to 5, then "View all".
+6. **Recent results** (non-critical, last 7 days): test · value · flag word.
+7. **Open episode of care / care plan** (later, `agenticmrs-episodes`): one line.
+8. **AI summary card** (Phase 3, behind its kill switch): labelled "AI-generated · check before use", every statement linked to its source. It never repeats or replaces items 2–4. It is supporting text only.
+
+## Actions
+| Action | Where | Control | Persona |
+|---|---|---|---|
+| **Primary next step** (context-aware: "Record vitals" if none today for nurse, "Write note" for doctor, "Checkout" if the visit is ready for checkout and the user may bill) | Bottom action bar, right, full-width primary | `Button kind="primary" size="lg"` | All with privilege |
+| Other actions (record vitals, write note, order, start/end visit) | "Actions" secondary button → bottom sheet list | `Button kind="secondary"` + sheet of 48 dp rows | Per privilege |
+| Acknowledge critical result | On the critical row | `Button kind="tertiary" size="lg"` "Acknowledge" | Doctor / nurse (per matrix) |
+| Record allergies | On "Allergies not recorded" row | `Button kind="ghost"` "Record" | Doctor / nurse |
+| View item detail | Tap row | Whole-row target | All |
+| Back to list | OS back / top-left | — | All |
+
+Choosing the primary action is a UI rule based on visit/queue state and privilege. It **does not change clinical logic**.
+
+## Tap budget (J3)
+| Step | Budget | Justification |
+|---|---|---|
+| See safety info, medicines, vitals | 0 | — |
+| Acknowledge a critical result | 1 [J] | Deliberate, logged clinical act |
+| Go to next step (vitals/checkout) | 1 | — |
+
+## States
+| State | What shows | Copy |
+|---|---|---|
+| Loading | Banner first (from the list's cached row), then **safety strip loads on its own** with its own skeleton, then the other sections. Each section loads independently. | — |
+| Safety strip still loading > 3 s | Skeleton stays + text, other sections may render below | "Loading allergies and alerts…" |
+| Safety strip failed | **Blocking-style error in the strip** (critical `Alert`, `role="alert"`, never dismissible, see `../patterns/alerts.md`) + retry | "Allergies and alerts didn't load. Don't rely on this screen until they do. Try again." |
+| Other section failed | O3 `ErrorState` inside that section only | "Medicines didn't load. Try again." |
+| Empty sections | Distinct "none" vs "not recorded" (copy guide §3.2) | "No active medicines." / "Medicines not recorded." |
+| New patient, no history | Safety strip shows "Allergies not recorded" (prominent) | "New patient. No history yet. Start by recording allergies and vitals." |
+| Offline | Offline banner + "Saved at 09:42" stamp on every section (O3 offline patient data) | "Offline · showing data saved at 09:42. It may be out of date." Critical results: "Results since 09:42 are not shown." |
+| Patient not saved for offline use | Message + back | "This patient isn't saved on this phone. Connect to open the chart." |
+| Permission denied (whole chart) | Banner only + message | "You don't have access to this patient's chart. Ask your clinic admin if you need it." |
+| Permission denied (one section) | Section hidden (not shown as an error), except safety: see Handoffs | — |
+| Deceased patient | Banner badge "Deceased" + date (neutral `AlertBadge`), actions limited | — |
+
+## Accessibility
+- Landmarks: banner (`header`), safety strip (`region` "Safety alerts"), each section (`region` with heading). Headings are `h2` so screen reader users can jump between sections.
+- Critical results are announced once on arrival (`assertive`): "1 critical result: potassium 6.9, critical high".
+- 200% text: vitals grid becomes a list. Banner wraps to up to 3 lines and stays sticky only if it is ≤ 25% of the viewport height (otherwise it scrolls, with a compact name chip in the top bar).
+
+## Components
+Carbon: `Button`, `SkeletonText`, structured list rows (custom on phone, not `DataTable`). Look: Smoother (ADR 0004, `../tokens.md`): glass banner and bottom bar, soft cards, vitals as tiles with Fraunces numbers. Every alert, flag, empty, error and offline state uses the one alert pattern (`Alert` / `AlertBadge`, `../patterns/alerts.md`); allergies, critical results and patient flags are alert blocks inside one safety card.
+O3: `esm-patient-chart-app` (dashboard + slots), `esm-patient-banner-app`, allergies/flags/medications/conditions/vitals/tests summary widgets, `EmptyState`/`ErrorState`/`CardHeader` from `esm-patient-common-lib`, `useConnectivity`.
+New shared mobile components: `SafetyStrip`, `ClinicalValue` (value + unit + flag icon + word, tabular numerals), `BottomActionBar`, `ActionSheet`.
+
+## Implementation notes (TASK-0011, 2026-12-03)
+Rebuilt on the kit inside the app shell: glass app bar (name, back), identity card (avatar, sex · age · DOB · ID, active visit,
+deceased), safety card first (0 taps), medicines as dense rows, latest vitals as KPI tiles (Fraunces value, friendly unit from
+config `unitLabels`, backend flag as badge, sparkline of earlier readings), problems, "Open full chart". Bottom action bar:
+Checkout / **Record vitals** (now the in-app vitals form, J4.1 = 1 tap). The "Actions" sheet is not built yet.
+
+## TASK-0015 additions (W-08, W-10, W-16)
+- Under the identity card (left-aligned, away from the bottom-right primary slot): **Add to queue** (when the patient has no
+  open queue entry; sheet in `queue.md`), **Start visit** (no active visit; picker sheet) or **End visit** (active visit;
+  confirm sheet "End this visit?" with "Keep visit open" as the primary, `POST /visit/{uuid} {stopDatetime}`).
+- Identity card badge for each open queue entry: neutral "Waiting · Outpatient Triage".
+- Active medicines are read through every FHIR page (W-07); if a page fails the section says "Not all medicine orders
+  loaded (n read). An active medicine may be missing here." and never "No active medicines".
+
+## Contact details (TASK-0020)
+Last section of the summary, region "Contact details". Shows Phone (tap-to-call link) and the preferred address on one line, or
+"No phone or address recorded." + "Add contact details". "Edit contact details" (secondary, sm) opens a sheet: Phone (type tel),
+Address line 1, Address line 2, City or village, State, Postal code, Country. Save is enabled only when something changed; it
+posts only the changed part: phone = POST person/{uuid}/attribute[/{uuid}] (type from config `patientDetails.phoneAttributeTypeUuid`,
+core "Telephone Number"), address = POST person/{uuid}/address[/{uuid}]. A recorded phone can be changed, not removed (removing =
+full chart). Errors: invalid phone "Use digits, spaces and + - ( ) only, at least 6 digits."; offline; 403 "You don't have access
+to edit patient details…"; failed "…Your entries are kept. Try again." Hidden edit for deceased patients. Saved → toast "Contact
+details saved." Taps: 2 + typing.
+
+
+## Summary editing (TASK-0022, owner 2026-12-04)
+Persona: doctor or nurse. Every write is one explicit **Save** in a bottom sheet (kit `Sheet`, Cancel left / primary right in the
+thumb zone); opening a sheet writes nothing. After a save the summary revalidates through the provider-bound SWR mutate
+(`resources/revalidate.ts`, BUG-0001) and a toast confirms. Add actions are hidden for a deceased patient. Each sheet:
+offline note + Save disabled; 403 "You don't have access to record … Ask your clinic admin if you need it."; any other failure
+"… not saved. Your entries are kept. Try again." with the server's own message under it.
+
+| Section | Action | Sheet content | Write (verified live 2026-12-04) | Taps |
+|---|---|---|---|---|
+| Safety strip · Allergies | "Add allergy" (listed / NKA), "Record" (not recorded) | Allergen search over the drug/food/environment concept sets (or "Use '…' as written" + kind), reaction chips (multi) + Other reaction, Severity (Mild/Moderate/Severe, required), Comment. Duplicate allergen = warning, Save disabled. | `POST /patient/{uuid}/allergy` | 1 + search + 2–3 + Save |
+| Safety strip · NKA | — | Recorded "No known allergies" (`patient.allergyStatus`) shows as a success alert, never as "not recorded". **Setting** NKA is not possible over REST on this stack: deferred (DEFERRED.md, W-15). | read only | 0 |
+| Active medicines | "Stop" per row, "Add medicine", "Show all N medicines" (inline) | Stop: confirm sheet with optional reason, blocked reason (offline / no visit / no provider), server error. A stopped row shows "Stopped" with no Stop button. Add = New order form on "Medicine" (`orders/new?kind=drug`), Sign order there. | DISCONTINUE encounter (orders.resource, FHIR MedicationRequest id = order uuid) | Stop 2 · Add 1 + order form |
+| Active problems | "Add diagnoses" | Several diagnoses in one sheet: each card = search (Diagnosis class) or "Use '…' as written" (not coded), Active/Inactive, Onset date (optional, not future), Remove; "Add another" (max 10). Save label "Save N diagnoses". Partial failure keeps only the failed cards ("1 saved. The ones below were not saved."). Already-listed = warning. | coded: FHIR `POST /Condition`; free text: REST `POST /condition {condition:{nonCoded}}` (fhir2 drops free text). Summary reads REST `/condition` so free text shows. | 1 + per diagnosis (search + pick) + Save |
+| Immunizations (new section, after problems) | "Add immunization" | Vaccine list (answers of CIEL:984, "None" removed; filter when > 8), Date given (today, not future), Dose number (optional, hint "N recorded before" — no suggested dose, no schedule logic), Lot (optional). Needs an active visit (fhir2 files it in the visit): no visit = warning + Save disabled. | FHIR `POST /Immunization` (encounter = visit) | 1 + pick + Save |
+| Notes (new section, after immunizations) | Tap a note; "All N notes" / "Open notes" → Notes tab | Newest first, first 5 (`summaryEditing.notesShown`); row = date · author + preview (Assessment first for clinician notes). Reader sheet shows the full note; structured notes by section heading. | read only | 1 to read |
+
+States per section: loading skeleton, error + Try again, empty with the Add action, offline "Saved at" stamp, 403 on read =
+section hidden. Region order is now: safety, medicines, vitals, problems, immunizations, notes, contact.
+Config: `summaryEditing.*` (concept class, allergen/reaction/severity concepts, "Other" concept, vaccine concept reference,
+notes shown). Components: `allergy-sheet`, `diagnoses-sheet`, `immunizations-section`, `notes-timeline-section`,
+`medications-section` (stop/add), `edit-common` (save errors). Shared resource for TASK-0023: `resources/conditions.resource.ts`
+(`searchDiagnoses`, `addConditions`).

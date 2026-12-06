@@ -1,0 +1,206 @@
+# Copy guide: AgenticMRS
+
+Status: **draft, needs human approval** (TASK-0005) · Owner: humanizer
+Applies to every UI string, notification, receipt and AI-worded text in the app. Strings live in the module's
+`translations/en.json` (O3 i18n via `react-i18next`). Never hard-code UI text in components.
+
+All names and values in examples are **fictitious**.
+
+---
+
+## 1. Two voices
+
+| | Clinician / staff voice | Patient voice |
+|---|---|---|
+| Who | Doctor, nurse, front desk, biller, lab tech, admin | Patient, family, carer |
+| Goal | Fast, exact, scannable under pressure | Understood the first time, calm, respectful |
+| Terms | Standard clinical terms and abbreviations that are in common use (BP, SpO₂, HR, RR, BMI, NKDA, Hb). **We never invent jargon or abbreviations.** | Everyday words. "Blood pressure", not "BP". "Blood test", not "CBC". |
+| Reading level | Not measured, but short | **≤ grade 6** (Flesch-Kincaid). Sentences ≤ 15 words. One idea per sentence. |
+| Tone | Neutral, factual, no "please" in data labels | Warm, direct, "you" and "we" |
+| Blame | Never blame the user | Never blame the patient |
+| AI text | Labelled "AI-generated · check before use", and linked to its source records (plan §7.1) | Labelled "Written by a computer. Your care team checked it." Only shown after a clinician has reviewed it. |
+
+Examples:
+
+| Situation | Clinician | Patient |
+|---|---|---|
+| High BP reading | "BP 168/102 mmHg · High" | "Your blood pressure is higher than it should be. Your nurse will talk with you about it." |
+| Waiting for lab | "CBC · Pending · ordered 09:40" | "Your blood test is not back yet. We will tell you when it is ready." |
+| Payment due | "Balance due ₹{amount}" | "Please pay ₹{amount}." |
+
+Reading-level check: patient strings get a `"audience": "patient"` key in the translation metadata. A future gate
+(`harness/gates/readability.sh`, handoff to orchestrator) runs Flesch-Kincaid on them and fails if the grade is above 6.
+
+---
+
+## 2. Words we use
+
+| Use | Not | Why |
+|---|---|---|
+| Save | Submit, Commit, OK | Says what happens |
+| Sign (note/order) | Finalize, Approve | Clinical meaning is exact |
+| Patient | Client, User, Case | Standard |
+| Visit | Encounter (in UI) | Plain. "Encounter" is fine in admin/technical screens only. |
+| Bill | Invoice (in India UI), Statement | Plain in both markets. US patient statements can say "Bill" too. |
+| Work units / units | RVU, CPT | Our knowledgebase term (no CPT licence) |
+| Medicines | Drugs (patient), Meds (clinician OK) | Patient voice avoids "drugs" |
+| Not recorded | N/A, null, —, blank | Empty is not the same as "none" |
+| No known allergies | NKA (patient), blank | "NKDA" is fine in clinician voice |
+| Sign out | Log off, Exit | — |
+
+Buttons are verbs that name the result: **"Save vitals"**, **"Confirm payment"**, **"Unlock"**. Never "OK", "Yes", "Submit".
+Confirm dialogs repeat the verb: title "Discard these vitals?" with buttons "Discard" / "Keep editing".
+
+---
+
+## 3. Patterns
+
+### 3.1 Errors: what happened, then what to do
+
+Format: **[What happened]. [What to do next].** No codes in the main text. Put the technical detail (error id, HTTP status) in a
+collapsed "Details" line for support. Never show stack traces, SQL, or patient data in error detail.
+
+| Type | Clinician / staff example | Patient example |
+|---|---|---|
+| Validation (inline, under field) | "Enter a value between 25 and 45 °C." (range from concept config) | "Enter a number." |
+| Value outside the absolute range (blocked) | "60 °C can't be right. Check the reading and enter it again." | — |
+| Save failed (server) | "Vitals not saved. The server did not respond. Your entries are kept. Try again." | — |
+| Session expired | "You were signed out for safety. Unlock to continue. Nothing you entered is lost." | "You were signed out. Sign in again to continue." |
+| Payment failed | "UPI payment not received. Ask the patient to check their UPI app, then tap Check again." | "We did not get your payment. Please check your UPI app." |
+| Permission | "You don't have access to billing. Ask your clinic admin if you need it." | — |
+| Biometric failed | "Fingerprint not recognised. Try again or use your password." | — |
+
+Error UI: inline field errors use Carbon `TextInput`/`NumberInput` `invalid` + `invalidText`. Errors affecting the whole screen use a block `Alert` (`patterns/alerts.md`; critical for safety or money, warning otherwise) at the top of the content (not a toast, because it must stay visible). On stock O3 screens Carbon `InlineNotification` is re-skinned to the same pattern. Focus moves to the first error.
+
+### 3.2 Empty states: why it is empty, then the next action
+
+Format: **[What is empty and why]. [Action button]**. Uses O3 `EmptyState` from `esm-patient-common-lib` where it exists.
+
+| Where | Text | Action |
+|---|---|---|
+| Today's list, no patients | "No patients in your list today." | "Search all patients" |
+| Search, no match | "No patient matches ‘Asha Exmple’. Check the spelling, or search by ID or phone." | "Register new patient" (if permitted) |
+| Vitals never recorded | "No vitals recorded for this patient yet." | "Record vitals" |
+| Medicines | "No active medicines." (recorded as none) vs "Medicines not recorded." | "Add medicine" (if permitted) |
+| Bill with no items | "Nothing to bill yet. Items appear when the visit has a work-unit code." | "Add item" |
+
+**"None" and "not recorded" are different safety facts. Never show both as a blank space.**
+
+### 3.3 Loading
+
+| Wait | Pattern |
+|---|---|
+| < 300 ms | Nothing (avoid flicker) |
+| 300 ms to 3 s | Carbon skeletons (`SkeletonText`, `SkeletonPlaceholder`) shaped like the content |
+| > 3 s | Add text: "Still loading…" |
+| > 10 s | "This is taking longer than usual." + "Try again" + (if cached data exists) "Show saved copy" |
+| Action in progress | The button shows `InlineLoading` with a verb ("Saving…", "Checking payment…") and is disabled. This stops double taps on money and chart writes. |
+
+Safety info (allergies, critical results) loads **first** and on its own, so a slow medicines call never hides allergies.
+
+### 3.4 Offline
+
+Uses O3 connectivity state (`useConnectivity()` from `@openmrs/esm-framework`).
+
+| Situation | Text (banner under the top bar, `$support-info`, icon `WifiOff` + words) |
+|---|---|
+| Went offline | "Offline. You can keep working. We'll sync when you're back online." |
+| Showing cached data | "Offline · showing data saved at 09:42. It may be out of date." |
+| Action needs network | "Payments need a connection. Connect and try again." (button disabled, reason shown next to it, not only greyed out) |
+| Queued write | Row tag: "Waiting to sync" (icon `CloudUpload`) |
+| Sync conflict | "Someone else changed these vitals while you were offline. Choose which to keep." |
+| Back online | Toast: "Back online. 3 items synced." |
+
+### 3.5 Success
+
+Use a short toast (`showSnackbar`, 4 s, also announced through `aria-live="polite"`): "Vitals saved." / "Payment of ₹{amount} received."
+Money and chart writes **also** change the screen state (receipt shown, values in the list), so the toast is never the only proof.
+
+### 3.6 Critical and safety messages
+
+- Persistent and static. No auto-dismiss, no animation.
+- Format: **[Value + unit] · [Status word]**, then the action if one is needed. Example: "K⁺ 6.9 mmol/L · Critical high · 08:15 today".
+- Thresholds are deterministic (concept ranges). AI may only reword them and must never create or hide a flag (plan §7.1).
+
+### 3.7 Permission denied
+
+"You don't have access to {area}. Ask your clinic admin if you need it." Hide actions the user can never do. Show (disabled, with
+the reason) actions they could do in another state (e.g. "Sign" disabled until required fields are filled, with the reason shown).
+
+---
+
+## 4. Numbers, units, currency
+
+### 4.1 Clinical numbers
+- Always value + **space** + unit: "37.2 °C", "120/80 mmHg", "72 bpm", "98 %", "64.5 kg", "1.62 m", "BMI 24.6".
+  No exceptions, including "%" ("98 %"). This keeps rows consistent.
+- Units come from the concept definition (CIEL / concept numeric `units`). **Never type units in copy.**
+- Decimal places follow the concept's `allowDecimal` / precision. Never show more precision than was measured.
+- Leading zero always ("0.5 mg"), no trailing zero ("5 mg" not "5.0 mg"). This follows the ISMP error-prone abbreviations guidance.
+- Ranges: "4.0–11.0 ×10³/µL" (en dash, no spaces).
+- Screen readers: units read in full via `aria-label` ("37.2 degrees Celsius").
+
+### 4.2 Money
+- **Currency, symbol, rate and decimals are read from knowledgebase-generated config**, never hard-coded:
+  `agenticmrs.billing.currency` (ISO code, e.g. `INR`/`USD`), `agenticmrs.billing.currencySymbol`, `agenticmrs.billing.unitRate`
+  (from `knowledgebase/billing/unit-rates.json` → `jsonkeyvalues`), and `@openmrs/esm-billing-app` `defaultCurrency`.
+- Format with `Intl.NumberFormat(locale, { style: 'currency', currency: <config code>, minimumFractionDigits: <config decimals> })`.
+  - India locale `en-IN` groups in lakh/crore: `₹1,25,000.00`.
+  - US locale `en-US`: `$1,250.00`.
+- Locale controls the **grouping**. Config controls the **currency**. Never infer currency from the device locale.
+- Amounts are always shown in full, never abbreviated ("₹1.2L", "$1.2k" are not allowed on bills).
+- Totals are bold (`$heading-compact-02`). Negative amounts (refunds, credits) show a minus sign **and** the word "Refund"/"Credit".
+- In this guide and in specs, money examples use placeholders: `{sym}{amount}`, `{rate}`, so nobody copies a price.
+
+### 4.3 Work units
+- Staff voice: "2 units × {sym}{rate} = {sym}{amount}". Use "unit" / "units" with the correct plural. Never "u" on screen.
+- Patient voice: show the item and its amount. Units are shown as a secondary line ("2 units") if the clinic turns it on (open question, see checkout spec).
+
+---
+
+## 5. Dates, times, ages
+
+| Item | Format | Example | Why |
+|---|---|---|---|
+| Date (all UI) | `D MMM YYYY` | 3 Dec 2026 | Unambiguous in both India (DD/MM) and US (MM/DD). **Never 03/12/2026.** |
+| Date, this year, lists | `D MMM` | 3 Dec | Short |
+| Relative (≤ 2 days) | "Today 09:40", "Yesterday 18:05" | — | Fast scanning |
+| Time | Device locale: 24 h (`09:40`, `18:05`) or 12 h (`9:40 AM`). Default India and US clinics: **follow device setting**. Clinical timestamps always include the time. | — | Open question for 24 h forced in clinical lists |
+| Date of birth | `D MMM YYYY` + age | 14 Feb 1991 (35 y) | Two identifiers |
+| Age | < 1 month: "12 d"; < 2 years: "8 mo"; else "35 y". Patient voice: "35 years old". | — | Paediatric precision |
+| Estimated DOB | Prefix "~" and tooltip "Estimated" | ~1960 (66 y) | Common in India registration |
+
+Use the O3 framework date helpers (`formatDate`, `formatDatetime`, `age`) with the formats above configured, so that
+the whole app is consistent.
+
+---
+
+## 6. India and US conventions
+
+| Topic | India | US |
+|---|---|---|
+| Names | Single names are common, and family name may be empty. Display `given + family` if present. Never show "Unknown" for a missing family name. | Given + family. Display "Family, Given" only in sortable lists. |
+| Phone | `+91 00000 0XXXX` style, masked to the last 4 in lists (`•••• 4321`) | `(555) 010-01xx` style, masked the same way |
+| National ID | **Aadhaar is never displayed in full**. Last 4 only, masked (`XXXX XXXX 1234`), following UIDAI masking guidance. ABHA number may be shown. | **SSN is never displayed** (do not collect unless billing needs it). |
+| Language | UI in English first. Patient text must be translatable: no text inside images, room for 30–40% longer strings, Noto fonts for Indic scripts. | English and Spanish patient text (later) |
+| Payment words | "UPI", "Cash", "Card", "Insurance" (or "TPA" in staff voice), "Bitcoin" | "Card", "Cash", "Insurance", "Bitcoin" |
+| Payment modes list | Read from config (`paymentmodes` ← `knowledgebase/billing/payment-modes.json`). Show only `active: true` modes, in the KB order. | Same |
+| Temperature | °C | °F is common. Unit comes from concept config, so a market-level choice is an **open question** (it touches clinical data). |
+| Weight / height | kg, cm | kg/cm stored. lb/in display is an **open question**. |
+| Glucose | mg/dL | mg/dL |
+| Creatinine | KB currently µmol/L. Many Indian labs report mg/dL. Show the unit the concept defines. | mg/dL common |
+
+---
+
+## 7. Accessibility in copy
+
+- Every input has a visible label (`labelText`). Placeholder text is only an example ("e.g. 120").
+- Link and button text makes sense on its own ("View all 4 allergies", not "More").
+- Status words exist as text, not only as colour or icon (tokens §1.3).
+- Live regions: toasts are `polite`. Blocking errors and critical results are `assertive` only when they first appear.
+- No ALL CAPS sentences (screen readers spell some of them, and they are harder to read). Carbon labels are sentence case.
+
+## 8. Placeholder and fictitious data in specs
+
+Use only obviously fake data: names like "Asha Example", "Ravi Sample", "Jane Testpatient". IDs like `TEST-000123`. Phones from `555-01xx` or `+91 00000 0XXXX`.
+Emails only `@example.com`. No real-looking SSNs or Aadhaar numbers. Prices only as `{sym}{amount}` placeholders.

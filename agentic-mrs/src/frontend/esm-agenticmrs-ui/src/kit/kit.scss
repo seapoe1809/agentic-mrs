@@ -1,0 +1,1230 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// Smoother component kit (docs/design/patterns/mobile-kit.md). Rebuilt from the Smoother source component
+// classes as CSS-module classes, so nothing leaks into O3 markup. Values are tokens only (no hex here):
+// the glow card's fixed dark palette lives in tokens.css as --glow-*.
+
+// ======================= type voices =======================
+.display {
+  @include t.amrs-display;
+  font-size: var(--fs-display);
+  color: var(--ink);
+}
+.bignum {
+  @include t.amrs-bignum;
+}
+.title {
+  @include t.amrs-title;
+}
+.heading {
+  @include t.amrs-heading;
+  margin: 0;
+  color: var(--ink);
+}
+.small {
+  @include t.amrs-small;
+  color: var(--ink-2);
+}
+.muted {
+  color: var(--ink-3);
+}
+.label {
+  @include t.amrs-label;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+// ======================= buttons (pill) =======================
+.btn {
+  --btn-bg: var(--surface);
+  --btn-fg: var(--ink);
+  --btn-sh: var(--sh-sm);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--touch);
+  padding: 0 20px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: linear-gradient(180deg, var(--btn-sheen), transparent 55%), var(--btn-bg);
+  color: var(--btn-fg);
+  box-shadow: var(--btn-hi), var(--btn-sh);
+  font: 600 var(--fs-md) / 1.1 var(--font-sans);
+  letter-spacing: -0.014em;
+  text-decoration: none;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  transition:
+    transform var(--dur) var(--ease-spring),
+    box-shadow var(--dur) var(--ease-out),
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    opacity var(--dur-fast) var(--ease);
+
+  svg {
+    flex: none;
+    fill: currentColor;
+  }
+
+  @media (hover: hover) {
+    &:hover {
+      transform: translateY(-1px);
+      --btn-sh: var(--sh);
+    }
+  }
+  &:active {
+    transform: scale(0.97);
+    transition-duration: var(--dur-press);
+    box-shadow: var(--sh-press);
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--focus), var(--btn-sh);
+  }
+  &:disabled,
+  &[aria-disabled='true'] {
+    opacity: 0.45;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+  }
+}
+.primary {
+  --btn-bg: var(--accent);
+  --btn-fg: var(--on-accent);
+  --btn-sh: var(--sh-accent);
+
+  @media (hover: hover) {
+    &:hover {
+      --btn-bg: var(--accent-hover);
+      --btn-sh: var(--sh-accent), var(--sh-sm);
+    }
+  }
+  &:active {
+    --btn-bg: var(--accent-press);
+  }
+}
+.secondary {
+  --btn-bg: var(--surface);
+}
+.moss {
+  --btn-bg: var(--moss-soft);
+  --btn-fg: var(--ink);
+  --btn-sh: none;
+}
+.ghost {
+  --btn-bg: transparent;
+  --btn-fg: var(--accent-ink);
+  --btn-sh: none;
+  background: var(--btn-bg);
+  box-shadow: none;
+
+  @media (hover: hover) {
+    &:hover {
+      --btn-bg: var(--tint);
+    }
+  }
+  &:active {
+    background: var(--tint-2);
+    box-shadow: none;
+  }
+}
+.glassBtn {
+  --btn-bg: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-hi), var(--sh-sm);
+}
+.danger {
+  --btn-bg: var(--danger);
+  --btn-fg: var(--surface);
+  --btn-sh: var(--sh-sm);
+}
+.sm {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: var(--fs-sm);
+
+  min-width: 48px;
+
+  // a 36 px visual button keeps a 48 px hit area (vertical only: side-by-side buttons never overlap)
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -6px 0;
+    border-radius: inherit;
+  }
+}
+.lg {
+  min-height: t.$amrs-btn-lg;
+  padding: 0 26px;
+  font-size: 16px;
+}
+.block {
+  width: 100%;
+}
+.iconOnly {
+  width: var(--touch);
+  padding: 0;
+}
+
+// ======================= surfaces =======================
+.card {
+  @include t.amrs-card;
+}
+.cardFlat {
+  @include t.amrs-card;
+  background: var(--surface-2);
+  box-shadow: none;
+}
+.glow {
+  @include t.amrs-card;
+  position: relative;
+  overflow: hidden;
+  color: var(--glow-ink);
+  background:
+    radial-gradient(circle at 18% 82%, var(--glow-ember), transparent 42%),
+    linear-gradient(135deg, var(--glow-1) 0%, var(--glow-2) 33%, var(--glow-3) 67%, var(--glow-4) 100%);
+  box-shadow: var(--sh-lg);
+
+  .label,
+  .muted,
+  .glowMeta {
+    color: var(--glow-ink-2);
+  }
+}
+.glowMeta {
+  font: 400 var(--fs-sm) / 1.4 var(--font-sans);
+}
+.glowBadge {
+  font: 600 12px / 1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  padding: 4px 8px;
+  border-radius: var(--r-pill);
+  color: var(--glow-ink);
+  background: rgb(255 255 255 / 0.1);
+}
+.tile {
+  @include t.amrs-tile;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+
+  .bignum {
+    font-size: 26px;
+  }
+}
+.tileRow {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.tileCritical {
+  box-shadow: inset 0 0 0 1.5px var(--danger), var(--sh-xs);
+}
+.tileLink {
+  @include t.amrs-focus-ring;
+  color: inherit;
+  text-decoration: none;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--dur) var(--ease-spring);
+
+  &:active {
+    transform: scale(0.98);
+    transition-duration: var(--dur-press);
+  }
+}
+.between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.baseline {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.stack {
+  display: grid;
+  gap: 8px;
+}
+.unit {
+  font: 500 15px / 1 var(--font-display);
+  font-variation-settings: 'SOFT' 100, 'opsz' 24;
+  color: var(--ink-2);
+  margin-left: 2px;
+}
+.delta {
+  font: 600 12px / 1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  padding: 4px 8px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.deltaUp {
+  color: var(--success);
+  background: var(--success-soft);
+}
+.deltaDown {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+// ======================= micro charts =======================
+.bar {
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+
+  > i {
+    display: block;
+    height: 100%;
+    width: calc(var(--v, 0) * 100%);
+    border-radius: inherit;
+    background: var(--tone, var(--accent));
+    transition: width var(--dur-slow) var(--ease-out);
+  }
+}
+.spark {
+  display: block;
+  width: 100%;
+  height: 28px;
+  overflow: visible;
+
+  .sparkLine {
+    fill: none;
+    stroke: var(--tone, var(--accent));
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .sparkArea {
+    fill: color-mix(in srgb, var(--tone, var(--accent)) 16%, transparent);
+    stroke: none;
+  }
+}
+.cols {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 52px;
+  margin-top: 10px;
+
+  > i {
+    flex: 1;
+    height: calc(var(--v) * 100%);
+    min-height: 3px;
+    border-radius: 4px 4px 2px 2px;
+    background: color-mix(in srgb, var(--tone, var(--accent)) 55%, var(--surface-3));
+  }
+  > i.now {
+    background: var(--tone, var(--accent));
+  }
+}
+.glow .cols > i {
+  background: var(--glow-bar);
+}
+.glow .cols > i.now {
+  background: var(--glow-bar-now);
+}
+.days {
+  display: flex;
+  gap: 3px;
+  margin-top: 6px;
+  font: 600 11px / 1 var(--font-sans);
+  color: var(--ink-3);
+
+  span {
+    flex: 1;
+    text-align: center;
+  }
+}
+.glow .days {
+  color: var(--glow-ink-2);
+}
+
+// ======================= chips =======================
+.chipScroller {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 6px var(--gutter);
+  margin: 0 calc(-1 * var(--gutter));
+  scroll-padding: var(--gutter);
+  touch-action: pan-x pan-y pinch-zoom;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+.chip {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: 600 var(--fs-sm) / 1 var(--font-sans);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    transform var(--dur) var(--ease-spring);
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -6px 0; // 48 px hit area (fits the scroller's 6 px padding; chips never overlap)
+  }
+  @media (hover: hover) {
+    &:hover {
+      background: var(--surface-3);
+      color: var(--ink);
+    }
+  }
+  &:active {
+    transform: scale(0.95);
+    transition-duration: var(--dur-press);
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--focus);
+  }
+  &[aria-pressed='true'] {
+    background: var(--moss);
+    color: var(--on-moss);
+  }
+  .chipNum {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.9;
+  }
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+// ======================= lists =======================
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  background: var(--surface);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-xs);
+}
+.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--row-h);
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+.rowAction {
+  cursor: pointer;
+
+  &:link,
+  &:visited {
+    color: inherit;
+    text-decoration: none;
+  }
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    transform var(--dur) var(--ease-spring);
+
+  @media (hover: hover) {
+    &:hover {
+      background: var(--tint);
+    }
+  }
+  &:active {
+    background: var(--tint-2);
+    transform: scale(0.99);
+    transition-duration: var(--dur-press);
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 3px var(--focus);
+  }
+}
+.rowNoLead {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+// TASK-0027: without a lead the extras line spans the whole row; in the end column alone a long badge
+// ("Earlier result critical: 7.3 mmol/L · Today 08:33") widened that column and squeezed the title to one letter a line
+.rowNoLead > .rowExtra {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.meta {
+  min-width: 0;
+
+  > b {
+    display: block;
+    font-weight: 600;
+    font-size: var(--fs-md);
+    line-height: 1.3;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+  > span {
+    display: block;
+    font-size: var(--fs-sm);
+    line-height: 1.35;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+}
+.end {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: var(--fs-md);
+  color: var(--ink);
+  max-width: 8.5em; // polish 2026-12-05: "Waiting 4 h 7 min" wrapped names into 3 lines at 360 px
+  overflow-wrap: normal;
+  text-wrap: balance;
+
+  small {
+    display: block;
+    font-weight: 500;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+}
+.rowExtra {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.avatar {
+  --tone: var(--clay);
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--tone) 22%, var(--surface));
+  color: var(--ink);
+  font: 700 12px / 1 var(--font-sans);
+  letter-spacing: 0.02em;
+}
+.avatarLg {
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  font-size: 15px;
+}
+.avatarRound {
+  border-radius: 50%;
+  background: var(--moss);
+  color: var(--on-moss);
+}
+
+.sectionHead {
+  position: sticky;
+  top: var(--amrs-sticky-top, 0);
+  z-index: 2;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 calc(-1 * var(--gutter)) -6px;
+  padding: 8px var(--gutter) 14px;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 10px), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 10px), transparent);
+
+  h2,
+  h3 {
+    @include t.amrs-heading;
+    margin: 0;
+    font-size: 16px;
+  }
+}
+.section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+// ======================= fields =======================
+.fieldWrap {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.fieldLabel {
+  @include t.amrs-label;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+.fieldAside {
+  font: 500 12px / 1.2 var(--font-sans);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.fieldBox {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.field {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--field-edge), inset 0 1px 2px rgb(var(--shadow-rgb) / 0.06);
+  font: 400 16px / 1.3 var(--font-sans); // 16 px stops iOS zoom-on-focus
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+  appearance: none;
+
+  &::placeholder {
+    color: var(--ink-3);
+  }
+  &:focus {
+    outline: none;
+    background: var(--surface);
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px color-mix(in srgb, var(--focus) 70%, transparent), var(--sh-sm);
+  }
+  &[aria-invalid='true'] {
+    box-shadow: inset 0 0 0 1.5px var(--danger);
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+.fieldWithUnit {
+  padding-right: 64px;
+}
+.fieldUnit {
+  position: absolute;
+  right: 14px;
+  font: 600 var(--fs-sm) / 1 var(--font-sans);
+  color: var(--ink-3);
+  pointer-events: none;
+}
+.hint {
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.hintError {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+// ======================= skeleton =======================
+.skel {
+  display: block;
+  border-radius: var(--r-xs);
+  background: linear-gradient(90deg, var(--surface-2) 0%, var(--surface-3) 50%, var(--surface-2) 100%);
+  background-size: 200% 100%;
+  animation: amrs-shimmer 1.4s var(--ease) infinite;
+}
+@keyframes amrs-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skel {
+    animation: none;
+  }
+}
+.skelRow {
+  display: grid;
+  grid-template-columns: 36px 1fr 48px;
+  gap: 12px;
+  align-items: center;
+  min-height: var(--row-h);
+  padding: 8px 12px;
+}
+.skelLines {
+  display: grid;
+  gap: 6px;
+}
+
+// ======================= switch + segmented =======================
+.switch {
+  flex: none;
+  position: relative;
+  width: 40px;
+  height: 24px;
+  border-radius: 99px;
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--field-edge);
+  transition: background-color var(--dur) var(--ease);
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--surface);
+    box-shadow: var(--sh-xs);
+    transition: transform var(--dur) var(--ease-spring);
+  }
+}
+[aria-checked='true'] > .switch {
+  background: var(--moss);
+  box-shadow: none;
+
+  &::after {
+    transform: translateX(16px);
+  }
+}
+.segmented {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+}
+.segOption {
+  position: relative;
+  min-height: 40px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: none;
+  color: var(--ink-2);
+  font: 600 var(--fs-sm) / 1 var(--font-sans);
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+
+  // 40 px visual inside the 4 px track padding = 48 px hit area
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -4px 0;
+  }
+  &[aria-checked='true'] {
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--sh-sm);
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--focus);
+  }
+}
+
+// ======================= glass, sheet, menu, toast =======================
+.glass {
+  @include t.amrs-glass;
+}
+.glassStrong {
+  @include t.amrs-glass(true);
+}
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 9400;
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  animation: amrs-fade-in var(--dur) var(--ease) both;
+}
+.sheet {
+  position: fixed;
+  left: max(6px, calc(50% - 270px));
+  right: max(6px, calc(50% - 270px));
+  bottom: 6px;
+  z-index: 9401;
+  max-height: 86dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px var(--gutter) calc(16px + var(--safe-b));
+  border-radius: var(--r-xl);
+  transform: translateY(var(--drag, 0px));
+  animation: amrs-sheet-in var(--dur-slow) var(--ease-sheet) both;
+  outline: none;
+}
+.sheetDragging {
+  transition: none;
+}
+.sheetSettling {
+  transition: transform var(--dur) var(--ease-sheet);
+}
+.sheetHead {
+  touch-action: none;
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+.sheetHandle {
+  width: 40px;
+  height: 5px;
+  border-radius: var(--r-pill);
+  background: var(--ink-4);
+  margin: 2px auto 10px;
+  opacity: 0.7;
+}
+.sheetTitleRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+
+  h2 {
+    @include t.amrs-title;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+}
+// Full-height sheet (assistant chat): head, scrolling body, docked input at the bottom.
+.sheetFull {
+  top: calc(var(--safe-t) + 10px);
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.sheetBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 calc(var(--gutter) * -1);
+  padding: 2px var(--gutter) 12px;
+  align-content: start;
+}
+.sheetDock {
+  margin: 0 calc(var(--gutter) * -1);
+  padding: 10px var(--gutter) calc(10px + var(--safe-b));
+  border-top: 1px solid var(--hairline);
+}
+
+// Left drawer (top-left menu). Same glass + motion tokens as the sheet; slides from the left edge.
+.drawer {
+  position: fixed;
+  top: calc(var(--safe-t) + 6px);
+  bottom: calc(var(--safe-b) + 6px);
+  left: max(6px, calc(50% - 274px));
+  z-index: 9401;
+  width: min(340px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-xl);
+  overflow: hidden;
+  outline: none;
+  touch-action: pan-y;
+  transform: translateX(var(--drag-x, 0px));
+  animation: amrs-drawer-in var(--dur-slow) var(--ease-sheet) both;
+}
+.drawerHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 8px 10px var(--gutter);
+  border-bottom: 1px solid var(--hairline);
+}
+.drawerBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 8px 12px;
+}
+.drawerFoot {
+  padding: 8px 8px 10px;
+  border-top: 1px solid var(--hairline);
+}
+@keyframes amrs-drawer-in {
+  from {
+    transform: translateX(calc(-100% - 12px));
+  }
+  to {
+    transform: translateX(var(--drag-x, 0px));
+  }
+}
+@keyframes amrs-sheet-in {
+  from {
+    transform: translateY(calc(100% + 12px));
+  }
+  to {
+    transform: translateY(var(--drag, 0px));
+  }
+}
+@keyframes amrs-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 232px;
+  padding: 6px;
+  border-radius: var(--r);
+  transform-origin: top right;
+  animation: amrs-blur-in var(--dur) var(--ease-out) both;
+}
+.menuItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--touch);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink);
+  font: 500 var(--fs-md) / 1.2 var(--font-sans);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+
+  @media (hover: hover) {
+    &:hover {
+      background: var(--tint);
+    }
+  }
+  &:active {
+    background: var(--tint-2);
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 3px var(--focus);
+  }
+}
+.menuSep {
+  height: 1px;
+  margin: 4px 12px;
+  background: var(--hairline);
+}
+.toasts {
+  position: fixed;
+  z-index: 9500;
+  left: 0;
+  right: 0;
+  top: calc(var(--safe-t) + var(--amrs-nav-h, 0px) + var(--appbar-h) + 18px);
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  pointer-events: none;
+}
+.toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 12px 16px;
+  border-radius: var(--r-pill);
+  font: 600 var(--fs-sm) / 1.3 var(--font-sans);
+  color: var(--ink);
+  pointer-events: auto;
+  animation: amrs-blur-in var(--dur) var(--ease-out) both;
+
+  svg {
+    flex: none;
+  }
+}
+.toastSuccess svg {
+  fill: var(--success);
+}
+.toastWarning svg {
+  fill: var(--warning);
+}
+.toastCritical svg {
+  fill: var(--danger);
+}
+.toastInfo svg {
+  fill: var(--info);
+}
+@keyframes amrs-blur-in {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+    transform: none;
+  }
+}
+.animRise {
+  animation: amrs-rise-in var(--dur-slow) var(--ease-out) both;
+}
+@keyframes amrs-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.link {
+  @include t.amrs-link;
+}
+
+// ---------------- choice list (TASK-0015: visit type / queue / service pickers) ----------------
+.choiceList {
+  display: grid;
+  gap: 6px;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: 500 var(--fs-md) / 1.25 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+
+  &[aria-checked='true'] {
+    border-color: var(--moss);
+    background: var(--tint);
+    font-weight: 600;
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px var(--focus);
+  }
+}
+.choiceText {
+  display: grid;
+  gap: 2px;
+  small {
+    color: var(--ink-2);
+    font: 400 var(--fs-sm) / 1.3 var(--font-sans);
+  }
+}
+.choiceMark {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--hairline);
+  color: var(--on-moss);
+  font-weight: 700;
+  .choice[aria-checked='true'] & {
+    border-color: var(--moss);
+    background: var(--moss);
+  }
+}
+
+// Row + separate trailing action (TASK-0015: "Check in", "Call next"): the row stays one target; the action is its own
+// 44 px button on a line under the text, aligned with it, so names and IDs keep the full width and never break.
+.rowWithTrailing {
+  display: grid;
+}
+.rowTrailing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 12px 12px 60px;
+  margin-top: -4px;
+}
+.rowWithTrailing:has(.rowNoLead) .rowTrailing {
+  padding-left: 12px;
+}
+// TASK-0028: one compact action on the right of the row (Patients: "Queue"); the row button keeps the rest.
+.rowWithTrailingSide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.rowTrailingSide {
+  display: flex;
+  align-items: center;
+  padding-right: 10px;
+}
+
+// ---------------- time-scaled trend (TASK-0027) ----------------
+.timeChart {
+  display: block;
+  width: 100%;
+  height: 140px;
+  overflow: visible;
+}
+.timeBand {
+  fill: color-mix(in srgb, var(--success, #5b7a4a) 16%, transparent);
+}
+.timeLine {
+  fill: none;
+  stroke: var(--ink-2, var(--ink));
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+}
+.timeDot {
+  fill: var(--surface, #fff);
+  stroke: var(--ink-2, var(--ink));
+  stroke-width: 1.5;
+}
+.timeAbnormal {
+  fill: var(--warning);
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+.timeCritical {
+  fill: var(--danger);
+}
+.timeRing {
+  fill: none;
+  stroke: var(--danger);
+  stroke-width: 1.5;
+}
+.timeAxis {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-2, var(--ink));
+}
+.trendList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+
+  li {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+    gap: 10px;
+    min-height: 32px;
+    font: 400 var(--fs-sm) / 1.35 var(--font-sans);
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+
+    b {
+      color: var(--ink);
+      font-weight: 600;
+    }
+  }
+}
+// A flag that opens the test's trend: the badge look on a 48 px hit area (ADR 0008).
+.flagButton {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+
+  &::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 48px;
+    transform: translateY(-50%);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--focus, var(--accent));
+    outline-offset: 2px;
+    border-radius: 999px;
+  }
+  .flagButtonMore {
+    font: 600 var(--fs-sm) / 1.2 var(--font-sans);
+    color: var(--accent-ink, var(--accent));
+    text-decoration: underline;
+  }
+}

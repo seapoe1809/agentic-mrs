@@ -1,0 +1,499 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+import { fhirBaseUrl, openmrsFetch } from '@openmrs/esm-framework';
+import { PAGE_SIZE, type PagedResult, usePagedSWR } from './paging';
+import { useTrackedSWR } from './use-tracked-swr';
+
+// Dispensing (TASK-0026 P7; desktop @openmrs/esm-dispensing-app 1.11). Existing FHIR only, the calls desktop makes
+// (read from the served bundle and checked live 2026-12-06):
+//   GET   Encounter?_query=encountersWithMedicationRequests&date=ge…  (prescriptions + their MedicationRequest and
+//         MedicationDispense resources in one bundle, paged with the "next" link)
+//   POST  MedicationDispense   status completed (dispense) | on-hold (pause, with reason) | declined (close, with reason)
+//   PATCH MedicationRequest/{id}  merge-patch of the fulfiller-status extension (ON_HOLD / DECLINED, cleared on dispense)
+//   GET   Medication/{id}, Medication?code=… (other formulations of the same drug, for substitution)
+//   GET   ValueSet/{uuid} (reasons for pause/close, substitution type/reason: CIEL value sets, desktop defaults)
+// Quantity units are the order's (dispenseRequest.quantity). No price, bill or stock amount is read or written here:
+// billing and stock follow whatever the server does on a dispense (desktop's optional client-side stock call,
+// `enableStockDispense`, is off in this distro and is not copied).
+
+export const FULFILLER_STATUS_URL = 'http://fhir.openmrs.org/ext/medicationrequest/fulfillerstatus';
+
+export type DispenseStatus = 'toDispense' | 'dispensed' | 'paused' | 'closed';
+export type ClosedWhy = 'declined' | 'cancelled' | 'expired' | 'completed';
+
+interface Ref {
+  reference?: string;
+  display?: string;
+}
+interface Coding {
+  code?: string;
+  display?: string;
+  system?: string;
+}
+interface Quantity {
+  value?: number;
+  unit?: string;
+  code?: string;
+  system?: string;
+}
+export interface FhirDosage {
+  text?: string;
+  timing?: { code?: { text?: string; coding?: Array<Coding> }; repeat?: { duration?: number; durationUnit?: string } };
+  asNeededBoolean?: boolean;
+  route?: { text?: string; coding?: Array<Coding> };
+  doseAndRate?: Array<{ doseQuantity?: Quantity }>;
+  additionalInstruction?: Array<{ text?: string }>;
+}
+export interface FhirMedicationRequest {
+  resourceType: 'MedicationRequest';
+  id: string;
+  status?: string;
+  priority?: string;
+  identifier?: Array<{ value?: string }>;
+  medicationReference?: Ref;
+  medicationCodeableConcept?: { text?: string; coding?: Array<Coding> };
+  subject?: Ref;
+  encounter?: Ref;
+  requester?: Ref;
+  authoredOn?: string;
+  dosageInstruction?: Array<FhirDosage>;
+  dispenseRequest?: { quantity?: Quantity; numberOfRepeatsAllowed?: number; validityPeriod?: { start?: string } };
+  extension?: Array<{ url?: string; valueCode?: string }>;
+}
+export interface FhirMedicationDispense {
+  resourceType: 'MedicationDispense';
+  id?: string;
+  status?: string;
+  authorizingPrescription?: Array<Ref>;
+  medicationReference?: Ref;
+  quantity?: Quantity;
+  whenHandedOver?: string;
+  performer?: Array<{ actor?: Ref }>;
+  statusReasonCodeableConcept?: { text?: string; coding?: Array<Coding> };
+  substitution?: { wasSubstituted?: boolean };
+}
+type Resource = FhirMedicationRequest | FhirMedicationDispense | { resourceType: string; id?: string };
+
+export interface DispenseEvent {
+  id: string;
+  status: string;
+  when?: string;
+  quantity?: Quantity;
+  by?: string;
+  reason?: string;
+  drug?: string;
+  substituted: boolean;
+}
+
+export interface Prescription {
+  uuid: string;
+  number?: string;
+  encounterUuid?: string;
+  patientUuid: string;
+  patientName: string;
+  patientId?: string;
+  drug: string;
+  /** "Medication/{uuid}" when the order is for a formulary drug (needed for substitution). */
+  medicationRef?: string;
+  authored: string;
+  prescriber?: string;
+  priority?: string;
+  dose?: string;
+  instructions?: string;
+  quantity?: Quantity;
+  refills?: number;
+  /** MedicationRequest.status as the server holds it (active, completed, cancelled, …). */
+  orderStatus?: string;
+  fulfillerStatus?: string;
+  status: DispenseStatus;
+  closedWhy?: ClosedWhy;
+  /** Newest first. */
+  dispenses: Array<DispenseEvent>;
+  /** Sum of the completed dispenses (same units as the order). */
+  dispensed: number;
+  raw: FhirMedicationRequest;
+}
+
+const idOf = (ref?: string) => (ref?.includes('/') ? ref.split('/')[1] : ref) ?? '';
+
+export function fulfillerStatusOf(r: FhirMedicationRequest): string | undefined {
+  return r.extension?.find((e) => e.url === FULFILLER_STATUS_URL)?.valueCode ?? undefined;
+}
+
+/** "Nick Example (OpenMRS ID: 10004EY)" → name + ID. */
+export function splitPatientDisplay(display = ''): { name: string; id?: string } {
+  const m = /^(.*?)\s*\((?:[^:()]+):\s*([^)]+)\)\s*$/.exec(display);
+  return m ? { name: m[1], id: m[2] } : { name: display };
+}
+
+export function drugName(r: { medicationReference?: Ref; medicationCodeableConcept?: { text?: string; coding?: Array<Coding> } }) {
+  return r.medicationReference?.display ?? r.medicationCodeableConcept?.text ?? r.medicationCodeableConcept?.coding?.[0]?.display ?? '';
+}
+
+/** Dose — route — frequency — for duration (desktop wording), as written by the prescriber. */
+export function doseLine(d: FhirDosage | undefined): string | undefined {
+  if (!d) {
+    return undefined;
+  }
+  const q = d.doseAndRate?.[0]?.doseQuantity;
+  const dur = d.timing?.repeat?.duration;
+  const parts = [
+    q?.value !== undefined && q?.value !== null ? `${q.value} ${q.unit ?? ''}`.trim() : undefined,
+    d.route?.text,
+    d.timing?.code?.text,
+    d.asNeededBoolean ? 'as needed' : undefined,
+    dur ? `for ${dur} ${d.timing?.repeat?.durationUnit ?? ''}`.trim() : undefined,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' — ') : undefined;
+}
+
+function mapDispense(d: FhirMedicationDispense): DispenseEvent {
+  return {
+    id: d.id ?? '',
+    status: d.status ?? '',
+    when: d.whenHandedOver,
+    quantity: d.quantity,
+    by: d.performer?.[0]?.actor?.display?.replace(/^.*? - /, ''),
+    reason: d.statusReasonCodeableConcept?.text ?? d.statusReasonCodeableConcept?.coding?.[0]?.display,
+    drug: d.medicationReference?.display,
+    substituted: Boolean(d.substitution?.wasSubstituted),
+  };
+}
+
+const newestFirst = (a: DispenseEvent, b: DispenseEvent) => (b.when ?? '').localeCompare(a.when ?? '') || a.id.localeCompare(b.id);
+
+/**
+ * The phone's four buckets, from the same facts desktop uses (order status, validity, fulfiller status, dispenses):
+ * closed = closed by pharmacy (DECLINED) or no longer dispensable (cancelled/stopped, expired); paused = ON_HOLD;
+ * dispensed = fulfiller COMPLETED, order completed, or the latest event is a completed dispense; else to dispense.
+ */
+export function dispenseStatus(
+  r: FhirMedicationRequest,
+  events: Array<DispenseEvent>,
+  expiryDays: number,
+  now = new Date(),
+): { status: DispenseStatus; closedWhy?: ClosedWhy } {
+  const fs = fulfillerStatusOf(r);
+  if (r.status === 'cancelled' || r.status === 'stopped' || r.status === 'entered-in-error') {
+    return { status: 'closed', closedWhy: 'cancelled' };
+  }
+  if (fs === 'DECLINED') {
+    return { status: 'closed', closedWhy: 'declined' };
+  }
+  if (fs === 'ON_HOLD') {
+    return { status: 'paused' };
+  }
+  if (fs === 'COMPLETED' || r.status === 'completed' || events[0]?.status === 'completed') {
+    return { status: 'dispensed' };
+  }
+  const start = r.dispenseRequest?.validityPeriod?.start;
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (start && new Date(start).getTime() < startOfToday - expiryDays * 86400000) {
+    return { status: 'closed', closedWhy: 'expired' };
+  }
+  return { status: 'toDispense' };
+}
+
+/** A dispense is possible while the order is still active (not cancelled/completed/expired/closed). */
+export function canDispense(p: Prescription): boolean {
+  return p.status !== 'closed' && p.orderStatus !== 'completed';
+}
+
+export function mapPrescriptions(resources: Array<Resource>, expiryDays: number, now = new Date()): Array<Prescription> {
+  const dispenses = resources.filter((r) => r.resourceType === 'MedicationDispense') as Array<FhirMedicationDispense>;
+  const requests = resources.filter((r) => r.resourceType === 'MedicationRequest') as Array<FhirMedicationRequest>;
+  const seen = new Set<string>();
+  const out: Array<Prescription> = [];
+  for (const r of requests) {
+    if (seen.has(r.id)) {
+      continue; // the same request can arrive on two pages
+    }
+    seen.add(r.id);
+    const mine = dispenses
+      .filter((d) => d.authorizingPrescription?.some((a) => idOf(a.reference) === r.id))
+      .filter((d, i, all) => all.findIndex((x) => x.id === d.id) === i)
+      .map(mapDispense)
+      .sort(newestFirst);
+    const who = splitPatientDisplay(r.subject?.display);
+    const d0 = r.dosageInstruction?.[0];
+    out.push({
+      uuid: r.id,
+      number: r.identifier?.[0]?.value,
+      encounterUuid: idOf(r.encounter?.reference) || undefined,
+      patientUuid: idOf(r.subject?.reference),
+      patientName: who.name,
+      patientId: who.id,
+      drug: drugName(r),
+      medicationRef: r.medicationReference?.reference,
+      authored: r.authoredOn ?? r.dispenseRequest?.validityPeriod?.start ?? '',
+      prescriber: r.requester?.display,
+      priority: r.priority,
+      dose: doseLine(d0),
+      instructions: [d0?.text, d0?.additionalInstruction?.[0]?.text].filter(Boolean).join(' ') || undefined,
+      quantity: r.dispenseRequest?.quantity,
+      refills: r.dispenseRequest?.numberOfRepeatsAllowed,
+      orderStatus: r.status,
+      fulfillerStatus: fulfillerStatusOf(r),
+      ...dispenseStatus(r, mine, expiryDays, now),
+      dispenses: mine,
+      dispensed: mine.filter((e) => e.status === 'completed').reduce((s, e) => s + (e.quantity?.value ?? 0), 0),
+      raw: r,
+    });
+  }
+  return sortPrescriptions(out);
+}
+
+/** Waiting work (to dispense, paused): STAT first, then oldest first. Finished work: newest first. */
+export function sortPrescriptions(rows: Array<Prescription>): Array<Prescription> {
+  const waiting = (p: Prescription) => p.status === 'toDispense' || p.status === 'paused';
+  return [...rows].sort((a, b) => {
+    if (waiting(a) !== waiting(b)) {
+      return Number(waiting(b)) - Number(waiting(a));
+    }
+    if (waiting(a)) {
+      return Number(b.priority === 'stat') - Number(a.priority === 'stat') || a.authored.localeCompare(b.authored);
+    }
+    return b.authored.localeCompare(a.authored);
+  });
+}
+
+/** YYYY-MM-DD `days` before `now` (local). */
+export function sinceDate(days: number, now = new Date()): string {
+  const d = new Date(now.getTime() - days * 86400000 - now.getTimezoneOffset() * 60000);
+  return d.toISOString().slice(0, 10);
+}
+
+export function worklistUrl(since: string): string {
+  return `${fhirBaseUrl}/Encounter?_query=encountersWithMedicationRequests&_count=${PAGE_SIZE}&date=ge${since}`;
+}
+
+// SEC[P2|PHI-ACCESS|SEC-0493]: the dispensing worklist lists every patient's drug orders of the last N days to anyone who can read encounters/medication requests (no pharmacy-location scope, no read audit; desktop's location filter is off in this distro); scope by pharmacy location and log reads before production
+export function useDispensingWorklist(days: number, maxPages = 5, now?: Date): PagedResult<Array<Prescription>> {
+  return usePagedSWR<Resource, Array<Prescription>>(worklistUrl(sinceDate(days, now)), 'fhir', maxPages, (items) =>
+    mapPrescriptions(items, days, now),
+  );
+}
+
+// ---------------- reasons and substitution options ----------------
+
+export interface CodeOption {
+  code: string;
+  display: string;
+}
+
+interface FhirValueSet {
+  compose?: { include?: Array<{ system?: string; concept?: Array<{ code?: string; display?: string }> }> };
+}
+
+/** OpenMRS concept answers (the include with no system: codes are concept UUIDs), de-duplicated. */
+export function mapValueSet(vs: FhirValueSet | undefined): Array<CodeOption> {
+  const out: Array<CodeOption> = [];
+  for (const inc of vs?.compose?.include ?? []) {
+    if (inc.system) {
+      continue;
+    }
+    for (const c of inc.concept ?? []) {
+      if (c.code && c.display && !out.some((o) => o.code === c.code)) {
+        out.push({ code: c.code, display: c.display });
+      }
+    }
+  }
+  return out;
+}
+
+export function useValueSet(uuid: string | undefined) {
+  return useTrackedSWR<FhirValueSet, Array<CodeOption>>(uuid ? `${fhirBaseUrl}/ValueSet/${uuid}` : null, mapValueSet);
+}
+
+interface FhirMedication {
+  id?: string;
+  code?: { coding?: Array<Coding>; text?: string };
+  extension?: Array<{ url?: string; extension?: Array<{ url?: string; valueString?: string }> }>;
+}
+
+const DRUG_NAME_EXT = 'http://fhir.openmrs.org/ext/medicine';
+
+export function medicationName(m: FhirMedication): string {
+  const ext = m.extension?.find((e) => e.url === DRUG_NAME_EXT)?.extension?.find((e) => e.url === `${DRUG_NAME_EXT}#drugName`);
+  return ext?.valueString ?? m.code?.text ?? m.code?.coding?.[0]?.display ?? '';
+}
+
+/**
+ * Other formulations of the ordered drug (same concept), for a substitution. Loaded only when the pharmacist asks
+ * to substitute. The concept code is the coding with no system (the concept UUID), as desktop reads it.
+ */
+export function useSubstitutes(medicationRef: string | undefined) {
+  const med = useTrackedSWR<FhirMedication, FhirMedication>(medicationRef ? `${fhirBaseUrl}/${medicationRef}` : null, (m) => m);
+  const concept = med.data?.code?.coding?.find((c) => !c.system)?.code;
+  const list = useTrackedSWR<{ entry?: Array<{ resource?: FhirMedication }> }, Array<CodeOption>>(
+    concept ? `${fhirBaseUrl}/Medication?code=${concept}` : null,
+    (b) =>
+      (b?.entry ?? [])
+        .map((e) => e.resource)
+        .filter((m): m is FhirMedication => Boolean(m?.id) && `Medication/${m!.id}` !== medicationRef)
+        .map((m) => ({ code: `Medication/${m.id}`, display: medicationName(m) })),
+  );
+  return {
+    data: med.error ? undefined : list.data,
+    error: med.error ?? list.error,
+    isLoading: med.isLoading || list.isLoading || (Boolean(concept) && !list.data && !list.error),
+    retry: () => {
+      med.retry();
+      list.retry();
+    },
+  };
+}
+
+// ---------------- writes ----------------
+
+export interface DispenseDraft {
+  quantity: string;
+  substitute: boolean;
+  /** "Medication/{uuid}" */
+  substituteRef?: string;
+  substituteName?: string;
+  substitutionType?: string;
+  substitutionReason?: string;
+}
+
+export interface Who {
+  providerUuid?: string;
+  locationUuid?: string;
+}
+
+export type DispenseProblem = 'quantityMissing' | 'quantityNotNumber' | 'quantityNotPositive' | 'noUnits' | 'substituteMissing' | 'typeMissing' | 'reasonMissing';
+
+export function dispenseProblems(p: Prescription, d: DispenseDraft): Array<DispenseProblem> {
+  const out: Array<DispenseProblem> = [];
+  const q = d.quantity.trim();
+  if (!p.quantity?.unit && !p.quantity?.code) {
+    out.push('noUnits');
+  }
+  if (!q) {
+    out.push('quantityMissing');
+  } else if (!/^\d+(\.\d+)?$/.test(q)) {
+    out.push('quantityNotNumber');
+  } else if (Number(q) <= 0) {
+    out.push('quantityNotPositive');
+  }
+  if (d.substitute) {
+    if (!d.substituteRef) {
+      out.push('substituteMissing');
+    }
+    if (!d.substitutionType) {
+      out.push('typeMissing');
+    }
+    if (!d.substitutionReason) {
+      out.push('reasonMissing');
+    }
+  }
+  return out;
+}
+
+function baseDispense(p: Prescription, who: Who, now: Date) {
+  const r = p.raw;
+  const at = now.toISOString();
+  return {
+    resourceType: 'MedicationDispense',
+    authorizingPrescription: [{ reference: `MedicationRequest/${r.id}`, type: 'MedicationRequest' }],
+    medicationReference: r.medicationReference,
+    medicationCodeableConcept: r.medicationCodeableConcept,
+    subject: r.subject,
+    ...(who.providerUuid ? { performer: [{ actor: { reference: `Practitioner/${who.providerUuid}` } }] } : {}),
+    ...(who.locationUuid ? { location: { reference: `Location/${who.locationUuid}` } } : {}),
+    whenHandedOver: at,
+    whenPrepared: at,
+  };
+}
+
+/** Body for POST MedicationDispense (desktop's "Dispense" form, prescription unchanged apart from quantity). */
+export function buildDispensePayload(p: Prescription, d: DispenseDraft, who: Who, now = new Date()) {
+  const d0 = p.raw.dosageInstruction?.[0];
+  const base = baseDispense(p, who, now);
+  return {
+    ...base,
+    status: 'completed',
+    ...(d.substitute && d.substituteRef
+      ? { medicationReference: { reference: d.substituteRef, display: d.substituteName }, medicationCodeableConcept: undefined }
+      : {}),
+    quantity: {
+      value: Number(d.quantity.trim()),
+      unit: p.quantity?.unit,
+      code: p.quantity?.code,
+      system: p.quantity?.system,
+    },
+    dosageInstruction: d0
+      ? [
+          {
+            text: [d0.text, d0.additionalInstruction?.[0]?.text].filter(Boolean).join(' ') || undefined,
+            timing: d0.timing,
+            asNeededBoolean: Boolean(d0.asNeededBoolean),
+            route: d0.route,
+            doseAndRate: d0.doseAndRate,
+          },
+        ]
+      : undefined,
+    substitution: d.substitute
+      ? {
+          wasSubstituted: true,
+          type: { coding: [{ code: d.substitutionType }] },
+          reason: [{ coding: [{ code: d.substitutionReason }] }],
+        }
+      : { wasSubstituted: false },
+  };
+}
+
+/** Body for a pause (on-hold) or close (declined) event: reason only, no quantity. */
+export function buildStatusDispensePayload(p: Prescription, kind: 'pause' | 'close', reasonCode: string, who: Who, now = new Date()) {
+  return {
+    ...baseDispense(p, who, now),
+    status: kind === 'pause' ? 'on-hold' : 'declined',
+    statusReasonCodeableConcept: { coding: [{ code: reasonCode }] },
+  };
+}
+
+const json = (method: string, url: string, body: unknown, type = 'application/json') =>
+  openmrsFetch(url, { method, headers: { 'Content-Type': type }, body: body as Record<string, unknown> });
+
+/** Desktop's merge-patch of the fulfiller-status extension; `null` clears it (a dispense resumes a paused order). */
+export function setFulfillerStatus(requestUuid: string, code: 'ON_HOLD' | 'DECLINED' | null) {
+  return json('PATCH', `${fhirBaseUrl}/MedicationRequest/${requestUuid}`, { extension: [{ url: FULFILLER_STATUS_URL, valueCode: code }] }, 'application/merge-patch+json');
+}
+
+/** The dispense (or pause/close) was saved; only the order's fulfiller status still needs a retry. */
+export class FulfillerStatusNotSaved extends Error {
+  constructor(
+    public cause: unknown,
+    public code: 'ON_HOLD' | 'DECLINED' | null,
+  ) {
+    super('dispense saved, order status not updated');
+  }
+}
+
+async function postThenStatus(p: Prescription, body: unknown, code: 'ON_HOLD' | 'DECLINED' | null) {
+  await json('POST', `${fhirBaseUrl}/MedicationDispense`, body);
+  if ((p.fulfillerStatus ?? null) === code) {
+    return;
+  }
+  try {
+    await setFulfillerStatus(p.uuid, code);
+  } catch (e) {
+    throw new FulfillerStatusNotSaved(e, code);
+  }
+}
+
+// SEC[P2|AUTHZ|SEC-0494]: dispense / pause / close rely on the server's "Edit Medication Dispense" privilege only (desktop's "Task: dispensing.*" privileges do not exist in this distro); no pharmacist-role check, no second-person check for high-alert drugs, no e-signature; review against the pharmacist persona (L-12) before production
+/** ONE "Dispense" tap: the dispense event, then (only for a paused order) clear the hold, as desktop does. */
+export function saveDispense(p: Prescription, d: DispenseDraft, who: Who) {
+  return postThenStatus(p, buildDispensePayload(p, d, who), null);
+}
+
+/** ONE "Pause" / "Close" tap: the on-hold / declined event with its reason, then the order's fulfiller status. */
+export function saveStatusChange(p: Prescription, kind: 'pause' | 'close', reasonCode: string, who: Who) {
+  return postThenStatus(p, buildStatusDispensePayload(p, kind, reasonCode, who), kind === 'pause' ? 'ON_HOLD' : 'DECLINED');
+}

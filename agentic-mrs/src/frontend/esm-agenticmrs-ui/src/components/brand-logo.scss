@@ -1,0 +1,39 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+// TASK-0028: light/dark logo switch, same rules as tokens.css (explicit data-theme first, else the OS setting).
+.logo {
+  display: inline-flex;
+  flex: none;
+  line-height: 0;
+
+  svg {
+    display: block;
+    border-radius: var(--r-xs, 10px); // the light file has its own pale background: a soft tile, not a hard box
+  }
+}
+.onDark {
+  display: none !important;
+}
+:global(:root[data-amrs-auto-theme][data-theme='dark']) {
+  .onLight {
+    display: none !important;
+  }
+  .onDark {
+    display: block !important;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  :global(:root[data-amrs-auto-theme]:not([data-theme='light'])) {
+    .onLight {
+      display: none !important;
+    }
+    .onDark {
+      display: block !important;
+    }
+  }
+}

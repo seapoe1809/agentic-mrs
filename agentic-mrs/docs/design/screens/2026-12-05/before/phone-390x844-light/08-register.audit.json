@@ -1,0 +1,42 @@
+[
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Back to patients\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__shell__me___d40XG \"Menu\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__segOption___J1IYU \"Female\"",
+  "size": "77x40"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__segOption___J1IYU \"Male\"",
+  "size": "77x40"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__segOption___J1IYU \"Other\"",
+  "size": "77x40"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__segOption___J1IYU \"Unknown\"",
+  "size": "77x40"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__segOption___J1IYU \"Date of birth\"",
+  "size": "157x40"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__segOption___J1IYU \"Estimated age\"",
+  "size": "157x40"
+ }
+]

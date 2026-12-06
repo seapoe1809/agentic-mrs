@@ -1,0 +1,589 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from '../utils/i18n';
+import { useNavigate } from 'react-router-dom';
+import { useConfig, useSession } from '@openmrs/esm-framework';
+import type { AgenticConfig } from '../config-schema';
+import { Alert, AlertBadge } from '../components/alert.component';
+import { EmptyLine, SectionError } from '../components/section.component';
+import { ListCapNotice } from '../components/paging-notes.component';
+import { Button, kitStyles } from '../kit/primitives.component';
+import { ChipFilter, ChoiceList, Field, List, ListRow, SkeletonList, SwitchRow } from '../kit/collections.component';
+import { Sheet, showToast } from '../kit/overlays.component';
+import { useOnline } from '../hooks/useOnline';
+import AppShell from '../shell/app-shell.component';
+import { useShowButton } from '../shell/buttons';
+import type { PagedResult } from '../resources/paging';
+import { keyMentions, useRevalidate } from '../resources/revalidate';
+import { type AllergyItem, useAllergies } from '../resources/patient-summary.resource';
+import {
+  type CodeOption,
+  type DispenseDraft,
+  type DispenseProblem,
+  type DispenseStatus,
+  type Prescription,
+  FulfillerStatusNotSaved,
+  canDispense,
+  dispenseProblems,
+  saveDispense,
+  saveStatusChange,
+  setFulfillerStatus,
+  useDispensingWorklist,
+  useSubstitutes,
+  useValueSet,
+} from '../resources/dispensing.resource';
+import { OfflineNote, type SaveError, SaveErrorAlert, toSaveError } from '../patient-summary/edit-common';
+import { formatClinicalDateTime } from '../utils/format';
+import editStyles from '../patient-summary/summary-edit.scss';
+
+type Loaded<T> = { data?: T; error?: Error; isLoading: boolean; retry: () => void };
+
+export interface DispensingHooks {
+  useAllergies: (patientUuid: string) => Loaded<Array<AllergyItem>>;
+  useValueSet: (uuid: string | undefined) => Loaded<Array<CodeOption>>;
+  useSubstitutes: (medicationRef: string | undefined) => Loaded<Array<CodeOption>>;
+}
+
+export interface DispensingValueSets {
+  pauseReason: string;
+  closeReason: string;
+  substitutionType: string;
+  substitutionReason: string;
+}
+
+type Mode = 'view' | 'dispense' | 'pause' | 'close';
+
+const qty = (q?: { value?: number; unit?: string }) => (q?.value !== undefined ? `${q.value} ${q.unit ?? ''}`.trim() : '');
+
+export function useDispenseStatusWord() {
+  const { t } = useTranslation();
+  return (s: DispenseStatus) =>
+    ({
+      toDispense: t('dispToDispense', 'To dispense'),
+      dispensed: t('dispDispensed', 'Dispensed'),
+      paused: t('dispPaused', 'Paused'),
+      closed: t('dispClosed', 'Closed'),
+    })[s];
+}
+
+// ---------------- safety: allergies, always shown on the prescription ----------------
+
+function AllergyLine({ allergies }: { allergies: Loaded<Array<AllergyItem>> }) {
+  const { t } = useTranslation();
+  if (allergies.error) {
+    return (
+      <Alert
+        level="warning"
+        role="status"
+        title={t('dispAllergiesFailed', "Allergies didn't load. Check the patient's allergies before you dispense.")}
+        actions={
+          <Button variant="moss" size="sm" onClick={allergies.retry}>
+            {t('tryAgain', 'Try again')}
+          </Button>
+        }
+      />
+    );
+  }
+  if (!allergies.data) {
+    return <SkeletonList rows={1} label={t('loadingAllergies', 'Loading allergies')} />;
+  }
+  if (!allergies.data.length) {
+    return <Alert level="neutral" role="status" title={t('dispNoAllergies', 'No allergies recorded.')} />;
+  }
+  return (
+    <Alert level="critical" role="status" title={t('dispAllergies', 'Allergies')}>
+      {allergies.data
+        .map((a) => [a.allergen, a.reactions.length ? `(${a.reactions.join(', ')})` : ''].filter(Boolean).join(' '))
+        .join(' · ')}
+    </Alert>
+  );
+}
+
+// ---------------- prescription sheet ----------------
+
+function PrescriptionSheet({
+  item,
+  onClose,
+  online,
+  can,
+  hooks,
+  valueSets,
+  onDispense,
+  onStatusChange,
+  onRetryStatus,
+}: {
+  item: Prescription | null;
+  onClose: () => void;
+  online: boolean;
+  can: { dispense: boolean; pause: boolean; close: boolean; substitute: boolean };
+  hooks: DispensingHooks;
+  valueSets: DispensingValueSets;
+  onDispense: (p: Prescription, d: DispenseDraft) => Promise<void>;
+  onStatusChange: (p: Prescription, kind: 'pause' | 'close', reason: string) => Promise<void>;
+  onRetryStatus: (p: Prescription, code: 'ON_HOLD' | 'DECLINED' | null) => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const statusWord = useDispenseStatusWord();
+  const [mode, setMode] = useState<Mode>('view');
+  const [draft, setDraft] = useState<DispenseDraft>({ quantity: '', substitute: false });
+  const [reason, setReason] = useState<string | undefined>(undefined);
+  const [touched, setTouched] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<SaveError | null>(null);
+  const [statusPending, setStatusPending] = useState<{ code: 'ON_HOLD' | 'DECLINED' | null } | null>(null);
+
+  useEffect(() => {
+    setMode('view');
+    setDraft({ quantity: item?.quantity?.value !== undefined ? String(item.quantity.value) : '', substitute: false });
+    setReason(undefined);
+    setTouched(false);
+    setError(null);
+    setStatusPending(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset per order, not when the list refreshes the same order
+  }, [item?.uuid]);
+
+  const p = item;
+  const allergies = hooks.useAllergies(p?.patientUuid ?? '');
+  const reasons = hooks.useValueSet(mode === 'pause' ? valueSets.pauseReason : mode === 'close' ? valueSets.closeReason : undefined);
+  const subs = hooks.useSubstitutes(mode === 'dispense' && draft.substitute ? p?.medicationRef : undefined);
+  const subType = hooks.useValueSet(mode === 'dispense' && draft.substitute ? valueSets.substitutionType : undefined);
+  const subReason = hooks.useValueSet(mode === 'dispense' && draft.substitute ? valueSets.substitutionReason : undefined);
+
+  const problems: Array<DispenseProblem> = p && mode === 'dispense' ? dispenseProblems(p, draft) : [];
+  const has = (k: DispenseProblem) => touched && problems.includes(k);
+
+  // a ref, not only state: a second tap can land before React re-renders with saving = true
+  const busy = useRef(false);
+  const run = async (write: () => Promise<void>) => {
+    if (busy.current || !online) {
+      return;
+    }
+    busy.current = true;
+    setSaving(true);
+    setError(null);
+    try {
+      await write();
+      onClose();
+    } catch (e) {
+      if (e instanceof FulfillerStatusNotSaved) {
+        setStatusPending({ code: e.code });
+      } else {
+        setError(toSaveError(e));
+      }
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
+  };
+
+  const dispense = () => {
+    setTouched(true);
+    if (!p || problems.length) {
+      return;
+    }
+    run(() => onDispense(p, draft));
+  };
+  const changeStatus = (kind: 'pause' | 'close') => {
+    setTouched(true);
+    if (!p || !reason) {
+      return;
+    }
+    run(() => onStatusChange(p, kind, reason));
+  };
+
+  let footer: React.ReactNode = null;
+  if (p && statusPending) {
+    footer = (
+      <Button variant="primary" onClick={() => run(() => onRetryStatus(p, statusPending.code))} disabled={saving || !online}>
+        {saving ? t('saving', 'Saving…') : t('dispUpdateStatus', 'Update status')}
+      </Button>
+    );
+  } else if (p && mode === 'dispense') {
+    footer = (
+      <>
+        <Button onClick={() => setMode('view')} disabled={saving}>
+          {t('back', 'Back')}
+        </Button>
+        <Button variant="primary" onClick={dispense} disabled={saving || !online}>
+          {saving ? t('saving', 'Saving…') : t('dispDispenseConfirm', 'Dispense')}
+        </Button>
+      </>
+    );
+  } else if (p && (mode === 'pause' || mode === 'close')) {
+    footer = (
+      <>
+        <Button onClick={() => setMode('view')} disabled={saving}>
+          {t('back', 'Back')}
+        </Button>
+        <Button variant={mode === 'close' ? 'danger' : 'primary'} onClick={() => changeStatus(mode)} disabled={saving || !online}>
+          {saving ? t('saving', 'Saving…') : mode === 'pause' ? t('dispPauseConfirm', 'Confirm pause') : t('dispCloseConfirm', 'Confirm close')}
+        </Button>
+      </>
+    );
+  } else if (p && canDispense(p) && can.dispense) {
+    footer = (
+      <Button variant="primary" onClick={() => setMode('dispense')} disabled={!online}>
+        {p.status === 'dispensed' ? t('dispDispenseAgain', 'Dispense again') : t('dispDispense', 'Dispense')}
+      </Button>
+    );
+  }
+  // secondary actions stay in the sheet body, away from the primary Dispense in the thumb zone
+  const secondary =
+    p && mode === 'view' && !statusPending && canDispense(p) && (can.pause || can.close) ? (
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        {can.pause && p.status !== 'paused' ? (
+          <Button variant="secondary" size="sm" onClick={() => setMode('pause')}>
+            {t('dispPause', 'Pause')}
+          </Button>
+        ) : null}
+        {can.close ? (
+          <Button variant="secondary" size="sm" onClick={() => setMode('close')}>
+            {t('dispCloseRx', 'Close prescription')}
+          </Button>
+        ) : null}
+      </div>
+    ) : null;
+
+  const row = (label: string, value?: React.ReactNode) =>
+    value || value === 0 ? (
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+        <dt>{label}</dt>
+        <dd style={{ margin: 0, color: 'var(--ink)', textAlign: 'right' }}>{value}</dd>
+      </div>
+    ) : null;
+
+  const closedWord = (why?: string) =>
+    why === 'cancelled'
+      ? t('dispClosedCancelled', 'Closed: stopped by the prescriber')
+      : why === 'expired'
+        ? t('dispClosedExpired', 'Closed: prescription expired')
+        : why === 'declined'
+          ? t('dispClosedDeclined', 'Closed by pharmacy')
+          : undefined;
+
+  const eventWord = (s: string) =>
+    s === 'completed' ? t('dispEventDispensed', 'Dispensed') : s === 'on-hold' ? t('dispEventPaused', 'Paused') : s === 'declined' ? t('dispEventClosed', 'Closed') : s;
+
+  const reasonPicker = (list: Loaded<Array<CodeOption>>, label: string, value: string | undefined, onChange: (k: string) => void, missing: boolean) => (
+    <fieldset className={editStyles.group}>
+      <legend>{label}</legend>
+      {list.error ? (
+        <SectionError message={t('dispReasonsFailed', "The list didn't load. Try again.")} onRetry={list.retry} />
+      ) : !list.data ? (
+        <SkeletonList rows={3} label={t('loadingList', 'Loading list')} />
+      ) : (
+        <ChoiceList<string> label={label} value={value} onChange={onChange} options={list.data.map((o) => ({ key: o.code, label: o.display }))} />
+      )}
+      {missing ? <span className={editStyles.error}>{t('dispChooseOne', 'Choose one.')}</span> : null}
+    </fieldset>
+  );
+
+  let body: React.ReactNode = null;
+  if (p) {
+    const details = (
+      <dl className={kitStyles.small} style={{ display: 'grid', gap: 6, margin: 0 }}>
+        {row(t('dispStatus', 'Status'), p.status === 'closed' ? closedWord(p.closedWhy) ?? statusWord(p.status) : statusWord(p.status))}
+        {row(t('dispDose', 'Dose'), p.dose)}
+        {row(t('dispInstructions', 'Instructions'), p.instructions)}
+        {row(t('dispQuantityOrdered', 'Quantity ordered'), qty(p.quantity))}
+        {row(t('dispQuantityDispensed', 'Dispensed so far'), p.dispensed ? `${p.dispensed} ${p.quantity?.unit ?? ''}`.trim() : undefined)}
+        {row(t('dispRefills', 'Refills'), p.refills)}
+        {row(t('dispPrescribed', 'Prescribed'), formatClinicalDateTime(p.authored, t))}
+        {row(t('dispPrescriber', 'Prescriber'), p.prescriber)}
+        {row(t('dispOrderNumber', 'Order number'), p.number)}
+      </dl>
+    );
+    if (mode === 'dispense') {
+      body = (
+        <>
+          <Field
+            label={t('dispQuantity', 'Quantity to dispense')}
+            inputMode="decimal"
+            autoComplete="off"
+            unit={p.quantity?.unit}
+            value={draft.quantity}
+            onChange={(e) => setDraft((d) => ({ ...d, quantity: e.target.value }))}
+            hint={p.quantity?.value !== undefined ? t('dispOrderedHint', 'Ordered: {{qty}}', { qty: qty(p.quantity), interpolation: { escapeValue: false } }) : undefined}
+            error={
+              has('quantityMissing')
+                ? t('dispQuantityMissing', 'Enter the quantity.')
+                : has('quantityNotNumber')
+                  ? t('dispQuantityNotNumber', 'Enter a number, like 30.')
+                  : has('quantityNotPositive')
+                    ? t('dispQuantityNotPositive', 'Enter more than 0.')
+                    : undefined
+            }
+            disabled={saving}
+          />
+          {has('noUnits') ? (
+            <Alert level="warning" role="alert" title={t('dispNoUnits', "This order has no quantity units, so it can't be dispensed on the phone.")}>
+              {t('dispNoUnitsNext', 'Ask the prescriber to set the quantity units, or use the full dispensing app.')}
+            </Alert>
+          ) : null}
+          {can.substitute && p.medicationRef ? (
+            <SwitchRow
+              label={t('dispSubstitute', 'Give a different formulation')}
+              checked={draft.substitute}
+              onChange={(on) => setDraft((d) => ({ ...d, substitute: on, substituteRef: undefined, substituteName: undefined }))}
+            />
+          ) : null}
+          {draft.substitute ? (
+            <>
+              {subs.data && !subs.data.length ? (
+                <Alert level="info" role="status" title={t('dispNoSubstitutes', 'No other formulation of this drug is set up.')} />
+              ) : (
+                reasonPicker(
+                  subs,
+                  t('dispSubstituteWith', 'Dispense instead'),
+                  draft.substituteRef,
+                  (k) => setDraft((d) => ({ ...d, substituteRef: k, substituteName: subs.data?.find((o) => o.code === k)?.display })),
+                  has('substituteMissing'),
+                )
+              )}
+              {reasonPicker(subType, t('dispSubstitutionType', 'Type of substitution'), draft.substitutionType, (k) => setDraft((d) => ({ ...d, substitutionType: k })), has('typeMissing'))}
+              {reasonPicker(subReason, t('dispSubstitutionReason', 'Reason for substitution'), draft.substitutionReason, (k) => setDraft((d) => ({ ...d, substitutionReason: k })), has('reasonMissing'))}
+            </>
+          ) : null}
+          <p className={kitStyles.small} style={{ margin: 0 }}>
+            {t('dispSaveNote', 'Dose and instructions are recorded as prescribed. Dispensed by you, now.')}
+          </p>
+        </>
+      );
+    } else if (mode === 'pause' || mode === 'close') {
+      body = reasonPicker(
+        reasons,
+        mode === 'pause' ? t('dispPauseWhy', 'Why is it paused?') : t('dispCloseWhy', 'Why is it closed?'),
+        reason,
+        setReason,
+        touched && !reason,
+      );
+    } else {
+      body = (
+        <>
+          {details}
+          {secondary}
+          {p.dispenses.length ? (
+            <List label={t('dispHistory', 'Dispensing history')}>
+              {p.dispenses.map((e) => (
+                <ListRow
+                  key={e.id}
+                  title={[eventWord(e.status), qty(e.quantity)].filter(Boolean).join(' · ')}
+                  subtitle={[e.substituted ? e.drug : undefined, e.reason, e.by].filter(Boolean).join(' · ') || undefined}
+                  end={e.when ? formatClinicalDateTime(e.when, t) : undefined}
+                />
+              ))}
+            </List>
+          ) : null}
+          <Button variant="ghost" size="sm" onClick={() => navigate(`/patient/${encodeURIComponent(p.patientUuid)}/summary`)}>
+            {t('dispOpenPatient', 'Open patient')}
+          </Button>
+        </>
+      );
+    }
+  }
+
+  return (
+    <Sheet
+      open={Boolean(p)}
+      onClose={onClose}
+      title={p?.drug ?? ''}
+      kicker={p ? [p.patientName, p.patientId].filter(Boolean).join(' · ') : undefined}
+      footer={footer}
+    >
+      {p ? (
+        <div className={editStyles.form}>
+          <AllergyLine allergies={allergies} />
+          {mode !== 'view' && p.dose ? <p className={kitStyles.small} style={{ margin: 0 }}>{[p.dose, p.instructions].filter(Boolean).join(' · ')}</p> : null}
+          {body}
+          {statusPending ? (
+            <Alert
+              level="warning"
+              role="alert"
+              title={t('dispStatusPending', 'Saved. The prescription status is not updated yet. Tap Update status.')}
+            />
+          ) : null}
+          {!online ? <OfflineNote text={t('offlineDispensing', 'Offline. Connect to dispense.')} /> : null}
+          <SaveErrorAlert
+            error={error}
+            forbidden={t('noDispensingAccess', "You don't have access to dispense. Ask your clinic admin if you need it.")}
+            failed={t('dispNotSaved', 'Not saved. Your entries are kept. Try again.')}
+          />
+        </div>
+      ) : null}
+    </Sheet>
+  );
+}
+
+// ---------------- screen ----------------
+
+export interface DispensingViewProps {
+  worklist: PagedResult<Array<Prescription>>;
+  days: number;
+  online: boolean;
+  can: { dispense: boolean; pause: boolean; close: boolean; substitute: boolean };
+  hooks: DispensingHooks;
+  valueSets: DispensingValueSets;
+  onDispense: (p: Prescription, d: DispenseDraft) => Promise<void>;
+  onStatusChange: (p: Prescription, kind: 'pause' | 'close', reason: string) => Promise<void>;
+  onRetryStatus: (p: Prescription, code: 'ON_HOLD' | 'DECLINED' | null) => Promise<void>;
+  now?: Date;
+}
+
+/**
+ * Dispensing (TASK-0026 P7; desktop "Dispensing"). One row per medication order from the last N days, by status:
+ * To dispense → Dispense (quantity in the order's units, optional substitution) → Dispensed; Pause / Close with a
+ * reason. Allergies are on every prescription sheet. One write per confirm tap.
+ */
+export function DispensingView({ worklist, days, online, can, hooks, valueSets, onDispense, onStatusChange, onRetryStatus, now }: DispensingViewProps) {
+  const { t } = useTranslation();
+  const statusWord = useDispenseStatusWord();
+  const [tab, setTab] = useState<DispenseStatus>('toDispense');
+  const [openId, setOpenId] = useState<string | null>(null);
+  const rows = worklist.data ?? [];
+  const count = (s: DispenseStatus) => rows.filter((r) => r.status === s).length;
+  const shown = rows.filter((r) => r.status === tab);
+  // keep the open sheet on the same order while the list refreshes; close it once that order is gone
+  const open = openId ? rows.find((r) => r.uuid === openId) ?? null : null;
+
+  let body: React.ReactNode;
+  if (worklist.error) {
+    body = <SectionError blocking message={t('dispFailed', "Prescriptions didn't load. Try again.")} onRetry={worklist.retry} />;
+  } else if (!worklist.data) {
+    body = <SkeletonList rows={5} label={t('loadingDispensing', 'Loading prescriptions')} />;
+  } else if (!shown.length) {
+    body = (
+      <EmptyLine>
+        {tab === 'toDispense'
+          ? t('dispEmptyTodo', 'No prescriptions waiting from the last {{count}} days.', { count: days })
+          : tab === 'dispensed'
+            ? t('dispEmptyDispensed', 'Nothing dispensed in the last {{count}} days.', { count: days })
+            : tab === 'paused'
+              ? t('dispEmptyPaused', 'No paused prescriptions.')
+              : t('dispEmptyClosed', 'No closed prescriptions.')}
+      </EmptyLine>
+    );
+  } else {
+    body = (
+      <>
+        <List label={statusWord(tab)}>
+          {shown.map((r) => (
+            <ListRow
+              key={r.uuid}
+              title={r.drug}
+              subtitle={[r.patientName, r.patientId].filter(Boolean).join(' · ')}
+              end={formatClinicalDateTime(r.authored, t, now)}
+              endSub={qty(r.quantity) || undefined}
+              extra={r.priority === 'stat' ? <AlertBadge level="warning">{t('stat', 'STAT')}</AlertBadge> : undefined}
+              onClick={() => setOpenId(r.uuid)}
+              ariaLabel={t('openPrescription', 'Open {{drug}} for {{patient}}', { drug: r.drug, patient: r.patientName, interpolation: { escapeValue: false } })}
+            />
+          ))}
+        </List>
+        <ListCapNotice page={worklist.page} onRetry={worklist.retry} what={t('prescriptionsWord', 'prescriptions')} />
+      </>
+    );
+  }
+
+  return (
+    <AppShell title={t('dispensing', 'Dispensing')} crumb={t('dispCrumb', 'Last {{count}} days', { count: days })}>
+      <ChipFilter<DispenseStatus>
+        label={t('dispFilter', 'Prescription status')}
+        value={tab}
+        onChange={setTab}
+        options={(['toDispense', 'dispensed', 'paused', 'closed'] as const).map((k) => ({
+          key: k,
+          label: statusWord(k),
+          count: worklist.data ? count(k) : undefined,
+        }))}
+      />
+      {body}
+      <PrescriptionSheet
+        item={open}
+        onClose={() => setOpenId(null)}
+        online={online}
+        can={can}
+        hooks={hooks}
+        valueSets={valueSets}
+        onDispense={onDispense}
+        onStatusChange={onStatusChange}
+        onRetryStatus={onRetryStatus}
+      />
+    </AppShell>
+  );
+}
+
+const DEFAULT_VALUE_SETS: DispensingValueSets = {
+  pauseReason: '2462a9d7-61fb-4bf5-9359-aedecb8d03cb',
+  closeReason: '2462a9d7-61fb-4bf5-9359-aedecb8d03cb',
+  substitutionType: 'b9c5bca0-d026-4245-a4d2-e4c0a8999082',
+  substitutionReason: '2de6e1be-f2dd-4ba0-9516-8a611aa2af9b',
+};
+
+export default function DispensingScreen() {
+  const { t } = useTranslation();
+  const config = useConfig<AgenticConfig>();
+  const session = useSession();
+  const online = useOnline();
+  const show = useShowButton();
+  const revalidate = useRevalidate();
+  const days = config.dispensing?.days ?? 90;
+  const worklist = useDispensingWorklist(days, config.paging?.listMaxPages);
+  const who = { providerUuid: session?.currentProvider?.uuid, locationUuid: session?.sessionLocation?.uuid };
+  const refresh = async (patientUuid: string, msg?: string) => {
+    await revalidate((key) => keyMentions(key, 'encountersWithMedicationRequests') || keyMentions(key, patientUuid));
+    if (msg) {
+      showToast(msg);
+    }
+  };
+  const done = (kind: 'dispense' | 'pause' | 'close' | 'status') =>
+    kind === 'dispense'
+      ? t('dispDispensedToast', 'Dispensed. It is under Dispensed.')
+      : kind === 'pause'
+        ? t('dispPausedToast', 'Prescription paused.')
+        : kind === 'close'
+          ? t('dispClosedToast', 'Prescription closed.')
+          : t('dispStatusToast', 'Status updated.');
+  return (
+    <DispensingView
+      worklist={worklist}
+      days={days}
+      online={online}
+      can={{
+        dispense: show('dispense.dispense'),
+        pause: show('dispense.pause'),
+        close: show('dispense.close'),
+        substitute: show('dispense.substitute'),
+      }}
+      hooks={{ useAllergies, useValueSet, useSubstitutes }}
+      valueSets={{ ...DEFAULT_VALUE_SETS, ...(config.dispensing?.valueSets ?? {}) }}
+      onDispense={async (p, d) => {
+        try {
+          await saveDispense(p, d, who);
+        } finally {
+          // the dispense may be saved even when the status call failed: refresh either way
+          await refresh(p.patientUuid);
+        }
+        showToast(done('dispense'));
+      }}
+      onStatusChange={async (p, kind, reason) => {
+        try {
+          await saveStatusChange(p, kind, reason, who);
+        } finally {
+          await refresh(p.patientUuid);
+        }
+        showToast(done(kind));
+      }}
+      onRetryStatus={async (p, code) => {
+        await setFulfillerStatus(p.uuid, code);
+        await refresh(p.patientUuid, done('status'));
+      }}
+    />
+  );
+}

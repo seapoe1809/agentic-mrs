@@ -1,0 +1,153 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// TASK-0029: patient photo sheet, family, care plan, episodes of care.
+
+.photoBig {
+  width: 112px;
+  height: 112px;
+  border-radius: 28px;
+  object-fit: cover;
+  display: block;
+  background: var(--surface-2, var(--surface));
+}
+.photoInitials {
+  width: 112px;
+  height: 112px;
+  border-radius: 28px;
+  font-size: 34px;
+}
+.photoRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+}
+.photoActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.detailList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.detailRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: var(--touch, 48px);
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.08));
+}
+.detailLabel {
+  @include t.amrs-small;
+  color: var(--ink-2);
+  display: block;
+}
+.detailValue {
+  overflow-wrap: anywhere;
+}
+.group {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.08));
+  &:last-child {
+    border-bottom: 0;
+  }
+}
+.groupHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--touch, 48px);
+}
+.groupTitle {
+  @include t.amrs-label;
+  margin: 0;
+}
+.lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.line {
+  overflow-wrap: anywhere;
+}
+.lineSub {
+  @include t.amrs-small;
+  color: var(--ink-2);
+}
+.aiBox {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px dashed var(--line-strong, rgba(0, 0, 0, 0.24));
+  background: color-mix(in srgb, var(--surface) 92%, var(--moss, #5a6b3a));
+}
+.aiLabel {
+  @include t.amrs-small;
+  font-weight: 600;
+}
+.aiLines {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.episodeHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--touch, 48px);
+  padding: 8px 4px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  @include t.amrs-focus-ring;
+}
+.episodeTitle {
+  @include t.amrs-heading;
+  margin: 0;
+}
+.episodeBody {
+  display: grid;
+  gap: 8px;
+}
+.pickList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.formGrid {
+  display: grid;
+  gap: 12px;
+}

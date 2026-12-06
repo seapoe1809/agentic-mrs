@@ -1,0 +1,117 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License,
+# v. 2.0. If a copy of the MPL was not distributed with this file, You can
+# obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+# under the terms of the Healthcare Disclaimer in the LICENSE file.
+# Copyright (C) AgenticMRS contributors.
+#
+# ai-gateway settings (plan §7.4, ADR 0006). The ONLY place that names a provider endpoint or model.
+# Edit, then `make ai-down ai-up` (host process, dev). Env overrides (set by make ai-up): AI_GATEWAY_BIND_HOST,
+# AI_GATEWAY_PORT, AI_GATEWAY_SESSION_URL, AI_GATEWAY_CLAUDE_BIN, AGENTICMRS_ENV=production (refuses dev_only providers).
+ai:
+  # local | cloud | hybrid | off. local = Ollama only; cloud|hybrid = features.*.provider then .fallback;
+  # off = rules-based parser only. The rules parser is always the last resort.
+  mode: cloud
+  providers:
+    local:
+      # Ollama on the dev host, bound to 127.0.0.1 — reachable because ai-gateway runs on the host (make ai-up)
+      endpoint: http://127.0.0.1:11434
+      # Chosen by harness/evals/assistant (make ai-eval): accuracy first, then latency. See TASK-0012.
+      model: medgemma2:latest
+      api: ollama             # native /api/chat (needed for JSON-schema `format`); openai-compatible not wired yet
+      timeout_s: 8            # past this the next step (rules parser) answers
+      temperature: 0.1
+      num_predict: 400
+      keep_alive: 30m         # keep the model warm so the 8 s budget is not spent loading it
+      think: false            # thinking-capable models: false (or low|medium|high for gpt-oss); null = omit
+    cloud:
+      # DEV ONLY (owner, 2026-12-03; ADR 0006 amendment): headless Claude Code on the dev host, using the developer's
+      # own Claude Code login. Synthetic data only — never real PHI (SEC-0125). Production needs a BAA-covered provider
+      # and human approval; dev_only providers are refused when AGENTICMRS_ENV=production.
+      enabled: true
+      runner: claude-code
+      dev_only: true
+      baa_signed: false
+      command: claude          # resolved on PATH (override: AI_GATEWAY_CLAUDE_BIN)
+      model: null              # null = Claude Code default (claude-opus-5-5 on 2026-12-03): best by make ai-eval (acc 1.000, p50 2.5 s; sonnet 1.000 / 3.6 s; haiku 0.47)
+      effort: null             # optional --effort (low|medium|high)
+      timeout_s: 30            # then the fallback provider, then the rules parser
+  features:
+    assistant:
+      enabled: true           # per-feature kill switch; false = rules parser only (source: off)
+      provider: cloud         # primary (mode cloud|hybrid)
+      fallback: local         # tried when the primary is disabled / down / slow / returns invalid JSON
+      prompt: prompts/assistant.v2.md   # contract v2 (TASK-0018); v1 kept for comparison
+      max_message_chars: 2000
+    # TASK-0023 (ADR 0006 amendment "Charting"): dictation. Speech NEVER leaves this computer: only an api: ollama
+    # provider is accepted (engine switch ignored). medgemma2 transcribes audio natively (Ollama 'audio' capability);
+    # chosen over faster-whisper base.en on synthetic dictation clips (drug names), no extra packages. Ollama loads the
+    # model on first use (lazy) and keeps it warm (providers.local.keep_alive), shared with the assistant.
+    transcribe:
+      enabled: true
+      provider: local
+      model: null               # null = providers.local.model
+      prompt: prompts/transcribe.v1.md
+      max_seconds: 120          # the phone stops recording at this length
+      max_bytes: 4000000        # 16 kHz mono 16-bit WAV, 120 s = 3.84 MB
+      timeout_s: 60
+      num_predict: 600
+    # TASK-0023: "Draft with AI" in the note compose: few words + chart facts the phone sends -> draft sections and
+    # suggested diagnoses. Follows the engine switch (medgemma | claude-code | auto) like the assistant.
+    chart_assist:
+      enabled: true
+      prompt: prompts/chart-assist.v1.md
+      local_timeout_s: 45       # MedGemma writes ~250 tokens; measured p50 in harness/evals/chart-assist
+      cloud_timeout_s: 60
+      num_predict: 900
+      temperature: 0            # greedy: the same words + chart give the same draft (local engine)
+  engine:
+    # TASK-0019 / ADR 0006 "Engine switch": which engine answers the assistant, switchable at runtime from the phone
+    # app (Settings -> Assistant engine; GET/PUT /v1/settings, PUT = System Developer only). This is the DEFAULT; a
+    # choice saved from Settings is kept in state_file (gitignored, docker/ai-gateway/.gitignore) and wins until that
+    # file is deleted. medgemma = providers.local only (stays on this computer); claude-code = providers.cloud, then
+    # features.assistant.fallback; auto = features.assistant.provider -> .fallback. Rules parser always last.
+    # mode: local / off and the kill switch above still win over the engine choice.
+    default: claude-code      # medgemma | claude-code | auto — owner 2026-12-04: Claude Code while in dev
+    production_default: medgemma   # used when AGENTICMRS_ENV=production (owner: MedGemma is the production engine)
+    providers: {medgemma: local, claude-code: cloud}   # engine id -> providers.* key (endpoints/models live there)
+    state_file: state/settings.json   # relative to this file; env AI_GATEWAY_STATE overrides
+    probe_cache_s: 15         # Settings reachability probe (Ollama /api/tags, `claude --version`) cache
+    probe_timeout_s: 3
+  persona:
+    # TASK-0018 / ADR 0006 v2: the assistant offers a tool only if the session user holds ALL listed EXISTING O3
+    # privileges (from GET /ws/rest/v1/session -> user.privileges / user.roles). A tool missing here is never offered
+    # (fail closed); [] = no privilege needed (navigation). Dropped tools are returned as deniedTools.
+    # Names verified against the dev DB `privilege` table on 2026-12-03. OpenMRS stays the authority: every write is
+    # re-checked by the REST API when the human confirms. Changing this map = roles/privileges -> human approval.
+    superuser_roles: ["System Developer"]    # O3 superuser role: all tools
+    tool_privileges:
+      open_patient: ["Get Patients"]
+      search_by_phone: ["Get Patients"]
+      open_screen: []
+      show_tasks: []
+      open_checkout: ["View Cashier Bills"]
+      record_vitals: ["Add Encounters", "Add Observations"]
+      draft_note: ["Add Encounters", "Add Observations"]
+      start_visit: ["Add Visits"]
+      end_visit: ["Get Visits", "Edit Visits"]
+      check_in_appointment: ["View Appointments", "Manage Appointments"]
+      book_appointment: ["View Appointments", "Manage Appointments"]
+      add_to_queue: ["Get Queues", "Manage Queue Entries"]
+      queue_transition: ["Get Queue Entries", "Manage Queue Entries"]
+      # TASK-0021: drafts a colleague message only (the Send tap is the human's; the relay is not an O3 resource).
+      # No existing O3 privilege fits, so [] — a dedicated messaging privilege is parked in harness/board/DEFERRED.md.
+      send_message: []
+      # TASK-0020 (clinician). Existing O3 privilege names (checked in the privilege table). Map change = roles/privileges
+      # item for owner review (harness/board/DEFERRED.md). The form's own tap still writes; the server checks again.
+      review_labs: ["Get Observations"]
+      draft_clinical_note: ["Add Encounters", "Add Observations"]
+      draft_order: ["Add Encounters", "Add Orders"]
+  session:
+    # Overridden by AI_GATEWAY_SESSION_URL (make ai-up: follows PORT / AGENTICMRS_PORT)
+    check_url: http://127.0.0.1:80/openmrs/ws/rest/v1/session
+    cache_seconds: 30
+    timeout_s: 5
+  server:
+    # Docker bridge gateway IP (make ai-up detects it): reachable from containers via host-gateway, not from the LAN
+    host: 172.17.0.1
+    port: 8765

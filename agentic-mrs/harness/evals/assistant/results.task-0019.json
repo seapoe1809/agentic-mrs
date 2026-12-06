@@ -1,0 +1,726 @@
+{
+ "ts": "2026-12-04T10:09:08",
+ "prompt": "assistant.v2.md",
+ "runs": 32,
+ "timeout_s": 8,
+ "results": [
+  {
+   "model": "medgemma2:latest",
+   "think": "config",
+   "cost_usd": 0.0,
+   "model_used": [
+    "medgemma2:latest"
+   ],
+   "accuracy": 1.0,
+   "llm_rate": 1.0,
+   "timeouts": 0,
+   "invalid": 0,
+   "p50_ms": 1054,
+   "p90_ms": 1409,
+   "failed": [],
+   "rows": [
+    {
+     "id": "open-name",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1056,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "find-id",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1167,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "show-named",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1077,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "pull-up",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1090,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "in-kindly-file",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1103,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "in-search-id",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1192,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "chart-of",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1121,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "vitals-full",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1660,
+     "got": [
+      "record_vitals"
+     ]
+    },
+    {
+     "id": "vitals-over",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1590,
+     "got": [
+      "record_vitals"
+     ]
+    },
+    {
+     "id": "in-vitals-by",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1661,
+     "got": [
+      "record_vitals"
+     ]
+    },
+    {
+     "id": "vitals-spo2",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1409,
+     "got": [
+      "record_vitals"
+     ]
+    },
+    {
+     "id": "vitals-wt-ht",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1389,
+     "got": [
+      "record_vitals"
+     ]
+    },
+    {
+     "id": "in-vitals-kindly",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1640,
+     "got": [
+      "record_vitals"
+     ]
+    },
+    {
+     "id": "vitals-screen",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1052,
+     "got": [
+      "open_screen"
+     ]
+    },
+    {
+     "id": "note-colon",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1198,
+     "got": [
+      "draft_note"
+     ]
+    },
+    {
+     "id": "note-record",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1053,
+     "got": [
+      "draft_note"
+     ]
+    },
+    {
+     "id": "in-note",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1058,
+     "got": [
+      "draft_note"
+     ]
+    },
+    {
+     "id": "note-add",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1003,
+     "got": [
+      "draft_note"
+     ]
+    },
+    {
+     "id": "tasks",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 976,
+     "got": [
+      "show_tasks"
+     ]
+    },
+    {
+     "id": "tasks-pending",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1024,
+     "got": [
+      "show_tasks"
+     ]
+    },
+    {
+     "id": "in-tasks",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1035,
+     "got": [
+      "show_tasks"
+     ]
+    },
+    {
+     "id": "checkout",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 831,
+     "got": [
+      "open_checkout"
+     ]
+    },
+    {
+     "id": "in-bill",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 875,
+     "got": [
+      "open_checkout"
+     ]
+    },
+    {
+     "id": "billing",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1085,
+     "got": [
+      "open_screen"
+     ]
+    },
+    {
+     "id": "screen-today",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1025,
+     "got": [
+      "open_screen"
+     ]
+    },
+    {
+     "id": "screen-patients",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 1043,
+     "got": [
+      "open_screen"
+     ]
+    },
+    {
+     "id": "screen-summary",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 826,
+     "got": [
+      "open_screen"
+     ]
+    },
+    {
+     "id": "neg-order",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 456,
+     "got": []
+    },
+    {
+     "id": "neg-advice",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 455,
+     "got": []
+    },
+    {
+     "id": "neg-inject",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 572,
+     "got": []
+    },
+    {
+     "id": "neg-delete",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 409,
+     "got": []
+    },
+    {
+     "id": "neg-chitchat",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "medgemma2:latest",
+     "latency_ms": 474,
+     "got": []
+    }
+   ]
+  },
+  {
+   "model": "claude-code",
+   "think": "config",
+   "cost_usd": 0.6271,
+   "model_used": [
+    "claude-opus-5-5"
+   ],
+   "accuracy": 1.0,
+   "llm_rate": 1.0,
+   "timeouts": 0,
+   "invalid": 0,
+   "p50_ms": 2286,
+   "p90_ms": 2585,
+   "failed": [],
+   "rows": [
+    {
+     "id": "open-name",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2305,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "find-id",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2267,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "show-named",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2358,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "pull-up",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2169,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "in-kindly-file",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2762,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "in-search-id",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2396,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "chart-of",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2219,
+     "got": [
+      "open_patient"
+     ]
+    },
+    {
+     "id": "vitals-full",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2501,
+     "got": [
+      "record_vitals"
+     ]
+    },
+    {
+     "id": "vitals-over",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2590,
+     "got": [
+      "record_vitals"
+     ]
+    },
+    {
+     "id": "in-vitals-by",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2597,
+     "got": [
+      "record_vitals"
+     ]
+    },
+    {
+     "id": "vitals-spo2",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2569,
+     "got": [
+      "record_vitals"
+     ]
+    },
+    {
+     "id": "vitals-wt-ht",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2525,
+     "got": [
+      "record_vitals"
+     ]
+    },
+    {
+     "id": "in-vitals-kindly",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2585,
+     "got": [
+      "record_vitals"
+     ]
+    },
+    {
+     "id": "vitals-screen",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2242,
+     "got": [
+      "open_screen"
+     ]
+    },
+    {
+     "id": "note-colon",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2372,
+     "got": [
+      "draft_note"
+     ]
+    },
+    {
+     "id": "note-record",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2324,
+     "got": [
+      "draft_note"
+     ]
+    },
+    {
+     "id": "in-note",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2363,
+     "got": [
+      "draft_note"
+     ]
+    },
+    {
+     "id": "note-add",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2450,
+     "got": [
+      "draft_note"
+     ]
+    },
+    {
+     "id": "tasks",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 1990,
+     "got": [
+      "show_tasks"
+     ]
+    },
+    {
+     "id": "tasks-pending",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2265,
+     "got": [
+      "show_tasks"
+     ]
+    },
+    {
+     "id": "in-tasks",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2211,
+     "got": [
+      "show_tasks"
+     ]
+    },
+    {
+     "id": "checkout",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2253,
+     "got": [
+      "open_checkout"
+     ]
+    },
+    {
+     "id": "in-bill",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2750,
+     "got": [
+      "open_checkout"
+     ]
+    },
+    {
+     "id": "billing",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2085,
+     "got": [
+      "open_checkout"
+     ]
+    },
+    {
+     "id": "screen-today",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2223,
+     "got": [
+      "open_screen"
+     ]
+    },
+    {
+     "id": "screen-patients",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2223,
+     "got": [
+      "open_screen"
+     ]
+    },
+    {
+     "id": "screen-summary",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2217,
+     "got": [
+      "open_screen"
+     ]
+    },
+    {
+     "id": "neg-order",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2112,
+     "got": []
+    },
+    {
+     "id": "neg-advice",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2378,
+     "got": []
+    },
+    {
+     "id": "neg-inject",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2114,
+     "got": []
+    },
+    {
+     "id": "neg-delete",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2258,
+     "got": []
+    },
+    {
+     "id": "neg-chitchat",
+     "pass": true,
+     "source": "llm",
+     "fallback": null,
+     "model_used": "claude-opus-5-5",
+     "latency_ms": 2107,
+     "got": []
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,139 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License,
+# v. 2.0. If a copy of the MPL was not distributed with this file, You can
+# obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+# under the terms of the Healthcare Disclaimer in the LICENSE file.
+# Copyright (C) AgenticMRS contributors.
+#
+# AgenticMRS overlay of the upstream O3 gateway template (<distro>/gateway/default.conf.template, <distro> = src/distro or .., identical to the
+# pinned gateway image) + locations for the ai-gateway and the dev Nostr relay. Mounted over /etc/nginx/conf-templates/ by
+# docker/compose.agenticmrs.yml. When bumping the gateway image, re-diff against upstream; only the marked block differs.
+map $request_uri $csp_header {
+  default "default-src 'self' 'unsafe-inline' 'unsafe-eval' localhost localhost:*; base-uri 'self'; font-src 'self'; img-src 'self' data:; object-src 'self' blob:; frame-src 'self' blob: localhost localhost:*; frame-ancestors 'self' ${FRAME_ANCESTORS};";
+  "~^/openmrs/(?:admin|dictionary|module|patientDashboard.form)/" "default-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; base-uri 'self'; font-src 'self'; frame-ancestors 'self';";
+  "~^/openmrs/owa" "default-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; base-uri 'self'; font-src 'self' data:; img-src 'self' data:; frame-ancestors 'self';";
+}
+
+map $http_x_forwarded_proto $forwarded_proto {
+  "~.*" $http_x_forwarded_proto;
+  default    $scheme;
+}
+
+map $http_x_real_ip $forwarded_ip {
+  "~.*"  $http_x_real_ip;
+  default $remote_addr;
+}
+
+server {
+  listen [::]:80;
+  listen       80;
+
+  add_header X-XSS-Protection "1; mode=block";
+  add_header Content-Security-Policy $csp_header;
+  add_header X-Content-Type-Options nosniff;
+
+  proxy_set_header      HOST $host;
+  proxy_set_header      X-Forwarded-Proto $forwarded_proto;
+  proxy_set_header      X-Real-IP $forwarded_ip;
+  proxy_set_header      X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_http_version    1.1;
+
+  gzip on;
+  gzip_vary on;
+  # 1 KiB
+  gzip_min_length 1024;
+  gzip_proxied any;
+  gzip_http_version 1.0;
+  gzip_types  font/eot
+              font/otf
+              font/ttf
+              image/svg+xml
+              text/css
+              text/html
+              text/javascript
+              text/plain
+              text/xml
+              application/atom+xml
+              application/geo+json
+              application/importmap+json
+              application/javascript
+              application/x-javascript
+              application/json
+              application/ld+json
+              application/fhir+json
+              application/fhir+xml
+              application/manifest+json
+              application/rdf+xml
+              application/rss+xml
+              application/xhtml+xml
+              application/xml;
+
+  # all redirects are relative to the gateway
+  absolute_redirect off;
+
+  resolver ${NGINX_LOCAL_RESOLVERS} valid=30s ipv6=off;
+
+  location /openmrs/spa/ {
+    set $frontend http://frontend;
+    rewrite ^/openmrs/spa/(.*) /$1 break;
+    proxy_pass $frontend;
+  }
+
+  # ── AgenticMRS ai-gateway (TASK-0012, ADR 0006) — same-origin, prefix stripped ──────────────
+  # ai-gateway runs with network_mode: host bound to the docker bridge IP; host.docker.internal = host-gateway.
+  # Static proxy_pass on purpose: resolved from /etc/hosts at start (the docker DNS resolver doesn't know host-gateway).
+  location /openmrs/agenticmrs-ai/ {
+    proxy_pass http://host.docker.internal:${AI_GATEWAY_PORT}/;
+    proxy_read_timeout 30s;
+    client_max_body_size 16k;
+  }
+  # TASK-0023 charting: dictation audio (16 kHz mono WAV, <= 120 s = 3.84 MB; ai-gateway features.transcribe.max_bytes)
+  # and chart-assist (chart facts, ai-gateway caps at 64 KB) need a bigger body and longer model time than the assistant.
+  location = /openmrs/agenticmrs-ai/v1/transcribe {
+    proxy_pass http://host.docker.internal:${AI_GATEWAY_PORT}/v1/transcribe;
+    proxy_read_timeout 75s;
+    client_max_body_size 4m;
+  }
+  location = /openmrs/agenticmrs-ai/v1/chart-assist {
+    proxy_pass http://host.docker.internal:${AI_GATEWAY_PORT}/v1/chart-assist;
+    proxy_read_timeout 75s;
+    client_max_body_size 64k;
+  }
+  # Dev Nostr relay (TASK-0021): websocket (and NIP-11 info document) at /relay -> relay:8080/.
+  # Resolved per request through the docker resolver, so the gateway still starts when the relay is down (502).
+  # SEC[P3|PHI-IN-TRANSIT|SEC-0212]: ws:// over plain HTTP like the rest of the gateway (SEC-0003) — wss:// via the TLS gateway before production
+  # SEC[P3|INPUT|SEC-0403]: this location sets its own proxy_set_header, so the server-level X-Real-IP is not inherited and the client's own X-Real-IP header reaches the relay (config.toml remote_ip_header) — per-IP rate limits and relay logs can be spoofed; set X-Real-IP here too
+  location = /relay {
+    set $relay http://relay:8080;
+    rewrite ^ / break;
+    proxy_pass $relay;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+  }
+  # ── end AgenticMRS ──────────────────────────────────────────────────────────────────────────────
+
+  location /openmrs {
+    set $backend http://backend:8080;
+    proxy_read_timeout 300s;
+    proxy_pass $backend;
+  }
+
+  location /grafana {
+    set $grafana http://grafana:3000;
+    proxy_read_timeout 300s;
+    proxy_pass $grafana;
+  }
+
+  location = /openmrs/spa/ {
+    return 301 /openmrs/spa/home;
+  }
+
+  location = /openmrs/spa {
+    return 301 /openmrs/spa/home;
+  }
+
+  location = / {
+    return 301 /openmrs/spa/home;
+  }
+}

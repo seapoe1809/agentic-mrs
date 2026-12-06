@@ -1,0 +1,61 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// Smoother KPI tile: uppercase label, Fraunces .bignum value, unit in small ink, flag badge underneath.
+.value {
+  @include t.amrs-tile;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  background: var(--surface);
+  box-shadow: var(--sh-xs), inset 0 0 0 1px var(--hairline);
+}
+
+// Critical tile: danger soft fill + inset ring. The badge carries the icon and the word.
+.critical {
+  background: var(--danger-soft);
+  box-shadow: inset 0 0 0 1.5px var(--danger);
+}
+
+.label {
+  @include t.amrs-label;
+}
+
+.reading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 4px;
+  min-width: 0;
+}
+
+.number {
+  @include t.amrs-bignum(28px);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.unit {
+  @include t.amrs-small;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.badge {
+  justify-self: start;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

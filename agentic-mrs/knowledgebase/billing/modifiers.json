@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "status": "approved",
+  "approved_by": "project owner (approved in session 2026-12-03)",
+  "approved_on": "2026-12-03",
+  "description": "Modifiers add units on top of a base work-unit code (OP-* or IP-*). Billed as extra line items. Unit values are placeholders for the clinic to set.",
+  "modifiers": [
+    { "code": "PR-MIN",   "name": "Procedure - minor",                 "applies_to": ["outpatient", "inpatient"], "units": 1, "uuid": "a9e1c002-0000-4000-8000-000000000001", "active": true, "example": "Suturing, dressing, nebulisation, I&D" },
+    { "code": "PR-INT",   "name": "Procedure - intermediate",          "applies_to": ["outpatient", "inpatient"], "units": 2, "uuid": "a9e1c002-0000-4000-8000-000000000002", "active": true, "example": "Endoscopy, joint aspiration, fracture reduction" },
+    { "code": "PR-MAJ",   "name": "Procedure - major",                 "applies_to": ["inpatient"],               "units": 5, "uuid": "a9e1c002-0000-4000-8000-000000000003", "active": true, "example": "Surgery under general anaesthesia" },
+    { "code": "MOD-ASST", "name": "Assistant surgeon",                 "applies_to": ["inpatient"],               "units": 1, "uuid": "a9e1c002-0000-4000-8000-000000000004", "active": true, "example": "Second operating clinician" },
+    { "code": "MOD-ANES", "name": "Anaesthesia",                       "applies_to": ["outpatient", "inpatient"], "units": 1, "uuid": "a9e1c002-0000-4000-8000-000000000005", "active": true, "example": "Anaesthetist time per procedure" },
+    { "code": "MOD-EMG",  "name": "Emergency / after-hours",           "applies_to": ["outpatient", "inpatient"], "units": 1, "uuid": "a9e1c002-0000-4000-8000-000000000006", "active": true, "example": "Seen outside clinic hours or as emergency" },
+    { "code": "MOD-ICU",  "name": "Intensive care day",                "applies_to": ["inpatient"],               "units": 2, "uuid": "a9e1c002-0000-4000-8000-000000000007", "active": true, "example": "Added per ICU day on top of IP-D1/IP-FU" }
+  ]
+}

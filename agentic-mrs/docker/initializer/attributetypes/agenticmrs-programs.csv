@@ -1,0 +1,4 @@
+Uuid,Void/Retire,Entity name,Name,Description,Min occurs,Max occurs,Datatype classname,Datatype config,Preferred handler classname,Handler config
+aa0cc5aa-e955-44b4-b870-8d5e10073ce0,,Program,Episode title,"Short label for an episode of care or care plan, e.g. 'Chest pain work-up' (TASK-0031)",0,1,org.openmrs.customdatatype.datatype.FreeTextDatatype,,,
+fa0261af-d830-4252-bc73-cbd3ad7b2f92,,Program,Care plan description,Free-text care plan summary / intent (FHIR CarePlan.description) (TASK-0031),0,1,org.openmrs.customdatatype.datatype.FreeTextDatatype,,,
+ea2c961a-042d-427b-b35b-d80255fe2584,,Program,Care plan goal,Free-text goal (FHIR CarePlan.goal as text) (TASK-0031),0,5,org.openmrs.customdatatype.datatype.FreeTextDatatype,,,

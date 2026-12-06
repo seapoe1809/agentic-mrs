@@ -1,0 +1,358 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// The phone app shell (docs/design/patterns/mobile-kit.md §1): glass app bar on top, glass segmented tab
+// bar (or a glass action bar) at the bottom, FAB in the thumb zone, content scrolls the page in between.
+// On tablet/desktop the same shell is a centred 560 px column under the stock O3 nav.
+
+$col: 560px;
+
+// While the shell is mounted, <html data-amrs-shell> lets us quiet the stock O3 chrome on phones:
+// our glass app bar is the only header, and the O3 floating help button would sit on the tab bar.
+@media (max-width: 671px) {
+  :global(:root[data-amrs-shell] #omrs-top-nav-app-container),
+  :global(:root[data-amrs-shell] #single-spa-application\:\@openmrs\/esm-help-menu-app-page-0),
+  :global(:root[data-amrs-shell] #single-spa-application\:\@openmrs\/esm-implementer-tools-app-page-1) {
+    display: none !important;
+  }
+}
+:global(:root[data-amrs-shell]) {
+  background: var(--bg); // overscroll / rubber-band area matches the page
+}
+// TASK-0028: inside a patient chart the page turns sage (dark: deep moss) so it is obvious you are in a chart.
+// Only --bg / --bg-glow change (tokens --bg-chart*, contrast-checked by tools/contrast-check.mjs); cards, glass,
+// alerts and text keep their tokens. The patient banner and patient tab bar stay the non-colour signal.
+:global(:root[data-amrs-shell][data-amrs-chart]) {
+  background: var(--bg-chart);
+}
+.shell[data-amrs-chart] {
+  --bg: var(--bg-chart);
+  --bg-glow: var(--bg-chart-glow);
+}
+
+.shell {
+  --amrs-sticky-top: calc(var(--safe-t) + var(--amrs-nav-h, 0px) + 6px + var(--appbar-h));
+  position: relative;
+  isolation: isolate;
+  min-height: 100dvh;
+  color: var(--ink);
+  font: 400 var(--fs-body) / 1.45 var(--font-sans);
+  letter-spacing: -0.006em;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  @include t.amrs-carbon-bridge;
+
+  // page glow (Smoother .roller-screen background), fixed behind the scrolling content
+  &::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    @include t.amrs-page-bg;
+    pointer-events: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  :where(h1, h2, h3, h4, p) {
+    margin: 0;
+  }
+}
+
+// ---------------- app bar ----------------
+.appbar {
+  position: fixed;
+  z-index: 9100;
+  top: calc(var(--safe-t) + var(--amrs-nav-h, 0px) + 6px);
+  left: max(8px, calc(50% - #{$col * 0.5} + 8px));
+  right: max(8px, calc(50% - #{$col * 0.5} + 8px));
+  height: var(--appbar-h);
+  padding: 0 6px 0 16px;
+  border-radius: var(--r-pill);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  @include t.amrs-glass;
+}
+.appbarLead {
+  padding-left: 6px; // a 44 px button sits at each end
+}
+.titles {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+
+  .crumb {
+    @include t.amrs-label;
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  h1 {
+    font: 600 18px / 1.2 var(--font-sans);
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+.me {
+  width: var(--touch);
+  height: var(--touch);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--glass-bg);
+  box-shadow: var(--glass-hi), var(--sh-sm);
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--focus);
+  }
+  > svg {
+    fill: none;
+    color: var(--ink);
+  }
+  &:active {
+    transform: scale(0.96);
+  }
+}
+.meInner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 700 12px / 1 var(--font-sans);
+  color: var(--on-moss);
+  background: var(--moss);
+}
+
+// ---------------- content ----------------
+.screen {
+  max-width: $col;
+  margin: 0 auto;
+  padding: calc(var(--safe-t) + var(--amrs-nav-h, 0px) + 6px + var(--appbar-h) + 18px) var(--gutter)
+    calc(var(--safe-b) + var(--tabbar-h) + 104px);
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  outline: none;
+  animation: amrs-screen-in var(--dur) var(--ease-out) both;
+}
+.screenNoFab {
+  padding-bottom: calc(var(--safe-b) + var(--tabbar-h) + 40px);
+}
+.screenDock {
+  padding-bottom: calc(var(--safe-b) + var(--tabbar-h) + 120px);
+}
+@keyframes amrs-screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+// ---------------- tab bar ----------------
+.tabbar {
+  position: fixed;
+  z-index: 9100;
+  left: max(12px, calc(50% - #{$col * 0.5} + 12px));
+  right: max(12px, calc(50% - #{$col * 0.5} + 12px));
+  bottom: calc(var(--safe-b) + 8px);
+}
+.seg {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: 6px;
+  border-radius: var(--r-pill);
+  @include t.amrs-glass;
+}
+.segInd {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 0;
+  width: 0;
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  box-shadow: var(--sh-sm), inset 0 1px 0 rgb(255 255 255 / 0.6);
+  pointer-events: none;
+  transition:
+    transform var(--dur-slow) var(--ease-spring),
+    width var(--dur-slow) var(--ease-spring);
+}
+:global([data-theme='dark']) .segInd {
+  background: var(--surface-3);
+  box-shadow: var(--sh-sm), inset 0 1px 0 rgb(255 240 225 / 0.08);
+}
+@media (prefers-color-scheme: dark) {
+  :global(:root[data-amrs-auto-theme]:not([data-theme='light'])) .segInd {
+    background: var(--surface-3);
+    box-shadow: var(--sh-sm), inset 0 1px 0 rgb(255 240 225 / 0.08);
+  }
+}
+.segBtn {
+  position: relative;
+  z-index: 1;
+  min-height: 52px;
+  border: 0;
+  background: none;
+  border-radius: var(--r-pill);
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 3px;
+  padding: 4px 0;
+  color: var(--ink-3);
+  font: 600 12px / 1 var(--font-sans);
+  letter-spacing: 0.01em;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color var(--dur) var(--ease);
+
+  &:link,
+  &:visited,
+  &:hover {
+    color: var(--ink-3);
+    text-decoration: none;
+  }
+  &[aria-current='page'] {
+    color: var(--ink);
+  }
+  svg {
+    fill: none;
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 3px var(--focus);
+  }
+}
+
+// Centre Assistant item: a terracotta pill above its label (visually distinct, same 52 px row, same
+// accessible pattern as the other items: icon + visible word).
+.segAssist {
+  gap: 0; // pill (25) = icon (22) + gap (3): labels share one baseline
+  color: var(--accent-ink);
+
+  &:link,
+  &:visited,
+  &:hover {
+    color: var(--accent-ink);
+  }
+  &[aria-expanded='true'] .assistPill {
+    transform: scale(0.94);
+  }
+}
+.assistPill {
+  width: 50px;
+  height: 25px;
+  border-radius: var(--r-pill);
+  display: grid;
+  place-items: center;
+  color: var(--on-accent);
+  background: linear-gradient(180deg, var(--btn-sheen), transparent 60%), var(--accent);
+  box-shadow: var(--sh-accent);
+  transition: transform var(--dur) var(--ease-spring);
+
+  svg {
+    width: 19px;
+    height: 19px;
+    fill: none;
+  }
+}
+.segBtn:active .assistPill {
+  transform: scale(0.94);
+}
+// Five items on a 320-360 px phone: keep every label on one line.
+@media (max-width: 380px) {
+  .segBtn {
+    font-size: 11.5px;
+    letter-spacing: 0;
+  }
+}
+// Six items (patient bar, TASK-0022): 360 px gives 54 px per item (>= 44 px target). Tighter padding and a
+// narrower assistant pill keep "Summary" on one line at 11 px.
+.segCompact {
+  .segBtn {
+    min-width: 0;
+  }
+  .assistPill {
+    width: 44px;
+  }
+}
+@media (max-width: 380px) {
+  .segCompact .segBtn {
+    font-size: 11px;
+  }
+  .segCompact .segBtn svg {
+    width: 20px;
+    height: 20px;
+  }
+  .segCompact .assistPill {
+    width: 40px;
+  }
+}
+
+// ---------------- FAB ----------------
+.fab {
+  position: fixed;
+  z-index: 9050;
+  right: max(16px, calc(50% - #{$col * 0.5} + 16px));
+  bottom: calc(var(--safe-b) + 8px + 64px + 14px);
+}
+
+// Full-width glass dock above the tab bar (bottom-docked search, patient-list-search.md).
+.dock {
+  position: fixed;
+  z-index: 9050;
+  left: max(12px, calc(50% - #{$col * 0.5} + 12px));
+  right: max(12px, calc(50% - #{$col * 0.5} + 12px));
+  bottom: calc(var(--safe-b) + 8px + 64px + 12px);
+  padding: 6px;
+  border-radius: var(--r-xl);
+  @include t.amrs-glass(true);
+}
+
+// Unread messages on the menu button (TASK-0021)
+.me {
+  position: relative;
+}
+.menuBadge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 600 11px / 18px var(--font-sans);
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+// TASK-0028: "Full system" in the account menu shows where it goes (leaves the phone app) with ↗ + hidden words.
+.menuItemEnd {
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--ink-3);
+}

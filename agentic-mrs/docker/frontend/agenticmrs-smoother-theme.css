@@ -1,0 +1,913 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ *
+ * AgenticMRS "Smoother" theme overlay for the stock O3 shell and apps (TASK-0010, ADR 0004).
+ * Carbon stays the component layer; this file only re-skins it. No colour values live here: every
+ * value is a Smoother token from src/frontend/esm-agenticmrs-ui/src/styles/smoother/tokens.css, which
+ * agenticmrs-startup.sh links into index.html just before this file.
+ *
+ * Kept in ONE file so it is easy to review and to re-check after an O3 upgrade (ADR 0004 consequences).
+ * Selectors are prefixed with :root to outrank Carbon's single-class rules regardless of load order
+ * (O3 appends app stylesheets after this one at runtime).
+ * Sections: 1 tokens · 2 base · 3 header + nav · 4 buttons · 5 fields · 6 surfaces · 7 alerts · 8 motion
+ */
+
+/* ============ 1. Carbon + O3 tokens -> Smoother ============ */
+:root {
+  /* O3 brand: brand.json sets these inline on <html>; !important lets dark mode follow the tokens. */
+  --brand-01: var(--accent) !important;
+  --brand-02: var(--accent-press) !important;
+  --brand-03: var(--accent) !important;
+
+  --omrs-color-bg-high-contrast: var(--surface);
+  --omrs-color-bg-medium-contrast: var(--glass-bg-strong);
+  --omrs-color-bg-low-contrast: var(--bg);
+  --omrs-color-bg-lowest-contrast: var(--surface-2);
+  --omrs-color-ink-high-contrast: var(--ink);
+  --omrs-color-ink-medium-contrast: var(--ink-2);
+  --omrs-color-ink-low-contrast: var(--ink-3);
+  --omrs-color-ink-lowest-contrast: var(--hairline);
+  --omrs-color-ink-white: var(--on-accent);
+  --omrs-color-interaction-plus-two: var(--accent-press);
+  --omrs-color-interaction-plus-one: var(--accent-hover);
+  --omrs-color-interaction: var(--accent);
+  --omrs-color-interaction-minus-one: var(--accent-ink);
+  --omrs-color-interaction-minus-two: var(--accent-soft);
+  --omrs-color-success: var(--success);
+  --omrs-color-success-two: var(--success-soft);
+  --omrs-color-warning: var(--warning);
+  --omrs-color-warning-two: var(--warning-soft);
+  --omrs-color-danger: var(--danger);
+  --omrs-color-danger-two: var(--danger-soft);
+  --omrs-color-brand-orange: var(--terracotta);
+  --omrs-color-brand-violet: var(--bark);
+  --omrs-color-brand-gold: var(--ochre);
+  --omrs-color-brand-teal: var(--moss);
+  --omrs-color-brand-black: var(--ink);
+  --omrs-icon-fill: var(--ink-2);
+  /* Floating glass header: 48 px bar + 6 px gap above and below. */
+  --omrs-navbar-height: 3.75rem;
+  --omrs-topnav-height: 3.75rem;
+
+  --cds-background: var(--bg);
+  --cds-background-hover: var(--tint);
+  --cds-background-active: var(--tint-2);
+  --cds-background-selected: var(--surface-3);
+  --cds-background-selected-hover: var(--surface-3);
+  --cds-background-inverse: var(--ink);
+  --cds-background-inverse-hover: var(--ink-2);
+  --cds-background-brand: var(--accent);
+
+  --cds-layer: var(--surface);
+  --cds-layer-01: var(--surface);
+  --cds-layer-02: var(--surface-2);
+  --cds-layer-03: var(--surface);
+  --cds-layer-background: var(--surface);
+  --cds-layer-background-01: var(--surface);
+  --cds-layer-background-02: var(--surface-2);
+  --cds-layer-background-03: var(--surface);
+  --cds-layer-hover: var(--surface-2);
+  --cds-layer-hover-01: var(--surface-2);
+  --cds-layer-hover-02: var(--surface-3);
+  --cds-layer-hover-03: var(--surface-2);
+  --cds-layer-active: var(--surface-3);
+  --cds-layer-active-01: var(--surface-3);
+  --cds-layer-active-02: var(--surface-3);
+  --cds-layer-active-03: var(--surface-3);
+  --cds-layer-selected: var(--surface-3);
+  --cds-layer-selected-01: var(--surface-3);
+  --cds-layer-selected-02: var(--surface-3);
+  --cds-layer-selected-03: var(--surface-3);
+  --cds-layer-selected-hover: var(--surface-3);
+  --cds-layer-selected-hover-01: var(--surface-3);
+  --cds-layer-selected-hover-02: var(--surface-3);
+  --cds-layer-selected-hover-03: var(--surface-3);
+  --cds-layer-selected-inverse: var(--ink);
+  --cds-layer-accent: var(--surface-2);
+  --cds-layer-accent-01: var(--surface-2);
+  --cds-layer-accent-02: var(--surface-3);
+  --cds-layer-accent-03: var(--surface-2);
+  --cds-layer-accent-hover: var(--surface-3);
+  --cds-layer-accent-hover-01: var(--surface-3);
+  --cds-layer-accent-hover-02: var(--surface-3);
+  --cds-layer-accent-active: var(--surface-3);
+  --cds-layer-accent-active-01: var(--surface-3);
+
+  --cds-field: var(--surface-2);
+  --cds-field-01: var(--surface-2);
+  --cds-field-02: var(--field);
+  --cds-field-03: var(--surface-2);
+  --cds-field-hover: var(--surface-3);
+  --cds-field-hover-01: var(--surface-3);
+  --cds-field-hover-02: var(--surface-2);
+  --cds-field-hover-03: var(--surface-3);
+
+  --cds-border-subtle: var(--hairline);
+  --cds-border-subtle-00: var(--hairline);
+  --cds-border-subtle-01: var(--hairline);
+  --cds-border-subtle-02: var(--hairline);
+  --cds-border-subtle-03: var(--hairline);
+  --cds-border-subtle-selected: var(--surface-3);
+  --cds-border-subtle-selected-01: var(--surface-3);
+  --cds-border-subtle-selected-02: var(--surface-3);
+  --cds-border-strong: var(--ink-3);
+  --cds-border-strong-01: var(--ink-3);
+  --cds-border-strong-02: var(--ink-3);
+  --cds-border-strong-03: var(--ink-3);
+  --cds-border-tile: var(--hairline);
+  --cds-border-tile-01: var(--hairline);
+  --cds-border-tile-02: var(--hairline);
+  --cds-border-tile-03: var(--hairline);
+  --cds-border-interactive: var(--accent);
+  --cds-border-inverse: var(--ink);
+  --cds-border-disabled: var(--surface-3);
+
+  --cds-text-primary: var(--ink);
+  --cds-text-secondary: var(--ink-2);
+  --cds-text-helper: var(--ink-3);
+  --cds-text-placeholder: var(--ink-3);
+  --cds-text-on-color: var(--on-accent);
+  --cds-text-on-color-disabled: var(--ink-3);
+  --cds-text-inverse: var(--bg);
+  --cds-text-error: var(--danger);
+  --cds-text-disabled: var(--ink-4);
+
+  --cds-link-primary: var(--accent-ink);
+  --cds-link-primary-hover: var(--accent-press);
+  --cds-link-secondary: var(--accent-ink);
+  --cds-link-visited: var(--bark);
+  --cds-link-inverse: var(--accent-soft);
+
+  --cds-icon-primary: var(--ink);
+  --cds-icon-secondary: var(--ink-2);
+  --cds-icon-on-color: var(--on-accent);
+  --cds-icon-inverse: var(--bg);
+  --cds-icon-interactive: var(--accent);
+  --cds-icon-disabled: var(--ink-4);
+
+  --cds-interactive: var(--accent);
+  --cds-focus: var(--focus);
+  --cds-focus-inset: var(--surface);
+  --cds-focus-inverse: var(--surface);
+  --cds-highlight: var(--accent-soft);
+  --cds-overlay: var(--scrim);
+  --cds-toggle-off: var(--ink-3);
+  --cds-shadow: rgb(var(--shadow-rgb) / 0.16);
+  --cds-skeleton-background: var(--surface-2);
+  --cds-skeleton-element: var(--surface-3);
+
+  --cds-button-primary: var(--accent);
+  --cds-button-primary-hover: var(--accent-hover);
+  --cds-button-primary-active: var(--accent-press);
+  --cds-button-secondary: var(--surface);
+  --cds-button-secondary-hover: var(--surface-2);
+  --cds-button-secondary-active: var(--surface-3);
+  --cds-button-tertiary: var(--accent);
+  --cds-button-tertiary-hover: var(--accent-soft);
+  --cds-button-tertiary-active: var(--surface-3);
+  --cds-button-danger-primary: var(--danger);
+  --cds-button-danger-secondary: var(--danger);
+  --cds-button-danger-hover: var(--danger);
+  --cds-button-danger-active: var(--danger);
+  --cds-button-disabled: var(--surface-3);
+  --cds-button-separator: var(--hairline);
+
+  /* status: danger = critical, warning = abnormal, success = normal (tokens.md 1.3) */
+  --cds-support-error: var(--danger);
+  --cds-support-warning: var(--warning);
+  --cds-support-success: var(--success);
+  --cds-support-info: var(--info);
+  --cds-support-caution-major: var(--warning);
+  --cds-support-caution-minor: var(--ochre);
+  --cds-support-error-inverse: var(--danger-soft);
+  --cds-support-success-inverse: var(--success-soft);
+  --cds-support-warning-inverse: var(--warning-soft);
+  --cds-support-info-inverse: var(--info-soft);
+  --cds-notification-background-error: var(--danger-soft);
+  --cds-notification-background-warning: var(--warning-soft);
+  --cds-notification-background-success: var(--success-soft);
+  --cds-notification-background-info: var(--info-soft);
+  --cds-notification-action-hover: var(--tint);
+
+  --cds-tag-background-red: var(--danger-soft);
+  --cds-tag-color-red: var(--danger);
+  --cds-tag-hover-red: var(--danger-soft);
+  --cds-tag-border-red: transparent;
+  --cds-tag-background-green: var(--success-soft);
+  --cds-tag-color-green: var(--success);
+  --cds-tag-hover-green: var(--success-soft);
+  --cds-tag-border-green: transparent;
+  --cds-tag-background-blue: var(--info-soft);
+  --cds-tag-color-blue: var(--info);
+  --cds-tag-hover-blue: var(--info-soft);
+  --cds-tag-border-blue: transparent;
+  --cds-tag-background-cyan: var(--info-soft);
+  --cds-tag-color-cyan: var(--info);
+  --cds-tag-border-cyan: transparent;
+  --cds-tag-background-teal: var(--moss-soft);
+  --cds-tag-color-teal: var(--ink);
+  --cds-tag-border-teal: transparent;
+  --cds-tag-background-purple: var(--accent-soft);
+  --cds-tag-color-purple: var(--accent-ink);
+  --cds-tag-border-purple: transparent;
+  --cds-tag-background-magenta: var(--accent-soft);
+  --cds-tag-color-magenta: var(--accent-ink);
+  --cds-tag-border-magenta: transparent;
+  --cds-tag-background-gray: var(--surface-2);
+  --cds-tag-color-gray: var(--ink-2);
+  --cds-tag-border-gray: transparent;
+  --cds-tag-background-cool-gray: var(--surface-2);
+  --cds-tag-color-cool-gray: var(--ink-2);
+  --cds-tag-border-cool-gray: transparent;
+  --cds-tag-background-warm-gray: var(--surface-2);
+  --cds-tag-color-warm-gray: var(--ink-2);
+  --cds-tag-border-warm-gray: transparent;
+  --cds-popover-background-color: var(--surface);
+  --cds-popover-text-color: var(--ink);
+}
+
+/* ============ 2. base: cream page with warm glow, Inter everywhere except code ============ */
+:root body {
+  background:
+    radial-gradient(60rem 40rem at 85% 0%, color-mix(in srgb, var(--bg-glow) 55%, transparent), transparent 70%),
+    radial-gradient(50rem 40rem at 0% 100%, color-mix(in srgb, var(--moss) 12%, transparent), transparent 70%),
+    var(--bg) fixed;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Inter everywhere except code and AgenticMRS module classes (which set their own Smoother voice,
+   e.g. Fraunces .bignum). Broad on purpose: O3 apps name 'IBM Plex Sans' in many places. */
+:root body,
+:root body *:not(code, pre, kbd, samp, [class*='snippet'], [class*='mono'], svg, svg *, [class*='esm-agenticmrs-ui__']) {
+  font-family: var(--font-sans);
+}:root body :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--ink);
+  letter-spacing: -0.012em;
+}
+:root ::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+/* AgenticMRS module links (hashed "-esm-agenticmrs-ui__" classes) style themselves (TASK-0011). */
+:root a:not([class*='cds--btn']):not([class*='cds--header']):not([class*='side-nav']):not([class*='-esm-agenticmrs-ui__']) {
+  color: var(--accent-ink);
+}
+/* O3 page containers paint Carbon greys behind content; let the cream show through. */
+:root #omrs-apps-container,
+:root .omrs-main-content,
+:root main.omrs-main-content {
+  background: transparent;
+}
+
+/* ============ 3. glass header, side nav, panels ============ */
+/* The glass (background + blur) lives on ::before, not on the header itself: backdrop-filter on the
+   header makes it the containing block for its fixed-position children (side nav, app/user panels),
+   which then sized to the 3rem pill and were clipped (BUG-0028: only the X showed). */
+:root .cds--header {
+  inset-block-start: calc(6px + var(--safe-t));
+  inset-inline: 8px;
+  block-size: 3rem;
+  padding-inline: 4px;
+  border-radius: var(--r-pill);
+  background: transparent !important;
+  box-shadow: var(--glass-hi), var(--sh-sm);
+  border: 1px solid var(--glass-edge) !important;
+  color: var(--ink);
+  overflow: visible;
+}
+:root .cds--header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  pointer-events: none;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root .cds--header::before {
+    background: var(--glass-bg-strong);
+  }
+}
+:root .cds--header :is(.cds--header__action, .cds--header__menu-trigger, .cds--btn--icon-only, button) {
+  background-color: transparent !important;
+  color: var(--ink);
+  border-radius: var(--r-pill);
+  border-color: transparent;
+}
+:root .cds--header svg,
+:root .cds--header .cds--header__action svg,
+:root .cds--header .cds--btn.cds--btn--icon-only.cds--header__action svg,
+:root .cds--header .cds--header__menu-trigger > svg {
+  fill: var(--ink) !important;
+  color: var(--ink);
+}
+:root .cds--header .cds--header__action:hover,
+:root .cds--header .cds--header__action--active,
+:root .cds--header button:hover {
+  background-color: var(--tint-2) !important;
+  border-color: transparent !important;
+}
+:root .cds--header :is(span, p, div, a) {
+  color: var(--ink);
+}
+:root .cds--header [class*='divider'] {
+  background-color: var(--hairline);
+}
+:root .cds--header-panel,
+:root .cds--side-nav,
+:root .cds--side-nav__navigation,
+:root .cds--side-nav__items {
+  background-color: var(--surface) !important;
+  color: var(--ink);
+}
+:root .cds--header-panel {
+  border-radius: var(--r-lg);
+  inset-block-start: calc(var(--omrs-navbar-height) + 4px);
+  inset-inline-end: 8px;
+  box-shadow: var(--sh-lg);
+  border: 0;
+}
+:root .cds--header-panel *:not(svg, svg *) {
+  color: var(--ink);
+}
+:root .cds--side-nav__link,
+:root .cds--side-nav a {
+  border-radius: var(--r-sm);
+  color: var(--ink-2) !important;
+}
+:root .cds--side-nav__link:hover,
+:root .cds--side-nav a:hover {
+  background-color: var(--tint) !important;
+  color: var(--ink) !important;
+}
+:root .active-left-nav-link,
+:root .cds--side-nav__link--current,
+:root .cds--side-nav a[aria-current='page'] {
+  background-color: var(--surface-2) !important;
+  color: var(--ink) !important;
+  border-left-color: var(--accent) !important;
+}
+:root .cds--header img {
+  max-block-size: 28px;
+  inline-size: auto;
+}
+:root .cds--header [class*='currentLocationText'] {
+  font-size: var(--fs-sm);
+  line-height: 1.2;
+}
+/* Logo: swap to the cream-text variant in dark mode (an <img> cannot inherit colour). */
+:root[data-amrs-auto-theme][data-theme='dark'] img[src$='agenticmrs-logo.svg'] {
+  content: url('/openmrs/spa/agenticmrs-logo-on-dark.svg');
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-amrs-auto-theme]:not([data-theme='light']) img[src$='agenticmrs-logo.svg'] {
+    content: url('/openmrs/spa/agenticmrs-logo-on-dark.svg');
+  }
+}
+
+/* ============ 4. buttons: Smoother pills ============ */
+:root .cds--btn:not(.cds--header__action):not(.cds--btn--icon-only):not(.cds--copy-btn) {
+  border-radius: var(--r-pill);
+  border-width: 0;
+  padding-inline: 20px;
+  font-weight: 600;
+  letter-spacing: -0.014em;
+  box-shadow: var(--btn-hi), var(--sh-sm);
+  transition:
+    transform var(--dur) var(--ease-spring),
+    box-shadow var(--dur) var(--ease-out),
+    background-color var(--dur-fast) var(--ease);
+}
+:root .cds--btn:not(.cds--header__action):not(.cds--btn--icon-only):not(.cds--copy-btn):active {
+  transform: scale(0.97);
+  transition-duration: var(--dur-press);
+  box-shadow: var(--sh-press);
+}
+:root .cds--btn:focus,
+:root .cds--btn:focus-visible {
+  border-color: transparent !important;
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--focus) !important;
+  outline: none;
+}
+:root .cds--btn--primary:not(:where(.cds--copy-btn)) {
+  background: linear-gradient(180deg, var(--btn-sheen), transparent 55%), var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--btn-hi), var(--sh-accent);
+}
+:root .cds--btn--primary:not(:where(.cds--copy-btn)):hover {
+  background: linear-gradient(180deg, var(--btn-sheen), transparent 55%), var(--accent-hover);
+}
+:root .cds--btn--primary:not(:where(.cds--copy-btn)):active {
+  background: var(--accent-press);
+}
+:root .cds--btn--secondary {
+  background: linear-gradient(180deg, var(--btn-sheen), transparent 55%), var(--surface);
+  color: var(--ink);
+}
+:root .cds--btn--secondary:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+:root .cds--btn--tertiary {
+  background: var(--moss-soft);
+  color: var(--ink);
+  box-shadow: none;
+}
+:root .cds--btn--tertiary:hover,
+:root .cds--btn--tertiary:active {
+  background: color-mix(in srgb, var(--moss) 24%, var(--surface));
+  color: var(--ink);
+}
+:root .cds--btn--tertiary svg,
+:root .cds--btn--secondary svg {
+  fill: currentColor;
+}
+:root .cds--btn--ghost:not(.cds--header__action) {
+  background: transparent;
+  color: var(--accent-ink);
+  box-shadow: none !important;
+}
+:root .cds--btn--ghost:not(.cds--header__action):hover {
+  background: var(--tint);
+  color: var(--accent-press);
+}
+:root .cds--btn--ghost svg {
+  fill: currentColor;
+}
+:root .cds--btn--danger,
+:root .cds--btn--danger--primary {
+  background: var(--danger);
+  color: var(--on-accent);
+}
+:root .cds--btn--danger--tertiary,
+:root .cds--btn--danger--ghost {
+  background: transparent;
+  color: var(--danger);
+  box-shadow: inset 0 0 0 1.5px var(--danger);
+}
+:root .cds--btn:disabled,
+:root .cds--btn.cds--btn--disabled {
+  background: var(--surface-3);
+  color: var(--ink-3);
+  box-shadow: none;
+  opacity: 0.7;
+}
+:root .cds--btn--icon-only:not(.cds--header__action) {
+  border-radius: var(--r-pill);
+}
+/* Carbon button sets (modal footers, form footers): pills with a gap instead of flush blocks. */
+:root .cds--btn-set {
+  gap: 8px;
+}
+:root .cds--btn-set .cds--btn {
+  max-inline-size: none;
+}
+
+/* ============ 5. fields: sand wells with soft radius ============ */
+:root
+  :is(
+    .cds--text-input,
+    .cds--text-area,
+    .cds--search-input,
+    .cds--select-input,
+    .cds--date-picker__input,
+    .cds--number input[type='number'],
+    .cds--dropdown,
+    .cds--list-box,
+    .cds--combo-box .cds--text-input,
+    .cds--time-picker__input-field
+  ) {
+  background-color: var(--surface-2);
+  color: var(--ink);
+  border: 0;
+  border-block-end: 0;
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 0 0 1px var(--field-edge), inset 0 1px 2px rgb(var(--shadow-rgb) / 0.06);
+}
+:root
+  :is(
+    .cds--text-input,
+    .cds--text-area,
+    .cds--search-input,
+    .cds--select-input,
+    .cds--date-picker__input,
+    .cds--number input[type='number'],
+    .cds--list-box
+  ):focus,
+:root .cds--list-box--expanded,
+:root .cds--list-box:focus-within {
+  background-color: var(--surface);
+  outline: none !important;
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px color-mix(in srgb, var(--focus) 70%, transparent), var(--sh-sm);
+}
+:root :is(.cds--text-input, .cds--text-area, .cds--search-input)::placeholder {
+  color: var(--ink-3);
+}
+:root :is(.cds--text-input, .cds--text-area, .cds--select-input)[data-invalid],
+:root .cds--text-input--invalid,
+:root .cds--text-area--invalid {
+  box-shadow: inset 0 0 0 1.5px var(--danger) !important;
+  outline: none !important;
+}
+:root .cds--search,
+:root .cds--search-input__wrapper {
+  border-radius: var(--r-pill);
+}
+:root .cds--search .cds--search-input {
+  border-radius: var(--r-pill);
+  padding-inline-start: 2.75rem;
+}
+:root .cds--search-close {
+  border-radius: var(--r-pill);
+}
+:root .cds--search-close::before {
+  display: none;
+}
+:root .cds--label,
+:root .cds--form__helper-text {
+  color: var(--ink-3);
+  font-weight: 600;
+}
+:root .cds--checkbox-label::before,
+:root .cds--radio-button__appearance {
+  border-color: var(--ink-3);
+}
+:root .cds--checkbox:checked + .cds--checkbox-label::before {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+:root .cds--radio-button:checked + .cds--radio-button__label .cds--radio-button__appearance::before {
+  background-color: var(--accent);
+}
+:root .cds--toggle__switch--checked,
+:root .cds--toggle__button:checked + .cds--toggle__switch {
+  background-color: var(--moss);
+}
+:root .cds--list-box__menu,
+:root .cds--overflow-menu-options,
+:root .cds--popover-content {
+  background-color: var(--surface);
+  border-radius: var(--r);
+  box-shadow: var(--sh);
+}
+:root .cds--list-box__menu-item__option,
+:root .cds--overflow-menu-options__btn {
+  border-color: transparent;
+  color: var(--ink);
+}
+:root .cds--overflow-menu-options__option:hover,
+:root .cds--list-box__menu-item:hover {
+  background-color: var(--tint);
+}
+/* Carbon tooltips are high-contrast (dark) popovers; keep them dark ink with cream text. */
+:root .cds--popover--high-contrast .cds--popover-content {
+  background-color: var(--ink);
+  color: var(--bg);
+  border-radius: var(--r-xs);
+}
+
+/* ============ 6. surfaces: tiles, tables, tabs, modals, sheets ============ */
+:root .cds--tile,
+:root .cds--data-table-container,
+:root .cds--structured-list,
+:root .cds--accordion {
+  background-color: var(--surface);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+  border: 0;
+}
+:root .cds--tile {
+  padding: 16px;
+}
+:root .cds--tile .cds--tile {
+  box-shadow: none;
+  background-color: var(--surface-2);
+}
+:root .cds--data-table-container {
+  overflow: hidden;
+  padding: 4px;
+}
+:root .cds--data-table-header {
+  background: transparent;
+}
+:root .cds--data-table,
+:root .cds--data-table td,
+:root .cds--data-table tbody tr {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--ink);
+}
+:root .cds--data-table thead,
+:root .cds--data-table thead tr,
+:root .cds--data-table thead th,
+:root .cds--data-table th {
+  background-color: transparent !important;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+:root .cds--data-table tbody tr,
+:root .cds--data-table .cds--table-sort,
+:root .cds--data-table th .cds--table-header-label {
+  background-color: transparent !important;
+}
+:root .cds--data-table tbody tr td {
+  background-color: transparent !important;
+  border-block: 0 !important;
+}
+:root .cds--data-table tbody tr:nth-child(odd) td {
+  background-color: var(--tint) !important;
+}
+:root .cds--data-table tbody tr td:first-child {
+  border-radius: var(--r-xs) 0 0 var(--r-xs);
+}
+:root .cds--data-table tbody tr td:last-child {
+  border-radius: 0 var(--r-xs) var(--r-xs) 0;
+}
+:root .cds--data-table tbody tr:hover td {
+  background-color: var(--tint-2) !important;
+}
+:root .cds--table-toolbar,
+:root .cds--toolbar-content,
+:root .cds--pagination {
+  background-color: transparent;
+  border-color: transparent;
+}
+/* Tabs and content switcher as the Smoother .seg pill. */
+:root .cds--content-switcher {
+  background: var(--surface-2);
+  border-radius: var(--r-pill);
+  padding: 4px;
+  gap: 2px;
+}
+:root .cds--content-switcher-btn {
+  border-radius: var(--r-pill) !important;
+  border: 0 !important;
+  background: transparent;
+  color: var(--ink-3);
+  font-weight: 600;
+}
+:root .cds--content-switcher-btn::before,
+:root .cds--content-switcher-btn::after {
+  display: none;
+}
+:root .cds--content-switcher--selected,
+:root .cds--content-switcher-btn.cds--content-switcher--selected {
+  background: var(--surface) !important;
+  color: var(--ink) !important;
+  box-shadow: var(--sh-sm);
+}
+:root .cds--tabs,
+:root .cds--tabs .cds--tab--list {
+  background: transparent !important;
+  gap: 4px;
+}
+:root .cds--tabs .cds--tabs__nav-item,
+:root .cds--tabs .cds--tabs__nav-link {
+  border: 0 !important;
+  border-radius: var(--r-pill);
+  color: var(--ink-3);
+  background-color: transparent !important;
+  box-shadow: none;
+  font-weight: 600;
+}
+:root .cds--tabs .cds--tabs__nav-item--selected,
+:root .cds--tabs .cds--tabs__nav-item--selected .cds--tabs__nav-link {
+  background-color: var(--surface) !important;
+  color: var(--ink) !important;
+  box-shadow: var(--sh-sm) !important;
+}
+:root .cds--tabs .cds--tabs__nav-item--selected::before,
+:root .cds--tabs .cds--tabs__nav-item::after {
+  display: none;
+}
+:root .cds--modal {
+  background-color: var(--scrim);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+:root .cds--modal-container {
+  background-color: var(--surface);
+  border-radius: var(--r-xl);
+  box-shadow: var(--sh-lg);
+  overflow: hidden;
+}
+:root .cds--modal-footer {
+  background: transparent;
+  padding: 8px 12px 12px;
+  gap: 8px;
+  block-size: auto;
+}
+:root .cds--modal-footer .cds--btn {
+  min-block-size: 3rem;
+  align-items: center;
+}
+/* Phone: modals behave like a Smoother bottom sheet. */
+@media (max-width: 41.98rem) {
+  :root .cds--modal-container {
+    position: fixed;
+    inset: auto 6px calc(6px + var(--safe-b)) 6px;
+    max-block-size: 86%;
+    inline-size: auto;
+  }
+}
+:root .cds--loading__stroke {
+  stroke: var(--accent);
+}
+:root .cds--skeleton__text,
+:root .cds--skeleton {
+  border-radius: var(--r-xs);
+}
+
+/* ============ 6b. stock O3 app surfaces (compiled-in Carbon greys/whites) ============ */
+/* Substring selectors on CSS-module names so they survive hash changes; re-check after O3 upgrades. */
+:root [class*='__dashboardView'],
+:root [class*='patient-queue-header__header'],
+:root [class*='__tabList'],
+:root [class*='queue-table__tableSection'],
+:root [class*='queue-table__headerContainer'],
+:root [class*='card-header__desktopHeader'],
+:root [class*='pagination__desktop'],
+:root [class*='__numericObsCell'] {
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+:root [class*='queue-table-metrics__metricsBorder'] {
+  background-color: transparent !important;
+  border: 0 !important;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 0 8px;
+}
+:root [class*='queue-table-metrics__metricsBorder'] .cds--tile {
+  border-radius: var(--r);
+  box-shadow: var(--sh-xs);
+  margin: 0;
+}
+:root [class*='__tabletOverlay'] {
+  background-color: var(--bg) !important;
+}
+:root [class*='patient-banner__container'] {
+  background-color: var(--surface) !important;
+  border: 0 !important;
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+  margin: 8px;
+  inline-size: auto;
+  max-inline-size: calc(100% - 16px);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+:root [class*='__widgetCard'] {
+  background-color: var(--surface) !important;
+  border: 0 !important;
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+  overflow: hidden;
+}
+:root a:not([class*='-esm-agenticmrs-ui__']) svg {
+  fill: currentColor;
+}
+/* Chart action menu (Order basket, Visit note ...): the styleguide gives it only a hashed class. */
+:root aside:not([class*='cds--']):not([class*='esm-']) {
+  background: var(--glass-bg-strong) !important;
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border-color: var(--glass-edge) !important;
+  box-shadow: var(--glass-hi), var(--sh-sm);
+}
+
+/* ============ 7. alerts: the one Smoother alert pattern (docs/design/patterns/alerts.md) ============ */
+/* Carbon kinds map to levels: error -> critical, warning/warning-alt -> warning, info -> info,
+   success -> success. Same radius, padding, type, icon size/position for every level. */
+:root :is(.cds--inline-notification, .cds--toast-notification, .cds--actionable-notification) {
+  --alert-fill: var(--surface-2);
+  --alert-ink: var(--ink-2);
+  max-inline-size: none;
+  min-block-size: 0;
+  border: 0 !important;
+  border-radius: var(--r);
+  background: var(--alert-fill) !important;
+  color: var(--ink);
+  box-shadow: none;
+  outline: none;
+}
+:root :is(.cds--toast-notification, .cds--actionable-notification--toast) {
+  box-shadow: var(--sh) !important;
+}
+:root :is(.cds--inline-notification, .cds--toast-notification, .cds--actionable-notification)::before {
+  display: none !important; /* Carbon's coloured left border */
+}
+:root :is(.cds--inline-notification, .cds--toast-notification, .cds--actionable-notification)[class*='--error'] {
+  --alert-fill: var(--danger-soft);
+  --alert-ink: var(--danger);
+}
+:root :is(.cds--inline-notification, .cds--toast-notification, .cds--actionable-notification)[class*='--warning'] {
+  --alert-fill: var(--warning-soft);
+  --alert-ink: var(--warning);
+}
+:root :is(.cds--inline-notification, .cds--toast-notification, .cds--actionable-notification)[class*='--info'] {
+  --alert-fill: var(--info-soft);
+  --alert-ink: var(--info);
+}
+:root :is(.cds--inline-notification, .cds--toast-notification, .cds--actionable-notification)[class*='--success'] {
+  --alert-fill: var(--success-soft);
+  --alert-ink: var(--success);
+}
+:root
+  :is(.cds--inline-notification__icon, .cds--toast-notification__icon, .cds--actionable-notification__icon) {
+  fill: var(--alert-ink) !important;
+  inline-size: 20px;
+  block-size: 20px;
+}
+:root :is(.cds--inline-notification__icon, .cds--toast-notification__icon, .cds--actionable-notification__icon)
+  path[data-icon-path='inner-path'] {
+  fill: var(--alert-fill) !important;
+  opacity: 1;
+}
+:root
+  :is(.cds--inline-notification__title, .cds--toast-notification__title, .cds--actionable-notification__title) {
+  color: var(--ink);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.4;
+}
+/* The fixed level word above the title (icon + word, never colour alone). */
+:root
+  :is(.cds--inline-notification__title, .cds--toast-notification__title, .cds--actionable-notification__title)::before {
+  display: block;
+  margin-block-end: 2px;
+  color: var(--alert-ink);
+  font: 600 12px / 1.2 var(--font-sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+:root [class*='--error'] :is(.cds--inline-notification__title, .cds--toast-notification__title, .cds--actionable-notification__title)::before {
+  content: 'Critical';
+  font-weight: 700;
+}
+:root [class*='--warning'] :is(.cds--inline-notification__title, .cds--toast-notification__title, .cds--actionable-notification__title)::before {
+  content: 'Warning';
+}
+:root [class*='--info'] :is(.cds--inline-notification__title, .cds--toast-notification__title, .cds--actionable-notification__title)::before {
+  content: 'Info';
+}
+:root [class*='--success'] :is(.cds--inline-notification__title, .cds--toast-notification__title, .cds--actionable-notification__title)::before {
+  content: 'OK';
+}
+:root
+  :is(
+    .cds--inline-notification__subtitle,
+    .cds--toast-notification__subtitle,
+    .cds--toast-notification__caption,
+    .cds--actionable-notification__subtitle
+  ) {
+  color: var(--ink);
+  font-size: var(--fs-md);
+}
+:root :is(.cds--inline-notification__close-button, .cds--toast-notification__close-button, .cds--actionable-notification__close-button) {
+  border-radius: var(--r-pill);
+  min-inline-size: var(--touch);
+  min-block-size: var(--touch);
+}
+:root :is(.cds--inline-notification__close-icon, .cds--toast-notification__close-icon, .cds--actionable-notification__close-icon) {
+  fill: var(--ink-2) !important;
+}
+/* Tags: pills; red tags (flags) read as the compact critical badge with an icon. */
+:root .cds--tag {
+  border-radius: var(--r-pill);
+  font-weight: 600;
+  border: 0;
+}
+:root .cds--tag--red::before {
+  content: '';
+  inline-size: 14px;
+  block-size: 14px;
+  margin-inline-end: 4px;
+  flex: none;
+  background-color: currentColor;
+  -webkit-mask: radial-gradient(circle at 50% 50%, currentColor 0 6.5px, transparent 7px);
+  mask: radial-gradient(circle at 50% 50%, currentColor 0 6.5px, transparent 7px);
+}
+
+/* ============ 8. motion ============ */
+@media (prefers-reduced-motion: reduce) {
+  :root *,
+  :root *::before,
+  :root *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

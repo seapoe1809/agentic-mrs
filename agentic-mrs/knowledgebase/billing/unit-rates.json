@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "status": "approved",
+  "approved_by": "project owner (approved in session 2026-12-03)",
+  "approved_on": "2026-12-03",
+  "description": "Money value of one work unit. All prices = units x rate[active_currency]. Change a rate here and run `make kb-sync`.",
+  "active_currency": "INR",
+  "rates": {
+    "INR": { "per_unit": 5000, "symbol": "₹", "decimals": 2 },
+    "USD": { "per_unit": 100,  "symbol": "$", "decimals": 2 }
+  },
+  "effective_from": "2026-12-01"
+}

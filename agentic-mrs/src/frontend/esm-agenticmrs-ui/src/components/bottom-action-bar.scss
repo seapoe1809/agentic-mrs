@@ -1,0 +1,50 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// Glass action bar in the thumb zone (sub-screens: summary, vitals, checkout). Replaces the tab bar there.
+// Same column geometry as the shell's tab bar (src/shell/shell.scss).
+$col: 560px;
+
+.bar {
+  position: fixed;
+  z-index: 9100;
+  left: max(8px, calc(50% - #{$col * 0.5} + 8px));
+  right: max(8px, calc(50% - #{$col * 0.5} + 8px));
+  bottom: calc(var(--safe-b) + 8px);
+  padding: 8px;
+  border-radius: var(--r-xl);
+  @include t.amrs-glass(true);
+}
+
+.note {
+  padding-bottom: 8px;
+}
+
+.buttons {
+  display: flex;
+  gap: t.$amrs-space-target-gap;
+
+  > * {
+    flex: 1 1 0;
+    min-height: t.$amrs-btn-lg;
+    padding: 0 14px;
+    font-size: 16px;
+  }
+  // the primary (last) gets the room: its label names the result ("Take payment in Billing")
+  > :last-child:not(:first-child) {
+    flex-grow: 1.6;
+  }
+}
+
+// Dynamic type >= 150% (or a 320 px screen): stack buttons, primary at the bottom (tokens.md 2.2).
+@media (max-width: 21rem) {
+  .buttons {
+    flex-direction: column;
+  }
+}

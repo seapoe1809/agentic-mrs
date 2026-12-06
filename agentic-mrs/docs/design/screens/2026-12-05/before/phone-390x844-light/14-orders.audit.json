@@ -1,0 +1,22 @@
+[
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Back to summary\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__shell__me___d40XG \"Menu\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__moss___KyC5r \"Place an order\"",
+  "size": "147x44"
+ },
+ {
+  "kind": "target",
+  "what": "a.-esm-agenticmrs-ui__kit__link___w8NNA \"Open orders in the full chart\"",
+  "size": "207x44"
+ }
+]

@@ -1,0 +1,16 @@
+AgenticMRS (working name)
+
+This product is built on OpenMRS (https://openmrs.org), Copyright (C) OpenMRS Inc.
+OpenMRS is a registered trademark and the OpenMRS graphic logo is a trademark
+of OpenMRS Inc. AgenticMRS is not affiliated with or endorsed by OpenMRS Inc.
+
+All code is distributed under the Mozilla Public License 2.0 together with the
+Healthcare Disclaimer — see LICENSE.
+
+New files carry this header (see harness/gates/license-headers.sh):
+
+  This Source Code Form is subject to the terms of the Mozilla Public License,
+  v. 2.0. If a copy of the MPL was not distributed with this file, You can
+  obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+  under the terms of the Healthcare Disclaimer in the LICENSE file.
+  Copyright (C) AgenticMRS contributors.

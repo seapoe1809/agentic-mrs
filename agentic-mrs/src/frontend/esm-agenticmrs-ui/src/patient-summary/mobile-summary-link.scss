@@ -1,0 +1,22 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+.wrap {
+  @include t.amrs-carbon-pills;
+  padding: t.$amrs-space-target-gap 0;
+  // the stock chart dashboard is wider than a phone; keep our button fully on screen
+  max-width: calc(100vw - 2 * var(--gutter));
+}
+
+.button {
+  width: 100%;
+  max-width: none;
+  max-inline-size: none;
+  min-height: t.$amrs-btn-lg;
+}

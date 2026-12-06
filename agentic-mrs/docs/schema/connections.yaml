@@ -1,0 +1,918 @@
+# Data-connections inventory (TASK-0014, owner: schema). Machine-readable source for docs/schema/connections.md
+# (render: python3 docs/schema/tools/render_connections.py). One row per screen / assistant tool / service -> API -> DB tables.
+#
+# Verified 2026-12-03 on the dev stack (synthetic data only): O3 core 2.8.10, webservices.rest 3.6, fhir2 4.3.0, billing 2.5.0,
+# queue 3.1.1, appointments 2.1.0, patientflags 3.0.10, initializer 2.12.1. Every GET below was replayed as admin through
+# http://localhost/openmrs with the MariaDB general log on (briefly, dev only, now off). Tables were taken from the logged SQL.
+# Writes were NOT executed (read-only task): write tables come from code + Hibernate mappings (trace: code).
+#
+# trace:  live-sql = tables observed in the general log for this exact request
+#         code     = from frontend/sync code + module Hibernate mappings (writes, or calls with no DB)
+#         none     = no DB (static file, memory, navigation)
+# status: wired | partial | mocked | missing | needs-new-endpoint | needs-new-table
+# classification: PHI | PII | FINANCIAL | REFERENCE | OPERATIONAL (table defaults in docs/schema/catalog.yaml)
+# tables: table -> key columns read/written. Hibernate 2nd-level cache hid some lookups (concept_*, person_name) on
+# repeat calls; those are listed from the mapping.
+version: 1
+verified_on: "2026-12-03"
+stack: { core: "2.8.10", rest: "3.6.0", fhir2: "4.3.0", billing: "2.5.0", queue: "3.1.1", appointments: "2.1.0", patientflags: "3.0.10", initializer: "2.12.1" }
+limits_observed:
+  webservices.rest.maxResultsDefault: 50     # REST list without &limit= silently stops at 50
+  webservices.rest.maxResultsAbsolute: 100   # &limit= above 100 is clamped to 100; more pages via links[rel=next]
+  fhir2.paging.maximum: 100                  # FHIR _count above 100 is clamped; more pages via link[relation=next]
+dev_data_rows: { visit: 745, obs: 5823, encounter: 1046, allergy: 38, queue_entry: 0, cashier_bill: 0, patient_appointment: 0, orders: 0, patientflags_patient_flag: 0, provider: 6 }
+
+connections:
+  # ======================= 1. Phone app (src/frontend/esm-agenticmrs-ui) =======================
+  - id: C-001
+    consumer: { kind: screen, name: "Login", code: "resources/session.resource.ts signIn -> refetchCurrentUser" }
+    operation: read+write
+    api: { method: GET, path: "/ws/rest/v1/session", params: "Authorization: Basic (once), then JSESSIONID", v: default }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { users: "user_id, system_id, username, password, salt", user_property: "WRITE lastLoginTimestamp, loginAttempts", user_role: "(session roles)", role: "", role_privilege: "", privilege: "(privilege checks on every request)", person: "person_id", provider: "person_id (currentProvider)" }
+    classification: [PII, OPERATIONAL]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "Each Basic-auth request writes user_property (observed W). Lockout/MFA/biometric not built (SEC-0084)."
+  - id: C-002
+    consumer: { kind: screen, name: "Login + More: location list", code: "resources/session.resource.ts useLoginLocations" }
+    operation: read
+    api: { method: GET, path: "/ws/fhir2/R4/Location", params: "_tag=Login Location&_count=100&_summary=data", v: n/a }
+    backend_module: fhir2
+    tables: { location: "location_id, uuid, name, retired", location_tag: "name", location_tag_map: "location_id, location_tag_id", location_attribute: "location_id, value_reference", location_attribute_type: "*" }
+    classification: [REFERENCE]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "W-04+W-02 (TASK-0015): _elements=id,name&_summary=false (openmrsFetch forces _summary=data otherwise -> 500), paged; verified live. Server-side N+1 unchanged; _elements saves little (meta tags stay). Was: 57 locations, 46 KB, 60 SQL statements (N+1 tags/attributes per location). _count=100 cap, no paging. Use _elements=id,name (cannot be combined with _summary)."
+  - id: C-003
+    consumer: { kind: screen, name: "Login + More: choose location", code: "resources/session.resource.ts chooseLocation -> setSessionLocation" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/session", params: "{sessionLocation}", v: n/a }
+    backend_module: openmrs-core (webservices.rest)
+    tables: {}
+    classification: [OPERATIONAL]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "Sets the HTTP-session location only (UserContext); no table row. Not replayed (task is read-only)."
+  - id: C-004
+    consumer: { kind: screen, name: "Sign out", code: "shell/sign-out.component.tsx -> ${spaBase}logout" }
+    operation: write
+    api: { method: DELETE, path: "/ws/rest/v1/session", params: "(via O3 logout page)", v: n/a }
+    backend_module: openmrs-core
+    tables: {}
+    classification: [OPERATIONAL]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "Invalidates the HTTP session; clears in-memory recent patients + assistant chat first."
+  - id: C-005
+    consumer: { kind: screen, name: "Today: visits started today", code: "resources/today.resource.ts useTodayVisits" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/visit", params: "includeInactive=true&fromStartDate=<today 00:00>&limit=100", v: "custom:(uuid,startDatetime,stopDatetime,visitType,location,patient:(uuid,display,person:(display,gender,age,birthdate),identifiers))" }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { visit: "patient_id, visit_type_id, date_started, date_stopped, location_id", visit_type: "name", patient: "patient_id", person: "gender, birthdate", person_name: "given/family", patient_identifier: "identifier, preferred, voided", patient_identifier_type: "*", person_address: "(person display)", person_attribute: "(person display)" }
+    classification: [PHI]
+    status: partial
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "W-02+W-05 (TASK-0015): limit=100+totalCount, follows links[rel=next] (cap paging.listMaxPages=5), 'Showing the first N of M' when capped; &location=<session> by default with a 'This location / All locations' chip. Verified live (13 visits over 5 pages at forced limit=3). Remaining gap: PERF, no visit.date_started index (W-06, needs approval). Was: PERF: no index on visit.date_started -> full table scan + filesort (EXPLAIN type=ALL). CAP: limit=100 with no paging, so a day with >100 visits is silently cut short (links[rel=next] is returned and ignored). Clinic-wide, not scoped to location (SEC-0080); REST visit search accepts &location=."
+  - id: C-006
+    consumer: { kind: screen, name: "Today: 7-day visit bars", code: "resources/today.resource.ts useVisitHistory" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/visit", params: "x7 (one per day): fromStartDate&toStartDate&limit=1&totalCount=true", v: "custom:(uuid)" }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { visit: "date_started, voided (count)", visit_type: "(eager)" }
+    classification: [PHI]
+    status: partial
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "W-05 (TASK-0015): bars follow the same location scope as the list. PERF gap unchanged (W-06). Was: PERF: 7 HTTP calls x (count + 1-row select + visit_type) = 21 statements, each a full scan of visit (no date_started index). Cheap at 745 rows, linear in visit history. Fix with an index (W-06), not more client calls."
+  - id: C-007
+    consumer: { kind: screen, name: "Today + Tasks: queue entries", code: "resources/today.resource.ts useQueueEntries" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/queue-entry", params: "isEnded=false (no limit)", v: "custom:(uuid,startedAt,status,priority,queue,visit:(uuid),patient:(...))" }
+    backend_module: queue
+    tables: { queue_entry: "queue_id, patient_id, status, priority, started_at, ended_at, visit_id", queue: "name, location_id", concept_name: "status/priority display", patient: "", person: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "W-02+W-05 (TASK-0015): limit=100+totalCount+paging (was silent 50), &location=<session> by default; verified live on seeded entries (6 Waiting, 3 In Service). Was: CAP: no &limit= so REST default 50 applies silently. Not scoped to location/queue (queue-entry accepts &location= and &queue=; verified 200). 0 rows in dev, so untested with data. Indexes OK (ended_at, queue_id+ended_at)."
+  - id: C-008
+    consumer: { kind: screen, name: "Today + Tasks: bills waiting for payment", code: "resources/today.resource.ts usePendingBills" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/billing/bill", params: "status=PENDING&limit=100", v: "custom:(uuid,dateCreated,voided,patient:(...))" }
+    backend_module: billing
+    tables: { cashier_bill: "status, voided, patient_id, date_created", patient: "", person: "", person_name: "", patient_identifier: "" }
+    classification: [FINANCIAL, PHI]
+    status: partial
+    human_approval: { required: false, reason: "read-only list; payment is W-17" }
+    trace: live-sql
+    notes: "W-02 (TASK-0015): limit=100+totalCount+paging; verified live (6 PENDING). Clinic-wide (bill search has no location filter). PERF gap: no cashier_bill.status index (W-06). Was: PERF: no index on cashier_bill.status (EXPLAIN type=ALL). CAP: 100, no paging. 0 bills in dev."
+  - id: C-009
+    consumer: { kind: screen, name: "Today + Tasks: critical lab results today", code: "resources/today.resource.ts useCriticalResultsToday" }
+    operation: read
+    api: { method: GET, path: "/ws/fhir2/R4/Observation", params: "category=laboratory&date=ge<today>&_sort=-date&_count=100&_summary=data; critical filter (HH/LL/AA) done client-side", v: n/a }
+    backend_module: fhir2
+    tables: { obs: "person_id, concept_id, obs_datetime, value_numeric, interpretation, encounter_id", obs_reference_range: "obs_id, hi/low normal+critical", concept: "", concept_class: "", concept_numeric: "", concept_name: "", concept_reference_map: "", concept_reference_term: "", concept_reference_source: "", fhir_observation_category_map: "concept_class_id, observation_category", fhir_concept_source: "", encounter: "", encounter_type: "", visit: "", location: "", form: "", patient: "", person: "", patient_identifier: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "W-01 (TASK-0015): pages through ALL of today's lab results (link[next], cap config paging.criticalResultsMaxPages=50 x100) before the client-side critical filter; shows 'Checked N lab results today'; a failed/capped page shows a critical 'Couldn't check all' alert, never 'none'. Verified live (forced _count=4 -> 2 pages; 503 on page 2 -> alert). Still clinic-wide (fhir2 has no location filter) and N+1 server-side. Was: SAFETY: only the newest 100 lab results of the day are fetched and then filtered for critical, so a critical result past #100 is silently not shown. fhir2 cannot filter by interpretation (400 'does not know how to handle'), and obs.interpretation is populated (314 critical rows in dev) but not indexed. PERF: N+1, 133 SQL statements for 100 obs (fhir2 lazy-loads concept/encounter per obs). Clinic-wide (SEC-0080)."
+  - id: C-010
+    consumer: { kind: screen, name: "Patients: search", code: "resources/patients.resource.ts usePatientSearch" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/patient", params: "q=<name|id>&limit=50", v: "custom:(uuid,display,person:(display,gender,age,birthdate),identifiers:(identifier,preferred,voided))" }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { global_property: "search settings (minSearchCharacters, matchMode...)", patient: "", person: "gender, birthdate", person_name: "(Lucene index, then load)", patient_identifier: "identifier", patient_identifier_type: "", person_address: "", person_attribute: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "Name/identifier matching runs on the core Lucene index (no SQL on a miss); rows load from SQL on hits. Not audited, no server-side min length (SEC-0081). Phone-number search needs person_attribute_type.searchable (config, W-11)."
+  - id: C-011
+    consumer: { kind: screen, name: "Patient banner (summary, vitals, notes, checkout, assistant)", code: "esm-framework usePatient" }
+    operation: read
+    api: { method: GET, path: "/ws/fhir2/R4/Patient/{uuid}", params: "", v: n/a }
+    backend_module: fhir2
+    tables: { patient: "", person: "gender, birthdate, dead", person_name: "", person_address: "", person_attribute: "telecom", person_attribute_type: "", patient_identifier: "", patient_identifier_type: "", fhir_patient_identifier_system: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "Full Patient resource (address, telecom) for a banner that shows name/sex/age/ID: over-fetch, minimum-necessary gap (SEC-0071)."
+  - id: C-012
+    consumer: { kind: screen, name: "Summary + vitals + notes: allergies (safety strip)", code: "resources/patient-summary.resource.ts useAllergies" }
+    operation: read
+    api: { method: GET, path: "/ws/fhir2/R4/AllergyIntolerance", params: "patient=<uuid>&_summary=data", v: n/a }
+    backend_module: fhir2
+    tables: { allergy: "patient_id, coded_allergen, severity_concept_id, allergen_type, comments", allergy_reaction: "allergy_id, reaction_concept_id", patient: "allergy_status", concept: "", concept_name: "", concept_reference_map: "", concept_reference_term: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "'No known allergies' vs 'not recorded' depends on patient.allergy_status, which FHIR does not expose (handled in UI from an empty bundle)."
+  - id: C-013
+    consumer: { kind: screen, name: "Summary: critical results (patient)", code: "resources/patient-summary.resource.ts useCriticalResults" }
+    operation: read
+    api: { method: GET, path: "/ws/fhir2/R4/Observation", params: "patient=<uuid>&category=laboratory&_sort=-date&_count=50&_summary=data", v: n/a }
+    backend_module: fhir2
+    tables: { obs: "person_id, concept_id, obs_datetime, interpretation", obs_reference_range: "", concept: "", concept_class: "", fhir_observation_category_map: "", encounter: "", visit: "", location: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "Looks at the newest 50 labs only (config criticalResultsLookbackCount), by design. 28 SQL statements."
+  - id: C-014
+    consumer: { kind: screen, name: "Summary: patient flags", code: "resources/patient-summary.resource.ts usePatientFlags" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/patientflags/patientflag", params: "patient=<uuid>", v: "custom:(uuid,message,voided,flag:(display))" }
+    backend_module: patientflags
+    tables: { patientflags_patient_flag: "patient_id, flag_id, message, voided", patientflags_flag: "name", patient: "", person: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "0 patient flags in dev, so untested with data."
+  - id: C-015
+    consumer: { kind: screen, name: "Summary: active medicines", code: "resources/patient-summary.resource.ts useActiveMedications" }
+    operation: read
+    api: { method: GET, path: "/ws/fhir2/R4/MedicationRequest", params: "patient=<uuid>&_count=100&_summary=data (active filtered client-side)", v: n/a }
+    backend_module: fhir2
+    tables: { orders: "patient_id, order_type_id, date_activated, date_stopped, auto_expire_date, voided", drug_order: "drug_inventory_id, dose, dose_units, route, frequency, dosing_instructions", patient: "", person: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "W-07 (TASK-0015): every page via link[next] (cap paging.listMaxPages), active filter stays client-side (status=active -> 500); a partial read shows a warning and never 'No active medicines'. Verified live on seeded drug orders (forced _count=1 -> 2 pages, 2 active shown). Upstream fhir2 NPE report still open. Was: &status=active returns 500 in fhir2 4.3.0 (NPE 'String.hashCode() ... null', reproduced), so it is filtered client-side. orders table is EMPTY in dev, so this path has never returned data; a page of 100 includes stopped orders."
+  - id: C-016
+    consumer: { kind: screen, name: "Summary + vitals: latest vitals + trends", code: "resources/patient-summary.resource.ts useLatestVitals" }
+    operation: read
+    api: { method: GET, path: "/ws/fhir2/R4/Observation", params: "patient=<uuid>&code=<9 CIEL vitals uuids>&_sort=-date&_count=100&_summary=data", v: n/a }
+    backend_module: fhir2
+    tables: { obs: "person_id, concept_id, obs_datetime, value_numeric, interpretation", obs_reference_range: "", concept: "", concept_numeric: "units", concept_name: "", encounter: "", encounter_type: "", visit: "", location: "", form: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "Indexed (obs_concept + person_obs). 58 SQL statements for 28 obs (N+1 lazy loads)."
+  - id: C-017
+    consumer: { kind: screen, name: "Summary: active conditions", code: "resources/patient-summary.resource.ts useConditions" }
+    operation: read
+    api: { method: GET, path: "/ws/fhir2/R4/Condition", params: "patient=<uuid>&_count=100&_summary=data", v: n/a }
+    backend_module: fhir2
+    tables: { conditions: "patient_id, condition_coded, clinical_status, onset_date, voided", encounter_diagnosis: "patient_id (fhir2 merges diagnoses)", concept: "", concept_name: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "46 SQL statements (N+1 concept loads)."
+  - id: C-018
+    consumer: { kind: screen, name: "Summary + vitals + notes: active visit", code: "resources/patient-summary.resource.ts useActiveVisit" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/visit", params: "patient=<uuid>&includeInactive=false", v: "custom:(uuid,visitType:(display),startDatetime)" }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { visit: "patient_id, date_stopped, visit_type_id, date_started", visit_type: "name" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "W-08 (TASK-0015): visits can now be started/ended on the phone (C-086/C-087); visit lists revalidate through the module's SWR provider. Was: Indexed by patient. Gates vitals/notes Save; no way to start a visit on the phone (C-086)."
+  - id: C-019
+    consumer: { kind: screen, name: "Vitals: patient-specific reference ranges", code: "resources/vitals.resource.ts useVitalsRanges" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/conceptreferencerange", params: "patient=<uuid>&concept=<9 uuids>", v: full }
+    backend_module: openmrs-core (webservices.rest, core 2.7+)
+    tables: { concept_reference_range: "concept_id, hi/low absolute/critical/normal, criteria", concept_numeric: "units, allow_decimal", concept: "", concept_name: "", concept_datatype: "", patient: "(criteria: age/sex)", person: "" }
+    classification: [REFERENCE]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "W-04 (TASK-0015): v=custom:(concept,units,allowDecimal,hi/low absolute/critical/normal), verified live. Was: v=full is an over-fetch (small). Ranges come from CIEL + knowledgebase (C-063)."
+  - id: C-020
+    consumer: { kind: screen, name: "Vitals: Save", code: "resources/vitals.resource.ts saveVitals" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/encounter", params: "{patient, encounterType=Vitals 67a71486..., location=session, visit=active, form?, obs:[{concept, value}]}", v: n/a }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { encounter: "WRITE patient_id, encounter_type, location_id, visit_id, form_id, encounter_datetime, creator", obs: "WRITE person_id, concept_id, encounter_id, obs_datetime, value_numeric, interpretation, location_id", obs_reference_range: "WRITE snapshot per numeric obs (core 2.7+)" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: true, reason: "chart write: only on a human Save tap (ADR 0006, CLAUDE.md rule 3). Already built under TASK-0011." }
+    trace: code
+    notes: "No encounterProviders in the payload, so the vitals encounter has no encounter_provider row (only creator). The critical-value confirmation is not stored (SEC-0083 -> C-099). No offline queue."
+  - id: C-021
+    consumer: { kind: screen, name: "Notes: list recent visit notes (TASK-0013)", code: "resources/notes.resource.ts useVisitNotes" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/encounter", params: "patient=<uuid>&encounterType=Visit Note d7151f82...&order=desc&limit=20", v: "custom:(uuid,encounterDatetime,visit:(uuid,visitType),encounterProviders:(provider:(person:(display))),obs:(uuid,concept:(uuid),value,obsDatetime))" }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { encounter: "patient_id, encounter_type, encounter_datetime, visit_id", encounter_type: "", encounter_provider: "provider_id, encounter_role_id", provider: "", person_name: "", obs: "encounter_id, concept_id, value_text", visit: "", visit_type: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "Uses encounter_type index + filesort. 0 Visit Note encounters for the traced patient, so obs/provider loads come from the mapping. Humanizer is editing this module (TASK-0013)."
+  - id: C-022
+    consumer: { kind: screen, name: "Notes: Save note (TASK-0013)", code: "resources/notes.resource.ts saveVisitNote" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/encounter", params: "{patient, encounterType=Visit Note, visit, location, form?, encounterProviders:[{provider, encounterRole=Clinician}], obs:[{concept=162169 (text of encounter note), value}]}", v: n/a }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { encounter: "WRITE", encounter_provider: "WRITE provider_id, encounter_role_id", encounter_role: "read (Clinician uuid from config)", obs: "WRITE concept_id=162169, value_text" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: true, reason: "chart write: human Save only; an AI-drafted note has no provenance marker (SEC-0132 -> C-100)" }
+    trace: code
+    notes: "Same conventions as esm-patient-notes-app."
+  - id: C-023
+    consumer: { kind: screen, name: "Checkout: patient's current bill", code: "resources/checkout.resource.ts usePatientBill" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/billing/bill", params: "patientUuid=<uuid> (no limit)", v: full }
+    backend_module: billing
+    tables: { cashier_bill: "patient_id, status, visit_id, receipt_number, cash_point_id, provider_id", cashier_bill_line_item: "bill_id, service_id, item_id, price, quantity, payment_status", cashier_bill_payment: "bill_id, payment_mode_id, amount, amount_tendered", cashier_bill_payment_attribute: "*", cashier_cash_point: "*", provider: "cashier", patient: "", person: "" }
+    classification: [FINANCIAL, PHI]
+    status: wired
+    human_approval: { required: false, reason: "read-only" }
+    trace: live-sql
+    notes: "W-02+W-04 (TASK-0015): custom rep (status, line items, payments, visit; no cashier/cash point/attributes; SEC-0073 removed), limit=100+paging, warning if not all bills loaded. Verified live on seeded PENDING and PAID bills (paymentStatus is not a property; line item field is status). Was: v=full over-fetches cashier, cash point and payment attributes (SEC-0073); a custom representation is accepted (verified 200). 0 bills in dev, so the line-item and payment loads come from the mapping."
+  - id: C-024
+    consumer: { kind: screen, name: "Checkout: payment modes", code: "resources/checkout.resource.ts usePaymentModes" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/billing/paymentMode", params: "", v: "custom:(uuid,name,retired)" }
+    backend_module: billing
+    tables: { cashier_payment_mode: "uuid, name, retired, sort_order", cashier_payment_mode_attribute_type: "" }
+    classification: [REFERENCE]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "Rows loaded from the knowledgebase (C-060)."
+  - id: C-025
+    consumer: { kind: screen, name: "Checkout: billable services (work units, modifiers)", code: "resources/checkout.resource.ts useBillableServices" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/billing/billableService", params: "(no limit)", v: "custom:(uuid,name,shortName)" }
+    backend_module: billing
+    tables: { cashier_billable_service: "uuid, name, short_name, service_status", cashier_item_price: "(eager, N+1)" }
+    classification: [REFERENCE]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "19 SQL statements for 15 services (prices lazy-loaded even with the custom rep). Default cap 50 is fine for the KB size."
+  - id: C-026
+    consumer: { kind: screen, name: "Checkout: unit rate, units, currency, modifier codes", code: "config billing.keyValues (agenticmrs-config.json)" }
+    operation: read
+    api: { method: GET, path: "/openmrs/spa/agenticmrs-config.json", params: "static frontend config generated by kb_sync.py", v: n/a }
+    backend_module: none (static file on the frontend nginx)
+    tables: {}
+    classification: [REFERENCE]
+    status: wired
+    human_approval: { required: false, reason: "content is billing KB (approved there)" }
+    trace: none
+    notes: "No DB. The backend copy (Initializer jsonkeyvalues) is held in memory, not in a table (0 global_property rows); the phone never reads it. Drift between this file and cashier_item_price surfaces as the price-mismatch alert."
+  - id: C-027
+    consumer: { kind: screen, name: "Checkout: take payment", code: "checkout.component.tsx handoff -> esm-billing-app (desktop billing-history)" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/billing/bill/{uuid}", params: "{payments:[{instanceType=paymentMode, amount, amountTendered}], status}", v: n/a }
+    backend_module: billing
+    tables: { cashier_bill: "WRITE status", cashier_bill_payment: "WRITE payment_mode_id, amount, amount_tendered, provider_id", cashier_bill_payment_attribute: "WRITE", cashier_seq_receipt_number_generator: "WRITE receipt sequence" }
+    classification: [FINANCIAL]
+    status: missing
+    human_approval: { required: true, reason: "money movement" }
+    trace: code
+    notes: "The phone hands off to the stock desktop billing page. A phone-native payment is W-17."
+  - id: C-028
+    consumer: { kind: screen, name: "Top-left menu: stock O3 apps (TASK-0013)", code: "shell/desktop-links.ts useRoutesRegistry" }
+    operation: read
+    api: { method: GET, path: "/openmrs/spa/routes.registry.json", params: "", v: n/a }
+    backend_module: none (static file)
+    tables: {}
+    classification: [OPERATIONAL]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: none
+    notes: "No DB. 'This patient' links open stock chart dashboards, which have their own O3 data paths."
+  - id: C-029
+    consumer: { kind: screen, name: "Recent patients (drawer, Patients tab)", code: "resources/patients.resource.ts rememberPatient" }
+    operation: read
+    api: { method: none, path: "(JS memory)", params: "", v: n/a }
+    backend_module: none
+    tables: {}
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: none
+    notes: "Memory only, wiped on sign-out (SEC-0082)."
+  - id: C-030
+    consumer: { kind: screen, name: "Design gallery + assistant mock client", code: "design-gallery/fixtures.ts, assistant/client.ts mockClient (config assistant.useMock)" }
+    operation: read
+    api: { method: none, path: "(fixtures)", params: "", v: n/a }
+    backend_module: none
+    tables: {}
+    classification: [OPERATIONAL]
+    status: mocked
+    human_approval: { required: false, reason: "" }
+    trace: none
+    notes: "Dev-only fixtures, off by default (navigation.showDesignGallery=false, assistant.useMock=false). Not a gap."
+
+  # ======================= 2. Assistant tools (ADR 0006) =======================
+  - id: C-040
+    consumer: { kind: service, name: "ai-gateway: /v1/status + /v1/assist session check", code: "docker/ai-gateway/app/server.py" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/session", params: "forwards the caller's Cookie; result cached briefly (SEC-0122)", v: default }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { provider: "(session currentProvider)", users: "(already in the HTTP session)" }
+    classification: [OPERATIONAL]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "ai-gateway has no DB connection. It receives only {message, screen, patientUuid} (SEC-0130). /status call = 1 SQL statement."
+  - id: C-041
+    consumer: { kind: bot-tool, name: "open_patient{query}", code: "assistant/executors.ts -> client.ts restPatientSearch" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/patient", params: "q=<query>&limit=10", v: "custom:(uuid,display,person:(...),identifiers:(...))" }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { patient: "", person: "", person_name: "(Lucene)", patient_identifier: "", patient_identifier_type: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "tap tier (navigation)" }
+    trace: live-sql
+    notes: "Same path as C-010 with limit 10. 1 hit opens the summary, more than 1 shows a picker."
+  - id: C-042
+    consumer: { kind: bot-tool, name: "open_screen{screen}", code: "assistant/executors.ts" }
+    operation: read
+    api: { method: none, path: "(navigation)", params: "", v: n/a }
+    backend_module: none
+    tables: {}
+    classification: [OPERATIONAL]
+    status: wired
+    human_approval: { required: false, reason: "tap tier" }
+    trace: none
+    notes: "No DB itself; the target screen loads its own connections (today C-005..9, summary C-011..18, vitals C-019, notes C-021, checkout C-023..26)."
+  - id: C-043
+    consumer: { kind: bot-tool, name: "show_tasks{filter}", code: "assistant/executors.ts -> /tasks#critical|#queue|#bills" }
+    operation: read
+    api: { method: none, path: "(navigation)", params: "", v: n/a }
+    backend_module: none
+    tables: {}
+    classification: [OPERATIONAL]
+    status: wired
+    human_approval: { required: false, reason: "tap tier" }
+    trace: none
+    notes: "W-01 fixed the inherited cap (Tasks critical list is now fully paged). Was: Tasks screen uses C-007, C-008 and C-009, so it inherits the critical-results cap (W-01)."
+  - id: C-044
+    consumer: { kind: bot-tool, name: "open_checkout{patientUuid}", code: "assistant/executors.ts" }
+    operation: read
+    api: { method: none, path: "(navigation)", params: "", v: n/a }
+    backend_module: none
+    tables: {}
+    classification: [OPERATIONAL]
+    status: wired
+    human_approval: { required: false, reason: "tap tier, read-only checkout" }
+    trace: none
+    notes: "Only for the patient already on screen. Checkout = C-023..C-026."
+  - id: C-045
+    consumer: { kind: bot-tool, name: "record_vitals{values}", code: "assistant/executors.ts -> vitals form with assistantDraft" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/encounter", params: "only via C-020 when the human taps Save", v: n/a }
+    backend_module: openmrs-core
+    tables: { encounter: "WRITE (via C-020)", obs: "WRITE (via C-020)", obs_reference_range: "WRITE (via C-020)" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: true, reason: "review tier: the bot never saves (ADR 0006)" }
+    trace: code
+    notes: "The bot fills a draft in navigation state only; no DB access until the human saves."
+  - id: C-046
+    consumer: { kind: bot-tool, name: "draft_note{text}", code: "assistant/executors.ts -> notes/new with assistantDraft" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/encounter", params: "only via C-022 when the human taps Save", v: n/a }
+    backend_module: openmrs-core
+    tables: { encounter: "WRITE (via C-022)", encounter_provider: "WRITE (via C-022)", obs: "WRITE value_text (via C-022)" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: true, reason: "review tier: the bot never saves; AI provenance not recorded (SEC-0132)" }
+    trace: code
+    notes: ""
+
+  # ======================= 3. Knowledgebase sync (knowledgebase/sync) =======================
+  - id: C-060
+    consumer: { kind: service, name: "kb_sync -> Initializer paymentmodes", code: "sync/generated/paymentmodes/*.csv (mounted, loaded at backend start / make kb-reload)" }
+    operation: write
+    api: { method: n/a, path: "Initializer domain paymentmodes", params: "", v: n/a }
+    backend_module: initializer + billing
+    tables: { cashier_payment_mode: "WRITE uuid, name, retired, sort_order", cashier_payment_mode_attribute_type: "WRITE" }
+    classification: [REFERENCE]
+    status: wired
+    human_approval: { required: true, reason: "billing KB content: status approved + approved_by" }
+    trace: code
+    notes: "5 KB modes present in DB (uuid prefix a9e1c003)."
+  - id: C-061
+    consumer: { kind: service, name: "kb_sync -> Initializer billableservices", code: "sync/generated/billableservices/*.csv" }
+    operation: write
+    api: { method: n/a, path: "Initializer domain billableservices", params: "", v: n/a }
+    backend_module: initializer + billing
+    tables: { cashier_billable_service: "WRITE uuid, name, short_name, service_status" }
+    classification: [REFERENCE]
+    status: wired
+    human_approval: { required: true, reason: "billing KB content" }
+    trace: code
+    notes: "Work units (a9e1c001) present."
+  - id: C-062
+    consumer: { kind: service, name: "kb_sync -> Initializer cashieritemprices", code: "sync/generated/cashieritemprices/*.csv" }
+    operation: write
+    api: { method: n/a, path: "Initializer domain cashieritemprices", params: "", v: n/a }
+    backend_module: initializer + billing
+    tables: { cashier_item_price: "WRITE service_id, payment_mode_id, price, name" }
+    classification: [REFERENCE]
+    status: wired
+    human_approval: { required: true, reason: "prices = money" }
+    trace: code
+    notes: "One price row per service x payment mode."
+  - id: C-063
+    consumer: { kind: service, name: "kb_sync -> Initializer conceptreferencerange", code: "sync/generated/conceptreferencerange/*.csv" }
+    operation: write
+    api: { method: n/a, path: "Initializer domain conceptreferencerange", params: "", v: n/a }
+    backend_module: initializer + openmrs-core 2.7+
+    tables: { concept_reference_range: "WRITE concept_id, hi/low absolute/critical/normal, criteria" }
+    classification: [REFERENCE]
+    status: wired
+    human_approval: { required: true, reason: "clinical (lab ranges) sign-off" }
+    trace: code
+    notes: "10 KB ranges present (a9e1c004). They drive obs.interpretation, and so critical flags."
+  - id: C-064
+    consumer: { kind: service, name: "kb_sync -> Initializer attributetypes (Provider)", code: "sync/generated/attributetypes/*.csv" }
+    operation: write
+    api: { method: n/a, path: "Initializer domain attributetypes", params: "", v: n/a }
+    backend_module: initializer + openmrs-core
+    tables: { provider_attribute_type: "WRITE uuid, name, datatype, min/max occurs" }
+    classification: [REFERENCE]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "9 types present (a9e1c005)."
+  - id: C-065
+    consumer: { kind: service, name: "kb_sync -> Initializer jsonkeyvalues + frontend config", code: "sync/generated/jsonkeyvalues, sync/generated/frontend/agenticmrs-config.json" }
+    operation: write
+    api: { method: n/a, path: "Initializer domain jsonkeyvalues (in memory) + static SPA config", params: "", v: n/a }
+    backend_module: initializer
+    tables: {}
+    classification: [REFERENCE]
+    status: wired
+    human_approval: { required: true, reason: "billing KB content" }
+    trace: code
+    notes: "No table: Initializer keeps key-values in memory (0 agenticmrs.* rows in global_property). Initializer checksums are files under /openmrs/data/configuration_checksums, not DB."
+  - id: C-066
+    consumer: { kind: service, name: "load_providers.py (make seed)", code: "knowledgebase/sync/load_providers.py" }
+    operation: read+write
+    api: { method: "GET, POST", path: "/ws/rest/v1/providerattributetype/{uuid}, /provider?q=<id>&v=full, POST /person, POST /provider, POST /provider/{uuid}/attribute[/{uuid}]", params: "Basic auth", v: full }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { provider_attribute_type: "", provider: "WRITE person_id, identifier", provider_attribute: "WRITE attribute_type_id, value_reference", person: "WRITE gender", person_name: "WRITE given_name, family_name", person_address: "(read via v=full)", person_attribute: "(read via v=full)", users: "WRITE user_property via Basic auth" }
+    classification: [PII]
+    status: wired
+    human_approval: { required: false, reason: "synthetic staff only in dev; real staff data = PII handling" }
+    trace: live-sql
+    notes: "Reads traced live (kbv_provider_search: 37 SQL statements per v=full search); writes from code. One v=full search per provider (N calls). Basic auth on every call writes user_property each time."
+  - id: C-067
+    consumer: { kind: service, name: "kb_verify.py (make kb-verify)", code: "knowledgebase/sync/kb_verify.py" }
+    operation: read
+    api: { method: GET, path: "/billing/paymentMode/{uuid}, /billing/billableService/{uuid}?v=full, /concept/{uuid}?v=full, /providerattributetype/{uuid}, /provider?q=<id>", params: "Basic auth", v: "full / default" }
+    backend_module: billing + openmrs-core
+    tables: { cashier_payment_mode: "", cashier_billable_service: "", cashier_item_price: "price", concept: "datatype, units", concept_numeric: "units", concept_name: "", concept_answer: "", concept_set: "", concept_description: "", concept_attribute: "", concept_complex: "", concept_map_type: "", provider_attribute_type: "", provider: "identifier", provider_attribute: "" }
+    classification: [REFERENCE, PII]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "One call per KB item (fine at this size). Identifier not URL-encoded (SEC-0015)."
+
+  # ======================= 4. Planned Phase-1/2 screens (not built on the phone) =======================
+  - id: C-080
+    consumer: { kind: planned-screen, name: "Registration / intake", code: "plan.md §1, patient-list-search.md; desktop: esm-patient-registration-app" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/idgen/identifiersource/{uuid}/identifier then /ws/rest/v1/patient", params: "{person:{names, gender, birthdate, addresses, attributes}, identifiers}", v: n/a }
+    backend_module: openmrs-core + idgen
+    tables: { person: "WRITE", person_name: "WRITE", person_address: "WRITE", person_attribute: "WRITE phone", patient: "WRITE", patient_identifier: "WRITE", idgen_identifier_source: "read", idgen_seq_id_gen: "WRITE next sequence", idgen_log_entry: "WRITE" }
+    classification: [PHI]
+    status: missing
+    human_approval: { required: true, reason: "PHI handling (new patient identity); duplicate-check policy" }
+    trace: code
+    notes: "Existing O3 endpoints; no new backend. Dup check: GET /patient?q= before create."
+  - id: C-081
+    consumer: { kind: planned-screen, name: "Edit demographics / phone; phone-number search", code: "patient-list-search.md 'Not built: phone-number search'" }
+    operation: read+write
+    api: { method: "GET, POST", path: "/ws/rest/v1/patient?q=<phone>, POST /ws/rest/v1/person/{uuid}/attribute", params: "needs person_attribute_type.searchable=1 for the phone attribute (config)", v: custom }
+    backend_module: openmrs-core
+    tables: { person_attribute: "value, person_attribute_type_id", person_attribute_type: "searchable" }
+    classification: [PHI]
+    status: missing
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "Config (Initializer personattributetypes), not code."
+  - id: C-082
+    consumer: { kind: planned-screen, name: "Appointments today (Patients segment, Today, front desk)", code: "patient-list-search.md; desktop: esm-appointments-app" }
+    operation: read
+    api: { method: "GET or POST", path: "/ws/rest/v1/appointment/all?forDate=<ISO datetime> or POST /ws/rest/v1/appointments/search {startDate}", params: "date-only forDate returns 500 (Unparseable date); full ISO datetime works", v: default }
+    backend_module: appointments
+    tables: { patient_appointment: "patient_id, start_date_time, status, appointment_service_id, location_id, provider_id", patient_appointment_occurrence: "", appointment_service: "", appointment_service_type: "", appointment_service_attribute: "", appointment_service_weekly_availability: "", appointment_speciality: "", patient: "", person: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "W-09 (TASK-0015): POST /appointments/search {startDate,endDate} with full ISO date-times on the Patients segment, Today section and patient screen. The module IGNORES locationUuid and has no paging (returns all in range): count is complete, location scope applied on the phone (SEC-0153). Verified live on seeded appointments. Was: Both read endpoints traced (1 SQL statement each, 0 rows in dev). No index on patient_appointment.start_date_time (only FKs)."
+  - id: C-083
+    consumer: { kind: planned-screen, name: "Book / reschedule / check-in appointment", code: "plan.md §9 Phase 1 journey" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/appointment, /ws/rest/v1/appointments/{uuid}/status-change", params: "{patientUuid, serviceUuid, startDateTime, endDateTime, locationUuid, providers}", v: n/a }
+    backend_module: appointments
+    tables: { patient_appointment: "WRITE", patient_appointment_provider: "WRITE", patient_appointment_audit: "WRITE (module's own audit)" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "W-09 (TASK-0015): book = POST /appointment (sheet, 'Book' tap), check in = POST /appointments/{uuid}/status-change {toStatus: CheckedIn} (one tap). Both verified live and reverted (no undo-status-change endpoint: 404; reverted with toStatus Scheduled; test booking cancelled)."
+  - id: C-084
+    consumer: { kind: planned-screen, name: "Queue check-in (add patient to a queue)", code: "patient-list-search.md, today.md; desktop: esm-service-queues-app" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/visit-queue-entry", params: "{visit:{patient, visitType, location, startDatetime}, queueEntry:{queue, patient, status, priority, startedAt}} (or existing visit)", v: n/a }
+    backend_module: queue + openmrs-core
+    tables: { visit: "WRITE (if new)", queue_entry: "WRITE queue_id, patient_id, status, priority, started_at, visit_id, location_waiting_for", queue: "read (GET /queue: traced)", queue_room: "(optional)" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "W-10 (TASK-0015): 'Add to queue' sheet on the summary (GET /queue?location=<session>, priority chips in queue order, Waiting status by config name); POST /visit-queue-entry {visit, queueEntry}; with no active visit the same tap starts the visit first (said in the sheet). Verified live (201/201). Was: GET /queue traced live (queue + concept_name). Persona-to-queue mapping is config (persona agent)."
+  - id: C-085
+    consumer: { kind: planned-screen, name: "Queue status change (call next, in service, done)", code: "today.md status rules" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/queue-entry/transition", params: "{queueEntryToTransition, newQueue?, newStatus, transitionDate}", v: n/a }
+    backend_module: queue
+    tables: { queue_entry: "WRITE ended_at on old, INSERT new (queue_coming_from)" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "W-10 (TASK-0015): Queue screen: Call in = POST /queue-entry/transition {newStatus: In Service}; Done = POST /queue-entry/{uuid} {endedAt}; Call next (asks first) = backend order (sortWeight from priority, then longest wait). Verified live (200/200) on a test entry."
+  - id: C-086
+    consumer: { kind: planned-screen, name: "Visit start (vitals/notes 'No active visit' sheet, J4.6)", code: "vitals-capture.md: 'we do not start visits from the phone yet'" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/visit", params: "{patient, visitType, location, startDatetime}; visit types: GET /visittype (traced)", v: n/a }
+    backend_module: openmrs-core
+    tables: { visit: "WRITE patient_id, visit_type_id, location_id, date_started", visit_attribute: "WRITE (optional)", visit_attribute_type: "read", visit_type: "read" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "W-08 (TASK-0015): 'Start visit' sheet (GET /visittype, config visit.defaultVisitTypeUuid pre-selected, session location) on Vitals/New note (opens on arrival, 1 tap) and the summary; POST /visit only on the human tap. Verified live (201, screen refreshes in place). Was: Existing endpoint; the +1 tap is in the tap budget."
+  - id: C-087
+    consumer: { kind: planned-screen, name: "Visit end", code: "patient-summary.md actions sheet" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/visit/{uuid}", params: "{stopDatetime}", v: n/a }
+    backend_module: openmrs-core
+    tables: { visit: "WRITE date_stopped" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "W-08 (TASK-0015): 'End visit' on the summary behind a confirm sheet; POST /visit/{uuid} {stopDatetime}. Verified live (200). No billing side effects. Was: Ending a visit may later trigger billing rules (episode module); keep it a plain visit update for now."
+  - id: C-088
+    consumer: { kind: planned-screen, name: "Orders: list active orders", code: "patient-summary.md; plan.md chart scope" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/order", params: "patient=<uuid>&careSetting=<outpatient>&status=ACTIVE", v: "custom (not default)" }
+    backend_module: openmrs-core
+    tables: { orders: "patient_id, order_type_id, care_setting, date_activated, date_stopped", order_type: "", drug_order: "", test_order: "", referral_order: "", care_setting: "" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "W-13 (TASK-0015): read-only Orders screen (menu -> This patient -> Orders): GET /order?patient&careSetting=<config>&status=ACTIVE&limit=100&totalCount + paging, custom rep with fields common to all order types (a drug-only field fails on test orders; 'type' is not a rep property). Verified live on seeded drug orders. Was: Traced (0 orders in dev)."
+  - id: C-089
+    consumer: { kind: planned-screen, name: "Orders: place lab / drug order", code: "plan.md §9 Phase 1 journey 'orders'" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/encounter (orders[]) or /ws/rest/v1/order", params: "{type: testorder|drugorder, patient, concept/drug, orderer, careSetting, encounter, dose...}", v: n/a }
+    backend_module: openmrs-core
+    tables: { encounter: "WRITE", encounter_provider: "WRITE", orders: "WRITE", drug_order: "WRITE", test_order: "WRITE" }
+    classification: [PHI]
+    status: missing
+    human_approval: { required: true, reason: "clinical logic + order signing; no AI path (ADR 0006: no order tool)" }
+    trace: code
+    notes: "Reuse esm-patient-orders conventions (order basket)."
+  - id: C-090
+    consumer: { kind: planned-screen, name: "Results: lab results + reports", code: "tap-budgets.md J3, patient-summary.md; desktop: esm-patient-tests-app" }
+    operation: read
+    api: { method: GET, path: "/ws/fhir2/R4/Observation?patient&category=laboratory (as C-013, paged) + /ws/fhir2/R4/DiagnosticReport?patient", params: "_count, paging", v: n/a }
+    backend_module: fhir2
+    tables: { obs: "", obs_reference_range: "", fhir_diagnostic_report: "subject_id, status, issued", concept: "", encounter: "", fhir_encounter_class_map: "(Encounter refs)" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "W-13 (TASK-0015): read-only Results screen: FHIR Observation?patient&category=laboratory&_sort=-date&_count=50, 'Show more' follows link[next] (useSWRInfinite), 'Showing n of total'; flags and normal ranges from the backend. Verified live (forced _count=10 -> 2 pages). DiagnosticReport not shown yet (0 rows in dev). Was: DiagnosticReport traced (fhir_diagnostic_report). Read-only."
+  - id: C-091
+    consumer: { kind: planned-screen, name: "Medication dispense", code: "plan.md pharmacy; desktop: esm-dispensing-app" }
+    operation: read+write
+    api: { method: "GET, POST", path: "/ws/rest/v1/medicationdispense?patient=<uuid>, POST /ws/rest/v1/medicationdispense (or FHIR MedicationDispense)", params: "", v: default }
+    backend_module: openmrs-core 2.6+ (medication_dispense)
+    tables: { medication_dispense: "WRITE patient_id, encounter_id, drug_id, drug_order_id, quantity, status, date_handed_over" }
+    classification: [PHI]
+    status: missing
+    human_approval: { required: true, reason: "clinical (pharmacy) + stock" }
+    trace: live-sql
+    notes: "GET traced (medication_dispense). Stock decrement is a separate stockmanagement path, out of scope."
+  - id: C-092
+    consumer: { kind: planned-screen, name: "Allergies: record / edit / 'No known allergies'", code: "patient-summary.md 'Record' action (now links to desktop chart)" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/patient/{uuid}/allergy (REST, as esm-patient-allergies-app) or FHIR AllergyIntolerance", params: "{allergen:{allergenType, codedAllergen}, severity, reactions[], comment}", v: n/a }
+    backend_module: openmrs-core
+    tables: { allergy: "WRITE", allergy_reaction: "WRITE", patient: "WRITE allergy_status (NKA)" }
+    classification: [PHI]
+    status: missing
+    human_approval: { required: true, reason: "clinical safety data (safety strip)" }
+    trace: code
+    notes: "GET /patient/{uuid}/allergy traced live. NKA is patient.allergy_status, which FHIR does not expose, so use REST for it."
+  - id: C-093
+    consumer: { kind: planned-screen, name: "Conditions: add / resolve", code: "patient-summary.md; desktop: esm-patient-conditions-app" }
+    operation: write
+    api: { method: "POST, PUT", path: "/ws/fhir2/R4/Condition", params: "", v: n/a }
+    backend_module: fhir2
+    tables: { conditions: "WRITE" }
+    classification: [PHI]
+    status: missing
+    human_approval: { required: true, reason: "clinical record" }
+    trace: code
+    notes: ""
+  - id: C-094
+    consumer: { kind: planned-screen, name: "Charge capture: create bill with work-unit code", code: "checkout.md 'Pre-selected work-unit code: deterministic rule (new episode -> OP-NEW, open -> OP-FU)'" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/billing/bill", params: "{patient, visit, cashPoint, cashier, status: PENDING, lineItems:[{billableService, price, priceName, quantity}]}", v: n/a }
+    backend_module: billing (+ agenticmrs-episodes for the OP-NEW/OP-FU rule)
+    tables: { cashier_bill: "WRITE", cashier_bill_line_item: "WRITE", cashier_seq_receipt_number_generator: "WRITE", cashier_item_price: "read" }
+    classification: [FINANCIAL, PHI]
+    status: needs-new-table
+    human_approval: { required: true, reason: "billing output; rule owned by billing + human sign-off" }
+    trace: code
+    notes: "The bill endpoint exists. The 'new vs open episode' rule needs agenticmrs-episodes (new module and tables, ADR)."
+  - id: C-095
+    consumer: { kind: planned-screen, name: "Payment on the phone: cash, card, UPI, Bitcoin; split; idempotent", code: "checkout.md steps 2-4, plan.md §8" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/billing/bill/{uuid} (cash/insurance, existing) + agenticmrs-payments API (UPI/card/BTCPay, new)", params: "idempotency key per attempt (not supported by billing module)", v: n/a }
+    backend_module: billing + agenticmrs-payments (new)
+    tables: { cashier_bill_payment: "WRITE", cashier_bill_payment_attribute: "WRITE gateway reference", cashier_bill: "WRITE status" }
+    classification: [FINANCIAL]
+    status: needs-new-endpoint
+    human_approval: { required: true, reason: "money movement" }
+    trace: code
+    notes: "Cash can use the existing bill POST. Double-tap protection needs a server idempotency key, which means a new endpoint or module."
+  - id: C-096
+    consumer: { kind: planned-screen, name: "Credentialing: staff list, licence expiry", code: "plan.md Phase 2 'Credentialing module + expiry alerts'" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/provider", params: "limit=100 + paging", v: "custom:(uuid,identifier,retired,person:(display),attributes:(attributeType:(uuid,display),value,voided))" }
+    backend_module: openmrs-core (+ agenticmrs-credentialing later)
+    tables: { provider: "identifier, person_id, retired", provider_attribute: "attribute_type_id, value_reference", provider_attribute_type: "", person: "", person_name: "" }
+    classification: [PII]
+    status: missing
+    human_approval: { required: false, reason: "read-only; privilege enforcement from credentials = roles/privileges -> human approval" }
+    trace: live-sql
+    notes: "v=full traced: 16 SQL statements and 40 KB for 6 providers (address/attributes). Use the custom rep. Expiry alerts/digest need a scheduled job (agenticmrs-credentialing)."
+  - id: C-097
+    consumer: { kind: planned-screen, name: "Credentialing: edit credential", code: "plan.md Phase 2" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/provider/{uuid}/attribute[/{uuid}]", params: "{attributeType, value}", v: n/a }
+    backend_module: openmrs-core
+    tables: { provider_attribute: "WRITE" }
+    classification: [PII]
+    status: missing
+    human_approval: { required: false, reason: "who may edit = permission matrix (persona)" }
+    trace: code
+    notes: "Same path load_providers.py uses."
+  - id: C-098
+    consumer: { kind: planned-screen, name: "Audit log (chart reads + writes, assistant use)", code: "SEC-0072, SEC-0081, SEC-0123; plan.md §10" }
+    operation: read+write
+    api: { method: n/a, path: "none exists", params: "", v: n/a }
+    backend_module: "new (openmrs-module-auditlog, or core Envers auditing if confirmed for 2.8; plus a read-access filter)"
+    tables: {}
+    classification: [PHI, OPERATIONAL]
+    status: needs-new-table
+    human_approval: { required: true, reason: "PHI handling; ADR" }
+    trace: none
+    notes: "Dev DB has no audit tables (no *_audit; only patient_appointment_audit for appointments). REST/FHIR GETs are not logged anywhere."
+  - id: C-099
+    consumer: { kind: planned-screen, name: "Vitals: record who confirmed a critical value", code: "SEC-0083, vitals-capture.md Handoffs" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/encounter (extra obs or obs.comments) - TBD", params: "", v: n/a }
+    backend_module: openmrs-core (convention) or new
+    tables: { obs: "WRITE comments / extra concept (if convention chosen)" }
+    classification: [PHI]
+    status: needs-new-endpoint
+    human_approval: { required: true, reason: "clinical logic" }
+    trace: none
+    notes: "Decision needed: an obs convention (no schema change) or a new table. ADR."
+  - id: C-100
+    consumer: { kind: planned-screen, name: "Notes: AI-assisted provenance", code: "SEC-0132" }
+    operation: write
+    api: { method: POST, path: "/ws/rest/v1/encounter - TBD field", params: "", v: n/a }
+    backend_module: openmrs-core (convention) or new
+    tables: { obs: "WRITE form_namespace_and_path or comments (candidate)" }
+    classification: [PHI]
+    status: needs-new-endpoint
+    human_approval: { required: true, reason: "clinical/compliance decision" }
+    trace: none
+    notes: "No encounter_attribute table in this core. Candidates: obs.comments, obs.form_namespace_and_path, or an encounter_provider with an 'AI-assisted' role. ADR."
+  - id: C-101
+    consumer: { kind: planned-screen, name: "Episode of care: start/edit/end (TASK-0029)", code: "TASK-0031 H1, ADR 0009" }
+    operation: read+write
+    api: { method: "GET, POST, DELETE", path: "/ws/rest/v1/programenrollment", params: "patient=<uuid>; body {patient, program: b6a91e34-324c-4a29-b525-438fc91530c9, dateEnrolled, attributes}", v: "custom:(uuid,program:(uuid),dateEnrolled,dateCompleted,location,attributes)" }
+    backend_module: openmrs-core (webservices.rest); fhir2 EpisodeOfCare read
+    tables: { patient_program: "patient_id, program_id, date_enrolled, date_completed, location_id", patient_program_attribute: "attribute_type_id, value_reference (Episode title)", program: "uuid", program_attribute_type: "uuid" }
+    classification: [PHI]
+    status: partial
+    human_approval: { required: false, reason: "owner approved additive data model 2026-12-06" }
+    trace: code
+    notes: "TASK-0031: decided = core patient_program (no new table), verified over REST 2026-12-06. Phone UI = TASK-0029. The OP-NEW/OP-FU billing rule from plan.md is NOT part of this (billing output = human approval). BUG-0017: a second OPEN enrollment of this program for the same patient is refused (400, globalErrors code agenticmrsepisodes.error.openEnrollmentExists) by the agenticmrsepisodes PatientProgram validator; programs listed in global property agenticmrsepisodes.singleOpenProgramUuids. BUG-0022: free text is stored HTML-encoded (& < > -> &amp; &lt; &gt;) by the legacyui XSSFilter on every non-GET body (O3 distro behaviour); readers decode for display."
+  - id: C-103
+    consumer: { kind: planned-screen, name: "Episode of care: group encounters/notes/tests (TASK-0029)", code: "TASK-0031 H2, ADR 0009" }
+    operation: read+write
+    api: { method: "GET, POST, DELETE", path: "/ws/rest/v1/agenticmrs/episodeencounter", params: "patient= | episode= | encounter=; body {episode, encounter}", v: "default: uuid, episode REF, encounter (uuid,display,encounterDatetime)" }
+    backend_module: agenticmrsepisodes 1.0.0 (new, src/backend-modules/agenticmrs-episodes)
+    tables: { agenticmrs_episode_encounter: "patient_program_id, encounter_id, voided (NEW)", patient_program: "patient_id", encounter: "patient_id, encounter_datetime" }
+    classification: [PHI]
+    status: partial
+    human_approval: { required: false, reason: "owner approved additive tables 2026-12-06" }
+    trace: code
+    notes: "NEW table (forward-only idempotent Liquibase). Verified live: link, idempotent re-link, cross-patient 400, search by patient/episode/encounter, void + un-void. SEC-0761 (privilege scope). BUG-0021: search results (REF rep) now carry episode REF + encounter (uuid,display,encounterDatetime); errors are {error:{message,code}} without stack trace."
+  - id: C-104
+    consumer: { kind: planned-screen, name: "Care plan card: add/list care plans (TASK-0029)", code: "TASK-0031 H3, ADR 0009" }
+    operation: read+write
+    api: { method: "GET, POST", path: "/ws/rest/v1/programenrollment", params: "program in {45c64aec (General), d15aba8b (Oncology)}; attributes Care plan description fa0261af, Care plan goal ea2c961a", v: custom }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { patient_program: "program_id, date_enrolled, date_completed", patient_program_attribute: "value_reference (free-text description/goals)" }
+    classification: [PHI]
+    status: partial
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "Card also reads orders (C-0xx orders), appointments search, relationships (C-105). Free-text attributes may carry clinical narrative (PHI): security handoff in TASK-0031. BUG-0018: one active plan per program per patient (400 otherwise, same validator/GP as C-101). Free text stored HTML-encoded by legacyui XSSFilter (BUG-0022)."
+  - id: C-105
+    consumer: { kind: planned-screen, name: "Family, PCP, health care proxy, specialists (TASK-0029)", code: "TASK-0031 H4" }
+    operation: read+write
+    api: { method: "GET, POST, DELETE", path: "/ws/rest/v1/relationship", params: "person=<patientUuid>; body {personA, relationshipType, personB, startDate}", v: "custom:(uuid,personA,personB,relationshipType,startDate,endDate)" }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { relationship: "person_a, person_b, relationship, start_date, end_date", relationship_type: "a_is_to_b, b_is_to_a", person: "person_id", person_name: "names" }
+    classification: [PHI]
+    status: partial
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "New relationship types via Initializer (PCP, Health care proxy, Specialist, Spouse, Partner, Grandparent, Guardian). Verified live."
+  - id: C-106
+    consumer: { kind: planned-screen, name: "Location picker: save default location (TASK-0028)", code: "TASK-0031 H5" }
+    operation: read+write
+    api: { method: "GET, POST", path: "/ws/rest/v1/user/<uuid>", params: "{userProperties: full map + defaultLocation}", v: "custom:(userProperties)" }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { user_property: "user_id, property=defaultLocation, property_value" }
+    classification: [OPERATIONAL]
+    status: partial
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "POST replaces the whole map (verified) - send existing keys back. user_property also holds the Nostr nsec (TASK-0021) and is returned by GET /session - existing SEC-021x."
+  - id: C-107
+    consumer: { kind: planned-screen, name: "Patient photo (avatar edit, TASK-0029)", code: "TASK-0031 H6" }
+    operation: read+write
+    api: { method: "POST, GET", path: "/ws/rest/v1/obs (multipart) ; /ws/rest/v1/obs/<uuid>/value", params: "concept 736e8771-e501-4615-bfa7-570c03f4bef5 (Patient Identification Photo)", v: custom }
+    backend_module: openmrs-core (complex obs, ImageHandler)
+    tables: { obs: "person_id, concept_id, value_complex (file name)" }
+    classification: [PHI]
+    status: partial
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "Image file stored on the backend data volume (complex_obs dir), not in the DB. Verified upload + view back + void."
+  - id: C-108
+    consumer: { kind: planned-screen, name: "Results: photo / PDF upload (TASK-0030)", code: "TASK-0031 H7" }
+    operation: read+write
+    api: { method: "POST, GET, DELETE", path: "/ws/rest/v1/attachment ; /attachment/<uuid>/bytes", params: "multipart file, patient, fileCaption (required)", v: full }
+    backend_module: attachments 4.1.0
+    tables: { obs: "person_id, concept_id (ATT IMAGE/ATT DEFAULT), value_complex, comments (caption)" }
+    classification: [PHI]
+    status: partial
+    human_approval: { required: false, reason: "" }
+    trace: code
+    notes: "Allowed jpeg/jpg/png/pdf, upload max 5 MB (413 above), images stored resized. Verified live, test rows voided. Caption is free text (PHI)."
+  - id: C-109
+    consumer: { kind: planned-screen, name: "Vitals: custom metrics (TASK-0030)", code: "TASK-0031 H8" }
+    operation: read+write
+    api: { method: "GET, POST", path: "/ws/rest/v1/concept ; /concept/d74a7d78-2884-4165-94d2-e09329963fd8", params: "Numeric concept with units + ranges; set members", v: custom }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { concept: "datatype_id, class_id, is_set", concept_name: "name", concept_numeric: "units, hi/low normal/absolute/critical", concept_set: "concept_set, concept_id, sort_weight" }
+    classification: [REFERENCE]
+    status: partial
+    human_approval: { required: true, reason: "admin-defined metric ranges are clinical reference data (admin = accountable); knowledgebase is the source for approved ranges" }
+    trace: code
+    notes: "Verified create (Numeric + ranges) and set membership over REST; test concept retired."
+  - id: C-110
+    consumer: { kind: planned-screen, name: "Results: groups Chemistry/Hematology/Pathology/Radiology/Microbiology/Other (TASK-0030)", code: "TASK-0031 H9" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/concept/7a29549f-b359-4eb1-8eed-d60061d060ad", params: "", v: "custom:(setMembers:(uuid,names,setMembers:(uuid,setMembers:(uuid))))" }
+    backend_module: openmrs-core; Initializer concepts (docker/initializer/concepts/agenticmrs-chart.csv)
+    tables: { concept: "uuid, is_set", concept_set: "concept_set, concept_id", concept_name: "SHORT name" }
+    classification: [REFERENCE]
+    status: partial
+    human_approval: { required: false, reason: "grouping is display config; clinician review of the grouping parked in DEFERRED" }
+    trace: code
+    notes: "Blood gas group empty (no ABG concepts in the dictionary)."
+  - id: C-111
+    consumer: { kind: planned-screen, name: "Orders: order sets tab (TASK-0030)", code: "TASK-0031 H10" }
+    operation: read
+    api: { method: GET, path: "/ws/rest/v1/orderset", params: "", v: "custom:(uuid,display,orderSetMembers:(orderType,concept,orderTemplate))" }
+    backend_module: openmrs-core (webservices.rest)
+    tables: { order_set: "name, operator, category", order_set_member: "order_type, concept_id, order_template" }
+    classification: [REFERENCE]
+    status: partial
+    human_approval: { required: true, reason: "order-set content is clinical content (sign-off); only a DEMO lab set exists" }
+    trace: code
+    notes: "Initializer 2.12 has no order-set loader; sets are created over REST. Demo set 'Demo: basic labs' 3d9144a4-5d31-4260-8221-0fbd6f243f69."
+  - id: C-102
+    consumer: { kind: planned-screen, name: "Patient list: safety indicators per row (allergies, critical result)", code: "patient-list-search.md 'Not built: safety indicators per row'" }
+    operation: read
+    api: { method: GET, path: "/ws/fhir2/R4/AllergyIntolerance?patient=<uuid1>,<uuid2>,...&_summary=data (OR list)", params: "one call per list page, not per row", v: n/a }
+    backend_module: fhir2
+    tables: { allergy: "patient_id", obs: "interpretation (critical)" }
+    classification: [PHI]
+    status: wired
+    human_approval: { required: false, reason: "" }
+    trace: live-sql
+    notes: "W-16 (TASK-0015): 'Allergies'/'Severe allergy'/'Critical result' badges on Today, Patients (visits, appointments, search, recent), Tasks and Queue rows. ONE AllergyIntolerance?patient=<up to 50 uuids> per screen (sent once the lists settle; next pages followed); critical set = W-01's fully paged today set. A failed batch shows 'Allergies not checked'. Verified live (1 request on Today, OR-list proven with 4 seeded patients/7 allergies). Patient flags per row not included (no batch endpoint). Was: fhir2 accepts the comma OR-list (200), but the 2-patient test had only one patient with allergies, so not fully proven. Critical-per-row has no batch filter (see C-009), so it needs a new endpoint or the W-01 paging."
+
+# ======================= Wiring plan (quick wins first) =======================
+# owner: humanizer = phone frontend (esm-agenticmrs-ui); setup = gateway/compose/seed/config; schema = DB/ADR/Liquibase;
+# billing/payments/people/patient-journey/security = feature agents. effort: S (<1 day) | M (1-3 days) | L (module / >3 days).
+# new: none | config | migration (index/changeSet on an existing table) | new-endpoint | new-module | new-table. All "none" items reuse existing O3 REST/FHIR endpoints.
+wiring_plan:
+  - { id: W-01, title: "Critical results: page through all of today's lab results (follow FHIR link[next]) before filtering; show 'checked N results' and fail loudly if paging stops", connections: [C-009, C-043], owner: humanizer, api: "GET /ws/fhir2/R4/Observation?category=laboratory&date=ge<today>&_count=100 + link[relation=next]", effort: S, new: none, human_approval: false, why: "Safety: a critical result after the 100th lab of the day is not shown today" }
+  - { id: W-02, title: "Explicit limits + paging on every REST list (today visits, queue entries, pending bills, patient bills)", connections: [C-005, C-007, C-008, C-023], owner: humanizer, api: "&limit=100 + links[rel=next] (REST); queue-entry has no limit today, so it is capped at 50", effort: S, new: none, human_approval: false, why: "Silent truncation at 50/100" }
+  - { id: W-03, cross_cutting: true, title: "Seed synthetic data for paths that have never returned rows: queue entries, PENDING/PAID bills, appointments, drug orders, patient flags, Visit Note encounters", connections: [C-007, C-008, C-014, C-015, C-021, C-023, C-082, C-088], owner: setup, api: "existing REST POSTs in docker/seed (Synthea + generated)", effort: S, new: none, human_approval: false, why: "Wired code is untested against real-shaped rows; bills must use KB prices" }
+  - { id: W-04, cross_cutting: true, title: "Minimum-necessary representations: bill custom rep (SEC-0073), conceptreferencerange custom rep, login locations _elements=id,name, provider custom rep", connections: [C-023, C-019, C-002, C-096], owner: humanizer, api: "v=custom:(...) (verified accepted by billing 2.5.0); FHIR _elements without _summary", effort: S, new: none, human_approval: false, why: "Less PHI/financial data on the phone, smaller payloads" }
+  - { id: W-05, cross_cutting: true, title: "Scope Today/Tasks to the session location (and queue) by default; persona matrix picks the default", connections: [C-005, C-007, C-008, C-009], owner: "humanizer + persona", api: "visit?location=<session>, queue-entry?location=<session>&queue=<cfg> (both verified)", effort: S, new: config, human_approval: false, why: "SEC-0080 (clinic-wide lists); also cuts row counts" }
+  - { id: W-06, cross_cutting: true, title: "Add indexes visit(date_started) and cashier_bill(status); consider obs(interpretation, obs_datetime) and patient_appointment(start_date_time)", connections: [C-005, C-006, C-008, C-009, C-082], owner: schema, api: "Liquibase changeSet with preConditions (idempotent) in an AgenticMRS module, or an upstream PR", effort: S, new: migration, human_approval: true, why: "Full scans confirmed by EXPLAIN. Touches O3 core/module tables, so it needs an ADR + human approval (schema rule: do not alter O3 core)" }
+  - { id: W-07, title: "Active medicines: keep the client-side active filter, page past 100, report fhir2 status=active NPE upstream", connections: [C-015], owner: "humanizer (+ setup for W-03 data)", api: "GET /ws/fhir2/R4/MedicationRequest?patient&_count=100 + link[next]", effort: S, new: none, human_approval: false, why: "fhir2 4.3.0 returns 500 on &status=active" }
+  - { id: W-08, title: "Start / end visit from the phone (J4.6), replacing 'Open full chart to start a visit'", connections: [C-086, C-087, C-018], owner: humanizer, api: "GET /visittype; POST /visit; POST /visit/{uuid} {stopDatetime}", effort: S, new: none, human_approval: false, why: "Vitals and notes can't be saved without an active visit" }
+  - { id: W-09, title: "Appointments segment (Patients tab + Today) for front desk, then book/check-in", connections: [C-082, C-083], owner: humanizer, api: "GET /appointment/all?forDate=<ISO datetime> (date-only = 500) or POST /appointments/search", effort: M, new: none, human_approval: false, why: "Spec'd default for front desk; missing" }
+  - { id: W-10, title: "Queue check-in and status transitions", connections: [C-084, C-085], owner: "humanizer (+ persona for queue mapping)", api: "GET /queue; POST /visit-queue-entry; POST /queue-entry/transition", effort: M, new: config, human_approval: false, why: "Today's Waiting/In consult counts need real queue entries" }
+  - { id: W-11, title: "Phone-number search: mark the phone person-attribute type searchable", connections: [C-081, C-010], owner: setup, api: "Initializer personattributetypes (searchable=true); search stays GET /patient?q=", effort: S, new: config, human_approval: false, why: "Spec'd, not built" }
+  - { id: W-12, title: "Credentialing screen: staff list with licence number/expiry (read), then edit", connections: [C-096, C-097], owner: "people (UI by humanizer)", api: "GET /provider?v=custom:(uuid,identifier,person:(display),attributes:(attributeType:(uuid,display),value,voided))&limit=100", effort: M, new: none, human_approval: false, why: "Phase 2 screen; read path exists today" }
+  - { id: W-13, title: "Orders + results screens (read-only)", connections: [C-088, C-090], owner: humanizer, api: "GET /order?patient&careSetting&status=ACTIVE; FHIR DiagnosticReport?patient, Observation?patient&category=laboratory (paged)", effort: M, new: none, human_approval: false, why: "Chart scope; read-only first" }
+  - { id: W-14, title: "Registration / intake on the phone", connections: [C-080], owner: "humanizer + patient-journey", api: "POST /idgen/identifiersource/{uuid}/identifier; POST /patient", effort: M, new: none, human_approval: true, why: "PHI handling + duplicate-patient policy" }
+  - { id: W-15, title: "Record allergies including 'No known allergies' from the safety strip", connections: [C-092], owner: "humanizer + clinical review", api: "POST /patient/{uuid}/allergy (REST, sets allergy_status)", effort: M, new: none, human_approval: true, why: "Clinical safety data" }
+  - { id: W-16, title: "Safety indicators per patient-list row", connections: [C-102], owner: humanizer, api: "one FHIR AllergyIntolerance?patient=<uuid list> per page + today's critical set from W-01", effort: M, new: none, human_approval: false, why: "Spec'd; avoid N+1 per row" }
+  - { id: W-17, title: "Phone-native payment: cash first via the existing bill POST, then UPI/card/BTCPay with idempotency keys", connections: [C-027, C-095], owner: "billing + payments", api: "POST /billing/bill/{uuid} (cash); new agenticmrs-payments API", effort: L, new: new-module, human_approval: true, why: "Money movement" }
+  - { id: W-18, title: "Charge capture: create the bill with the work-unit code from the episode rule", connections: [C-094, C-101], owner: "billing + patient-journey + schema (Liquibase)", api: "POST /billing/bill; new agenticmrs-episodes (FHIR EpisodeOfCare)", effort: L, new: new-module, human_approval: true, why: "Billing output + new tables (ADR)" }
+  - { id: W-19, title: "Store critical-value confirmation and AI-assisted note provenance", connections: [C-099, C-100], owner: "schema (ADR) + humanizer", api: "obs convention on the existing POST /encounter, or new table", effort: M, new: new-endpoint, human_approval: true, why: "SEC-0083, SEC-0132; clinical/compliance decision" }
+  - { id: W-20, title: "Audit log for chart reads/writes and assistant use", connections: [C-098], owner: "security + setup + schema", api: "openmrs-module-auditlog or core Envers (verify for 2.8) + read-access filter", effort: L, new: new-module, human_approval: true, why: "SEC-0072/0081/0123; production prerequisite" }
+  - { id: W-21, title: "Clinical writes: place orders, dispense, edit conditions", connections: [C-089, C-091, C-093], owner: "patient-journey + humanizer", api: "POST /encounter (orders), POST /medicationdispense, FHIR Condition", effort: L, new: none, human_approval: true, why: "Clinical logic / order signing" }
+
+# ======================= Findings (perf, safety, data) =======================
+findings:
+  - { id: F-1, kind: safety, text: "Critical lab results (Today/Tasks) fetch only the newest 100 lab obs of the day and filter for HH/LL/AA on the phone. fhir2 can't filter by interpretation (400), so a critical result after #100 is never shown. Fix: W-01.", connections: [C-009] }
+  - { id: F-2, kind: cap, text: "Silent truncation: REST lists stop at 50 without &limit= (queue-entry, patient bill, billable services) and at 100 with it (today visits, pending bills); links[rel=next] is returned and ignored. FHIR _count stops at 100. Fix: W-02.", connections: [C-005, C-007, C-008, C-023, C-025, C-002] }
+  - { id: F-3, kind: index, text: "Full table scans (EXPLAIN type=ALL): visit by date_started (Today + each of the 7 bar calls) and cashier_bill by status. obs.interpretation and patient_appointment.start_date_time are also unindexed. Fix: W-06 (ADR + approval).", connections: [C-005, C-006, C-008, C-082] }
+  - { id: F-4, kind: n-plus-1, text: "Hibernate N+1 inside single calls: 133 SQL statements for 100 FHIR lab obs, 58 for 28 vitals, 46 for conditions, 60 for 57 locations, 19 for 15 billable services, 37 for one provider v=full search. Server-side, so the phone can't fix it; keep _count small and page.", connections: [C-009, C-016, C-017, C-002, C-025, C-066] }
+  - { id: F-5, kind: n-plus-1-client, text: "Today's 7-day bars = 7 HTTP calls (21 SQL statements, 7 full scans). Acceptable at dev size. The index (W-06) is the fix, not a different call pattern; SWR dedupes per day.", connections: [C-006] }
+  - { id: F-6, kind: over-fetch, text: "v=full: patient bill (SEC-0073), conceptreferencerange, provider search (40 KB for 6 providers). usePatient pulls the full FHIR Patient (address, telecom) for a banner. Fix: W-04.", connections: [C-023, C-019, C-066, C-011] }
+  - { id: F-7, kind: bug, text: "fhir2 4.3.0 MedicationRequest&status=active: HTTP 500 (NPE). Appointments /appointment/all?forDate=YYYY-MM-DD: HTTP 500 (needs a full ISO datetime).", connections: [C-015, C-082] }
+  - { id: F-8, kind: data, text: "Dev DB has 0 queue_entry, 0 cashier_bill, 0 patient_appointment, 0 orders, 0 patientflags_patient_flag rows. Those wired paths have never returned data. Fix: W-03.", connections: [C-007, C-008, C-014, C-015, C-023] }
+  - { id: F-9, kind: audit, text: "No audit tables (no *_audit; core Envers auditing not enabled). Reads through REST/FHIR are not recorded anywhere. Login writes user_property on every Basic-auth request.", connections: [C-098, C-001] }

@@ -1,0 +1,34 @@
+# Upstream distro .gitignore (when packaged as agentic-mrs/ inside the distro) ignores these at any depth; keep ours.
+!CLAUDE.md
+!.claude/
+# build
+node_modules/
+dist/
+target/
+build/
+.gradle/
+*.log
+__pycache__/
+*.pyc
+.pytest_cache/
+# built from source by `make artifacts` (src/backend-modules/agenticmrs-episodes/build.sh)
+docker/modules/*.omod
+# test-run output
+playwright-report/
+test-results/
+*.trace.zip
+# env / secrets (templates with placeholder values only are kept)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.claude/settings.local.json
+.personas.local
+# licensed reference data — never commit (see docs/refdata/README.md)
+refdata-local/
+# local runtime
+docker/data/
+.harness-tmp/
+harness/cron/logs/
+knowledgebase/sync/generated/

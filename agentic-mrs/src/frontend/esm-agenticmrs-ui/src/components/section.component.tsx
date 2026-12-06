@@ -1,0 +1,82 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+import React from 'react';
+import { useTranslation } from '../utils/i18n';
+import dayjs from 'dayjs';
+import { Alert } from './alert.component';
+import { Button } from '../kit/primitives.component';
+import { SectionHead, Skeleton } from '../kit/collections.component';
+import styles from './section.scss';
+
+interface SectionProps {
+  id: string;
+  title: string;
+  /** Count shown next to the heading, e.g. "Active medicines (7)". */
+  count?: number;
+  /** Offline: "Saved at 09:42" stamp on every section. */
+  savedAtStamp?: Date;
+  /** Uppercase meta on the right of the head (when not offline). */
+  meta?: React.ReactNode;
+  /** Card (default) or bare (content brings its own surfaces: tiles, lists). */
+  bare?: boolean;
+  children: React.ReactNode;
+}
+
+/** A summary section: sticky Smoother section head (h2, so screen-reader users can jump) over a soft card. */
+export function Section({ id, title, count, savedAtStamp, meta, bare, children }: SectionProps) {
+  const { t } = useTranslation();
+  const headingId = `${id}-heading`;
+  return (
+    <section className={styles.section} aria-labelledby={headingId} id={id}>
+      <SectionHead
+        id={headingId}
+        title={
+          <>
+            {title}
+            {count !== undefined ? <span className={styles.count}> ({count})</span> : null}
+          </>
+        }
+        meta={savedAtStamp ? t('savedAt', 'Saved at {{time}}', { time: dayjs(savedAtStamp).format('HH:mm') }) : meta}
+      />
+      <div className={bare ? styles.bare : styles.body}>{children}</div>
+    </section>
+  );
+}
+
+export function SectionSkeleton({ lines = 3, label }: { lines?: number; label: string }) {
+  return (
+    <div aria-busy="true" aria-label={label} role="status" data-testid="section-skeleton" className={styles.skeleton}>
+      {Array.from({ length: lines }, (_, i) => (
+        <Skeleton key={i} width={`${92 - (i % 3) * 18}%`} height={14} />
+      ))}
+    </div>
+  );
+}
+
+/** Copy guide 3.1: what happened, then what to do. Retry is a real 44 px pill. Uses the one alert design. */
+export function SectionError({ message, onRetry, blocking = false }: { message: string; onRetry: () => void; blocking?: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <Alert
+      level={blocking ? 'critical' : 'warning'}
+      role={blocking ? 'alert' : 'status'}
+      title={message}
+      actions={
+        <Button variant="moss" onClick={onRetry}>
+          {t('tryAgain', 'Try again')}
+        </Button>
+      }
+    />
+  );
+}
+
+/** Empty state: why it is empty, plus the next action when there is one (neutral alert). */
+export function EmptyLine({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
+  return <Alert level="neutral" title={children} actions={action} />;
+}
+

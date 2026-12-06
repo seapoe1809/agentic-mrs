@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public License,
+  v. 2.0. If a copy of the MPL was not distributed with this file, You can
+  obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+  under the terms of the Healthcare Disclaimer in the LICENSE file.
+  Copyright (C) AgenticMRS contributors.
+-->
+<module configVersion="1.2">
+  <id>agenticmrsepisodes</id>
+  <name>AgenticMRS Episodes</name>
+  <version>${project.parent.version}</version>
+  <package>org.openmrs.module.agenticmrsepisodes</package>
+  <author>AgenticMRS contributors</author>
+  <description>Links encounters to episodes of care (patient programs); REST /agenticmrs/episodeencounter. TASK-0031, ADR 0009.</description>
+  <activator>org.openmrs.module.agenticmrsepisodes.EpisodesActivator</activator>
+  <require_version>2.8.0</require_version>
+  <require_modules>
+    <require_module>org.openmrs.module.webservices.rest</require_module>
+  </require_modules>
+  <globalProperty>
+    <property>agenticmrsepisodes.singleOpenProgramUuids</property>
+    <defaultValue>b6a91e34-324c-4a29-b525-438fc91530c9,45c64aec-068c-472c-b023-0182ef898c0a,d15aba8b-07e5-41a1-a3ff-f920549481fb</defaultValue>
+    <description>Comma-separated program uuids that allow only one open (not completed, not voided) enrollment per patient: Episode of care, General care plan, Oncology care plan (BUG-0017, BUG-0018). Empty = no rule.</description>
+  </globalProperty>
+  <mappedClass>org.openmrs.module.agenticmrsepisodes.EpisodeEncounter</mappedClass>
+  <messages>
+    <lang>en</lang>
+    <file>messages.properties</file>
+  </messages>
+</module>

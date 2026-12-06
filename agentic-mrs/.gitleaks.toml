@@ -1,0 +1,22 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License,
+# v. 2.0. If a copy of the MPL was not distributed with this file, You can
+# obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+# under the terms of the Healthcare Disclaimer in the LICENSE file.
+# Copyright (C) AgenticMRS contributors.
+#
+# gitleaks config (owner: security). Default ruleset + narrow allowlist.
+# Do not allowlist real secrets — rotate them. Known dev defaults (admin/Admin123,
+# openmrs/openmrs) are tracked as SEC-0001/0002/0007/0010, not hidden here.
+title = "AgenticMRS gitleaks"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Upstream O3 distro (becomes a git submodule; scanned upstream) and generated/runtime artefacts"
+# Optional agentic-mrs/ prefix: packaged layout (make package, TASK-0032) scanned from the distro repo root.
+paths = [
+  '''^src/distro/''',
+  '''^(agentic-mrs/)?knowledgebase/sync/generated/''',
+  '''^(agentic-mrs/)?harness/cron/logs/''',
+]

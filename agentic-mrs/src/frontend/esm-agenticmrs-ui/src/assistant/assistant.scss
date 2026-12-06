@@ -1,0 +1,240 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// Assistant chat sheet (TASK-0013, docs/design/screens/assistant.md). Kit Sheet (full) + Smoother chips,
+// cards and pill buttons. Tokens only.
+
+.orbSmall {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--on-accent);
+  background: radial-gradient(circle at 30% 25%, var(--accent-hover), var(--accent) 70%);
+  box-shadow: var(--sh-accent);
+
+  svg {
+    fill: none;
+  }
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  @include t.amrs-label;
+  font-size: 11px;
+}
+.statusDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-4);
+}
+.status[data-state='on'] .statusDot {
+  background: var(--success);
+}
+.status[data-state='unreachable'] .statusDot {
+  background: var(--warning);
+}
+
+// TASK-0028: chart scope ("Only for <name> while this chart is open"), a quiet moss line under the status.
+.scope {
+  margin: 6px 0 0;
+  padding: 8px 12px;
+  border-radius: var(--r-sm, 12px);
+  background: var(--info-soft);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+}
+
+.intro {
+  display: grid;
+  gap: 6px;
+  padding: 6px 2px;
+}
+
+.log {
+  display: grid;
+  gap: 12px;
+}
+.msg {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  max-width: 100%;
+}
+.msg_user {
+  justify-items: end;
+}
+.msg_app {
+  justify-items: stretch;
+}
+.bubble {
+  max-width: 88%;
+  padding: 10px 14px;
+  border-radius: 18px 18px 18px 6px;
+  background: var(--surface);
+  box-shadow: var(--sh-xs);
+  color: var(--ink);
+  font: 400 15px / 1.45 var(--font-sans);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.msg_user .bubble {
+  border-radius: 18px 18px 6px 18px;
+  background: var(--accent-soft);
+  box-shadow: none;
+}
+.msg_app .bubble {
+  background: var(--tint);
+  box-shadow: none;
+  max-width: 100%;
+}
+.source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 6px;
+  font: 500 11px / 1.2 var(--font-sans);
+  letter-spacing: 0.02em;
+  color: var(--ink-3);
+
+  svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+  }
+}
+
+.action {
+  width: 100%;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--sh-sm);
+  border-left: 4px solid var(--moss);
+}
+.actionReview {
+  border-left-color: var(--accent);
+}
+.actionTier {
+  @include t.amrs-label;
+  font-size: 10.5px;
+}
+.actionSummary {
+  margin: 0;
+  font: 600 15px / 1.35 var(--font-sans);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.picks {
+  width: 100%;
+}
+
+// thinking dots (static under reduced motion: duration tokens collapse)
+.thinking {
+  display: inline-flex;
+  gap: 5px;
+  padding: 14px 16px;
+
+  i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ink-3);
+    animation: amrs-dot 1.1s var(--ease) infinite both;
+  }
+  i:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+  i:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+}
+@keyframes amrs-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.3;
+    transform: none;
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking i {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+// ---------------- composer (docked) ----------------
+.composer {
+  display: grid;
+  gap: 8px;
+}
+.chips {
+  margin: 0 calc(var(--gutter) * -1);
+  padding: 0 var(--gutter);
+}
+.inputRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.input {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  max-height: 140px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 24px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--hairline), var(--sh-xs);
+  color: var(--ink);
+  font: 400 16px / 1.4 var(--font-sans); // 16 px: no iOS zoom
+  resize: none;
+  field-sizing: content;
+
+  &::placeholder {
+    color: var(--ink-3);
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--focus);
+  }
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+.inputRow > button {
+  flex: none;
+  min-height: 48px;
+  width: 48px;
+}
+.voiceNote {
+  margin: 0;
+  font: 400 12px / 1.35 var(--font-sans);
+  color: var(--ink-3);
+}
+
+// ---------------- the Assistant item in the bottom bars ----------------
+.navOrb {
+  width: 100%;
+}

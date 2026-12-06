@@ -1,0 +1,37 @@
+[
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__shell__me___d40XG \"Menu\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__shell__me___d40XG \"Account menu, Super User\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"To do 1\"",
+  "size": "80x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"In progress 0\"",
+  "size": "117x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"Done 0\"",
+  "size": "76x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"Declined 0\"",
+  "size": "101x36"
+ },
+ {
+  "kind": "overflow",
+  "what": "off-screen button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"Declined 0\"",
+  "size": "313..414"
+ }
+]

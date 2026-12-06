@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "status": "approved",
+  "approved_by": "project owner (approved in session 2026-12-03)",
+  "approved_on": "2026-12-03",
+  "description": "Credential fields stored on each OpenMRS Provider.",
+  "types": [
+    { "key": "category",          "name": "Staff Category",            "datatype": "FreeText", "uuid": "a9e1c005-0000-4000-8000-000000000001", "min": 1, "max": 1, "description": "Doctor | Nurse | Pharmacist | Lab Technician | Other" },
+    { "key": "speciality",        "name": "Speciality",                "datatype": "FreeText", "uuid": "a9e1c005-0000-4000-8000-000000000002", "min": 0, "max": 3, "description": "Clinical speciality" },
+    { "key": "qualification",     "name": "Qualification",             "datatype": "FreeText", "uuid": "a9e1c005-0000-4000-8000-000000000003", "min": 0, "max": 5, "description": "e.g. MBBS, MD, BSc Nursing, GNM" },
+    { "key": "license_number",    "name": "Registration/Licence No.",  "datatype": "FreeText", "uuid": "a9e1c005-0000-4000-8000-000000000004", "min": 1, "max": 1, "description": "Council registration or state licence number" },
+    { "key": "license_authority", "name": "Registration Authority",    "datatype": "FreeText", "uuid": "a9e1c005-0000-4000-8000-000000000005", "min": 1, "max": 1, "description": "e.g. National Medical Commission, State Nursing Council, US state board" },
+    { "key": "license_expiry",    "name": "Licence Expiry Date",       "datatype": "Date",     "uuid": "a9e1c005-0000-4000-8000-000000000006", "min": 1, "max": 1, "description": "Expired licence blocks ordering privileges (TASK later)" },
+    { "key": "npi",               "name": "NPI",                       "datatype": "FreeText", "uuid": "a9e1c005-0000-4000-8000-000000000007", "min": 0, "max": 1, "description": "US National Provider Identifier (US sites only)" },
+    { "key": "credential_status", "name": "Credential Status",         "datatype": "FreeText", "uuid": "a9e1c005-0000-4000-8000-000000000008", "min": 1, "max": 1, "description": "verified | pending | expired | suspended" },
+    { "key": "verified_on",       "name": "Credential Verified On",    "datatype": "Date",     "uuid": "a9e1c005-0000-4000-8000-000000000009", "min": 0, "max": 1, "description": "Date primary-source verification was done" }
+  ]
+}

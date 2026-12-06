@@ -1,0 +1,8 @@
+Uuid,Void/Retire,Name,Description,A is to B,B is to A,Weight,Preferred
+d0ea6fed-9e94-4015-9fdd-7a47da359253,,Primary care provider/Patient,"A = the patient's primary care provider (person of a provider, or an outside doctor as a person); FHIR Patient.generalPractitioner (TASK-0031, ADR 0009)",Primary care provider,Patient,,
+44bf821e-c83b-49b6-9a3f-27f08cec89b9,,Health care proxy/Principal,"A = health care proxy (durable power of attorney for health care) for B; FHIR RelatedPerson.relationship v3 HPOWATT (TASK-0031, ADR 0009)",Health care proxy,Principal,,
+83ddda8a-a56f-4b5b-9a67-99d22ea79a72,,Specialist/Patient,"A = a specialist (provider person) involved in B's care; FHIR CareTeam participant (TASK-0031, ADR 0009)",Specialist,Patient,,
+9d5d3247-3151-4bdd-bd13-a6d8d40b9d4f,,Spouse/Spouse,"Family: spouse; v3 SPS (TASK-0031, ADR 0009)",Spouse,Spouse,,
+f2f089a0-b8db-44a5-8744-cd9a6b53464e,,Partner/Partner,"Family: domestic partner; v3 DOMPART (TASK-0031, ADR 0009)",Partner,Partner,,
+efe98951-63e0-448e-9073-f3d5210592a6,,Grandparent/Grandchild,"Family: grandparent; v3 GRPRN / GRNDCHILD (TASK-0031, ADR 0009)",Grandparent,Grandchild,,
+2b8aaf80-1057-42a0-ac07-939d01f56837,,Guardian/Ward,"Legal guardian; v3 GUARD (TASK-0031, ADR 0009)",Guardian,Ward,,

@@ -1,0 +1,55 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+.page {
+  @include t.amrs-carbon-bridge;
+  @include t.amrs-body;
+  @include t.amrs-page-bg;
+  color: var(--ink);
+  min-height: 100%;
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 20px t.$amrs-space-page-x 40px;
+}
+
+.kicker {
+  @include t.amrs-label;
+}
+
+.display {
+  @include t.amrs-display;
+  font-size: 34px;
+  color: var(--ink);
+  margin: 6px 0 4px;
+}
+
+.section {
+  margin-top: 18px;
+}
+
+.heading {
+  @include t.amrs-heading;
+  color: var(--ink);
+  padding: 4px 4px 8px;
+}
+
+.stack {
+  @include t.amrs-card;
+  @include t.amrs-carbon-pills;
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+}
+
+.badges {
+  @include t.amrs-card;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

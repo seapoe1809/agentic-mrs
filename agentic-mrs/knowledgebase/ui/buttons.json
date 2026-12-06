@@ -1,0 +1,398 @@
+{
+  "version": 1,
+  "status": "draft",
+  "description": "Which action buttons each persona sees on the phone (owner request 2026-12-04): 1 = shown, 0 = hidden. Display only: nothing is granted or removed, and the server checks every request. A user matching no persona sees every button ('default'). A user matching several personas sees a button if any of them has 1. Persona = existing O3 role names; roles and privileges themselves are never changed here. Edit, then `make kb-sync` (no rebuild).",
+  "default": 1,
+  "buttons": [
+    {
+      "id": "patient.register",
+      "label": "Register patient",
+      "where": "Patients (no match), menu"
+    },
+    {
+      "id": "patient.edit",
+      "label": "Edit patient details (name, sex, birth)",
+      "where": "Menu → This patient"
+    },
+    {
+      "id": "visit.start",
+      "label": "Start visit",
+      "where": "Summary, Vitals, Notes, Queue (no visit)"
+    },
+    {
+      "id": "visit.end",
+      "label": "End visit",
+      "where": "Summary"
+    },
+    {
+      "id": "queue.add",
+      "label": "Add to queue",
+      "where": "Summary, Patients list row, menu → This patient"
+    },
+    {
+      "id": "queue.callIn",
+      "label": "Call in",
+      "where": "Queue"
+    },
+    {
+      "id": "queue.callNext",
+      "label": "Call next",
+      "where": "Queue"
+    },
+    {
+      "id": "queue.done",
+      "label": "Done (out of queue)",
+      "where": "Queue"
+    },
+    {
+      "id": "allergy.add",
+      "label": "Add allergy / Record",
+      "where": "Summary safety strip"
+    },
+    {
+      "id": "diagnosis.add",
+      "label": "Add diagnoses",
+      "where": "Summary"
+    },
+    {
+      "id": "immunization.add",
+      "label": "Add immunization",
+      "where": "Summary"
+    },
+    {
+      "id": "medicine.add",
+      "label": "Add medicine",
+      "where": "Summary"
+    },
+    {
+      "id": "medicine.stop",
+      "label": "Stop medicine",
+      "where": "Summary"
+    },
+    {
+      "id": "contact.edit",
+      "label": "Add / Edit contact details",
+      "where": "Summary"
+    },
+    {
+      "id": "record.add",
+      "label": "Add record (attachment)",
+      "where": "Summary, Notes"
+    },
+    {
+      "id": "vitals.record",
+      "label": "Record vitals",
+      "where": "Summary"
+    },
+    {
+      "id": "vitals.save",
+      "label": "Save vitals",
+      "where": "Vitals"
+    },
+    {
+      "id": "note.write",
+      "label": "Write note",
+      "where": "Notes"
+    },
+    {
+      "id": "note.save",
+      "label": "Save note",
+      "where": "Note compose"
+    },
+    {
+      "id": "note.aiDraft",
+      "label": "Draft with AI",
+      "where": "Note compose"
+    },
+    {
+      "id": "note.dictate",
+      "label": "Dictate",
+      "where": "Note compose"
+    },
+    {
+      "id": "order.new",
+      "label": "New order / Place an order",
+      "where": "Orders"
+    },
+    {
+      "id": "order.sign",
+      "label": "Sign order",
+      "where": "New order"
+    },
+    {
+      "id": "order.stop",
+      "label": "Stop order",
+      "where": "Orders"
+    },
+    {
+      "id": "appointment.book",
+      "label": "Book appointment",
+      "where": "Appointments"
+    },
+    {
+      "id": "appointment.checkIn",
+      "label": "Check in",
+      "where": "Appointments"
+    },
+    {
+      "id": "checkout.takePayment",
+      "label": "Take payment in Billing",
+      "where": "Checkout"
+    },
+    {
+      "id": "checkout.addItem",
+      "label": "Add item in Billing",
+      "where": "Checkout"
+    },
+    {
+      "id": "message.new",
+      "label": "New message",
+      "where": "Messages"
+    },
+    {
+      "id": "message.send",
+      "label": "Send message",
+      "where": "Messages"
+    },
+    {
+      "id": "assistant.open",
+      "label": "Assistant",
+      "where": "Bottom bar, menu"
+    },
+    {
+      "id": "assistant.voice",
+      "label": "Voice input",
+      "where": "Assistant"
+    },
+    {
+      "id": "program.enrol",
+      "label": "Enrol in a program",
+      "where": "Programs (TASK-0026 P3)"
+    },
+    {
+      "id": "program.complete",
+      "label": "Complete program",
+      "where": "Programs"
+    },
+    {
+      "id": "program.changeState",
+      "label": "Change program status",
+      "where": "Programs"
+    },
+    {
+      "id": "lab.start",
+      "label": "Start test (take the request)",
+      "where": "Laboratory worklist (TASK-0026 P4)"
+    },
+    {
+      "id": "lab.decline",
+      "label": "Decline test request",
+      "where": "Laboratory worklist"
+    },
+    {
+      "id": "lab.enterResults",
+      "label": "Enter / save lab results",
+      "where": "Laboratory worklist"
+    },
+    {
+      "id": "allergy.edit",
+      "label": "Edit allergy",
+      "where": "Allergies (TASK-0026 P5)"
+    },
+    {
+      "id": "allergy.delete",
+      "label": "Delete allergy",
+      "where": "Allergies"
+    },
+    {
+      "id": "condition.edit",
+      "label": "Mark problem resolved / active again",
+      "where": "Problems (TASK-0026 P5)"
+    },
+    {
+      "id": "condition.delete",
+      "label": "Delete problem",
+      "where": "Problems"
+    },
+    {
+      "id": "form.fill",
+      "label": "Fill clinical form (open, submit)",
+      "where": "Forms (TASK-0026 P6)"
+    },
+    {
+      "id": "dispense.dispense",
+      "label": "Dispense medication",
+      "where": "Dispensing (TASK-0026 P7)"
+    },
+    {
+      "id": "dispense.pause",
+      "label": "Pause prescription (with reason)",
+      "where": "Dispensing"
+    },
+    {
+      "id": "dispense.close",
+      "label": "Close prescription (with reason)",
+      "where": "Dispensing"
+    },
+    {
+      "id": "dispense.substitute",
+      "label": "Dispense a different formulation (substitution)",
+      "where": "Dispensing"
+    },
+    {
+      "id": "ward.admit",
+      "label": "Admit to ward (from an admission or transfer request)",
+      "where": "Wards (TASK-0026 P8)"
+    },
+    {
+      "id": "ward.transfer",
+      "label": "Request transfer to another ward",
+      "where": "Wards"
+    },
+    {
+      "id": "ward.discharge",
+      "label": "Discharge from ward",
+      "where": "Wards"
+    },
+    {
+      "id": "patient.photo",
+      "label": "Add or change the patient photo",
+      "where": "Summary → tap the avatar"
+    },
+    {
+      "id": "pcp.edit",
+      "label": "Set the primary care provider",
+      "where": "Summary → avatar sheet, Care plan"
+    },
+    {
+      "id": "proxy.edit",
+      "label": "Set the health care proxy",
+      "where": "Summary → Care plan"
+    },
+    {
+      "id": "careTeam.add",
+      "label": "Add a specialist to the care team",
+      "where": "Summary → Care plan"
+    },
+    {
+      "id": "family.link",
+      "label": "Link a family member",
+      "where": "Summary → Family"
+    },
+    {
+      "id": "family.unlink",
+      "label": "Unlink a family member",
+      "where": "Summary → Family"
+    },
+    {
+      "id": "episode.start",
+      "label": "Start an episode of care",
+      "where": "Summary header"
+    },
+    {
+      "id": "episode.end",
+      "label": "End an episode of care",
+      "where": "Summary → Episode of care"
+    },
+    {
+      "id": "carePlan.add",
+      "label": "Add a care plan",
+      "where": "Summary → Care plan"
+    },
+    {
+      "id": "carePlan.aiSummary",
+      "label": "AI patient summary (display only)",
+      "where": "Summary → Care plan"
+    },
+    {
+      "id": "vitals.addMetric",
+      "label": "New custom vitals metric (creates a concept)",
+      "where": "Vitals → Custom (TASK-0030)"
+    },
+    {
+      "id": "result.add",
+      "label": "Add a result (type, photo or PDF)",
+      "where": "Results (TASK-0030)"
+    },
+    {
+      "id": "location.add",
+      "label": "Add location",
+      "where": "Sign-in and More: location list"
+    }
+  ],
+  "personas": [
+    {
+      "id": "admin",
+      "label": "Superuser / admin",
+      "roles": [
+        "System Developer",
+        "Organizational: System Administrator"
+      ],
+      "show": {
+        "patient.register": 1,
+        "patient.edit": 1,
+        "visit.start": 1,
+        "visit.end": 1,
+        "queue.add": 1,
+        "queue.callIn": 1,
+        "queue.callNext": 1,
+        "queue.done": 1,
+        "allergy.add": 1,
+        "diagnosis.add": 1,
+        "immunization.add": 1,
+        "medicine.add": 1,
+        "medicine.stop": 1,
+        "contact.edit": 1,
+        "record.add": 1,
+        "vitals.record": 1,
+        "vitals.save": 1,
+        "note.write": 1,
+        "note.save": 1,
+        "note.aiDraft": 1,
+        "note.dictate": 1,
+        "order.new": 1,
+        "order.sign": 1,
+        "order.stop": 1,
+        "appointment.book": 1,
+        "appointment.checkIn": 1,
+        "checkout.takePayment": 1,
+        "checkout.addItem": 1,
+        "message.new": 1,
+        "message.send": 1,
+        "assistant.open": 1,
+        "assistant.voice": 1,
+        "program.enrol": 1,
+        "program.complete": 1,
+        "program.changeState": 1,
+        "lab.start": 1,
+        "lab.decline": 1,
+        "lab.enterResults": 1,
+        "allergy.edit": 1,
+        "allergy.delete": 1,
+        "condition.edit": 1,
+        "condition.delete": 1,
+        "form.fill": 1,
+        "dispense.dispense": 1,
+        "dispense.pause": 1,
+        "dispense.close": 1,
+        "dispense.substitute": 1,
+        "ward.admit": 1,
+        "ward.transfer": 1,
+        "ward.discharge": 1,
+        "patient.photo": 1,
+        "pcp.edit": 1,
+        "proxy.edit": 1,
+        "careTeam.add": 1,
+        "family.link": 1,
+        "family.unlink": 1,
+        "episode.start": 1,
+        "episode.end": 1,
+        "carePlan.add": 1,
+        "carePlan.aiSummary": 1,
+        "vitals.addMetric": 1,
+        "result.add": 1,
+        "location.add": 1
+      }
+    }
+  ]
+}

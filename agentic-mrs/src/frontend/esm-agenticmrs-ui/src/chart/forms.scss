@@ -1,0 +1,214 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// TASK-0026 P6: the server's O3 form engine (Carbon, @openmrs/esm-form-engine-app) hosted in a phone screen, in the
+// Smoother look. Restyle only (ADR 0004: Carbon stays the component layer); the engine's markup and behaviour are
+// untouched. Engine class names are CSS-module hashed, so they are matched by their stable part ([class*='__name___']).
+// 48 px targets (ADR 0008). If an engine upgrade renames a class, the form still works; only the look falls back.
+.formHost {
+  @include t.amrs-carbon-bridge;
+  @include t.amrs-carbon-soft-shapes;
+  --cds-layer-accent: var(--surface-2);
+  --cds-layer-accent-01: var(--surface-2);
+  --cds-field-02: var(--surface-2);
+  --cds-border-strong: var(--ink-3);
+  --cds-border-strong-01: var(--ink-3);
+  --cds-text-placeholder: var(--ink-3);
+  --cds-icon-disabled: var(--ink-3);
+  --cds-button-primary: var(--accent);
+  --cds-button-primary-hover: var(--accent-hover);
+  --cds-button-primary-active: var(--accent-press);
+  --cds-interactive: var(--accent);
+  --cds-icon-interactive: var(--accent);
+  display: block;
+  min-width: 0;
+  color: var(--ink);
+  background: var(--surface);
+  border-radius: var(--r);
+  box-shadow: var(--sh-xs);
+  overflow: hidden;
+
+  // One page scroll, as every other phone screen: the engine's fixed-height inner scroller is released.
+  :global(form.cds--form),
+  [class*='__formContainer___'],
+  [class*='__formContent___'],
+  [class*='__formContentInner___'],
+  [class*='__formBody___'] {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    // the engine sizes its content column for the desktop workspace (384 px): fit the phone screen instead
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+  [class*='__accordionContainer___'] {
+    width: 100% !important;
+  }
+
+  // BUG-0016: a number outside its concept's range (form-range-guard.ts). Border + thick outline, and the words in the
+  // alert above the form (colour is never the only signal).
+  input[data-amrs-range='invalid'] {
+    outline: 3px solid var(--danger) !important;
+    outline-offset: 0;
+    border-color: var(--danger) !important;
+  }
+
+  // Question text: the engine paints it black / grey; follow the theme (light and dark) instead.
+  legend,
+  :global(.cds--label),
+  [class*='__questionLabel___'] {
+    color: var(--ink) !important;
+  }
+  :global(.cds--checkbox-label),
+  :global(.cds--checkbox-label-text),
+  :global(.cds--form__helper-text) {
+    color: var(--ink-2) !important;
+  }
+
+  // Page and section headings: Smoother type.
+  [class*='__pageTitle___'] {
+    font: 600 var(--fs-title) / 1.3 var(--font-display);
+    color: var(--ink);
+  }
+  :global(.cds--accordion__heading) {
+    min-height: var(--touch);
+    align-items: center;
+  }
+  :global(.cds--accordion__title) {
+    font: 600 var(--fs-md) / 1.35 var(--font-sans);
+    color: var(--ink);
+  }
+  :global(.cds--accordion__wrapper),
+  :global(.cds--accordion__content) {
+    background: transparent;
+    padding-inline: 16px;
+  }
+
+  // Fields: 48 px, soft corners.
+  :global(.cds--text-input),
+  :global(.cds--text-area),
+  :global(.cds--select-input),
+  :global(.cds--date-picker__input),
+  :global(.cds--number input[type='number']),
+  :global(.cds--combo-box .cds--text-input),
+  :global(.cds--list-box) {
+    min-height: var(--touch);
+    border-radius: var(--r-sm);
+    background: var(--field);
+    color: var(--ink);
+    font-family: var(--font-sans);
+  }
+  // any other text-like input the engine renders (e.g. read-only calculated scores)
+  input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not([type='file']) {
+    min-height: var(--touch);
+  }
+  :global(.cds--list-box__menu-item),
+  :global(.cds--list-box__menu-item__option) {
+    min-height: var(--touch);
+  }
+  :global(.cds--number__control-btn) {
+    min-width: var(--touch);
+    min-height: var(--touch);
+  }
+  :global(.cds--label),
+  :global(.cds--form__helper-text) {
+    font-family: var(--font-sans);
+  }
+
+  // Radios and checkboxes: the whole label row is the target (the native inputs are visually hidden by Carbon).
+  :global(.cds--radio-button__label) {
+    min-height: var(--touch);
+    align-items: center;
+  }
+  // Carbon draws the checkbox with ::before / ::after at the top of the label: pad the label to 48 px and move
+  // both down by the same amount so box, tick and text stay aligned.
+  :global(.cds--checkbox-label) {
+    padding-block: 12px;
+    min-height: var(--touch);
+    box-sizing: border-box;
+  }
+  :global(.cds--checkbox-label::before),
+  :global(.cds--checkbox-label::after) {
+    margin-top: 12px;
+  }
+  :global(.cds--date-picker-container),
+  :global(.cds--date-picker),
+  :global(.cds--text-area__wrapper) {
+    max-width: 100%;
+  }
+  :global(.cds--date-picker-container) button {
+    min-width: var(--touch);
+    min-height: var(--touch);
+  }
+  :global(.cds--radio-button-group--vertical .cds--radio-button-wrapper),
+  :global(.cds--checkbox-wrapper) {
+    margin-block: 0;
+  }
+  :global(.cds--toggle__button) + :global(.cds--toggle__label) {
+    min-height: var(--touch);
+  }
+
+  // Links and small inline buttons inside the form (e.g. "Clear", "Add").
+  :global(.cds--btn) {
+    min-height: var(--touch);
+    border-radius: var(--r-pill);
+    font: 600 var(--fs-md) / 1 var(--font-sans);
+  }
+  :global(.cds--btn--ghost) {
+    color: var(--accent-ink);
+  }
+  :global(.cds--link) {
+    min-height: var(--touch);
+    display: inline-flex;
+    align-items: center;
+    color: var(--accent-ink);
+  }
+
+  // Cancel / Save: side by side at the end of the form (the engine's "minified" button set), pill buttons.
+  :global(.cds--btn-set),
+  [class*='__minifiedButtons___'] {
+    display: flex;
+    gap: 12px;
+    width: 100%;
+    padding: 16px;
+    background: var(--surface) !important; // the engine paints this bar white
+    border-top: 1px solid var(--hairline);
+    box-sizing: border-box;
+
+    :global(.cds--btn) {
+      flex: 1 1 0;
+      min-width: 0;
+      max-width: none;
+      width: auto;
+      height: var(--touch);
+      padding: 0 16px;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+    }
+    :global(.cds--btn--secondary) {
+      background: var(--surface-2);
+      color: var(--ink);
+      box-shadow: inset 0 0 0 1px var(--hairline);
+    }
+  }
+
+  // "Workspace launcher" questions (+ Allergies, + Orders, + Appointments…) open patient-chart side panels, which the
+  // phone doesn't have (tapping one throws inside the engine). Hidden; the phone has its own screens for these, and
+  // the forms list says so (parity.md #16).
+  div:has(> [class*='__workspaceButton___']) {
+    display: none !important;
+  }
+
+  :global(.cds--inline-loading) {
+    min-height: var(--touch);
+    padding: 16px;
+  }
+}

@@ -1,0 +1,71 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+import React from 'react';
+import { useTranslation } from '../utils/i18n';
+import { Alert } from '../components/alert.component';
+import { httpStatus, serverMessage } from '../utils/errors';
+
+// Shared bits of the summary editing sheets (TASK-0022): the same save-error and offline copy everywhere
+// (copy guide 3.1: what happened, then what to do; entries are always kept).
+
+export interface SaveError {
+  kind: 'forbidden' | 'failed';
+  /** The server's own message (e.g. a validation refusal), shown under the title. */
+  detail?: string;
+}
+
+export function toSaveError(e: unknown): SaveError {
+  return httpStatus(e) === 403 ? { kind: 'forbidden' } : { kind: 'failed', detail: serverMessage(e) };
+}
+
+/** "X not saved …" alert inside a sheet. `what` is the thing, e.g. "Allergy", "Immunization". */
+export function SaveErrorAlert({ error, forbidden, failed }: { error: SaveError | null; forbidden: string; failed: string }) {
+  const { t } = useTranslation();
+  if (!error) {
+    return null;
+  }
+  return (
+    <Alert level="critical" role="alert" word={t('notSavedWord', 'Not saved')} title={error.kind === 'forbidden' ? forbidden : failed}>
+      {error.kind === 'failed' && error.detail ? (
+        <>
+          {t('serverSaid', 'The server said:')} {error.detail}
+        </>
+      ) : null}
+    </Alert>
+  );
+}
+
+export function OfflineNote({ text }: { text: string }) {
+  return <Alert level="info" role="status" title={text} />;
+}
+
+/** Today as YYYY-MM-DD in the phone's time zone (date inputs, "not in the future" checks). */
+export function todayIso(now: Date = new Date()): string {
+  const d = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Entry check for a YYYY-MM-DD date input (not a clinical rule): required, not in the future, not before `min`.
+ * Returns which check failed, or null.
+ */
+export function dateProblem(value: string, opts: { min?: string; max: string }): 'missing' | 'future' | 'early' | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return 'missing';
+  }
+  if (value > opts.max) {
+    return 'future';
+  }
+  if (opts.min && value < opts.min) {
+    return 'early';
+  }
+  return null;
+}
+
+/** Date part of a server datetime, for date inputs and comparisons ("2026-12-05T00:00:00.000+0000" -> "2026-12-05"). */
+export const datePart = (iso: string | undefined) => (iso ?? '').slice(0, 10);

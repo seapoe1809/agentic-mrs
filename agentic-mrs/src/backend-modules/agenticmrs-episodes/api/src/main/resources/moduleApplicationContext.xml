@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public License,
+  v. 2.0. If a copy of the MPL was not distributed with this file, You can
+  obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+  under the terms of the Healthcare Disclaimer in the LICENSE file.
+  Copyright (C) AgenticMRS contributors.
+-->
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd">
+
+  <bean id="agenticmrsepisodes.EpisodeEncounterDao" class="org.openmrs.module.agenticmrsepisodes.api.db.EpisodeEncounterDao">
+    <property name="sessionFactory" ref="dbSessionFactory"/>
+  </bean>
+
+  <bean id="agenticmrsepisodes.EpisodeEncounterService"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+    <property name="target">
+      <bean class="org.openmrs.module.agenticmrsepisodes.api.impl.EpisodeEncounterServiceImpl">
+        <property name="dao" ref="agenticmrsepisodes.EpisodeEncounterDao"/>
+      </bean>
+    </property>
+    <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
+    <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
+  </bean>
+
+  <!-- BUG-0017/0018: one open enrollment per patient for the programs in GP agenticmrsepisodes.singleOpenProgramUuids.
+       Picked up by core validation (HandlerUtil finds every Validator bean whose @Handler supports PatientProgram). -->
+  <bean id="agenticmrsepisodes.SingleOpenEnrollmentValidator"
+        class="org.openmrs.module.agenticmrsepisodes.api.validator.SingleOpenEnrollmentValidator"/>
+
+  <bean parent="serviceContext">
+    <property name="moduleService">
+      <list>
+        <value>org.openmrs.module.agenticmrsepisodes.api.EpisodeEncounterService</value>
+        <ref bean="agenticmrsepisodes.EpisodeEncounterService"/>
+      </list>
+    </property>
+  </bean>
+</beans>

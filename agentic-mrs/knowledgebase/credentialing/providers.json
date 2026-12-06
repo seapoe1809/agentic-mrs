@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "status": "approved",
+  "approved_by": "project owner (approved in session 2026-12-03)",
+  "approved_on": "2026-12-03",
+  "description": "FICTITIOUS dev roster. Real staff are entered in production only, never committed.",
+  "providers": [
+    { "identifier": "AMRS-DR-0001", "given": "Test", "family": "Doctor-One",   "gender": "F", "category": "Doctor", "speciality": ["General Medicine"], "qualification": ["MBBS", "MD"], "license_number": "TEST-MED-000001", "license_authority": "Test Medical Council", "license_expiry": "2028-03-31", "credential_status": "verified", "verified_on": "2026-11-15" },
+    { "identifier": "AMRS-DR-0002", "given": "Test", "family": "Doctor-Two",   "gender": "M", "category": "Doctor", "speciality": ["General Surgery"],  "qualification": ["MBBS", "MS"], "license_number": "TEST-MED-000002", "license_authority": "Test Medical Council", "license_expiry": "2027-01-15", "credential_status": "verified", "verified_on": "2026-11-15" },
+    { "identifier": "AMRS-DR-0003", "given": "Test", "family": "Doctor-Three", "gender": "F", "category": "Doctor", "speciality": ["Paediatrics"],      "qualification": ["MBBS"],       "license_number": "TEST-MED-000003", "license_authority": "Test Medical Council", "license_expiry": "2026-11-30", "credential_status": "expired",  "verified_on": "2025-11-01" },
+    { "identifier": "AMRS-NU-0001", "given": "Test", "family": "Nurse-One",    "gender": "F", "category": "Nurse",  "speciality": ["Ward"],             "qualification": ["BSc Nursing"], "license_number": "TEST-NUR-000001", "license_authority": "Test Nursing Council", "license_expiry": "2028-06-30", "credential_status": "verified", "verified_on": "2026-11-20" },
+    { "identifier": "AMRS-NU-0002", "given": "Test", "family": "Nurse-Two",    "gender": "M", "category": "Nurse",  "speciality": ["Emergency"],        "qualification": ["GNM"],         "license_number": "TEST-NUR-000002", "license_authority": "Test Nursing Council", "license_expiry": "2027-09-30", "credential_status": "pending",  "verified_on": null }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "name": "agenticmrs-phone-e2e",
+  "private": true,
+  "description": "TASK-0017 phone UI e2e + a11y suite (Playwright). Own package: never touches the app's package.json. MPL-2.0 + Healthcare Disclaimer (see LICENSE).",
+  "license": "MPL-2.0",
+  "scripts": {
+    "e2e": "playwright test e2e/specs",
+    "a11y": "playwright test a11y/",
+    "all": "playwright test",
+    "fast": "playwright test --project=phone-360x800-light",
+    "task-0018": "playwright test --grep @task-0018"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.10.1",
+    "@playwright/test": "1.49.1",
+    "typescript": "5.7.2"
+  }
+}

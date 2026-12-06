@@ -1,0 +1,247 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+// Vitals+ (TASK-0024): collapsible groups, number steppers, score pickers. Kit tokens only.
+
+.group {
+  margin-top: 16px;
+}
+.groupHead {
+  margin: 0;
+}
+.groupToggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 600 var(--fs-md) / 1.2 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: none;
+    border-radius: var(--r-sm);
+    box-shadow:
+      0 0 0 2px var(--bg),
+      0 0 0 5px var(--focus);
+  }
+}
+.groupTitle {
+  flex: 1;
+}
+.groupMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font: 500 var(--fs-sm) / 1.2 var(--font-sans);
+}
+.chevron {
+  flex: none;
+  width: 20px;
+  color: var(--ink-2);
+  text-align: center;
+  transition: transform var(--dur) var(--ease);
+
+  [aria-expanded='true'] > & {
+    transform: rotate(90deg);
+  }
+}
+.body {
+  display: grid;
+  gap: 16px;
+}
+.sub {
+  margin: 4px 0 -6px;
+  color: var(--ink-2);
+  font: 600 var(--fs-sm) / 1.2 var(--font-sans);
+}
+
+// number + steppers
+.stepRow {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: 8px;
+}
+.steppers {
+  display: flex;
+  gap: 6px;
+  padding-bottom: 0;
+}
+.stepBtn {
+  width: 48px;
+  height: 48px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: 600 22px / 1 var(--font-sans);
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow:
+      0 0 0 2px var(--bg),
+      0 0 0 5px var(--focus);
+  }
+}
+.unitSwitch {
+  margin-top: -8px;
+}
+
+// score / choice picker
+.pick {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.pickLabel {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink);
+  font: 600 var(--fs-sm) / 1.3 var(--font-sans);
+}
+.pickChosen {
+  color: var(--ink-2);
+  font-weight: 500;
+  text-align: right;
+}
+.pickRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pickBtn {
+  flex: 1 0 48px;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: 600 var(--fs-sm) / 1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+
+  &[aria-checked='true'] {
+    background: var(--accent);
+    color: var(--on-accent);
+    box-shadow: var(--sh-sm);
+  }
+  // selected also gets a mark, so colour is never the only signal
+  &[aria-checked='true']::after {
+    content: ' ✓';
+  }
+  // TASK-0027 glucometer LO / HI toggles (aria-pressed)
+  &[aria-pressed='true'] {
+    background: var(--accent);
+    color: var(--on-accent);
+    box-shadow: var(--sh-sm);
+  }
+  &[aria-pressed='true']::after {
+    content: ' ✓';
+  }
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow:
+      0 0 0 2px var(--bg),
+      0 0 0 5px var(--focus);
+  }
+}
+// word choices (AVPU, Fasting/Random): size to the word so a long one wraps to the next line instead of overflowing
+.pickWord {
+  flex: 1 1 auto;
+}
+// BUG-0014: score anchors (official text per anchored level), always visible under the level buttons.
+.anchors {
+  display: grid;
+  gap: 2px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-2);
+  font: 400 var(--fs-sm) / 1.35 var(--font-sans);
+
+  li {
+    display: grid;
+    grid-template-columns: 1.5em 1fr;
+    gap: 6px;
+    padding: 2px 6px;
+    border-radius: var(--r-sm, 6px);
+  }
+}
+.anchorNum {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+// chosen level: weight + fill, not colour alone
+.anchorOn {
+  color: var(--ink);
+  font-weight: 600;
+  background: var(--surface-2);
+}
+.inline {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+
+  .pickRow {
+    flex-wrap: nowrap;
+  }
+  .pickBtn {
+    flex: 0 0 auto;
+    min-width: 64px;
+  }
+}
+
+// totals
+.total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: 600 var(--fs-md) / 1.3 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.totalNote {
+  width: 100%;
+  color: var(--ink-2);
+  font: 400 var(--fs-sm) / 1.3 var(--font-sans);
+}
+
+// TASK-0027: LO / HI meter buttons under the glucose field
+.offScaleRow {
+  display: flex;
+  gap: 6px;
+}

@@ -1,0 +1,295 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+import { openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { decodeEntities } from '../utils/format';
+import { useTrackedSWR } from './use-tracked-swr';
+
+// Episodes of care and care plans (TASK-0029 on the TASK-0031 contracts, ADR 0009). Both are core program enrollments
+// (FHIR EpisodeOfCare / CarePlan header): the "Episode of care" program and the care plan programs, with program
+// attributes for the title, description and goals. Encounter <-> episode links live in the agenticmrs-episodes module
+// (H2); when that resource is missing the phone groups by dates only.
+
+export interface PatientChartCfg {
+  episodeProgramUuid?: string;
+  episodeTitleAttributeTypeUuid?: string;
+  episodeEncounterPath?: string;
+  carePlanProgramUuids?: Array<string>;
+  carePlanDescriptionAttributeTypeUuid?: string;
+  carePlanGoalAttributeTypeUuid?: string;
+}
+
+export interface Episode {
+  uuid: string;
+  title?: string;
+  /** YYYY-MM-DD */
+  start: string;
+  end?: string;
+  open: boolean;
+}
+
+export interface CarePlan {
+  uuid: string;
+  programUuid: string;
+  type: string;
+  title?: string;
+  description?: string;
+  goals: Array<string>;
+  start: string;
+  end?: string;
+  active: boolean;
+}
+
+interface RawAttr {
+  uuid?: string;
+  voided?: boolean;
+  attributeType?: { uuid?: string };
+  value?: unknown;
+}
+interface RawEnrollment {
+  uuid: string;
+  voided?: boolean;
+  program?: { uuid?: string; name?: string; display?: string };
+  dateEnrolled?: string | null;
+  dateCompleted?: string | null;
+  attributes?: Array<RawAttr>;
+}
+
+export const ENROLLMENT_REP =
+  'custom:(uuid,voided,program:(uuid,name),dateEnrolled,dateCompleted,location:(uuid,display),attributes:(uuid,voided,attributeType:(uuid),value))';
+
+export const enrollmentsUrl = (patientUuid: string) => `${restBaseUrl}/programenrollment?patient=${patientUuid}&v=${ENROLLMENT_REP}`;
+
+const day = (s?: string | null) => (s ? s.slice(0, 10) : undefined);
+const attrs = (e: RawEnrollment, type?: string) =>
+  !type ? [] : (e.attributes ?? []).filter((a) => !a.voided && a.attributeType?.uuid === type && typeof a.value === 'string' && a.value.trim()).map((a) => decodeEntities((a.value as string).trim())); // BUG-0022: stored escaped by the server's sanitiser
+
+export function mapEpisodes(raw: { results?: Array<RawEnrollment> } | undefined, cfg: PatientChartCfg): Array<Episode> {
+  return (raw?.results ?? [])
+    .filter((e) => !e.voided && cfg.episodeProgramUuid && e.program?.uuid === cfg.episodeProgramUuid && e.dateEnrolled)
+    .map((e) => ({ uuid: e.uuid, title: attrs(e, cfg.episodeTitleAttributeTypeUuid)[0], start: day(e.dateEnrolled)!, end: day(e.dateCompleted), open: !e.dateCompleted }))
+    .sort((a, b) => Number(b.open) - Number(a.open) || b.start.localeCompare(a.start));
+}
+
+export function mapCarePlans(raw: { results?: Array<RawEnrollment> } | undefined, cfg: PatientChartCfg): Array<CarePlan> {
+  const ids = cfg.carePlanProgramUuids ?? [];
+  return (raw?.results ?? [])
+    .filter((e) => !e.voided && ids.includes(e.program?.uuid ?? '') && e.dateEnrolled)
+    .map((e) => ({
+      uuid: e.uuid,
+      programUuid: e.program!.uuid!,
+      type: e.program?.name ?? e.program?.display ?? '',
+      title: attrs(e, cfg.episodeTitleAttributeTypeUuid)[0],
+      description: attrs(e, cfg.carePlanDescriptionAttributeTypeUuid)[0],
+      goals: attrs(e, cfg.carePlanGoalAttributeTypeUuid),
+      start: day(e.dateEnrolled)!,
+      end: day(e.dateCompleted),
+      active: !e.dateCompleted,
+    }))
+    .sort((a, b) => Number(b.active) - Number(a.active) || b.start.localeCompare(a.start));
+}
+
+// SEC[P3|PHI-ACCESS|SEC-0733]: episodes and care plans (titles, descriptions, goals: free text that can name sensitive conditions, e.g. oncology) are shown to everyone who can open the chart; no per-persona or sensitive-program restriction — review with the persona matrix before production
+export function useEpisodes(patientUuid: string, cfg: PatientChartCfg) {
+  return useTrackedSWR<{ results?: Array<RawEnrollment> }, Array<Episode>>(
+    patientUuid && cfg.episodeProgramUuid ? enrollmentsUrl(patientUuid) : null,
+    (raw) => mapEpisodes(raw, cfg),
+  );
+}
+
+export function useCarePlans(patientUuid: string, cfg: PatientChartCfg) {
+  return useTrackedSWR<{ results?: Array<RawEnrollment> }, Array<CarePlan>>(
+    patientUuid && cfg.carePlanProgramUuids?.length ? enrollmentsUrl(patientUuid) : null,
+    (raw) => mapCarePlans(raw, cfg),
+  );
+}
+
+export interface CarePlanType {
+  uuid: string;
+  name: string;
+}
+
+/** Care plan types = the configured programs, with their names from the server. */
+export function useCarePlanTypes(cfg: PatientChartCfg, enabled: boolean) {
+  const ids = cfg.carePlanProgramUuids ?? [];
+  return useTrackedSWR<{ results?: Array<{ uuid: string; name?: string; display?: string; retired?: boolean }> }, Array<CarePlanType>>(
+    enabled && ids.length ? `${restBaseUrl}/program?v=custom:(uuid,name,retired)` : null,
+    (raw) =>
+      ids
+        .map((id) => (raw?.results ?? []).find((p) => p.uuid === id && !p.retired))
+        .filter(Boolean)
+        .map((p) => ({ uuid: p!.uuid, name: p!.name ?? p!.display ?? '' })),
+  );
+}
+
+const post = (url: string, body: unknown) => openmrsFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+
+/** Start an episode (one POST /programenrollment). Called only from the sheet's Start tap. */
+export async function startEpisode(args: { patientUuid: string; cfg: PatientChartCfg; date: string; locationUuid?: string; title?: string }) {
+  const title = args.title?.trim();
+  const res = await post(`${restBaseUrl}/programenrollment`, {
+    patient: args.patientUuid,
+    program: args.cfg.episodeProgramUuid,
+    dateEnrolled: args.date,
+    ...(args.locationUuid ? { location: args.locationUuid } : {}),
+    ...(title && args.cfg.episodeTitleAttributeTypeUuid ? { attributes: [{ attributeType: args.cfg.episodeTitleAttributeTypeUuid, value: title.slice(0, 255) }] } : {}),
+  });
+  return res.data as { uuid: string };
+}
+
+export const changeEpisodeStart = (uuid: string, date: string) => post(`${restBaseUrl}/programenrollment/${uuid}`, { dateEnrolled: date });
+export const endEnrollment = (uuid: string, date: string) => post(`${restBaseUrl}/programenrollment/${uuid}`, { dateCompleted: date });
+
+/** Add a care plan (one POST /programenrollment with description + goals). Called only from the Save tap. */
+export async function addCarePlan(args: { patientUuid: string; cfg: PatientChartCfg; programUuid: string; date: string; locationUuid?: string; description?: string; goals: Array<string> }) {
+  const attributes = [
+    ...(args.description?.trim() && args.cfg.carePlanDescriptionAttributeTypeUuid
+      ? [{ attributeType: args.cfg.carePlanDescriptionAttributeTypeUuid, value: args.description.trim() }]
+      : []),
+    ...(args.cfg.carePlanGoalAttributeTypeUuid
+      ? args.goals
+          .map((g) => g.trim())
+          .filter(Boolean)
+          .slice(0, 5)
+          .map((g) => ({ attributeType: args.cfg.carePlanGoalAttributeTypeUuid, value: g.slice(0, 255) }))
+      : []),
+  ];
+  const res = await post(`${restBaseUrl}/programenrollment`, {
+    patient: args.patientUuid,
+    program: args.programUuid,
+    dateEnrolled: args.date,
+    ...(args.locationUuid ? { location: args.locationUuid } : {}),
+    ...(attributes.length ? { attributes } : {}),
+  });
+  return res.data as { uuid: string };
+}
+
+// ---------------- re-check right before the write (BUG-0017 / BUG-0018) ----------------
+// Core accepts overlapping enrollments (TASK-0031 H1), so a sheet opened before someone else started an episode or a
+// plan would write a second one. The phone re-reads the enrollments (fresh GET, not the SWR cache) just before the POST
+// and refuses if the picture changed. A server-side guard is being added by the schema agent (BUG-0021); this keeps
+// the phone honest until then and gives a clear message either way.
+
+export class EnrollmentConflictError extends Error {
+  constructor(public readonly kind: 'episode' | 'carePlan') {
+    super(kind === 'episode' ? 'episode-open-elsewhere' : 'care-plan-active');
+    this.name = 'EnrollmentConflictError';
+  }
+}
+
+export const isEnrollmentConflict = (e: unknown): e is EnrollmentConflictError => e instanceof EnrollmentConflictError;
+
+async function fetchEnrollments(patientUuid: string) {
+  const res = await openmrsFetch<{ results?: Array<RawEnrollment> }>(enrollmentsUrl(patientUuid));
+  return res.data;
+}
+
+/**
+ * Start an episode only if the open episodes on the server are exactly the ones the user saw: none, or the one being
+ * replaced ("End current and start", which then ends it first). Otherwise throw EnrollmentConflictError, nothing written.
+ */
+export async function startEpisodeChecked(args: { patientUuid: string; cfg: PatientChartCfg; date: string; locationUuid?: string; title?: string; replacing?: Episode }) {
+  const open = mapEpisodes(await fetchEnrollments(args.patientUuid), args.cfg).filter((e) => e.open);
+  const expected = args.replacing ? [args.replacing.uuid] : [];
+  if (open.length !== expected.length || open.some((e) => !expected.includes(e.uuid))) {
+    throw new EnrollmentConflictError('episode');
+  }
+  if (args.replacing) {
+    await endEnrollment(args.replacing.uuid, args.date);
+  }
+  return startEpisode(args);
+}
+
+/** Add a care plan only if no active plan of that type exists on the server right now; else EnrollmentConflictError. */
+export async function addCarePlanChecked(args: Parameters<typeof addCarePlan>[0]) {
+  const active = mapCarePlans(await fetchEnrollments(args.patientUuid), args.cfg).filter((p) => p.active && p.programUuid === args.programUuid);
+  if (active.length) {
+    throw new EnrollmentConflictError('carePlan');
+  }
+  return addCarePlan(args);
+}
+
+// ---------------- encounter <-> episode links (H2) and grouping ----------------
+
+export interface EpisodeLink {
+  uuid: string;
+  episodeUuid: string;
+  encounterUuid: string;
+}
+
+interface RawLink {
+  uuid: string;
+  voided?: boolean;
+  episode?: { uuid?: string };
+  encounter?: { uuid?: string };
+}
+
+export function mapLinks(raw: { results?: Array<RawLink> } | undefined): Array<EpisodeLink> {
+  return (raw?.results ?? [])
+    .filter((l) => !l.voided && l.episode?.uuid && l.encounter?.uuid)
+    .map((l) => ({ uuid: l.uuid, episodeUuid: l.episode!.uuid!, encounterUuid: l.encounter!.uuid! }));
+}
+
+/** Links for one patient (explicit rep: the list's ref rep has no episode/encounter, seen live). A missing module (404) or any error = no links: grouping falls back to dates. */
+export function useEpisodeLinks(patientUuid: string, cfg: PatientChartCfg) {
+  return useTrackedSWR<{ results?: Array<RawLink> }, Array<EpisodeLink>>(
+    patientUuid && cfg.episodeProgramUuid && cfg.episodeEncounterPath ? `${restBaseUrl}${cfg.episodeEncounterPath}?patient=${patientUuid}&v=custom:(uuid,voided,episode:(uuid),encounter:(uuid))` : null,
+    mapLinks,
+  );
+}
+
+/** Link one encounter to an episode (idempotent on the server). After a note is saved while an episode is open. */
+export const linkEncounterToEpisode = (cfg: PatientChartCfg, episodeUuid: string, encounterUuid: string) =>
+  post(`${restBaseUrl}${cfg.episodeEncounterPath}`, { episode: episodeUuid, encounter: encounterUuid });
+
+export interface EpisodeGroup<T> {
+  /** null = not in any episode. */
+  episode: Episode | null;
+  items: Array<T>;
+}
+
+/** Is a local date-time within the episode's days (start day 00:00 to end day 23:59, open = no end)? */
+export function inEpisodeDates(datetime: string, e: Episode): boolean {
+  const d = datetime.slice(0, 10);
+  return d >= e.start && (!e.end || d <= e.end);
+}
+
+/**
+ * Group encounters (notes, tests) by episode: an explicit link wins (an encounter may be in several episodes); an
+ * unlinked encounter goes to the most recent episode whose dates contain it; otherwise "No episode". Groups are ordered
+ * most recent first: an open episode first, then by the newest item (or the episode's end/start).
+ */
+export function groupByEpisode<T extends { uuid: string; datetime: string }>(items: Array<T>, episodes: Array<Episode>, links: Array<EpisodeLink> = []): Array<EpisodeGroup<T>> {
+  const byEpisode = new Map<string, Array<T>>();
+  const none: Array<T> = [];
+  const known = new Set(episodes.map((e) => e.uuid));
+  for (const it of items) {
+    const linked = links.filter((l) => l.encounterUuid === it.uuid && known.has(l.episodeUuid)).map((l) => l.episodeUuid);
+    const targets = linked.length
+      ? [...new Set(linked)]
+      : (() => {
+          const hit = [...episodes].sort((a, b) => b.start.localeCompare(a.start)).find((e) => inEpisodeDates(it.datetime, e));
+          return hit ? [hit.uuid] : [];
+        })();
+    if (!targets.length) {
+      none.push(it);
+    }
+    for (const id of targets) {
+      byEpisode.set(id, [...(byEpisode.get(id) ?? []), it]);
+    }
+  }
+  const newest = (xs: Array<T>) => xs.reduce((m, x) => (x.datetime > m ? x.datetime : m), '');
+  const groups: Array<EpisodeGroup<T> & { key: string }> = episodes.map((e) => {
+    const xs = (byEpisode.get(e.uuid) ?? []).sort((a, b) => b.datetime.localeCompare(a.datetime));
+    return { episode: e, items: xs, key: e.open ? '9999' : [newest(xs), e.end ?? '', e.start].sort().reverse()[0] };
+  });
+  if (none.length) {
+    const xs = none.sort((a, b) => b.datetime.localeCompare(a.datetime));
+    groups.push({ episode: null, items: xs, key: newest(xs) });
+  }
+  return groups.sort((a, b) => b.key.localeCompare(a.key)).map(({ episode, items: xs }) => ({ episode, items: xs }));
+}

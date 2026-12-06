@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public License,
+  v. 2.0. If a copy of the MPL was not distributed with this file, You can
+  obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+  under the terms of the Healthcare Disclaimer in the LICENSE file.
+  Copyright (C) AgenticMRS contributors.
+-->
+<!--
+  AgenticMRS episodes module (TASK-0031, ADR 0009). Owner: schema agent.
+  Forward-only and idempotent: every changeSet has a MARK_RAN precondition, nothing is dropped or renamed,
+  and no openmrs-core table is altered (FKs point at core tables; core tables are unchanged).
+-->
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.9.xsd">
+
+  <changeSet id="agenticmrsepisodes-20261206-1-create-episode-encounter" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_episode_encounter"/></not>
+    </preConditions>
+    <comment>Encounter to episode of care (patient_program) link; FHIR Encounter.episodeOfCare. Classification: PHI.</comment>
+    <createTable tableName="agenticmrs_episode_encounter">
+      <column name="episode_encounter_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_episode_encounter_uuid"/></column>
+      <column name="patient_program_id" type="int"><constraints nullable="false"/></column>
+      <column name="encounter_id" type="int"><constraints nullable="false"/></column>
+      <column name="creator" type="int"><constraints nullable="false"/></column>
+      <column name="date_created" type="datetime"><constraints nullable="false"/></column>
+      <column name="changed_by" type="int"/>
+      <column name="date_changed" type="datetime"/>
+      <column name="voided" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <column name="voided_by" type="int"/>
+      <column name="date_voided" type="datetime"/>
+      <column name="void_reason" type="varchar(255)"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261206-2-episode-encounter-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_episode_encounter" indexName="agenticmrs_episode_encounter_pair"/></not>
+    </preConditions>
+    <comment>One row per (episode, encounter); unlink = void, re-link = un-void the same row.</comment>
+    <addUniqueConstraint tableName="agenticmrs_episode_encounter" columnNames="patient_program_id, encounter_id"
+                         constraintName="agenticmrs_episode_encounter_pair"/>
+    <createIndex tableName="agenticmrs_episode_encounter" indexName="agenticmrs_episode_encounter_encounter_idx">
+      <column name="encounter_id"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_episode_encounter" baseColumnNames="patient_program_id"
+                             constraintName="agenticmrs_episode_encounter_program_fk"
+                             referencedTableName="patient_program" referencedColumnNames="patient_program_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_episode_encounter" baseColumnNames="encounter_id"
+                             constraintName="agenticmrs_episode_encounter_encounter_fk"
+                             referencedTableName="encounter" referencedColumnNames="encounter_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_episode_encounter" baseColumnNames="creator"
+                             constraintName="agenticmrs_episode_encounter_creator_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_episode_encounter" baseColumnNames="changed_by"
+                             constraintName="agenticmrs_episode_encounter_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_episode_encounter" baseColumnNames="voided_by"
+                             constraintName="agenticmrs_episode_encounter_voided_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
+</databaseChangeLog>

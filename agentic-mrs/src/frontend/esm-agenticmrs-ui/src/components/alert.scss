@@ -1,0 +1,139 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// docs/design/patterns/alerts.md. One geometry for every level; only the token pair, icon and word change.
+// Alerts never flash, pulse or animate (alarm fatigue, WCAG 2.3.1).
+
+.alert {
+  --alert-fill: var(--surface-2);
+  --alert-ink: var(--ink-2);
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  background: var(--alert-fill);
+  color: var(--ink);
+}
+
+.critical {
+  --alert-fill: var(--danger-soft);
+  --alert-ink: var(--danger);
+}
+.warning {
+  --alert-fill: var(--warning-soft);
+  --alert-ink: var(--warning);
+}
+.info {
+  --alert-fill: var(--info-soft);
+  --alert-ink: var(--info);
+}
+.success {
+  --alert-fill: var(--success-soft);
+  --alert-ink: var(--success);
+}
+.neutral {
+  --alert-fill: var(--surface-2);
+  --alert-ink: var(--ink-2);
+}
+
+.icon {
+  flex: none;
+  fill: var(--alert-ink);
+  margin-top: 1px;
+}
+
+.content {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.word {
+  @include t.amrs-label;
+  color: var(--alert-ink);
+  line-height: 22px; // aligns the word with the 20 px icon
+}
+
+.critical .word {
+  font-weight: 700;
+}
+
+.title {
+  @include t.amrs-body-clinical;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere; // never truncate safety text
+}
+
+.body {
+  @include t.amrs-body-clinical;
+  @include t.amrs-clinical-numbers;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: t.$amrs-space-target-gap;
+  margin-top: 4px;
+  @include t.amrs-carbon-pills;
+}
+
+.dismiss {
+  @include t.amrs-focus-ring;
+  display: grid;
+  place-items: center;
+  width: var(--touch);
+  height: var(--touch);
+  margin: -12px -10px -12px 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+
+  svg {
+    fill: currentColor;
+  }
+
+  &:hover {
+    background: var(--tint);
+  }
+}
+
+// ---- compact badge / pill (Smoother .delta) ----
+.badge {
+  // level classes (.critical, .warning ...) set --alert-fill / --alert-ink; neutral is the fallback
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 9px 2px 6px;
+  border-radius: var(--r-pill);
+  background: var(--alert-fill, var(--surface-2));
+  color: var(--alert-ink, var(--ink-2));
+  font: 600 12px / 1.2 var(--font-sans);
+  vertical-align: middle;
+  white-space: nowrap;
+
+  .icon {
+    margin-top: 0;
+  }
+}
+
+.badgeText {
+  white-space: normal;
+}
+
+.badge.critical {
+  font-weight: 700;
+}

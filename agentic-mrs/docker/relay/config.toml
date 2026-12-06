@@ -1,0 +1,36 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License,
+# v. 2.0. If a copy of the MPL was not distributed with this file, You can
+# obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+# under the terms of the Healthcare Disclaimer in the LICENSE file.
+# Copyright (C) AgenticMRS contributors.
+#
+# Dev Nostr relay for provider messaging (TASK-0021). scsibug/nostr-rs-relay 0.9.0, mounted read-only by
+# docker/compose.agenticmrs.yml. Reached only through the gateway at ws://<host>/relay (no host port).
+# SEC[P2|AUTHN|SEC-0210]: relay is open — no NIP-42 auth, no pubkey allow-list: anyone who can reach the gateway can read/publish (gift-wrapped DMs are encrypted, metadata such as timing/recipient tags are not) — require NIP-42 + allow-list of provider pubkeys before production
+[info]
+relay_url = "ws://localhost/relay"
+name = "AgenticMRS dev relay"
+description = "Dev-only relay for clinician messaging. Synthetic data only."
+
+[database]
+data_directory = "/usr/src/app/db"
+
+[network]
+address = "0.0.0.0"
+port = 8080
+# Behind the gateway (nginx): client IP from X-Real-IP
+remote_ip_header = "x-real-ip"
+
+[options]
+reject_future_seconds = 1800
+
+[limits]
+messages_per_sec = 20
+max_event_bytes = 131072
+max_ws_message_bytes = 131072
+max_ws_frame_bytes = 131072
+broadcast_buffer = 16384
+event_persist_buffer = 4096
+
+[authorization]
+nip42_auth = false

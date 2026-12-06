@@ -1,0 +1,37 @@
+[
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__shell__me___d40XG \"Menu\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__shell__me___d40XG \"Account menu, Super User\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__segOption___J1IYU \"Visits today\"",
+  "size": "173x40"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__segOption___J1IYU \"Appointments\"",
+  "size": "173x40"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"This location (Outpatient Clinic)\"",
+  "size": "233x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"All locations\"",
+  "size": "108x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__secondary___A1XIX \"Scan ID card\"",
+  "size": "44x44"
+ }
+]

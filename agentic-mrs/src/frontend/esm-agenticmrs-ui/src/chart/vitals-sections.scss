@@ -1,0 +1,90 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+// TASK-0030: Vitals latest card, section heads with Add, the newest entry under each head; Results groups. Kit tokens only.
+
+.latestCard {
+  display: grid;
+  gap: 8px;
+}
+.latestGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 14px;
+  margin: 0;
+}
+.latestItem {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+
+  dt {
+    color: var(--ink-3);
+    font: 600 var(--fs-xs, 12px) / 1.2 var(--font-sans);
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+  dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: var(--ink);
+    font: 400 var(--fs-md) / 1.3 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+
+    b {
+      font-weight: 600;
+    }
+  }
+}
+
+// section head: toggle (title + meta) and the Add button side by side
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  > h2 {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+}
+.last {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: -2px 0 8px 34px;
+  color: var(--ink-2);
+  font: 400 var(--fs-sm) / 1.35 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+// ---------------- results groups ----------------
+.groupCount {
+  color: var(--ink-2);
+  font: 500 var(--fs-sm) / 1.2 var(--font-sans);
+}
+.uploadPick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.addChoices {
+  display: grid;
+  gap: 8px;
+}
+.preview {
+  display: block;
+  max-width: 100%;
+  max-height: 200px;
+  margin-bottom: 6px;
+  border-radius: var(--r-sm);
+}

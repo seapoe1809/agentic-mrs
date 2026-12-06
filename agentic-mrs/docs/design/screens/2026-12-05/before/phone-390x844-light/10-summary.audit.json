@@ -1,0 +1,87 @@
+[
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Back\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__shell__me___d40XG \"Menu\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"End visit\"",
+  "size": "82x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__moss___KyC5r \"Record\"",
+  "size": "94x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__secondary___A1XIX \"Add medicine\"",
+  "size": "117x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__secondary___A1XIX \"Add diagnoses\"",
+  "size": "126x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__secondary___A1XIX \"Add immunization\"",
+  "size": "143x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Open notes\"",
+  "size": "99x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__moss___KyC5r \"Add record\"",
+  "size": "99x36"
+ },
+ {
+  "kind": "target",
+  "what": "a.-esm-agenticmrs-ui__kit__link___w8NNA \"555-0111\"",
+  "size": "65x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__secondary___A1XIX \"Edit contact details\"",
+  "size": "148x36"
+ },
+ {
+  "kind": "target",
+  "what": "a.-esm-agenticmrs-ui__patient-summary__link___+XTtU \"Open full chart\"",
+  "size": "109x44"
+ },
+ {
+  "kind": "ellipsis",
+  "what": "h1 \"Antonio44 Angelita915 Lubowitz58\"",
+  "size": "292/256x22/22"
+ },
+ {
+  "kind": "clipped",
+  "what": "h3.-esm-agenticmrs-ui__safety-strip__visuallyHidden___1tc4u \"Critical results\"",
+  "size": "169/1x36/1"
+ },
+ {
+  "kind": "ellipsis",
+  "what": "span.-esm-agenticmrs-ui__notes-ai__thumbCap___1wsFC \"Synthetic visit scan (TASK-0023)\"",
+  "size": "201/105x17/17"
+ },
+ {
+  "kind": "ellipsis",
+  "what": "span.-esm-agenticmrs-ui__notes-ai__thumbCap___1wsFC \"Synthetic referral letter (TASK-0023)\"",
+  "size": "225/105x17/17"
+ },
+ {
+  "kind": "ellipsis",
+  "what": "span.-esm-agenticmrs-ui__notes-ai__thumbCap___1wsFC \"Synthetic test scan (TASK-0023)\"",
+  "size": "200/105x17/17"
+ }
+]

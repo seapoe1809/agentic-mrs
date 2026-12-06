@@ -1,0 +1,50 @@
+name: gates
+on: [push, pull_request]
+# Least privilege for the workflow token (security, TASK-0004).
+permissions:
+  contents: read
+# Scanners run from pinned upstream images rather than third-party actions (smaller supply-chain surface).
+# TODO(security): pin actions by commit SHA and images by digest once the repo is on GitHub (Dependabot can keep them current).
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-python@v5.3.0
+        with: { python-version: "3.12" }
+      - name: Run all gates
+        run: make gates
+
+  gitleaks:                       # secrets in full git history
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with: { fetch-depth: 0 }
+      - name: gitleaks (history, redacted output)
+        run: >
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2
+          git /repo --config /repo/.gitleaks.toml --redact --verbose --exit-code 1
+
+  semgrep:                        # SAST: OWASP Top 10 + secrets + default rules; excludes per .semgrepignore
+    runs-on: ubuntu-latest
+    container: semgrep/semgrep:1.95.0
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: semgrep scan
+        run: semgrep scan --config p/default --config p/secrets --config p/owasp-top-ten --metrics=off --error
+
+  trivy:                          # dependencies, secrets, IaC/Dockerfile misconfig — fail on HIGH/CRITICAL
+    runs-on: ubuntu-latest
+    env:
+      TRIVY: docker run --rm -v ${{ github.workspace }}:/src -w /src aquasec/trivy:0.57.1
+      # Upstream distro: src/distro in the dev tree. Packaged as agentic-mrs/ inside the distro (TASK-0032) this file is
+      # not picked up by GitHub (only the repo-root .github/ is); copy it there with working-directory: agentic-mrs and DISTRO_DIR: ..
+      DISTRO_DIR: src/distro
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: trivy fs (vulnerabilities + secrets)
+        run: $TRIVY fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 --skip-dirs "$DISTRO_DIR" --no-progress .
+      - name: trivy config (misconfiguration)
+        run: $TRIVY config --severity HIGH,CRITICAL --exit-code 1 --skip-dirs "$DISTRO_DIR" .
+      - name: trivy config upstream distro (report only; findings feed the threat model)
+        run: $TRIVY config --severity HIGH,CRITICAL --exit-code 0 "$DISTRO_DIR"

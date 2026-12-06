@@ -1,0 +1,37 @@
+[
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Close\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"Open patient Asha Example\"",
+  "size": "203x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"What's waiting?\"",
+  "size": "131x36"
+ },
+ {
+  "kind": "overflow",
+  "what": "off-screen button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"What's waiting?\"",
+  "size": "234..365"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"Show my tasks\"",
+  "size": "126x36"
+ },
+ {
+  "kind": "overflow",
+  "what": "off-screen button.-esm-agenticmrs-ui__kit__chip___4Pa9+ \"Show my tasks\"",
+  "size": "373..499"
+ },
+ {
+  "kind": "clipped",
+  "what": "label.-esm-agenticmrs-ui__kit__srOnly___DJ+Ds \"Ask the assistant\"",
+  "size": "123/1x18/1"
+ }
+]

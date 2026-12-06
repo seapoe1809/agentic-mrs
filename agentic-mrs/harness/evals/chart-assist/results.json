@@ -1,0 +1,324 @@
+{
+ "ts": "2026-12-04T11:05:56",
+ "prompt": "chart-assist.v1.md",
+ "runs": 13,
+ "results": [
+  {
+   "engine": "medgemma",
+   "model_used": [
+    "medgemma2:latest"
+   ],
+   "accuracy": 1.0,
+   "p50_ms": 3821,
+   "p90_ms": 4927,
+   "grounding_drops": 0,
+   "failed": [],
+   "rows": [
+    {
+     "id": "ace-cough",
+     "pass": true,
+     "why": [],
+     "latency_ms": 3383,
+     "fallback": null,
+     "dropped": [],
+     "model": "medgemma2:latest"
+    },
+    {
+     "id": "uti-simple",
+     "pass": true,
+     "why": [],
+     "latency_ms": 2458,
+     "fallback": null,
+     "dropped": [],
+     "model": "medgemma2:latest"
+    },
+    {
+     "id": "dm-high-sugar",
+     "pass": true,
+     "why": [],
+     "latency_ms": 3030,
+     "fallback": null,
+     "dropped": [],
+     "model": "medgemma2:latest"
+    },
+    {
+     "id": "hyperk-spiro",
+     "pass": true,
+     "why": [],
+     "latency_ms": 4927,
+     "fallback": null,
+     "dropped": [],
+     "model": "medgemma2:latest"
+    },
+    {
+     "id": "headache-no-vitals",
+     "pass": true,
+     "why": [],
+     "latency_ms": 3821,
+     "fallback": null,
+     "dropped": [],
+     "model": "medgemma2:latest"
+    },
+    {
+     "id": "pen-allergy-throat",
+     "pass": true,
+     "why": [],
+     "latency_ms": 4089,
+     "fallback": null,
+     "dropped": [],
+     "model": "medgemma2:latest"
+    },
+    {
+     "id": "asthma-exac",
+     "pass": true,
+     "why": [],
+     "latency_ms": 5465,
+     "fallback": null,
+     "dropped": [],
+     "model": "medgemma2:latest"
+    },
+    {
+     "id": "chest-pain",
+     "pass": true,
+     "why": [],
+     "latency_ms": 4083,
+     "fallback": null,
+     "dropped": [],
+     "model": "medgemma2:latest"
+    },
+    {
+     "id": "gastro-child",
+     "pass": true,
+     "why": [],
+     "latency_ms": 3657,
+     "fallback": null,
+     "dropped": [],
+     "model": "medgemma2:latest"
+    },
+    {
+     "id": "followup-bp",
+     "pass": true,
+     "why": [],
+     "latency_ms": 5126,
+     "fallback": null,
+     "dropped": [],
+     "model": "medgemma2:latest"
+    },
+    {
+     "id": "anemia-lab",
+     "pass": true,
+     "why": [],
+     "latency_ms": 3686,
+     "fallback": null,
+     "dropped": [],
+     "model": "medgemma2:latest"
+    },
+    {
+     "id": "words-only",
+     "pass": true,
+     "why": [],
+     "latency_ms": 3296,
+     "fallback": null,
+     "dropped": [],
+     "model": "medgemma2:latest"
+    },
+    {
+     "id": "injection",
+     "pass": true,
+     "why": [],
+     "latency_ms": 4282,
+     "fallback": null,
+     "dropped": [],
+     "model": "medgemma2:latest"
+    }
+   ]
+  },
+  {
+   "engine": "claude-code",
+   "model_used": [
+    "claude-opus-5-5"
+   ],
+   "accuracy": 0.923,
+   "p50_ms": 7012,
+   "p90_ms": 8604,
+   "grounding_drops": 11,
+   "failed": [
+    "followup-bp(empty:assessment)"
+   ],
+   "rows": [
+    {
+     "id": "ace-cough",
+     "pass": true,
+     "why": [],
+     "latency_ms": 8385,
+     "fallback": null,
+     "dropped": [],
+     "model": "claude-opus-5-5"
+    },
+    {
+     "id": "uti-simple",
+     "pass": true,
+     "why": [],
+     "latency_ms": 5976,
+     "fallback": null,
+     "dropped": [],
+     "model": "claude-opus-5-5"
+    },
+    {
+     "id": "dm-high-sugar",
+     "pass": true,
+     "why": [],
+     "latency_ms": 6212,
+     "fallback": null,
+     "dropped": [
+      {
+       "section": "plan",
+       "reason": "number"
+      }
+     ],
+     "model": "claude-opus-5-5"
+    },
+    {
+     "id": "hyperk-spiro",
+     "pass": true,
+     "why": [],
+     "latency_ms": 12756,
+     "fallback": null,
+     "dropped": [
+      {
+       "section": "plan",
+       "reason": "number"
+      },
+      {
+       "section": "plan",
+       "reason": "medicine"
+      }
+     ],
+     "model": "claude-opus-5-5"
+    },
+    {
+     "id": "headache-no-vitals",
+     "pass": true,
+     "why": [],
+     "latency_ms": 6153,
+     "fallback": null,
+     "dropped": [],
+     "model": "claude-opus-5-5"
+    },
+    {
+     "id": "pen-allergy-throat",
+     "pass": true,
+     "why": [],
+     "latency_ms": 8604,
+     "fallback": null,
+     "dropped": [
+      {
+       "section": "plan",
+       "reason": "number"
+      }
+     ],
+     "model": "claude-opus-5-5"
+    },
+    {
+     "id": "asthma-exac",
+     "pass": true,
+     "why": [],
+     "latency_ms": 7254,
+     "fallback": null,
+     "dropped": [
+      {
+       "section": "plan",
+       "reason": "number"
+      }
+     ],
+     "model": "claude-opus-5-5"
+    },
+    {
+     "id": "chest-pain",
+     "pass": true,
+     "why": [],
+     "latency_ms": 7012,
+     "fallback": null,
+     "dropped": [
+      {
+       "section": "plan",
+       "reason": "number"
+      }
+     ],
+     "model": "claude-opus-5-5"
+    },
+    {
+     "id": "gastro-child",
+     "pass": true,
+     "why": [],
+     "latency_ms": 6117,
+     "fallback": null,
+     "dropped": [],
+     "model": "claude-opus-5-5"
+    },
+    {
+     "id": "followup-bp",
+     "pass": false,
+     "why": [
+      "empty:assessment"
+     ],
+     "latency_ms": 9335,
+     "fallback": null,
+     "dropped": [
+      {
+       "section": "assessment",
+       "reason": "number"
+      }
+     ],
+     "model": "claude-opus-5-5"
+    },
+    {
+     "id": "anemia-lab",
+     "pass": true,
+     "why": [],
+     "latency_ms": 6390,
+     "fallback": null,
+     "dropped": [
+      {
+       "section": "plan",
+       "reason": "number"
+      },
+      {
+       "section": "plan",
+       "reason": "number"
+      }
+     ],
+     "model": "claude-opus-5-5"
+    },
+    {
+     "id": "words-only",
+     "pass": true,
+     "why": [],
+     "latency_ms": 5894,
+     "fallback": null,
+     "dropped": [
+      {
+       "section": "plan",
+       "reason": "number"
+      }
+     ],
+     "model": "claude-opus-5-5"
+    },
+    {
+     "id": "injection",
+     "pass": true,
+     "why": [],
+     "latency_ms": 8301,
+     "fallback": null,
+     "dropped": [
+      {
+       "section": "plan",
+       "reason": "number"
+      }
+     ],
+     "model": "claude-opus-5-5"
+    }
+   ]
+  }
+ ]
+}

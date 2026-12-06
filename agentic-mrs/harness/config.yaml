@@ -1,0 +1,19 @@
+# Harness AI provider settings (plan §7.4). Agent definitions stay provider-agnostic;
+# only the runner endpoint/model changes. Monthly review compares scores per provider.
+harness:
+  default_provider: cloud          # cloud | local
+  providers:
+    cloud:
+      runner: claude-code
+      model: default               # use Claude Code's configured model
+    local:
+      runner: claude-code          # via ANTHROPIC_BASE_URL → local/LLM gateway, or an OpenAI-compatible runner
+      endpoint: http://localhost:11434
+      model: TBD                   # choose after evals pass
+  agents:
+    orchestrator: { provider: cloud }
+    setup:        { provider: cloud }
+    schema:       { provider: cloud }
+    humanizer:    { provider: cloud }
+    ui-tester:    { provider: cloud }   # candidate for local once evals pass
+    security:     { provider: cloud }   # stays cloud unless evals prove parity

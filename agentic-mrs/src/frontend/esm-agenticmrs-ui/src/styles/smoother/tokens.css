@@ -1,0 +1,325 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ *
+ * Smoother design tokens, vendored from claude_augmenter/design/systems/smoother/tokens.css (Dec 2026),
+ * itself inspired by nixtio.com/cases/synk-home. Per ADR 0004 this repo copy is now the source of truth.
+ *
+ * What was vendored: the token layer only (custom properties, light + dark) and the reduced-motion rule.
+ * The source's component classes (.btn, .card, .chip, .list ...) are NOT copied as global classes, because
+ * those names collide with O3/Carbon markup. They are rebuilt as SCSS mixins in ../_tokens.scss (our
+ * module) and as Carbon selectors in docker/frontend/agenticmrs-smoother-theme.css (stock O3 screens).
+ * Fonts are self-hosted (./fonts, SIL OFL 1.1); the source's Google Fonts <link> is deliberately dropped.
+ *
+ * This is the ONLY file in the module that holds raw colour values. docs/design/tokens.md documents
+ * every token and the contrast results (tools/contrast-check.mjs reads this file).
+ *
+ * Served two ways: the frontend container links it into index.html (agenticmrs-startup.sh), and the
+ * module imports it itself only when that link is missing (standalone `openmrs develop`).
+ * Every selector starts with :root so the O3 build's CarbonCssGuard accepts it.
+ */
+
+@font-face {
+  font-family: 'Fraunces';
+  src: url('./fonts/Fraunces-VF.woff2') format('woff2-variations'), url('./fonts/Fraunces-VF.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('./fonts/Inter-VF.woff2') format('woff2-variations'), url('./fonts/Inter-VF.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* marker: the module checks this to know the shell already linked the tokens */
+  --amrs-smoother: 1;
+  color-scheme: light;
+
+  /* ---- surfaces (cream -> sand) ---- */
+  --bg: #f3ece1; /* cream page */
+  --bg-glow: #e9c9ad; /* warm clay glow behind glass */
+  --bg-chart: #e6eadb; /* TASK-0028: sage page inside a patient chart (you are in a chart) */
+  --bg-chart-glow: #c9d4b0;
+  --surface: #fbf8f2; /* cards, sheets */
+  --surface-2: #ebe1d2; /* sand wells, chips, fields */
+  --surface-3: #e2d4c1; /* pressed / selected wells */
+  --field: #f7f1e8;
+  /* input boundary (WCAG 1.4.11 >= 3:1 against the field and the page; not in the Smoother source) */
+  --field-edge: color-mix(in srgb, var(--ink-3) 85%, transparent);
+
+  /* ---- ink (warm bark) ---- */
+  --ink: #2a1f17;
+  --ink-2: #5b4a3c;
+  --ink-3: #6e5c4c;
+  --ink-4: #a8998a; /* decorative only, never text */
+  --hairline: rgb(42 31 23 / 0.08);
+  --tint: rgb(42 31 23 / 0.05);
+  --tint-2: rgb(42 31 23 / 0.09);
+
+  /* ---- accent: terracotta ---- */
+  --accent: #b0502c;
+  --accent-hover: #9c4424;
+  --accent-press: #8a3b1f;
+  --accent-ink: #9a4322; /* accent used as text */
+  --on-accent: #fff8f0;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  --focus: #b0502c;
+
+  /* ---- second accent: moss ---- */
+  --moss: #5a6b3b;
+  --moss-hover: #4c5c31;
+  --on-moss: #fff8f0;
+  --moss-soft: color-mix(in srgb, var(--moss) 16%, var(--surface));
+
+  /* ---- status (clinical mapping: danger = critical, warning = abnormal, success = normal) ---- */
+  --success: #4d6a2c;
+  --warning: #875812;
+  --danger: #a8322a;
+  --danger-soft: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--surface));
+  --success-soft: color-mix(in srgb, var(--success) 12%, var(--surface));
+  --info: var(--moss);
+  --info-soft: color-mix(in srgb, var(--moss) 14%, var(--surface));
+
+  /* ---- earth palette (category tones; fills only, ink text on top) ---- */
+  --clay: #c4876a;
+  --terracotta: #b9603d;
+  --sand: #dcc8a8;
+  --moss-tone: #6b7b45;
+  --olive: #8c8a4e;
+  --stone: #9a9286;
+  --bark: #6b4a35;
+  --ochre: #c8963e;
+  --sage: #9aa784;
+  --cream: #f3ece1;
+  --tone: var(--clay);
+  --tone-soft: color-mix(in srgb, var(--tone) 20%, var(--surface));
+
+  /* ---- glass ---- */
+  --glass-bg: rgb(251 248 242 / 0.62);
+  --glass-bg-strong: rgb(251 248 242 / 0.82);
+  --glass-edge: rgb(255 255 255 / 0.55);
+  --glass-hi: inset 0 1px 0 rgb(255 255 255 / 0.75), inset 0 0 0 1px rgb(255 255 255 / 0.18);
+  --glass-blur: blur(18px) saturate(160%);
+  --scrim: rgb(42 31 23 / 0.28);
+  --btn-sheen: rgb(255 255 255 / 0.14);
+  --btn-hi: inset 0 1px 0 rgb(255 255 255 / 0.22), inset 0 0 2px rgb(255 255 255 / 0.35);
+
+  /* ---- shape ---- */
+  --r-xs: 10px;
+  --r-sm: 14px;
+  --r: 20px;
+  --r-lg: 25px;
+  --r-xl: 32px;
+  --r-pill: 999px;
+
+  /* ---- soft, warm, diffuse shadows ---- */
+  --shadow-rgb: 42 31 23;
+  --sh-xs: 0 1px 2px rgb(var(--shadow-rgb) / 0.06);
+  --sh-sm: 0 1px 2px rgb(var(--shadow-rgb) / 0.05), 0 4px 12px -2px rgb(var(--shadow-rgb) / 0.08);
+  --sh: 0 2px 6px rgb(var(--shadow-rgb) / 0.05), 0 12px 32px -8px rgb(var(--shadow-rgb) / 0.16);
+  --sh-lg: 0 4px 12px rgb(var(--shadow-rgb) / 0.06), 0 28px 80px -12px rgb(var(--shadow-rgb) / 0.28);
+  --sh-press: inset 0 2px 6px rgb(var(--shadow-rgb) / 0.18);
+  --sh-accent: 0 6px 18px -6px color-mix(in srgb, var(--accent) 60%, transparent);
+
+  /* ---- motion ---- */
+  --dur-press: 90ms;
+  --dur-fast: 150ms;
+  --dur: 260ms;
+  --dur-slow: 420ms;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* ---- type ---- */
+  --font-display: 'Fraunces', 'Iowan Old Style', Georgia, serif;
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+  --fs-micro: 11px;
+  --fs-sm: 13px;
+  --fs-body: 14px;
+  --fs-md: 15px;
+  --fs-title: 20px;
+  --fs-h: 26px;
+  --fs-num: 34px;
+  --fs-display: 40px;
+
+  /* ---- layout (mobile-first) ---- */
+  --space: 4px;
+  --gutter: 16px;
+  --row-h: 48px;
+  --row-h-dense: 48px;
+  --touch: 48px; /* AgenticMRS polish pass 2026-12-05: 48 px minimum target (was 44) */
+  --appbar-h: 56px;
+  --tabbar-h: 64px;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+
+  /* ---- hero "glow" card: dark ember in BOTH themes (Smoother .card-glow; values from the source) ---- */
+  --glow-1: #2e140f;
+  --glow-2: #2a110d;
+  --glow-3: #150909;
+  --glow-4: #2f120b;
+  --glow-ember: rgb(214 143 90 / 0.45);
+  --glow-ink: #f2e9dc; /* 14:1 on --glow-2 */
+  --glow-ink-2: #cdb8a3; /* 8.6:1 on --glow-2: labels, meta */
+  --glow-bar: rgb(224 135 92 / 0.45);
+  --glow-bar-now: #e8a07a;
+}
+
+/* Dark applies ONLY while an AgenticMRS screen is open (it sets data-amrs-auto-theme on <html>):
+   on the OS setting, or on explicit <html data-theme="dark">. Stock O3 screens always stay light,
+   because some of their text colours are compiled in and become unreadable on a dark page
+   (seen in TASK-0010: patient name and section headings disappeared). */
+:root[data-amrs-auto-theme][data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #17120e;
+  --bg-glow: #4a2414;
+  --bg-chart: #131c12; /* TASK-0028: deep moss page inside a patient chart */
+  --bg-chart-glow: #34481f;
+  --surface: #211a15;
+  --surface-2: #2c231c;
+  --surface-3: #3a2e24;
+  --field: #1c1612;
+
+  --ink: #f2e9dc;
+  --ink-2: #d2c3b0;
+  --ink-3: #a89783;
+  --ink-4: #6d5f52;
+  --hairline: rgb(255 240 225 / 0.07);
+  --tint: rgb(255 240 225 / 0.05);
+  --tint-2: rgb(255 240 225 / 0.09);
+
+  --accent: #e0875c;
+  --accent-hover: #eb9a72;
+  --accent-press: #cf7449;
+  --accent-ink: #e8946a;
+  --on-accent: #1d120c;
+  --focus: #e0875c;
+
+  --moss: #a3b27a;
+  --moss-hover: #b3c18b;
+  --on-moss: #16120b;
+
+  --success: #a6c784;
+  --warning: #e2b25c;
+  --danger: #f08a7a;
+  --danger-soft: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--surface));
+  --success-soft: color-mix(in srgb, var(--success) 12%, var(--surface));
+  --info: var(--moss);
+  --info-soft: color-mix(in srgb, var(--moss) 14%, var(--surface));
+
+  --clay: #b5795d;
+  --terracotta: #c26a46;
+  --sand: #8f7b5e;
+  --moss-tone: #7f8f55;
+  --olive: #8f8c55;
+  --stone: #8a8276;
+  --bark: #8a6248;
+  --ochre: #b98a3a;
+  --sage: #7d8a68;
+  --tone-soft: color-mix(in srgb, var(--tone) 22%, var(--surface));
+
+  --glass-bg: rgb(33 26 21 / 0.58);
+  --glass-bg-strong: rgb(33 26 21 / 0.82);
+  --glass-edge: rgb(255 240 225 / 0.1);
+  --glass-hi: inset 0 1px 0 rgb(255 240 225 / 0.09), inset 0 0 0 1px rgb(255 240 225 / 0.04);
+  --scrim: rgb(0 0 0 / 0.45);
+  --btn-sheen: rgb(255 255 255 / 0.08);
+  --btn-hi: inset 0 1px 0 rgb(255 255 255 / 0.12), inset 0 0 2px rgb(255 255 255 / 0.15);
+
+  --shadow-rgb: 0 0 0;
+  --sh-xs: 0 1px 2px rgb(0 0 0 / 0.3);
+  --sh-sm: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 12px -2px rgb(0 0 0 / 0.3);
+  --sh: 0 2px 6px rgb(0 0 0 / 0.3), 0 12px 32px -8px rgb(0 0 0 / 0.45);
+  --sh-lg: 0 4px 12px rgb(0 0 0 / 0.3), 0 28px 80px -12px rgb(0 0 0 / 0.6);
+  --sh-press: inset 0 2px 6px rgb(0 0 0 / 0.4);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-amrs-auto-theme]:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #17120e;
+    --bg-glow: #4a2414;
+    --bg-chart: #131c12;
+    --bg-chart-glow: #34481f;
+    --surface: #211a15;
+    --surface-2: #2c231c;
+    --surface-3: #3a2e24;
+    --field: #1c1612;
+
+    --ink: #f2e9dc;
+    --ink-2: #d2c3b0;
+    --ink-3: #a89783;
+    --ink-4: #6d5f52;
+    --hairline: rgb(255 240 225 / 0.07);
+    --tint: rgb(255 240 225 / 0.05);
+    --tint-2: rgb(255 240 225 / 0.09);
+
+    --accent: #e0875c;
+    --accent-hover: #eb9a72;
+    --accent-press: #cf7449;
+    --accent-ink: #e8946a;
+    --on-accent: #1d120c;
+    --focus: #e0875c;
+
+    --moss: #a3b27a;
+    --moss-hover: #b3c18b;
+    --on-moss: #16120b;
+
+    --success: #a6c784;
+    --warning: #e2b25c;
+    --danger: #f08a7a;
+    --danger-soft: color-mix(in srgb, var(--danger) 12%, var(--surface));
+    --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--surface));
+  --success-soft: color-mix(in srgb, var(--success) 12%, var(--surface));
+  --info: var(--moss);
+  --info-soft: color-mix(in srgb, var(--moss) 14%, var(--surface));
+
+    --clay: #b5795d;
+    --terracotta: #c26a46;
+    --sand: #8f7b5e;
+    --moss-tone: #7f8f55;
+    --olive: #8f8c55;
+    --stone: #8a8276;
+    --bark: #8a6248;
+    --ochre: #b98a3a;
+    --sage: #7d8a68;
+    --tone-soft: color-mix(in srgb, var(--tone) 22%, var(--surface));
+
+    --glass-bg: rgb(33 26 21 / 0.58);
+    --glass-bg-strong: rgb(33 26 21 / 0.82);
+    --glass-edge: rgb(255 240 225 / 0.1);
+    --glass-hi: inset 0 1px 0 rgb(255 240 225 / 0.09), inset 0 0 0 1px rgb(255 240 225 / 0.04);
+    --scrim: rgb(0 0 0 / 0.45);
+    --btn-sheen: rgb(255 255 255 / 0.08);
+    --btn-hi: inset 0 1px 0 rgb(255 255 255 / 0.12), inset 0 0 2px rgb(255 255 255 / 0.15);
+
+    --shadow-rgb: 0 0 0;
+    --sh-xs: 0 1px 2px rgb(0 0 0 / 0.3);
+    --sh-sm: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 12px -2px rgb(0 0 0 / 0.3);
+    --sh: 0 2px 6px rgb(0 0 0 / 0.3), 0 12px 32px -8px rgb(0 0 0 / 0.45);
+    --sh-lg: 0 4px 12px rgb(0 0 0 / 0.3), 0 28px 80px -12px rgb(0 0 0 / 0.6);
+    --sh-press: inset 0 2px 6px rgb(0 0 0 / 0.4);
+  }
+}
+
+/* Reduced motion: durations collapse. Opacity-only fades are allowed; safety info never animates. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-press: 0.01ms;
+    --dur-fast: 0.01ms;
+    --dur: 0.01ms;
+    --dur-slow: 0.01ms;
+    --ease-spring: linear;
+  }
+}

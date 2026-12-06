@@ -1,0 +1,47 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// Smoother glass app bar: rounded, frosted, floating under the O3 header. Sticky while it stays small.
+.wrap {
+  position: sticky;
+  top: 0; // O3 already lays page content out below its header
+  z-index: 2;
+  padding: calc(8px + #{t.$amrs-safe-top}) 8px 0;
+}
+
+.banner {
+  max-height: 25vh; // spec: sticky only while it is <= 25% of the viewport
+  overflow-y: auto;
+  border-radius: var(--r-xl);
+  padding: 10px 18px 12px;
+  display: grid;
+  gap: 2px;
+  :global(.cds--skeleton__text) {
+    border-radius: var(--r-xs);
+  }
+  @include t.amrs-glass;
+}
+
+.name {
+  @include t.amrs-title;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.meta,
+.visit {
+  @include t.amrs-small;
+  @include t.amrs-clinical-numbers;
+  color: var(--ink-2);
+}
+
+.badge {
+  justify-self: start;
+  margin-top: 4px;
+}

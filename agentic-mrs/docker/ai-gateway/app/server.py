@@ -1,0 +1,275 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License,
+# v. 2.0. If a copy of the MPL was not distributed with this file, You can
+# obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+# under the terms of the Healthcare Disclaimer in the LICENSE file.
+# Copyright (C) AgenticMRS contributors.
+"""ai-gateway HTTP server (stdlib). Reached via the O3 nginx gateway at /openmrs/agenticmrs-ai/ (prefix stripped).
+
+GET /v1/status, POST /v1/assist (ADR 0006, contract v2); GET|PUT /v1/settings (assistant engine, TASK-0019);
+GET /healthz (no session, liveness only). TASK-0023: POST /v1/transcribe (audio/wav -> local speech-to-text) and
+POST /v1/chart-assist (few words + chart facts -> draft note sections), app/charting.py.
+"""
+import hashlib
+import json
+import sys
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import assistant, charting, engine as engines
+
+MAX_BODY = 16 * 1024
+
+
+def log(**fields):
+    # Redacted by construction: callers pass only intent, tool names, source, latency, model, fallback reason.
+    sys.stdout.write(json.dumps({"ts": round(time.time(), 3), **fields}) + "\n")
+    sys.stdout.flush()
+
+
+def _names(items):
+    """Privilege/role names from the REST session's user (default rep: [{uuid, display}]; some reps add name)."""
+    out = set()
+    for x in items if isinstance(items, list) else []:
+        n = (x.get("display") or x.get("name")) if isinstance(x, dict) else None
+        if isinstance(n, str):
+            out.add(n)
+    return frozenset(out)
+
+
+class SessionChecker:
+    """Forward the caller's Cookie to OpenMRS /ws/rest/v1/session; cache the result briefly (in memory).
+
+    check() returns None (not authenticated) or {"privileges": frozenset, "roles": frozenset} for persona filtering
+    (TASK-0018). A session without user privileges/roles gives empty sets: only tools needing no privilege (fail closed).
+    """
+
+    def __init__(self, cfg, opener=None):
+        s = cfg["session"]
+        self.url, self.ttl, self.timeout = s["check_url"], float(s.get("cache_seconds", 30)), float(s.get("timeout_s", 5))
+        self.opener = opener or self._fetch
+        self.cache, self.lock = {}, threading.Lock()
+
+    def _fetch(self, cookie):
+        req = urllib.request.Request(self.url, headers={"Cookie": cookie, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            return json.loads(r.read())
+
+    def check(self, cookie):
+        if not cookie:
+            return None
+        # SEC[P3|AUTHN|SEC-0122]: a successful session check (incl. the user's privileges) is cached for cache_seconds, so a logout/expiry/privilege change is honoured up to that late — keep the TTL short; production should validate per request or subscribe to logout
+        key = hashlib.sha256(cookie.encode()).hexdigest()
+        now = time.monotonic()
+        with self.lock:
+            hit = self.cache.get(key)
+            if hit and hit[0] > now:
+                return hit[1]
+        try:
+            body = self.opener(cookie)
+            persona = None
+            if body.get("authenticated") is True:
+                user = body.get("user") if isinstance(body.get("user"), dict) else {}
+                persona = {"privileges": _names(user.get("privileges")), "roles": _names(user.get("roles"))}
+        except Exception:  # backend down / bad JSON -> not authenticated (fail closed)
+            persona = None
+        if persona is not None:
+            with self.lock:
+                if len(self.cache) > 1000:
+                    self.cache.clear()
+                self.cache[key] = (now + self.ttl, persona)
+        return persona
+
+    def ok(self, cookie):
+        return self.check(cookie) is not None
+
+
+def make_handler(cfg, prompt, checker, assist_fn=None, store=None, health=None, chart_prompts=None,
+                 transcribe_fn=None, chart_fn=None):
+    chart_prompts = chart_prompts if chart_prompts is not None else charting.load_prompts(cfg)
+    transcribe_fn = transcribe_fn or charting.transcribe
+    chart_fn = chart_fn or charting.chart_assist
+    assist_fn = assist_fn or assistant.assist
+    store = store or engines.Store(cfg)
+    health = health or engines.Health(cfg, assistant._provider)
+    superuser_roles = set((cfg.get("persona") or {}).get("superuser_roles") or ())
+
+    def settings_body(persona, refresh=False):
+        info = store.info()
+        names = assistant.route(cfg, info["engine"])
+        return {**info, "choices": [{"id": e, "available": assistant.engine_available(cfg, e)} for e in engines.ENGINES],
+                "canEdit": bool(set(persona["roles"]) & superuser_roles), "mode": cfg.get("mode"),
+                "assistantEnabled": bool(cfg["features"]["assistant"].get("enabled")),
+                "order": [engines.engine_of(cfg, n) or n for n in names] + ["rules"],
+                "engines": health.engines(refresh)}
+    max_chars = int(cfg["features"]["assistant"].get("max_message_chars", 2000))
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "agenticmrs-ai-gateway/1"
+        sys_version = ""
+
+        def log_message(self, *args):  # default access log off; structured, redacted log() only
+            pass
+
+        def _send(self, code, body):
+            data = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _persona(self):
+            persona = checker.check(self.headers.get("Cookie", ""))
+            if persona is None:
+                self._send(401, {"error": "unauthenticated"})
+            return persona
+
+        def _allowed(self):
+            """Tools the caller may be offered (persona), or None after sending 401."""
+            # SEC[P2|AUTHZ|SEC-0123]: tool offer is filtered by the session user's privileges (TASK-0018; OpenMRS re-checks every write), but there is no per-user rate limit and no audit row of assistant use; add before production
+            persona = self._persona()
+            if persona is None:
+                return None
+            return assistant.allowed_tools(cfg, persona["privileges"], persona["roles"])
+
+        def _json_body(self, limit=MAX_BODY):
+            """Parsed JSON request body, or None after sending 415/413/400."""
+            # JSON-only: browsers can't send application/json cross-site without a CORS preflight (CSRF guard).
+            if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+                self._send(415, {"error": "content_type"})
+                return None
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n <= 0 or n > limit:
+                self._send(413 if n > limit else 400, {"error": "body_size"})
+                return None
+            try:
+                return json.loads(self.rfile.read(n))
+            except ValueError:
+                self._send(400, {"error": "invalid_json"})
+                return None
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+            if path == "/healthz":
+                return self._send(200, {"ok": True})
+            if path == "/v1/status":
+                allowed = self._allowed()
+                if allowed is not None:
+                    body = assistant.status(cfg, allowed, store.get())
+                    body["features"].update(charting.flags(cfg))  # TASK-0023: transcribe, chartAssist
+                    self._send(200, body)
+                return
+            if path == "/v1/settings":
+                persona = self._persona()
+                if persona is not None:
+                    self._send(200, settings_body(persona, refresh="refresh=1" in self.path.partition("?")[2]))
+                return
+            self._send(404, {"error": "not_found"})
+
+        def do_PUT(self):
+            path = self.path.split("?", 1)[0]
+            if path != "/v1/settings":
+                return self._send(404, {"error": "not_found"})
+            persona = self._persona()
+            if persona is None:
+                return
+            # SEC[P2|AUTHZ|SEC-0240]: engine switch is allowed by role NAME (persona.superuser_roles, e.g. System Developer) from the cached session check — no dedicated privilege, no audit row of who switched, no re-auth; it changes where clinical messages are sent (claude-code = cloud, SEC-0125). Before production: a dedicated O3 privilege, audit log, and claude-code removed
+            if not set(persona["roles"]) & superuser_roles:
+                return self._send(403, {"error": "forbidden"})
+            req = self._json_body()
+            if req is None:
+                return
+            choice = req.get("engine") if isinstance(req, dict) else None
+            if choice not in engines.ENGINES:
+                return self._send(400, {"error": "invalid_engine"})
+            if not assistant.engine_available(cfg, choice):
+                return self._send(409, {"error": "engine_unavailable"})
+            try:
+                store.set(choice)
+            except OSError:
+                return self._send(500, {"error": "state_write"})
+            log(event="settings", engine=choice)
+            self._send(200, settings_body(persona))
+
+        def do_POST(self):
+            path = self.path.split("?", 1)[0]
+            # SEC[P2|AUTHZ|SEC-0481]: /v1/transcribe and /v1/chart-assist accept ANY valid session — no privilege check (suggested: same as draft_clinical_note: Add Encounters + Add Observations), no per-user rate limit, no audit row; harden before production
+            if path == "/v1/transcribe":
+                return self._transcribe()
+            if path == "/v1/chart-assist":
+                return self._chart_assist()
+            if path != "/v1/assist":
+                return self._send(404, {"error": "not_found"})
+            allowed = self._allowed()
+            if allowed is None:
+                return
+            req = self._json_body()
+            if req is None:
+                return
+            message = req.get("message") if isinstance(req, dict) else None
+            context = req.get("context") if isinstance(req, dict) else None
+            if context is None:
+                context = {}
+            if not isinstance(message, str) or not message.strip() or len(message) > max_chars \
+                    or not isinstance(context, dict):
+                return self._send(400, {"error": "invalid_request"})
+            body, meta = assist_fn(cfg, prompt, message, context, allowed=allowed, engine=store.get())
+            health.note(meta)
+            log(event="assist", engine=store.get(), **meta)
+            self._send(200, body)
+
+        def _transcribe(self):
+            """TASK-0023: raw audio/wav body (the phone converts MediaRecorder audio to 16 kHz mono PCM WAV)."""
+            if self._persona() is None:
+                return
+            # audio/wav is not a CORS "simple" content type: a cross-site form can't send it without a preflight (CSRF)
+            if (self.headers.get("Content-Type") or "").lower().split(";")[0].strip() not in ("audio/wav", "audio/x-wav"):
+                return self._send(415, {"error": "content_type"})
+            limit = int(charting.feature(cfg, "transcribe").get("max_bytes", 4000000))
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n <= 0 or n > limit:
+                return self._send(413 if n > limit else 400, {"error": "body_size"})
+            # SEC[P2|PHI-AT-REST|SEC-0471]: dictation audio is PHI; it is held in memory only and passed to local Ollama (never written to disk by the gateway, never logged), but Ollama's own request handling/logging is not reviewed and there is no per-user rate limit on this CPU/GPU-heavy endpoint — review before production
+            code, body, meta = transcribe_fn(cfg, chart_prompts.get("transcribe"), self.rfile.read(n))
+            log(event="transcribe", status=code, **meta)
+            self._send(code, body)
+
+        def _chart_assist(self):
+            """TASK-0023: draft note sections from a few words + chart facts the phone sends. Draft only, no write."""
+            if self._persona() is None:
+                return
+            req = self._json_body(limit=64 * 1024)
+            if req is None:
+                return
+            code, body, meta = chart_fn(cfg, chart_prompts.get("chart_assist"), req, engine=store.get())
+            health.note(meta)
+            log(event="chart_assist", engine=store.get(), status=code, **meta)
+            self._send(code, body)
+
+    return Handler
+
+
+def main():
+    cfg = assistant.load_config()
+    prompt = assistant.load_prompt(cfg)
+    checker = SessionChecker(cfg)
+    store = engines.Store(cfg)
+    srv = ThreadingHTTPServer((cfg["server"]["host"], cfg["server"]["port"]),
+                              make_handler(cfg, prompt, checker, store=store))
+    log(event="start", **{k: v for k, v in assistant.status(cfg, engine=store.get()).items() if k != "tools"},
+        prompt=prompt["version"],
+        bind=f'{cfg["server"]["host"]}:{cfg["server"]["port"]}')
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

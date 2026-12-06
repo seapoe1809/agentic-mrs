@@ -1,0 +1,70 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// Safety card: first on the page, never collapsible. Every row is the one alert design (patterns/alerts.md).
+// Critical alerts never flash, pulse or animate (tokens.md 6).
+.strip {
+  display: grid;
+  gap: 8px;
+}
+
+.card {
+  @include t.amrs-card;
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+}
+
+.subheading {
+  @include t.amrs-body-clinical;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.count {
+  color: var(--ink-2);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.item {
+  @include t.amrs-body-clinical;
+  @include t.amrs-clinical-numbers;
+  color: var(--ink);
+  overflow-wrap: anywhere; // never truncate allergy text or values
+
+  strong {
+    font-weight: 700;
+  }
+}
+
+.link {
+  @include t.amrs-link;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+// BUG-0005: the later (repeat) result shown next to an open critical
+.later {
+  font-weight: 400;
+  color: var(--ink-2);
+}

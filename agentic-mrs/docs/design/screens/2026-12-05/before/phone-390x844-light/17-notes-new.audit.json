@@ -1,0 +1,77 @@
+[
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Back to notes\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__shell__me___d40XG \"Menu\"",
+  "size": "44x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__segOption___J1IYU \"Clinician note\"",
+  "size": "173x40"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__segOption___J1IYU \"Quick note\"",
+  "size": "173x40"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Dictate into A few words\"",
+  "size": "102x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__moss___KyC5r \"Draft with AI\"",
+  "size": "128x44"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Dictate into Subjective\"",
+  "size": "102x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Dictate into Objective\"",
+  "size": "102x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Dictate into Assessment\"",
+  "size": "102x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Dictate into Clinical reasoning\"",
+  "size": "102x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Dictate into Plan\"",
+  "size": "102x36"
+ },
+ {
+  "kind": "target",
+  "what": "button.-esm-agenticmrs-ui__kit__btn___3Wxa0.-esm-agenticmrs-ui__kit__ghost___C3qdA \"Add record\"",
+  "size": "99x36"
+ },
+ {
+  "kind": "ellipsis",
+  "what": "span.-esm-agenticmrs-ui__notes-ai__thumbCap___1wsFC \"Synthetic visit scan (TASK-0023)\"",
+  "size": "201/158x17/17"
+ },
+ {
+  "kind": "ellipsis",
+  "what": "span.-esm-agenticmrs-ui__notes-ai__thumbCap___1wsFC \"Synthetic referral letter (TASK-0023)\"",
+  "size": "225/158x17/17"
+ },
+ {
+  "kind": "ellipsis",
+  "what": "span.-esm-agenticmrs-ui__notes-ai__thumbCap___1wsFC \"Synthetic test scan (TASK-0023)\"",
+  "size": "200/158x17/17"
+ }
+]

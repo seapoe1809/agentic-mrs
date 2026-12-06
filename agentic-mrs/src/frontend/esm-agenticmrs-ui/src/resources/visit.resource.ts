@@ -1,0 +1,96 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+import { useCallback } from 'react';
+import { type ScopedMutator, useSWRConfig } from 'swr';
+import { openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { omrsDate } from './today.resource';
+import { useTrackedSWR } from './use-tracked-swr';
+import dayjs from 'dayjs';
+
+// Start / end a visit from the phone (W-08, connections C-086/C-087). Same REST calls as the O3 visit form:
+// POST /visit to start, POST /visit/{uuid} {stopDatetime} to end. Called ONLY from a button handler after a
+// human tap (and a confirm for ending). The assistant calls them only from its "Confirm & save" / "Undo" button
+// handlers (TASK-0018), one write per tap.
+
+export interface VisitType {
+  uuid: string;
+  name: string;
+}
+
+export const visitTypesUrl = () => `${restBaseUrl}/visittype?v=custom:(uuid,display,retired)`;
+
+export function mapVisitTypes(raw: { results?: Array<{ uuid: string; display: string; retired?: boolean }> } | undefined): Array<VisitType> {
+  return (raw?.results ?? []).filter((v) => !v.retired).map((v) => ({ uuid: v.uuid, name: v.display }));
+}
+
+export function useVisitTypes() {
+  return useTrackedSWR<{ results: Array<{ uuid: string; display: string; retired?: boolean }> }, Array<VisitType>>(visitTypesUrl(), mapVisitTypes);
+}
+
+/** Does this SWR key show visits (string keys and our paged array keys)? */
+export function isVisitKey(key: unknown, patientUuid?: string): boolean {
+  const hit = (s: unknown) => typeof s === 'string' && (s.includes('/visit?') || s.includes('amrs-visit-history') || (patientUuid ? s.includes(patientUuid) : false));
+  return Array.isArray(key) ? key.some(hit) : hit(key);
+}
+
+/**
+ * Revalidate every cached visit list/record after a write. Must use the mutate bound to the SWR provider O3 gives
+ * this module (openmrsComponentDecorator): the global `mutate` from 'swr' targets a different cache.
+ */
+export function useRefreshVisits() {
+  const { mutate } = useSWRConfig();
+  return useCallback((patientUuid?: string) => (mutate as ScopedMutator)((key) => isVisitKey(key, patientUuid)), [mutate]);
+}
+
+export interface StartVisitArgs {
+  patientUuid: string;
+  visitTypeUuid: string;
+  locationUuid: string;
+  now?: Date;
+}
+
+export function buildStartVisitPayload({ patientUuid, visitTypeUuid, locationUuid, now = new Date() }: StartVisitArgs) {
+  return { patient: patientUuid, visitType: visitTypeUuid, location: locationUuid, startDatetime: omrsDate(dayjs(now)) };
+}
+
+/** Starts a visit. Human tap only (W-08). */
+// SEC[P3|AUDIT|SEC-0152]: visit start/end from the phone relies on the server's visit creator/changedBy fields only; no separate record of which device/screen started or ended it (needs the audit-log decision, W-20)
+export async function startVisit(args: StartVisitArgs, signal?: AbortSignal) {
+  const res = await openmrsFetch<{ uuid: string }>(`${restBaseUrl}/visit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: buildStartVisitPayload(args),
+    signal,
+  });
+  return res.data;
+}
+
+/** Undo of a visit just started by mistake (assistant Undo, human tap): voids it (DELETE without purge). */
+export async function voidVisit(visitUuid: string) {
+  return openmrsFetch(`${restBaseUrl}/visit/${visitUuid}`, { method: 'DELETE' });
+}
+
+/** Undo of "end visit" (assistant Undo, human tap): reopens it by clearing stopDatetime. */
+export async function reopenVisit(visitUuid: string) {
+  return openmrsFetch(`${restBaseUrl}/visit/${visitUuid}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: { stopDatetime: null },
+  });
+}
+
+/** Ends a visit (sets stopDatetime). Human tap + confirm only (W-08). */
+export async function endVisit(visitUuid: string, now: Date = new Date(), signal?: AbortSignal) {
+  const res = await openmrsFetch(`${restBaseUrl}/visit/${visitUuid}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: { stopDatetime: omrsDate(dayjs(now)) },
+    signal,
+  });
+  return res;
+}

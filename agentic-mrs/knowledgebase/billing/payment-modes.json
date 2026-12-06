@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "status": "approved",
+  "approved_by": "project owner (approved in session 2026-12-03)",
+  "approved_on": "2026-12-03",
+  "modes": [
+    { "name": "Cash",      "uuid": "a9e1c003-0000-4000-8000-000000000001", "active": true },
+    { "name": "Card",      "uuid": "a9e1c003-0000-4000-8000-000000000002", "active": true },
+    { "name": "UPI",       "uuid": "a9e1c003-0000-4000-8000-000000000003", "active": true },
+    { "name": "Insurance", "uuid": "a9e1c003-0000-4000-8000-000000000004", "active": true },
+    { "name": "Bitcoin",   "uuid": "a9e1c003-0000-4000-8000-000000000005", "active": true, "note": "Via BTCPay Server (plan §8); priced in active currency, rate locked at invoice." }
+  ]
+}

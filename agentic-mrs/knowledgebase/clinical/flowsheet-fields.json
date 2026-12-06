@@ -1,0 +1,1089 @@
+{
+  "version": 1,
+  "status": "draft",
+  "description": "Vitals+ flowsheet (TASK-0024): which fields the phone's Record vitals screen shows, in which groups and order, with concept, unit, min/max (entry check: outside = 'can't be right'), score items and severity bands. Admins enable/disable/reorder by editing this file, then `make kb-sync` (no rebuild). Vitals fields reuse the existing vitals concepts (frontend config `vitals`) and the backend reference ranges. Score item wording, min/max and bands are DRAFT clinical content: owner sign-off required before clinical use.",
+  "source": "Industry standard per research doc docs/research/2026-12-06-clinical-standards.md (TASK-0027, owner 2026-12-06): CIWA-Ar full anchor text and prompts from Sullivan JT et al., Br J Addict 1989;84:1353-1357 (the form states it is not copyrighted and may be reproduced freely); Glasgow Coma Scale terms (Teasdale & Jennett 1974; 2014 terminology) with 'Not testable (NT)' per glasgowcomascale.org (no total when any item is NT); entry limits from research §5 (MIMIC-Extract ranges, glucometer measuring range 20-600 mg/dL per FDA 510(k) K090653); BMI cut-offs WHO 2004 (Lancet 2004;363:157-163) and Asian-Indian consensus (Misra et al., JAPI 2009;57:163-170). Still status draft: production sign-off by the owner is separate.",
+  "concepts_file": "docker/initializer/concepts/agenticmrs-flowsheet.csv",
+  "groups": [
+    {
+      "id": "vitals",
+      "label": "Vital signs",
+      "enabled": true,
+      "order": 1,
+      "collapsed": false,
+      "fields": [
+        {
+          "id": "systolicBloodPressure",
+          "type": "vital",
+          "vitalsKey": "systolicBloodPressure",
+          "enabled": true,
+          "order": 1,
+          "min": 40,
+          "max": 300,
+          "unit": "mmHg"
+        },
+        {
+          "id": "diastolicBloodPressure",
+          "type": "vital",
+          "vitalsKey": "diastolicBloodPressure",
+          "enabled": true,
+          "order": 2,
+          "min": 10,
+          "max": 200,
+          "unit": "mmHg"
+        },
+        {
+          "id": "pulse",
+          "type": "vital",
+          "vitalsKey": "pulse",
+          "enabled": true,
+          "order": 3,
+          "min": 20,
+          "max": 300,
+          "unit": "/min"
+        },
+        {
+          "id": "temperature",
+          "type": "vital",
+          "vitalsKey": "temperature",
+          "enabled": true,
+          "order": 4,
+          "min": 25,
+          "max": 45,
+          "unit": "°C"
+        },
+        {
+          "id": "respiratoryRate",
+          "type": "vital",
+          "vitalsKey": "respiratoryRate",
+          "enabled": true,
+          "order": 5,
+          "min": 4,
+          "max": 80,
+          "unit": "/min"
+        },
+        {
+          "id": "oxygenSaturation",
+          "type": "vital",
+          "vitalsKey": "oxygenSaturation",
+          "enabled": true,
+          "order": 6,
+          "min": 50,
+          "max": 100,
+          "unit": "%"
+        }
+      ]
+    },
+    {
+      "id": "biometrics",
+      "label": "Biometrics",
+      "enabled": true,
+      "order": 2,
+      "collapsed": false,
+      "fields": [
+        {
+          "id": "weight",
+          "type": "vital",
+          "vitalsKey": "weight",
+          "enabled": true,
+          "order": 1,
+          "min": 0.3,
+          "max": 350,
+          "unit": "kg"
+        },
+        {
+          "id": "height",
+          "type": "vital",
+          "vitalsKey": "height",
+          "enabled": true,
+          "order": 2,
+          "min": 20,
+          "max": 250,
+          "unit": "cm"
+        }
+      ]
+    },
+    {
+      "id": "glucose",
+      "label": "Glucose",
+      "enabled": true,
+      "order": 3,
+      "collapsed": true,
+      "summary": true,
+      "groupConcept": "a9e1c024-0000-4000-8000-000000000023",
+      "fields": [
+        {
+          "id": "glucose",
+          "label": "Point-of-care glucose",
+          "type": "number",
+          "enabled": true,
+          "order": 1,
+          "summary": true,
+          "defaultUnit": "mg/dL",
+          "unitOptions": [
+            {
+              "unit": "mg/dL",
+              "concept": "a9e1c024-0000-4000-8000-000000000020",
+              "min": 20,
+              "max": 600,
+              "decimals": 0
+            },
+            {
+              "unit": "mmol/L",
+              "concept": "a9e1c024-0000-4000-8000-000000000021",
+              "min": 1.1,
+              "max": 33.3,
+              "decimals": 1
+            }
+          ],
+          "offScale": {
+            "low": "LO",
+            "high": "HI",
+            "level": "critical",
+            "help": "Meter shows LO (below 20 mg/dL / 1.1 mmol/L) or HI (above 600 mg/dL / 33.3 mmol/L): tap LO or HI. Stored as below/above the measurable range and treated as critical."
+          }
+        },
+        {
+          "id": "glucoseTiming",
+          "label": "Sample",
+          "type": "choice",
+          "concept": "a9e1c024-0000-4000-8000-000000000022",
+          "options": [
+            {
+              "value": "a9e1c024-0000-4000-8000-000000000005",
+              "label": "Fasting"
+            },
+            {
+              "value": "a9e1c024-0000-4000-8000-000000000006",
+              "label": "Random"
+            }
+          ],
+          "enabled": true,
+          "order": 2
+        }
+      ]
+    },
+    {
+      "id": "intakeOutput",
+      "label": "Intake & output",
+      "enabled": true,
+      "order": 4,
+      "collapsed": true,
+      "summary": true,
+      "balanceWindowHours": 24,
+      "fields": [
+        {
+          "id": "oralIntake",
+          "label": "Oral",
+          "type": "number",
+          "concept": "a9e1c024-0000-4000-8000-000000000010",
+          "unit": "mL",
+          "min": 0,
+          "max": 5000,
+          "decimals": 0,
+          "step": 50,
+          "io": "in",
+          "enabled": true,
+          "order": 1,
+          "confirmAbove": 2000
+        },
+        {
+          "id": "ivIntake",
+          "label": "IV fluids",
+          "type": "number",
+          "concept": "a9e1c024-0000-4000-8000-000000000011",
+          "unit": "mL",
+          "min": 0,
+          "max": 5000,
+          "decimals": 0,
+          "step": 50,
+          "io": "in",
+          "enabled": true,
+          "order": 2
+        },
+        {
+          "id": "otherIntake",
+          "label": "Other intake",
+          "type": "number",
+          "concept": "a9e1c024-0000-4000-8000-000000000012",
+          "unit": "mL",
+          "min": 0,
+          "max": 5000,
+          "decimals": 0,
+          "step": 50,
+          "io": "in",
+          "enabled": true,
+          "order": 3,
+          "confirmAbove": 2000
+        },
+        {
+          "id": "urineOutput",
+          "label": "Urine",
+          "type": "number",
+          "concept": "a9e1c024-0000-4000-8000-000000000013",
+          "unit": "mL",
+          "min": 0,
+          "max": 5000,
+          "decimals": 0,
+          "step": 50,
+          "io": "out",
+          "enabled": true,
+          "order": 4,
+          "confirmAbove": 2000
+        },
+        {
+          "id": "drainOutput",
+          "label": "Drain",
+          "type": "number",
+          "concept": "a9e1c024-0000-4000-8000-000000000014",
+          "unit": "mL",
+          "min": 0,
+          "max": 5000,
+          "decimals": 0,
+          "step": 50,
+          "io": "out",
+          "enabled": true,
+          "order": 5,
+          "confirmAbove": 2000
+        },
+        {
+          "id": "emesisOutput",
+          "label": "Emesis",
+          "type": "number",
+          "concept": "a9e1c024-0000-4000-8000-000000000015",
+          "unit": "mL",
+          "min": 0,
+          "max": 5000,
+          "decimals": 0,
+          "step": 50,
+          "io": "out",
+          "enabled": true,
+          "order": 6,
+          "confirmAbove": 2000
+        },
+        {
+          "id": "stoolOutput",
+          "label": "Stool",
+          "type": "number",
+          "concept": "a9e1c024-0000-4000-8000-000000000016",
+          "unit": "mL",
+          "min": 0,
+          "max": 5000,
+          "decimals": 0,
+          "step": 50,
+          "io": "out",
+          "enabled": true,
+          "order": 7,
+          "confirmAbove": 2000
+        },
+        {
+          "id": "otherOutput",
+          "label": "Other output",
+          "type": "number",
+          "concept": "a9e1c024-0000-4000-8000-000000000017",
+          "unit": "mL",
+          "min": 0,
+          "max": 5000,
+          "decimals": 0,
+          "step": 50,
+          "io": "out",
+          "enabled": true,
+          "order": 8,
+          "confirmAbove": 2000
+        }
+      ]
+    },
+    {
+      "id": "gcs",
+      "label": "Glasgow Coma Scale",
+      "enabled": true,
+      "order": 5,
+      "collapsed": true,
+      "fields": [
+        {
+          "id": "gcsEye",
+          "label": "Eye opening (E)",
+          "type": "score",
+          "concept": "a9e1c024-0000-4000-8000-000000000030",
+          "options": [
+            {
+              "value": 4,
+              "label": "Spontaneous"
+            },
+            {
+              "value": 3,
+              "label": "To sound"
+            },
+            {
+              "value": 2,
+              "label": "To pressure"
+            },
+            {
+              "value": 1,
+              "label": "None"
+            }
+          ],
+          "enabled": true,
+          "order": 1,
+          "abbr": "E",
+          "notTestable": true
+        },
+        {
+          "id": "gcsVerbal",
+          "label": "Verbal response (V)",
+          "type": "score",
+          "concept": "a9e1c024-0000-4000-8000-000000000031",
+          "options": [
+            {
+              "value": 5,
+              "label": "Oriented"
+            },
+            {
+              "value": 4,
+              "label": "Confused"
+            },
+            {
+              "value": 3,
+              "label": "Words"
+            },
+            {
+              "value": 2,
+              "label": "Sounds"
+            },
+            {
+              "value": 1,
+              "label": "None"
+            }
+          ],
+          "enabled": true,
+          "order": 2,
+          "abbr": "V",
+          "notTestable": true
+        },
+        {
+          "id": "gcsMotor",
+          "label": "Motor response (M)",
+          "type": "score",
+          "concept": "a9e1c024-0000-4000-8000-000000000032",
+          "options": [
+            {
+              "value": 6,
+              "label": "Obeys commands"
+            },
+            {
+              "value": 5,
+              "label": "Localising"
+            },
+            {
+              "value": 4,
+              "label": "Normal flexion"
+            },
+            {
+              "value": 3,
+              "label": "Abnormal flexion"
+            },
+            {
+              "value": 2,
+              "label": "Extension"
+            },
+            {
+              "value": 1,
+              "label": "None"
+            }
+          ],
+          "enabled": true,
+          "order": 3,
+          "abbr": "M",
+          "notTestable": true
+        }
+      ],
+      "scores": [
+        {
+          "id": "gcs",
+          "label": "Glasgow Coma Scale",
+          "items": [
+            "gcsEye",
+            "gcsVerbal",
+            "gcsMotor"
+          ],
+          "totalConcept": "a9e1c024-0000-4000-8000-000000000033",
+          "groupConcept": "a9e1c024-0000-4000-8000-000000000034",
+          "summary": true,
+          "bands": [
+            {
+              "min": 3,
+              "max": 8,
+              "label": "Severe",
+              "level": "critical"
+            },
+            {
+              "min": 9,
+              "max": 12,
+              "label": "Moderate",
+              "level": "warning"
+            },
+            {
+              "min": 13,
+              "max": 15,
+              "label": "Mild",
+              "level": "info"
+            }
+          ],
+          "short": "GCS",
+          "help": "Not testable (NT): no total and no band are shown; the item is recorded as NT. Always read the three responses, not only the total."
+        }
+      ]
+    },
+    {
+      "id": "mentalStatus",
+      "label": "Mental status",
+      "enabled": true,
+      "order": 6,
+      "collapsed": true,
+      "fields": [
+        {
+          "id": "avpu",
+          "label": "AVPU",
+          "type": "choice",
+          "concept": "a9e1c024-0000-4000-8000-000000000035",
+          "options": [
+            {
+              "value": "a9e1c024-0000-4000-8000-000000000001",
+              "label": "Alert"
+            },
+            {
+              "value": "a9e1c024-0000-4000-8000-000000000002",
+              "label": "Voice"
+            },
+            {
+              "value": "a9e1c024-0000-4000-8000-000000000003",
+              "label": "Pain"
+            },
+            {
+              "value": "a9e1c024-0000-4000-8000-000000000004",
+              "label": "Unresponsive"
+            }
+          ],
+          "enabled": true,
+          "order": 1
+        },
+        {
+          "id": "orientedPerson",
+          "label": "Oriented to person",
+          "type": "choice",
+          "concept": "a9e1c024-0000-4000-8000-000000000036",
+          "options": [
+            {
+              "value": "1065AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "label": "Yes"
+            },
+            {
+              "value": "1066AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "label": "No"
+            }
+          ],
+          "enabled": true,
+          "order": 2
+        },
+        {
+          "id": "orientedPlace",
+          "label": "Oriented to place",
+          "type": "choice",
+          "concept": "a9e1c024-0000-4000-8000-000000000037",
+          "options": [
+            {
+              "value": "1065AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "label": "Yes"
+            },
+            {
+              "value": "1066AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "label": "No"
+            }
+          ],
+          "enabled": true,
+          "order": 3
+        },
+        {
+          "id": "orientedTime",
+          "label": "Oriented to time",
+          "type": "choice",
+          "concept": "a9e1c024-0000-4000-8000-000000000038",
+          "options": [
+            {
+              "value": "1065AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "label": "Yes"
+            },
+            {
+              "value": "1066AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "label": "No"
+            }
+          ],
+          "enabled": true,
+          "order": 4
+        },
+        {
+          "id": "orientedSituation",
+          "label": "Oriented to situation",
+          "type": "choice",
+          "concept": "a9e1c024-0000-4000-8000-000000000039",
+          "options": [
+            {
+              "value": "1065AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "label": "Yes"
+            },
+            {
+              "value": "1066AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "label": "No"
+            }
+          ],
+          "enabled": true,
+          "order": 5
+        }
+      ]
+    },
+    {
+      "id": "ciwa",
+      "label": "CIWA-Ar (alcohol withdrawal)",
+      "enabled": true,
+      "order": 7,
+      "collapsed": true,
+      "fields": [
+        {
+          "id": "ciwaNausea",
+          "label": "Nausea and vomiting",
+          "type": "score",
+          "concept": "a9e1c024-0000-4000-8000-000000000040",
+          "options": [
+            {
+              "value": 0,
+              "label": "No nausea and no vomiting"
+            },
+            {
+              "value": 1,
+              "label": "Mild nausea with no vomiting"
+            },
+            {
+              "value": 2,
+              "label": ""
+            },
+            {
+              "value": 3,
+              "label": ""
+            },
+            {
+              "value": 4,
+              "label": "Intermittent nausea with dry heaves"
+            },
+            {
+              "value": 5,
+              "label": ""
+            },
+            {
+              "value": 6,
+              "label": ""
+            },
+            {
+              "value": 7,
+              "label": "Constant nausea, frequent dry heaves and vomiting"
+            }
+          ],
+          "enabled": true,
+          "order": 1,
+          "prompt": "Ask \"Do you feel sick to your stomach? Have you vomited?\" Observation."
+        },
+        {
+          "id": "ciwaTremor",
+          "label": "Tremor",
+          "type": "score",
+          "concept": "a9e1c024-0000-4000-8000-000000000041",
+          "options": [
+            {
+              "value": 0,
+              "label": "No tremor"
+            },
+            {
+              "value": 1,
+              "label": "Not visible, but can be felt fingertip to fingertip"
+            },
+            {
+              "value": 2,
+              "label": ""
+            },
+            {
+              "value": 3,
+              "label": ""
+            },
+            {
+              "value": 4,
+              "label": "Moderate, with patient's arms extended"
+            },
+            {
+              "value": 5,
+              "label": ""
+            },
+            {
+              "value": 6,
+              "label": ""
+            },
+            {
+              "value": 7,
+              "label": "Severe, even with arms not extended"
+            }
+          ],
+          "enabled": true,
+          "order": 2,
+          "prompt": "Arms extended and fingers spread apart. Observation."
+        },
+        {
+          "id": "ciwaSweats",
+          "label": "Paroxysmal sweats",
+          "type": "score",
+          "concept": "a9e1c024-0000-4000-8000-000000000042",
+          "options": [
+            {
+              "value": 0,
+              "label": "No sweat visible"
+            },
+            {
+              "value": 1,
+              "label": "Barely perceptible sweating, palms moist"
+            },
+            {
+              "value": 2,
+              "label": ""
+            },
+            {
+              "value": 3,
+              "label": ""
+            },
+            {
+              "value": 4,
+              "label": "Beads of sweat obvious on forehead"
+            },
+            {
+              "value": 5,
+              "label": ""
+            },
+            {
+              "value": 6,
+              "label": ""
+            },
+            {
+              "value": 7,
+              "label": "Drenching sweats"
+            }
+          ],
+          "enabled": true,
+          "order": 3,
+          "prompt": "Observation."
+        },
+        {
+          "id": "ciwaAnxiety",
+          "label": "Anxiety",
+          "type": "score",
+          "concept": "a9e1c024-0000-4000-8000-000000000043",
+          "options": [
+            {
+              "value": 0,
+              "label": "No anxiety, at ease"
+            },
+            {
+              "value": 1,
+              "label": "Mildly anxious"
+            },
+            {
+              "value": 2,
+              "label": ""
+            },
+            {
+              "value": 3,
+              "label": ""
+            },
+            {
+              "value": 4,
+              "label": "Moderately anxious, or guarded, so anxiety is inferred"
+            },
+            {
+              "value": 5,
+              "label": ""
+            },
+            {
+              "value": 6,
+              "label": ""
+            },
+            {
+              "value": 7,
+              "label": "Equivalent to acute panic states as seen in severe delirium or acute schizophrenic reactions"
+            }
+          ],
+          "enabled": true,
+          "order": 4,
+          "prompt": "Ask \"Do you feel nervous?\" Observation."
+        },
+        {
+          "id": "ciwaAgitation",
+          "label": "Agitation",
+          "type": "score",
+          "concept": "a9e1c024-0000-4000-8000-000000000044",
+          "options": [
+            {
+              "value": 0,
+              "label": "Normal activity"
+            },
+            {
+              "value": 1,
+              "label": "Somewhat more than normal activity"
+            },
+            {
+              "value": 2,
+              "label": ""
+            },
+            {
+              "value": 3,
+              "label": ""
+            },
+            {
+              "value": 4,
+              "label": "Moderately fidgety and restless"
+            },
+            {
+              "value": 5,
+              "label": ""
+            },
+            {
+              "value": 6,
+              "label": ""
+            },
+            {
+              "value": 7,
+              "label": "Paces back and forth during most of the interview, or constantly thrashes about"
+            }
+          ],
+          "enabled": true,
+          "order": 5,
+          "prompt": "Observation."
+        },
+        {
+          "id": "ciwaTactile",
+          "label": "Tactile disturbances",
+          "type": "score",
+          "concept": "a9e1c024-0000-4000-8000-000000000045",
+          "options": [
+            {
+              "value": 0,
+              "label": "None"
+            },
+            {
+              "value": 1,
+              "label": "Very mild itching, pins and needles, burning or numbness"
+            },
+            {
+              "value": 2,
+              "label": "Mild itching, pins and needles, burning or numbness"
+            },
+            {
+              "value": 3,
+              "label": "Moderate itching, pins and needles, burning or numbness"
+            },
+            {
+              "value": 4,
+              "label": "Moderately severe hallucinations"
+            },
+            {
+              "value": 5,
+              "label": "Severe hallucinations"
+            },
+            {
+              "value": 6,
+              "label": "Extremely severe hallucinations"
+            },
+            {
+              "value": 7,
+              "label": "Continuous hallucinations"
+            }
+          ],
+          "enabled": true,
+          "order": 6,
+          "prompt": "Ask \"Have you any itching, pins and needles sensations, any burning, any numbness, or do you feel bugs crawling on or under your skin?\" Observation."
+        },
+        {
+          "id": "ciwaAuditory",
+          "label": "Auditory disturbances",
+          "type": "score",
+          "concept": "a9e1c024-0000-4000-8000-000000000046",
+          "options": [
+            {
+              "value": 0,
+              "label": "Not present"
+            },
+            {
+              "value": 1,
+              "label": "Very mild harshness or ability to frighten"
+            },
+            {
+              "value": 2,
+              "label": "Mild harshness or ability to frighten"
+            },
+            {
+              "value": 3,
+              "label": "Moderate harshness or ability to frighten"
+            },
+            {
+              "value": 4,
+              "label": "Moderately severe hallucinations"
+            },
+            {
+              "value": 5,
+              "label": "Severe hallucinations"
+            },
+            {
+              "value": 6,
+              "label": "Extremely severe hallucinations"
+            },
+            {
+              "value": 7,
+              "label": "Continuous hallucinations"
+            }
+          ],
+          "enabled": true,
+          "order": 7,
+          "prompt": "Ask \"Are you more aware of sounds around you? Are they harsh? Do they frighten you? Are you hearing anything that is disturbing to you? Are you hearing things you know are not there?\" Observation."
+        },
+        {
+          "id": "ciwaVisual",
+          "label": "Visual disturbances",
+          "type": "score",
+          "concept": "a9e1c024-0000-4000-8000-000000000047",
+          "options": [
+            {
+              "value": 0,
+              "label": "Not present"
+            },
+            {
+              "value": 1,
+              "label": "Very mild sensitivity"
+            },
+            {
+              "value": 2,
+              "label": "Mild sensitivity"
+            },
+            {
+              "value": 3,
+              "label": "Moderate sensitivity"
+            },
+            {
+              "value": 4,
+              "label": "Moderately severe hallucinations"
+            },
+            {
+              "value": 5,
+              "label": "Severe hallucinations"
+            },
+            {
+              "value": 6,
+              "label": "Extremely severe hallucinations"
+            },
+            {
+              "value": 7,
+              "label": "Continuous hallucinations"
+            }
+          ],
+          "enabled": true,
+          "order": 8,
+          "prompt": "Ask \"Does the light appear to be too bright? Is its color different? Does it hurt your eyes? Are you seeing anything that is disturbing to you? Are you seeing things you know are not there?\" Observation."
+        },
+        {
+          "id": "ciwaHeadache",
+          "label": "Headache, fullness in head",
+          "type": "score",
+          "concept": "a9e1c024-0000-4000-8000-000000000048",
+          "options": [
+            {
+              "value": 0,
+              "label": "Not present"
+            },
+            {
+              "value": 1,
+              "label": "Very mild"
+            },
+            {
+              "value": 2,
+              "label": "Mild"
+            },
+            {
+              "value": 3,
+              "label": "Moderate"
+            },
+            {
+              "value": 4,
+              "label": "Moderately severe"
+            },
+            {
+              "value": 5,
+              "label": "Severe"
+            },
+            {
+              "value": 6,
+              "label": "Very severe"
+            },
+            {
+              "value": 7,
+              "label": "Extremely severe"
+            }
+          ],
+          "enabled": true,
+          "order": 9,
+          "prompt": "Ask \"Does your head feel different? Does it feel like there is a band around your head?\" Do not rate for dizziness or lightheadedness. Otherwise, rate severity."
+        },
+        {
+          "id": "ciwaOrientation",
+          "label": "Orientation and clouding of sensorium",
+          "type": "score",
+          "concept": "a9e1c024-0000-4000-8000-000000000049",
+          "options": [
+            {
+              "value": 0,
+              "label": "Oriented and can do serial additions"
+            },
+            {
+              "value": 1,
+              "label": "Cannot do serial additions or is uncertain about date"
+            },
+            {
+              "value": 2,
+              "label": "Disoriented for date by no more than 2 calendar days"
+            },
+            {
+              "value": 3,
+              "label": "Disoriented for date by more than 2 calendar days"
+            },
+            {
+              "value": 4,
+              "label": "Disoriented for place and/or person"
+            }
+          ],
+          "enabled": true,
+          "order": 10,
+          "prompt": "Ask \"What day is this? Where are you? Who am I?\""
+        }
+      ],
+      "scores": [
+        {
+          "id": "ciwa",
+          "label": "CIWA-Ar total",
+          "items": [
+            "ciwaNausea",
+            "ciwaTremor",
+            "ciwaSweats",
+            "ciwaAnxiety",
+            "ciwaAgitation",
+            "ciwaTactile",
+            "ciwaAuditory",
+            "ciwaVisual",
+            "ciwaHeadache",
+            "ciwaOrientation"
+          ],
+          "totalConcept": "a9e1c024-0000-4000-8000-000000000050",
+          "groupConcept": "a9e1c024-0000-4000-8000-000000000051",
+          "summary": true,
+          "bands": [
+            {
+              "min": 0,
+              "max": 7,
+              "label": "Minimal",
+              "level": "info"
+            },
+            {
+              "min": 8,
+              "max": 15,
+              "label": "Moderate",
+              "level": "warning"
+            },
+            {
+              "min": 16,
+              "max": 67,
+              "label": "Severe",
+              "level": "critical"
+            }
+          ],
+          "short": "CIWA-Ar",
+          "help": "Patients scoring less than 10 do not usually need additional medication for withdrawal (CIWA-Ar form text). Help only: not a medication rule."
+        }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "id": "outpatient",
+      "label": "Outpatient clinic",
+      "enabled": true,
+      "locations": [
+        "44c3efb0-2583-4c80-a79e-1f756a03c0a1"
+      ],
+      "groups": [
+        "vitals",
+        "biometrics",
+        "glucose"
+      ]
+    }
+  ],
+  "bmi": {
+    "description": "BMI = weight (kg) / height (m)², 1 decimal, LOINC 39156-5. Category cut-offs per market; no adult category under adultAgeYears (children need growth charts). Height: same entry, or for adults the latest recorded height.",
+    "activeStandard": "asianIndian",
+    "adultAgeYears": 18,
+    "warnBelow": 10,
+    "warnAbove": 80,
+    "standards": {
+      "who": {
+        "label": "WHO",
+        "bands": [
+          {
+            "min": 0,
+            "label": "Underweight",
+            "level": "warning"
+          },
+          {
+            "min": 18.5,
+            "label": "Normal",
+            "level": "success"
+          },
+          {
+            "min": 25,
+            "label": "Overweight",
+            "level": "warning"
+          },
+          {
+            "min": 30,
+            "label": "Obese",
+            "level": "warning"
+          }
+        ]
+      },
+      "asianIndian": {
+        "label": "Asian-Indian",
+        "bands": [
+          {
+            "min": 0,
+            "label": "Underweight",
+            "level": "warning"
+          },
+          {
+            "min": 18.5,
+            "label": "Normal",
+            "level": "success"
+          },
+          {
+            "min": 23,
+            "label": "Overweight",
+            "level": "warning"
+          },
+          {
+            "min": 25,
+            "label": "Obese",
+            "level": "warning"
+          }
+        ]
+      }
+    }
+  }
+}

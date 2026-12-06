@@ -1,0 +1,2 @@
+Uuid,Void/Retire,Entity name,Name,Description,Min occurs,Max occurs,Datatype classname,Datatype config,Preferred handler classname,Handler config
+a9e1c021-0000-4000-8000-000000000001,,Provider,Nostr public key,"Nostr identity (npub, NIP-19) for clinician messaging (TASK-0021)",0,1,org.openmrs.customdatatype.datatype.FreeTextDatatype,,,

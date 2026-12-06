@@ -1,0 +1,124 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License,
+# v. 2.0. If a copy of the MPL was not distributed with this file, You can
+# obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+# under the terms of the Healthcare Disclaimer in the LICENSE file.
+# Copyright (C) AgenticMRS contributors.
+#
+# Table-level annotations used by gen_catalog.py (owner: schema). Seeded by TASK-0014 = every table that a phone
+# screen, assistant tool, knowledgebase sync or planned Phase-1 screen touches (docs/schema/connections.yaml).
+# Columns are NOT listed here: they come from information_schema. Classification here is the table default;
+# gen_catalog.py marks audit/metadata columns OPERATIONAL by rule. Per-column human review = TASK-0003.
+# classification: PHI | PII | FINANCIAL | REFERENCE | OPERATIONAL
+tables:
+  # ---------- openmrs-core: people and identity ----------
+  patient:                  { module: openmrs-core, class: PHI, notes: "1:1 with person; patient-level flags (voided, allergy status)" }
+  person:                   { module: openmrs-core, class: PHI, notes: "Shared by patients, providers and users: strictest class (PHI) applies to the whole table" }
+  person_name:              { module: openmrs-core, class: PHI }
+  person_address:           { module: openmrs-core, class: PHI }
+  person_attribute:         { module: openmrs-core, class: PHI, notes: "Phone numbers and other contact attributes live here" }
+  patient_identifier:       { module: openmrs-core, class: PHI, notes: "MRN / national IDs" }
+  users:                    { module: openmrs-core, class: PII, notes: "Staff accounts; password/salt columns are secrets" }
+  user_property:            { module: openmrs-core, class: OPERATIONAL, notes: "Written on every login (lastLoginTimestamp, loginAttempts) - observed in trace. defaultLocation = phone location picker (TASK-0028/0031). Also holds agenticmrs.nostr.nsec (dev-custody secret key, TASK-0021, SEC-0210..0219) - a secret, not operational" }
+  user_role:                { module: openmrs-core, class: OPERATIONAL, notes: "Role assignment; changes need human approval (CLAUDE.md)" }
+  role:                     { module: openmrs-core, class: REFERENCE }
+  privilege:                { module: openmrs-core, class: REFERENCE }
+  role_privilege:           { module: openmrs-core, class: REFERENCE }
+  provider:                 { module: openmrs-core, class: PII, notes: "Credentialed staff; written by knowledgebase/sync/load_providers.py" }
+  provider_attribute:       { module: openmrs-core, class: PII, notes: "Licence number, council, expiry (knowledgebase credentialing)" }
+  provider_attribute_type:  { module: openmrs-core, class: REFERENCE, notes: "Initializer domain attributetypes (knowledgebase)" }
+  person_attribute_type:    { module: openmrs-core, class: REFERENCE }
+  patient_identifier_type:  { module: openmrs-core, class: REFERENCE }
+  # ---------- openmrs-core: visits, encounters, observations ----------
+  visit:                    { module: openmrs-core, class: PHI, notes: "No index on date_started: Today and 7-day bars full-scan (EXPLAIN type=ALL)" }
+  visit_attribute:          { module: openmrs-core, class: PHI }
+  visit_attribute_type:     { module: openmrs-core, class: REFERENCE }
+  visit_type:               { module: openmrs-core, class: REFERENCE }
+  encounter:                { module: openmrs-core, class: PHI }
+  encounter_provider:       { module: openmrs-core, class: PHI }
+  encounter_type:           { module: openmrs-core, class: REFERENCE }
+  encounter_role:           { module: openmrs-core, class: REFERENCE }
+  encounter_diagnosis:      { module: openmrs-core, class: PHI }
+  obs:                      { module: openmrs-core, class: PHI, notes: "Vitals, labs, note text (value_text). interpretation column populated but not indexed / not FHIR-searchable" }
+  obs_reference_range:      { module: openmrs-core, class: PHI, notes: "Core 2.7+: range snapshot written with each numeric obs" }
+  allergy:                  { module: openmrs-core, class: PHI }
+  allergy_reaction:         { module: openmrs-core, class: PHI }
+  conditions:               { module: openmrs-core, class: PHI }
+  orders:                   { module: openmrs-core, class: PHI, notes: "Empty in dev data: medication list / orders are untested against real rows" }
+  drug_order:               { module: openmrs-core, class: PHI }
+  test_order:               { module: openmrs-core, class: PHI }
+  referral_order:           { module: openmrs-core, class: PHI }
+  order_type:               { module: openmrs-core, class: REFERENCE }
+  care_setting:             { module: openmrs-core, class: REFERENCE }
+  medication_dispense:      { module: openmrs-core, class: PHI }
+  form:                     { module: openmrs-core, class: REFERENCE }
+  # ---------- openmrs-core: dictionary and locations ----------
+  concept:                  { module: openmrs-core, class: REFERENCE, notes: "CIEL dictionary" }
+  concept_name:             { module: openmrs-core, class: REFERENCE }
+  concept_numeric:          { module: openmrs-core, class: REFERENCE }
+  concept_class:            { module: openmrs-core, class: REFERENCE }
+  concept_datatype:         { module: openmrs-core, class: REFERENCE }
+  concept_complex:          { module: openmrs-core, class: REFERENCE }
+  concept_answer:           { module: openmrs-core, class: REFERENCE }
+  concept_set:              { module: openmrs-core, class: REFERENCE }
+  concept_description:      { module: openmrs-core, class: REFERENCE }
+  concept_attribute:        { module: openmrs-core, class: REFERENCE }
+  concept_map_type:         { module: openmrs-core, class: REFERENCE }
+  concept_reference_map:    { module: openmrs-core, class: REFERENCE }
+  concept_reference_term:   { module: openmrs-core, class: REFERENCE }
+  concept_reference_source: { module: openmrs-core, class: REFERENCE }
+  concept_reference_range:  { module: openmrs-core, class: REFERENCE, notes: "Lab/vital ranges; Initializer domain conceptreferencerange (knowledgebase labs, needs clinical sign-off)" }
+  location:                 { module: openmrs-core, class: REFERENCE }
+  location_attribute:       { module: openmrs-core, class: REFERENCE }
+  location_attribute_type:  { module: openmrs-core, class: REFERENCE }
+  location_tag:             { module: openmrs-core, class: REFERENCE }
+  location_tag_map:         { module: openmrs-core, class: REFERENCE }
+  global_property:          { module: openmrs-core, class: OPERATIONAL, notes: "Settings, read on every REST search (paging caps). Some properties may hold secrets" }
+  # ---------- fhir2 ----------
+  fhir_concept_source:            { module: fhir2, class: REFERENCE }
+  fhir_observation_category_map:  { module: fhir2, class: REFERENCE }
+  fhir_patient_identifier_system: { module: fhir2, class: REFERENCE }
+  fhir_encounter_class_map:       { module: fhir2, class: REFERENCE }
+  fhir_diagnostic_report:         { module: fhir2, class: PHI }
+  # ---------- queue ----------
+  queue:                    { module: queue, class: REFERENCE }
+  queue_room:               { module: queue, class: REFERENCE }
+  queue_entry:              { module: queue, class: PHI, notes: "Who waits where and since when" }
+  # ---------- patientflags ----------
+  patientflags_flag:          { module: patientflags, class: REFERENCE }
+  patientflags_patient_flag:  { module: patientflags, class: PHI }
+  # ---------- billing (openmrs-module-billing / cashier) ----------
+  cashier_bill:                         { module: billing, class: FINANCIAL, notes: "Also PHI-linked (patient_id, visit_id). No index on status: pending-bill list full-scans" }
+  cashier_bill_line_item:               { module: billing, class: FINANCIAL }
+  cashier_bill_payment:                 { module: billing, class: FINANCIAL }
+  cashier_bill_payment_attribute:       { module: billing, class: FINANCIAL, notes: "Payment-mode attributes (e.g. transaction refs)" }
+  cashier_billable_service:             { module: billing, class: REFERENCE, notes: "Work units + modifiers; Initializer billableservices (knowledgebase, needs billing sign-off)" }
+  cashier_item_price:                   { module: billing, class: REFERENCE, notes: "Prices = units x rate; Initializer cashieritemprices (knowledgebase)" }
+  cashier_payment_mode:                 { module: billing, class: REFERENCE, notes: "Initializer paymentmodes (knowledgebase)" }
+  cashier_payment_mode_attribute_type:  { module: billing, class: REFERENCE }
+  cashier_cash_point:                   { module: billing, class: OPERATIONAL }
+  cashier_seq_receipt_number_generator: { module: billing, class: OPERATIONAL }
+  # ---------- appointments ----------
+  patient_appointment:                     { module: appointments, class: PHI, notes: "Empty in dev data" }
+  patient_appointment_occurrence:          { module: appointments, class: PHI }
+  patient_appointment_provider:            { module: appointments, class: PHI }
+  patient_appointment_audit:               { module: appointments, class: PHI }
+  appointment_service:                     { module: appointments, class: REFERENCE }
+  appointment_service_type:                { module: appointments, class: REFERENCE }
+  appointment_service_attribute:           { module: appointments, class: REFERENCE }
+  appointment_service_weekly_availability: { module: appointments, class: REFERENCE }
+  appointment_speciality:                  { module: appointments, class: REFERENCE }
+  # ---------- idgen ----------
+  idgen_identifier_source:  { module: idgen, class: REFERENCE }
+  idgen_seq_id_gen:         { module: idgen, class: OPERATIONAL }
+  idgen_log_entry:          { module: idgen, class: PII, notes: "Each generated patient identifier + who generated it" }
+  # ---------- TASK-0031 (ADR 0009): chart data model — episodes, care plans, relationships, order sets ----------
+  program:                  { module: openmrs-core, class: REFERENCE, notes: "Episode of care + care plan types (Initializer programs, docker/initializer/programs)" }
+  program_attribute_type:   { module: openmrs-core, class: REFERENCE, notes: "Episode title, Care plan description, Care plan goal (Initializer attributetypes)" }
+  patient_program:          { module: openmrs-core, class: PHI, notes: "Episode of care (FHIR EpisodeOfCare via fhir2) and care plan header (FHIR CarePlan) - ADR 0009" }
+  patient_program_attribute: { module: openmrs-core, class: PHI, notes: "Free text: episode title, care plan description/goals - may contain clinical narrative" }
+  relationship_type:        { module: openmrs-core, class: REFERENCE, notes: "Family + PCP, health care proxy, specialist (Initializer relationshiptypes)" }
+  relationship:             { module: openmrs-core, class: PHI, notes: "Who is the patient's family, PCP, health care proxy - ADR 0009" }
+  order_set:                { module: openmrs-core, class: REFERENCE, notes: "Order sets for the phone basket (REST /orderset; no Initializer loader). Clinical content needs sign-off" }
+  order_set_member:         { module: openmrs-core, class: REFERENCE }
+  agenticmrs_episode_encounter: { module: agenticmrsepisodes, class: PHI, migration: "agenticmrsepisodes liquibase.xml: agenticmrsepisodes-20261206-1-create-episode-encounter, -2-episode-encounter-constraints", source: agenticmrs, notes: "NEW (TASK-0031, ADR 0009): encounter -> episode of care (patient_program) link = FHIR Encounter.episodeOfCare. REST /ws/rest/v1/agenticmrs/episodeencounter" }
+  tasks_task:               { module: tasks, class: PHI, notes: "O3 task list; tasks module exposes each task as FHIR CarePlan (activity). Considered for care plans, not used as the header (ADR 0009)" }
