@@ -1,5 +1,10 @@
 # OpenMRS 3.0 Reference Application - UNDER DEV
 
+> **AgenticMRS is under development** and not ready for clinical use. Our app lives in
+> [`agentic-mrs/`](agentic-mrs/README.md); the rest of this repository is the unchanged upstream OpenMRS distro.
+> The AI assistant needs [Ollama](https://ollama.com/download) with the MedGemma 2 model (`ollama pull medgemma2`);
+> setup steps are in [`agentic-mrs/README.md`](agentic-mrs/README.md#ai-assistant-ollama--medgemma-2).
+
 This project holds the build configuration for the OpenMRS 3.0 reference application, found on
 https://dev3.openmrs.org and https://o3.openmrs.org.
 

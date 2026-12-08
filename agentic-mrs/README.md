@@ -4,6 +4,9 @@ Mobile-first, AI-assisted EMR + practice management + billing, built on top of t
 application. MPL 2.0 + Healthcare Disclaimer (`LICENSE`, `NOTICE`). Plan: `plan.md`; rules for contributors and
 agents: `CLAUDE.md`.
 
+> **Under development.** Not ready for clinical use: synthetic test data only, development logins, security
+> hardening still to do. The in-app AI assistant needs **Ollama** with the **MedGemma 2** model (see below).
+
 ## How it sits on the upstream distro
 
 The repository this folder ships in is an **unmodified clone of the upstream O3 reference distro**
@@ -40,6 +43,22 @@ make down
 
 Desktop: `http://localhost/openmrs/spa`; phone: the same URL from a phone browser on the LAN
 (`http://<host-ip>/openmrs/spa`). Dev login `admin` / `Admin123` (upstream default, dev only).
+
+## AI assistant: Ollama + MedGemma 2
+
+The assistant, note drafting and dictation run on MedGemma 2 through Ollama, on the same machine, so patient data
+stays local. Install Ollama from https://ollama.com/download (Linux: `curl -fsSL https://ollama.com/install.sh | sh`;
+macOS and Windows: the installer), keep it current (MedGemma 2 needs a recent Ollama), then pull the model:
+
+```
+ollama pull medgemma2          # default E4B size, about 7 GB; medgemma2:26b if you have the GPU memory
+ollama list                    # should show medgemma2:latest
+make ai-up && make ai-status   # start the ai-gateway and check it reaches Ollama at http://127.0.0.1:11434
+```
+
+The model name and endpoint are set in `docker/ai-gateway/config.yaml` (`providers.local`). Without Ollama the app
+still runs, but the assistant falls back to simple built-in rules. MedGemma is under Google's Health AI Developer
+Foundations terms and must be validated before any clinical use.
 
 ## Update upstream
 
