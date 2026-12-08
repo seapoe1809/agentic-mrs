@@ -629,8 +629,9 @@ test.describe('ui-tester allergies, problems, medicines @uitester @p5', () => {
     await app.goto(`/patient/${p.uuid}/medicines`);
     await expect(page.getByRole('heading', { level: 1, name: 'Medicines' })).toBeVisible();
     await expect(page.getByRole('heading', { name: /Past medicines/ }).or(page.getByText('No medicines ordered for this patient.'))).toBeVisible();
-    // medicines are read only: no write controls on the screen
-    await expect(page.getByRole('button', { name: /Stop|Add medicine|Delete/ })).toHaveCount(0);
+    // TASK-0036 Lane B / TASK-0037: Medicines has Add medicine + Stop on ACTIVE rows (each behind its own sheet /
+    // confirm); this empty-state patient has no active medicine, so no Stop and nothing to delete
+    await expect(page.getByRole('button', { name: /^Stop |Delete/ })).toHaveCount(0);
     await axe(page, 'medicines');
     expect(app.writes).toHaveLength(0);
     void context;

@@ -24,11 +24,16 @@ interface SectionProps {
   meta?: React.ReactNode;
   /** Card (default) or bare (content brings its own surfaces: tiles, lists). */
   bare?: boolean;
+  /**
+   * TASK-0036 #9 (one section pattern): the section's one trailing action in the head (Add, Book, Record): a
+   * `<Button size="sm">` (36 px visual, 48 px hit). Empty sections show `EmptyNote` + this action, no alert box.
+   */
+  action?: React.ReactNode;
   children: React.ReactNode;
 }
 
 /** A summary section: sticky Smoother section head (h2, so screen-reader users can jump) over a soft card. */
-export function Section({ id, title, count, savedAtStamp, meta, bare, children }: SectionProps) {
+export function Section({ id, title, count, savedAtStamp, meta, bare, action, children }: SectionProps) {
   const { t } = useTranslation();
   const headingId = `${id}-heading`;
   return (
@@ -42,6 +47,7 @@ export function Section({ id, title, count, savedAtStamp, meta, bare, children }
           </>
         }
         meta={savedAtStamp ? t('savedAt', 'Saved at {{time}}', { time: dayjs(savedAtStamp).format('HH:mm') }) : meta}
+        action={action}
       />
       <div className={bare ? styles.bare : styles.body}>{children}</div>
     </section>
@@ -80,3 +86,11 @@ export function EmptyLine({ children, action }: { children: React.ReactNode; act
   return <Alert level="neutral" title={children} actions={action} />;
 }
 
+
+/**
+ * TASK-0036 #9: empty summary section = one plain grey line (empty is not a warning, so no alert box). The section's
+ * action (Add, Record) sits in the head.
+ */
+export function EmptyNote({ children }: { children: React.ReactNode }) {
+  return <p className={styles.empty}>{children}</p>;
+}

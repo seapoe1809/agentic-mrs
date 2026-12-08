@@ -27,6 +27,7 @@ import { Sheet } from './kit/overlays.component';
 import LocationPicker from './components/location-picker.component';
 import { decodeEntities, formatDisplayDate } from './utils/format';
 import { noEscapeT } from './utils/i18n';
+import { decodeServerText } from './utils/server-text';
 import { isOpenEnrollmentExists, serverMessage } from './utils/errors';
 import { uploadAttachment } from './resources/attachments.resource';
 import { ok } from './design-gallery/fixtures';
@@ -261,8 +262,13 @@ describe('BUG-0022: no HTML entities in typed text', () => {
         { ...enrollment('p', 'prog-onc', '2026-12-01'), attributes: [{ attributeType: { uuid: 'at-desc' }, value: 'Chemo &amp; review &lt;3 weeks' }] },
       ],
     };
-    expect(mapEpisodes(raw, cfg)[0].title).toBe('Chest pain / O&#39;Neil & co');
-    expect(mapCarePlans(raw, cfg)[0].description).toBe('Chemo & review <3 weeks');
+    // TASK-0034: decoding happens once at the fetch boundary (utils/server-text), the mappers no longer decode
+    const fetched = decodeServerText(raw);
+    expect(mapEpisodes(fetched, cfg)[0].title).toBe('Chest pain / O&#39;Neil & co');
+    expect(mapCarePlans(fetched, cfg)[0].description).toBe('Chemo & review <3 weeks');
+    // single pass: a decoded value that still looks encoded ("&amp;" typed by the user) is not decoded again
+    const typed = decodeServerText({ results: [enrollment('t', 'prog-ep', '2026-12-01', undefined, 'a &amp;amp; b')] });
+    expect(mapEpisodes(typed, cfg)[0].title).toBe('a &amp; b');
   });
 
   it('noEscapeT passes escapeValue:false in every call form', () => {

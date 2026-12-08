@@ -7,7 +7,8 @@
  */
 import { useCallback, useState } from 'react';
 import useSWRInfinite from 'swr/infinite';
-import { fhirBaseUrl, openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { fhirBaseUrl, restBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import type { FhirObservation } from './fhir-types';
 import { PAGE_SIZE, type PagedResult, usePagedSWR, wsPath } from './paging';
 import { type ObservationItem, mapObservation } from './patient-summary.resource';
@@ -35,6 +36,8 @@ export interface OrderItem {
   /** TASK-0030: the orderable concept ("Other" free-text orders carry their words in `instructions`). */
   conceptUuid?: string;
   instructions?: string;
+  /** TASK-0034: the encounter the order was placed in (episode grouping). */
+  encounterUuid?: string;
 }
 
 interface RestOrder {
@@ -51,11 +54,12 @@ interface RestOrder {
   concept?: { uuid?: string; display?: string };
   orderer?: { display?: string };
   instructions?: string | null;
+  encounter?: { uuid?: string } | null;
 }
 
 /** Fields every order type has (a drug-only field like dose would make the rep fail on test orders). */
 export const ORDER_REP =
-  'custom:(uuid,orderNumber,display,dateActivated,autoExpireDate,dateStopped,urgency,action,fulfillerStatus,instructions,orderType:(uuid,display),concept:(uuid,display),orderer:(display))';
+  'custom:(uuid,orderNumber,display,dateActivated,autoExpireDate,dateStopped,urgency,action,fulfillerStatus,instructions,orderType:(uuid,display),concept:(uuid,display),orderer:(display),encounter:(uuid))';
 
 /** "(NEW) Amlodipine 5mg: 5.0 Milligram Oral Once daily 30 Days" -> "5.0 Milligram Oral Once daily 30 Days". */
 export function orderDetail(display: string | undefined): string | undefined {
@@ -82,6 +86,7 @@ export function mapOrder(o: RestOrder): OrderItem {
     ...(o.orderType?.uuid ? { orderTypeUuid: o.orderType.uuid } : {}),
     ...(o.concept?.uuid ? { conceptUuid: o.concept.uuid } : {}),
     ...(o.instructions ? { instructions: o.instructions } : {}),
+    ...(o.encounter?.uuid ? { encounterUuid: o.encounter.uuid } : {}),
   };
 }
 
@@ -110,9 +115,14 @@ export interface ResultItem extends ObservationItem {
   critical?: string;
   /** valueQuantity as a number (trend line only); undefined for coded/text results. */
   numeric?: number;
+  /** TASK-0034: the encounter of the result (episode grouping). */
+  encounterUuid?: string;
 }
 
-type FhirLab = FhirObservation & { referenceRange?: Array<{ low?: { value?: number }; high?: { value?: number }; text?: string; type?: { coding?: Array<{ code?: string }> } }> };
+type FhirLab = FhirObservation & {
+  referenceRange?: Array<{ low?: { value?: number }; high?: { value?: number }; text?: string; type?: { coding?: Array<{ code?: string }> } }>;
+  encounter?: { reference?: string };
+};
 
 export function mapResult(o: FhirLab): ResultItem {
   const rr = o.referenceRange?.find((r) => !r.type || r.type.coding?.some((c) => c.code === 'normal')) ?? o.referenceRange?.[0];
@@ -124,7 +134,14 @@ export function mapResult(o: FhirLab): ResultItem {
   const chi = cr?.high?.value;
   const critical = clo !== undefined && chi !== undefined ? `< ${clo} or > ${chi}` : clo !== undefined ? `< ${clo}` : chi !== undefined ? `> ${chi}` : undefined;
   const v = o.valueQuantity?.value;
-  return { ...mapObservation(o), range, ...(critical ? { critical } : {}), ...(typeof v === 'number' && Number.isFinite(v) ? { numeric: v } : {}) };
+  const enc = o.encounter?.reference?.split('/').pop();
+  return {
+    ...mapObservation(o),
+    range,
+    ...(critical ? { critical } : {}),
+    ...(typeof v === 'number' && Number.isFinite(v) ? { numeric: v } : {}),
+    ...(enc ? { encounterUuid: enc } : {}),
+  };
 }
 
 interface Bundle {

@@ -62,7 +62,7 @@ describe('Checkout (read-only)', () => {
   it('hands off to the existing billing flow and never submits a payment itself', async () => {
     renderInApp(<Checkout patientUuid={PATIENT_UUID} />, '/patient/' + PATIENT_UUID + '/checkout');
     await userEvent.click(screen.getByRole('button', { name: 'Take payment in Billing' }));
-    expect(navigate).toHaveBeenCalledWith({ to: `\${openmrsSpaBase}patient/${PATIENT_UUID}/chart/billing-history` });
+    expect(navigate).toHaveBeenCalledWith({ to: `\${openmrsSpaBase}/patient/${PATIENT_UUID}/chart/billing-history` }); // BUG-0033: O3 "${openmrsSpaBase}/…"
   });
 
   it('blocks with "Prices aren\'t set up" and shows no amounts when config is missing', () => {

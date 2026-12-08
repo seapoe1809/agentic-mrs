@@ -8,9 +8,9 @@
 import React from 'react';
 import { useTranslation } from '../utils/i18n';
 import { ConfigurableLink, navigate } from '@openmrs/esm-framework';
-import { Alert } from '../components/alert.component';
+import { Alert, AlertBadge, type AlertLevel } from '../components/alert.component';
+import { CheckmarkFilled, CircleDash, InformationFilled, WarningAltFilled, WarningFilled } from '@carbon/react/icons';
 import { Button } from '../kit/primitives.component';
-import { SectionHead } from '../kit/collections.component';
 import { SectionError, SectionSkeleton } from '../components/section.component';
 import { flagLevel, useFlagWord } from '../components/clinical-value.component';
 import { useSlowFlag } from '../hooks/useSlowFlag';
@@ -41,6 +41,39 @@ export interface SafetyStripProps {
   onAddAllergy?: () => void;
 }
 
+const ROW_ICONS = { critical: WarningFilled, warning: WarningAltFilled, info: InformationFilled, success: CheckmarkFilled, neutral: CircleDash } as const;
+
+/**
+ * TASK-0036 #1: one compact safety row (same level colours and icons as the one alert design, patterns/alerts.md):
+ * icon, optional level word, the fact, and one trailing sm action (36 px visual, 48 px hit). Never dismissible.
+ */
+function SafetyRow({
+  level,
+  word,
+  title,
+  action,
+  children,
+}: {
+  level: AlertLevel;
+  word?: string;
+  title: React.ReactNode;
+  action?: React.ReactNode;
+  children?: React.ReactNode;
+}) {
+  const Icon = ROW_ICONS[level];
+  return (
+    <div className={styles.row} data-level={level}>
+      <Icon size={20} aria-hidden="true" className={styles.rowIcon} />
+      <div className={styles.rowHead}>
+        {word ? <p className={styles.rowWord}>{word}</p> : null}
+        {title}
+      </div>
+      {action ? <div className={styles.rowAction}>{action}</div> : null}
+      {children ? <div className={styles.rowBody}>{children}</div> : null}
+    </div>
+  );
+}
+
 /**
  * Allergies, critical results and patient flags. Always visible, never collapsible, never behind a tap
  * (patient-summary.md 2). Loads on its own so slower sections never hide it.
@@ -54,15 +87,13 @@ export default function SafetyStrip(props: SafetyStripProps) {
   const slow = useSlowFlag(loading && !failed);
   const flagWord = useFlagWord();
 
+  // TASK-0036 #2: severity as word + icon (AlertBadge), never colour only. "Critical" stays a lab-result word.
+  const severityBadge = (a: AllergyItem) => {
+    const level = a.severity === 'severe' ? 'critical' : a.severity === 'moderate' ? 'warning' : a.severity === 'mild' ? 'neutral' : undefined;
+    return level ? <AlertBadge level={level}>{severityWord(a.severity)}</AlertBadge> : null;
+  };
   const severityWord = (s: Severity) =>
-    // TASK-0027 (FHIR AllergyIntolerance): reaction severity words; "Critical" is kept for lab results only
-    s === 'severe'
-      ? t('severeReaction', 'Severe reaction')
-      : s === 'moderate'
-        ? t('moderate', 'Moderate')
-        : s === 'mild'
-          ? t('mild', 'Mild')
-          : '';
+    s === 'severe' ? t('severe', 'Severe') : s === 'moderate' ? t('moderate', 'Moderate') : s === 'mild' ? t('mild', 'Mild') : '';
 
   const retryAll = () => {
     allergies.error && allergies.retry();
@@ -107,17 +138,17 @@ export default function SafetyStrip(props: SafetyStripProps) {
     body = (
       <>
         {newPatient ? (
-          <Alert level="info" title={t('newPatient', 'New patient. No history yet. Start by recording allergies and vitals.')} />
+          <SafetyRow level="info" title={<p className={styles.okLine}>{t('newPatient', 'New patient. No history yet. Start by recording allergies and vitals.')}</p>} />
         ) : null}
 
         {list.length === 0 && allergyStatus === 'none' ? (
           // Recorded "No known allergies" (patient.allergyStatus, read over REST; FHIR has no marker for it).
-          <Alert
+          <SafetyRow
             level="success"
             title={<h3 className={styles.subheading}>{t('noKnownAllergies', 'No known allergies')}</h3>}
-            actions={
+            action={
               onAddAllergy ? (
-                <Button variant="moss" onClick={onAddAllergy}>
+                <Button variant="secondary" size="sm" onClick={onAddAllergy}>
                   {t('addAllergy', 'Add allergy')}
                 </Button>
               ) : undefined
@@ -125,25 +156,25 @@ export default function SafetyStrip(props: SafetyStripProps) {
           />
         ) : list.length === 0 ? (
           // "Not recorded" is a safety fact of its own: never an empty space, never shown as "none".
-          <Alert
+          <SafetyRow
             level="neutral"
             title={<h3 className={styles.subheading}>{t('allergiesNotRecorded', 'Allergies not recorded')}</h3>}
-            actions={
+            action={
               show('allergy.add') ? (
-              <Button variant="moss" onClick={onAddAllergy ?? (() => navigate({ to: phonePatientPath(patientUuid, 'allergies') }))}>
-                {t('record', 'Record')}
-              </Button>
+                <Button variant="moss" size="sm" onClick={onAddAllergy ?? (() => navigate({ to: phonePatientPath(patientUuid, 'allergies') }))}>
+                  {t('record', 'Record')}
+                </Button>
               ) : undefined
             }
           />
         ) : (
-          <Alert
+          <SafetyRow
             level="critical"
             word={t('allergyAlert', 'Allergy alert')}
-            actions={
+            action={
               onAddAllergy ? (
-                <Button variant="moss" size="sm" onClick={onAddAllergy}>
-                  {t('addAllergy', 'Add allergy')}
+                <Button variant="secondary" size="sm" onClick={onAddAllergy} aria-label={t('addAllergy', 'Add allergy')}>
+                  {t('add', 'Add')}
                 </Button>
               ) : undefined
             }
@@ -156,11 +187,26 @@ export default function SafetyStrip(props: SafetyStripProps) {
           >
             <ul className={styles.list}>
               {shown.map((a) => (
-                <li key={a.id} className={styles.item}>
-                  <strong>{a.allergen}</strong>
-                  {[a.reactions.join(', '), severityWord(a.severity), a.highCriticality ? t('highRisk', 'High risk') : '']
+                <li
+                  key={a.id}
+                  className={styles.item}
+                  aria-label={[t('allergyWord', 'Allergy'), a.allergen, severityWord(a.severity).toLowerCase(), a.highCriticality ? t('highRisk', 'High risk').toLowerCase() : '', a.reactions.join(', ').toLowerCase()]
                     .filter(Boolean)
-                    .map((part) => ` · ${part}`)}
+                    .join(', ')}
+                >
+                  <strong>{a.allergen}</strong>
+                  {severityBadge(a) || a.highCriticality ? (
+                    <span className={styles.badges}>
+                      {severityBadge(a)}
+                      {a.highCriticality ? <AlertBadge level="critical">{t('highRisk', 'High risk')}</AlertBadge> : null}
+                    </span>
+                  ) : null}
+                  {a.reactions.length ? (
+                    <span className={styles.reactions}>
+                      {severityBadge(a) || a.highCriticality ? '' : ' · '}
+                      {a.reactions.join(', ')}
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -169,7 +215,7 @@ export default function SafetyStrip(props: SafetyStripProps) {
                 {t('viewAllAllergies', 'View all {{count}} allergies', { count: list.length })}
               </ConfigurableLink>
             ) : null}
-          </Alert>
+          </SafetyRow>
         )}
 
         {announce ? (
@@ -178,12 +224,13 @@ export default function SafetyStrip(props: SafetyStripProps) {
           </div>
         ) : null}
         {crit.length === 0 ? (
-          <Alert
+          // TASK-0036 #1: reassurance costs one line, not an alert-sized box
+          <SafetyRow
             level="success"
             title={
               <>
                 <h3 className={styles.visuallyHidden}>{t('criticalResults', 'Critical results')}</h3>
-                {t('noCriticalInWindow', 'No critical results in the last {{hours}} h.', { hours: props.criticalWindowHours ?? 72 })}
+                <span className={styles.okLine}>{t('noCriticalInWindow', 'No critical results in the last {{hours}} h.', { hours: props.criticalWindowHours ?? 72 })}</span>
               </>
             }
           />
@@ -238,7 +285,10 @@ export default function SafetyStrip(props: SafetyStripProps) {
 
   return (
     <section className={styles.strip} aria-labelledby="amrs-safety-heading">
-      <SectionHead id="amrs-safety-heading" title={t('safetyAlerts', 'Safety alerts')} />
+      {/* TASK-0036 #1: the card speaks for itself; the heading stays for screen readers (jump by heading) */}
+      <h2 id="amrs-safety-heading" className={styles.visuallyHidden}>
+        {t('safetyAlerts', 'Safety alerts')}
+      </h2>
       <div className={styles.card}>{body}</div>
     </section>
   );

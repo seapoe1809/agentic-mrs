@@ -6,7 +6,8 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { createContext, useContext } from 'react';
-import { openmrsFetch, useConfig } from '@openmrs/esm-framework';
+import { useConfig } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { NOTE_SECTIONS, type ClinicalNote } from '../resources/clinical-note.resource';
 

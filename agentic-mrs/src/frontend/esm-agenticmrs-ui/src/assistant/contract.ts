@@ -34,7 +34,12 @@ export type AssistScreen =
   | 'queue'
   | 'orders'
   | 'results'
-  | 'messages';
+  | 'messages'
+  // TASK-0037: chart lists
+  | 'allergies'
+  | 'medicines'
+  | 'problems'
+  | 'visits';
 
 export const SCREENS: ReadonlyArray<AssistScreen> = [
   'today',
@@ -50,9 +55,15 @@ export const SCREENS: ReadonlyArray<AssistScreen> = [
   'orders',
   'results',
   'messages',
+  'allergies',
+  'medicines',
+  'problems',
+  'visits',
 ];
 /** Screens that belong to one patient (/patient/:uuid/<screen>). `appointments` falls back to today's list without a patient. */
-export const PATIENT_SCREENS: ReadonlyArray<AssistScreen> = ['summary', 'vitals', 'notes', 'checkout', 'appointments', 'orders', 'results'];
+export const PATIENT_SCREENS: ReadonlyArray<AssistScreen> = ['summary', 'vitals', 'notes', 'checkout', 'appointments', 'orders', 'results', 'allergies', 'medicines', 'problems', 'visits'];
+/** Results list filters the screen already supports (?flagged=1 / ?new=1). */
+export type ScreenFilter = 'flagged' | 'new';
 
 export type VitalKeyV1 =
   | 'systolic'
@@ -109,10 +120,22 @@ export interface OrderDraftWords {
   durationUnit?: string;
 }
 
+/** TASK-0037: renew / change dose / stop ONE active medicine. orderUuid is the chart's active order, set by the gateway. */
+export interface MedChangeWords {
+  name: string;
+  change: 'renew' | 'change_dose' | 'stop';
+  dose?: number;
+  doseUnit?: string;
+  frequency?: string;
+  orderUuid?: string;
+}
+
 interface Base {
   /** Step id in the plan ("a1"). v1 bodies get one assigned. */
   id: string;
   summary: string;
+  /** TASK-0037: the gateway's allergy alert for a drug order / renewal / dose change (the summary also starts with it). */
+  alert?: string;
   /** Id of an earlier open_patient / search_by_phone step whose patient this step acts on. */
   patientFrom?: string;
 }
@@ -121,7 +144,7 @@ export type AssistAction = Base &
   (
     | { tool: 'open_patient'; args: { query: string }; confirm: 'auto' }
     | { tool: 'search_by_phone'; args: { phone: string }; confirm: 'auto' }
-    | { tool: 'open_screen'; args: { screen: AssistScreen }; confirm: 'auto' }
+    | { tool: 'open_screen'; args: { screen: AssistScreen; filter?: ScreenFilter }; confirm: 'auto' }
     | { tool: 'show_tasks'; args: { filter?: string }; confirm: 'auto' }
     | { tool: 'open_checkout'; args: { patientUuid?: string }; confirm: 'auto' }
     | { tool: 'record_vitals'; args: { patientUuid?: string; values: VitalValues }; confirm: 'one_tap' | 'review' }
@@ -142,6 +165,11 @@ export type AssistAction = Base &
     | { tool: 'draft_order'; args: OrderDraftWords & { patientUuid?: string }; confirm: 'one_tap' | 'review' }
     // TASK-0021: the bot drafts recipient + text; the Messages thread opens prefilled and only the human's Send tap sends.
     | { tool: 'send_message'; args: { to: string; text: string }; confirm: 'one_tap' | 'review' }
+    // TASK-0037 (chart agent): each opens the chart's own form/sheet; its Sign order / Save tap is the only write.
+    | { tool: 'change_medication'; args: MedChangeWords & { patientUuid?: string }; confirm: 'one_tap' | 'review' }
+    | { tool: 'add_allergy'; args: { patientUuid?: string; allergen: string; reaction?: string; severity?: 'mild' | 'moderate' | 'severe' }; confirm: 'one_tap' | 'review' }
+    | { tool: 'start_episode'; args: { patientUuid?: string; name?: string }; confirm: 'one_tap' | 'review' }
+    | { tool: 'end_episode'; args: { patientUuid?: string }; confirm: 'one_tap' | 'review' }
   );
 
 export type ToolName = AssistAction['tool'];
@@ -160,6 +188,10 @@ export const WRITE_TOOLS: ReadonlyArray<ToolName> = [
   'draft_clinical_note',
   'draft_order',
   'send_message',
+  'change_medication',
+  'add_allergy',
+  'start_episode',
+  'end_episode',
 ];
 export const ALL_TOOLS: ReadonlyArray<ToolName> = [...READ_TOOLS, ...WRITE_TOOLS];
 /** Steps whose result is a patient other steps can bind to with patientFrom. */
@@ -182,9 +214,27 @@ export function tierFor(tool: ToolName, proposed: unknown, version: ContractVers
   return proposed === 'review' ? 'review' : 'one_tap';
 }
 
+/**
+ * TASK-0037: the open chart's summary sent with each message while a chart is open (assistant/chart-context.ts).
+ * A list left out = not loaded (unknown); [] = none recorded.
+ */
+export interface AssistChart {
+  patient?: { name?: string; age?: number; sex?: string };
+  allergyStatus?: 'none' | 'unknown' | 'recorded';
+  allergies?: Array<{ allergen: string; severity?: string; reactions?: Array<string> }>;
+  medications?: Array<{ name: string; dose?: string; route?: string; frequency?: string; id?: string }>;
+  labs?: Array<{ test: string; value: string; unit?: string; flag?: string; date?: string }>;
+  vitals?: Array<{ name: string; value: string; unit?: string; date?: string }>;
+  conditions?: Array<string>;
+  episode?: { title?: string; since?: string } | null;
+  visit?: { type?: string; since?: string } | null;
+}
+
 export interface AssistContext {
   screen: AssistScreen;
   patientUuid?: string;
+  /** TASK-0037: chart summary (only inside a chart); the gateway then locks the plan to this patient server-side too. */
+  chart?: AssistChart;
 }
 
 export interface AssistRequest {
@@ -332,6 +382,16 @@ function summaryFor(a: Draft, tier: ConfirmTier): string {
     }
     case 'send_message':
       return `Message ${g.to}: ${clip(String(g.text))}`;
+    case 'change_medication': {
+      const verb = g.change === 'renew' ? 'Renew' : g.change === 'stop' ? 'Stop' : 'Change dose';
+      return `${verb} (order to sign): ${g.name}`;
+    }
+    case 'add_allergy':
+      return `Add allergy${r}: ${[g.allergen, g.reaction, g.severity].filter(Boolean).join(', ')}`;
+    case 'start_episode':
+      return g.name ? `Start episode: ${g.name}` : 'Start episode';
+    case 'end_episode':
+      return 'End the open episode';
   }
 }
 
@@ -388,7 +448,8 @@ function cleanArgs(r: { tool?: unknown; args?: unknown }): Draft | null {
     }
     case 'open_screen': {
       const screen = SCREENS.find((s) => s === args.screen);
-      return screen ? { tool: 'open_screen', args: { screen } } : null;
+      const filter = screen === 'results' && (args.filter === 'flagged' || args.filter === 'new') ? { filter: args.filter } : {};
+      return screen ? { tool: 'open_screen', args: { screen, ...filter } } : null;
     }
     case 'show_tasks':
       return { tool: 'show_tasks', args: { ...opt('filter', args.filter, MAX_FILTER) } };
@@ -442,6 +503,26 @@ function cleanArgs(r: { tool?: unknown; args?: unknown }): Draft | null {
       const text = str(args.text, MAX_MESSAGE);
       return to && text ? { tool: 'send_message', args: { to, text } } : null;
     }
+    case 'change_medication': {
+      const name = str(args.name, MAX_NAME);
+      const change = args.change === 'renew' || args.change === 'change_dose' || args.change === 'stop' ? args.change : undefined;
+      if (!name || !change) {
+        return null;
+      }
+      const dose = change === 'change_dose' && num(args.dose) !== undefined ? { dose: num(args.dose) } : {};
+      const words = change === 'change_dose' ? { ...opt('doseUnit', args.doseUnit, 30), ...opt('frequency', args.frequency, 40) } : {};
+      const order = isUuid(args.orderUuid) ? { orderUuid: args.orderUuid } : {};
+      return { tool: 'change_medication', args: { name, change, ...dose, ...words, ...order, ...patientUuid } };
+    }
+    case 'add_allergy': {
+      const allergen = str(args.allergen, MAX_NAME);
+      const sev = args.severity === 'mild' || args.severity === 'moderate' || args.severity === 'severe' ? { severity: args.severity } : {};
+      return allergen ? { tool: 'add_allergy', args: { allergen, ...opt('reaction', args.reaction), ...sev, ...patientUuid } } : null;
+    }
+    case 'start_episode':
+      return { tool: 'start_episode', args: { ...opt('name', args.name), ...patientUuid } };
+    case 'end_episode':
+      return { tool: 'end_episode', args: { ...patientUuid } };
     default:
       return null;
   }
@@ -452,7 +533,7 @@ export function cleanAction(raw: unknown, version: ContractVersion = 1, fallback
   if (!raw || typeof raw !== 'object') {
     return null;
   }
-  const r = raw as { id?: unknown; tool?: unknown; args?: unknown; summary?: unknown; confirm?: unknown; patientFrom?: unknown };
+  const r = raw as { id?: unknown; tool?: unknown; args?: unknown; summary?: unknown; confirm?: unknown; patientFrom?: unknown; alert?: unknown };
   const base = cleanArgs(r);
   if (!base) {
     return null;
@@ -463,8 +544,9 @@ export function cleanAction(raw: unknown, version: ContractVersion = 1, fallback
   if (version === 2 && r.patientFrom !== undefined && !patientFrom) {
     return null; // a patient reference we cannot follow must not fall back to "the current patient"
   }
-  const summary = str(r.summary, 200) ?? summaryFor(base, confirm);
-  return { ...base, id, summary, confirm, ...(patientFrom ? { patientFrom } : {}) } as AssistAction;
+  const summary = str(r.summary, 300) ?? summaryFor(base, confirm);
+  const alert = str(r.alert, 200);
+  return { ...base, id, summary, confirm, ...(patientFrom ? { patientFrom } : {}), ...(alert ? { alert } : {}) } as AssistAction;
 }
 
 /** Validate a whole /v1/assist response (v1 or v2). Throws on a body that is not the contract. */

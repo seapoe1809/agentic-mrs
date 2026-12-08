@@ -17,7 +17,7 @@ import urllib.request
 
 import yaml
 
-from . import contract, engine as engines, rules
+from . import chart_agent, contract, engine as engines, rules
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -36,13 +36,28 @@ def load_config(path=None):
     return cfg
 
 
-def load_prompt(cfg):
-    rel = cfg["features"]["assistant"]["prompt"]
+def _read_prompt(cfg, rel):
     with open(os.path.join(cfg["_base"], rel), encoding="utf-8") as fh:
         text = fh.read()
     body = text.split("---PROMPT---", 1)[1]
     system, user = body.split("---USER---", 1)
     return {"version": os.path.basename(rel), "system": system.strip(), "user": user.strip()}
+
+
+def load_prompt(cfg):
+    """The assistant prompt; TASK-0037: plus prompt["chart"], used inside a patient chart (features.assistant.chart_prompt)."""
+    feat = cfg["features"]["assistant"]
+    p = _read_prompt(cfg, feat["prompt"])
+    if feat.get("chart_prompt"):
+        p["chart"] = _read_prompt(cfg, feat["chart_prompt"])
+    return p
+
+
+def _for(prompt, context):
+    """(prompt, chart?) for this request: the chart prompt when the phone sent a chart and one is configured."""
+    if context.get("chart") is not None and prompt.get("chart"):
+        return prompt["chart"], True
+    return prompt, False
 
 
 def route(cfg, engine=None):
@@ -123,6 +138,11 @@ def render_user(prompt, message, context):
     # cannot close the <user_message> delimiter; the system prompt tells the model it is data.
     # SEC[P2|AI-PROMPT|SEC-0120]: delimiting + "treat as data" instruction is mitigation, not a guarantee — a crafted message can still steer the model to any tool in the allow-list (outputs are tier-gated + human-confirmed); add injection eval cases and an output classifier before production
     msg_json = json.dumps(message, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
+    prompt, chart = _for(prompt, context)
+    if chart:
+        return (prompt["user"].replace("{{screen}}", context.get("screen") or "summary")
+                .replace("{{chart}}", chart_agent.render_for_model(context.get("chart")))
+                .replace("{{message_json}}", msg_json))
     return (prompt["user"].replace("{{screen}}", context.get("screen") or "unknown")
             .replace("{{patient_open}}", "yes" if context.get("patientUuid") else "no")
             .replace("{{message_json}}", msg_json))
@@ -135,13 +155,14 @@ def _checked(out):
 
 
 def _call_ollama(p, prompt, message, context, model):
+    sys_prompt, chart = _for(prompt, context)
     body = {
         "model": model or p["model"],
         "stream": False,
-        "format": contract.llm_schema(),
+        "format": contract.llm_schema(chart),
         "keep_alive": p.get("keep_alive", "30m"),
         "options": {"temperature": float(p.get("temperature", 0.1)), "num_predict": int(p.get("num_predict", 400))},
-        "messages": [{"role": "system", "content": prompt["system"]},
+        "messages": [{"role": "system", "content": sys_prompt["system"]},
                      {"role": "user", "content": render_user(prompt, message, context)}],
     }
     if p.get("think") is not None:
@@ -173,9 +194,11 @@ def _call_claude(p, prompt, message, context, model):
     # SEC[P1|PHI-ACCESS|SEC-0125]: claude-code provider sends the user's message (may name a patient, vitals, note text) to a cloud model through the developer's Claude Code login — no BAA, no zero-retention guarantee; dev with synthetic data only, must never be used with real PHI; production needs a BAA-covered provider + human approval
     if not _CC_DIR:
         _CC_DIR.append(tempfile.mkdtemp(prefix="agenticmrs-cc-"))  # empty cwd: no project files or CLAUDE.md in reach
+    sys_prompt, chart = _for(prompt, context)
+    # SEC[P1|PHI-ACCESS|SEC-0902]: in a chart (TASK-0037) the prompt also carries the chart's allergy, medicine, problem and test NAMES (no values) to the claude-code cloud provider — same exposure class as SEC-0125/SEC-0470; synthetic data only, never real PHI; production must use the local engine or a BAA-covered provider
     cmd = [os.environ.get("AI_GATEWAY_CLAUDE_BIN") or p.get("command") or "claude", "-p",
-           "--output-format", "json", "--json-schema", json.dumps(contract.llm_schema()),
-           "--system-prompt", prompt["system"], "--tools", "", "--no-session-persistence",
+           "--output-format", "json", "--json-schema", json.dumps(contract.llm_schema(chart)),
+           "--system-prompt", sys_prompt["system"], "--tools", "", "--no-session-persistence",
            "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]
     if model or p.get("model"):
         cmd += ["--model", model or p["model"]]
@@ -287,8 +310,24 @@ def ground(proposed, message, today):
     return out, fixes
 
 
-def build(proposed, message, patient, allowed, today):
+SERVER_KEYS = ("orderUuid", "_alert")  # patientUuid from a model still drops the action (contract._only)
+
+
+def strip_server_keys(proposed):
+    """TASK-0037: keys only the gateway may set (chart order binding, allergy alert) are removed from model or
+    rules output before anything else looks at it."""
+    out = []
+    for p in proposed if isinstance(proposed, list) else []:
+        if isinstance(p, dict) and isinstance(p.get("args"), dict) and set(p["args"]) & set(SERVER_KEYS):
+            p = {**p, "args": {k: v for k, v in p["args"].items() if k not in SERVER_KEYS}}
+        out.append(p)
+    return out
+
+
+def build(proposed, message, patient, allowed, today, raw=True):
     """Ground then validate into a v2 plan. Returns (plan, fixes)."""
+    if raw:
+        proposed = strip_server_keys(proposed)
     grounded, fixes = ground(proposed, message, today)
     return contract.build_plan(grounded, patient, allowed, today), fixes
 
@@ -298,6 +337,7 @@ ONE_TAP_REPLY = "Ready. Check the details, then tap Confirm & save. Nothing is s
 ONE_TAP_REPLY_BY_TOOL = {
     "send_message": "Ready. Check the message, then tap Send. Nothing goes out until you do.",
     "draft_order": "Ready. Check the order, then tap Sign order. Nothing is ordered until you do.",
+    "change_medication": "Ready. Check the medicine, then tap Sign order. Nothing is ordered until you do.",
 }
 REVIEW_REPLY = "Prefilled for your review. Nothing is saved until you tap Save."
 RULES_REPLY = {True: "Here is what I found.", False: "Sorry, I didn't catch that. Try \"open patient <name>\", "
@@ -309,13 +349,18 @@ def _label(tools):
     return ", ".join(t.replace("_", " ") for t in tools)
 
 
+def _tier_reply(acts, base=""):
+    if any(a["confirm"] == "review" for a in acts):
+        return REVIEW_REPLY  # models say "booked"/"recorded"; nothing is saved until a human confirms
+    if any(a["confirm"] == "one_tap" for a in acts):
+        writes = {a["tool"] for a in acts if a["confirm"] == "one_tap"}
+        return ONE_TAP_REPLY_BY_TOOL.get(writes.pop(), ONE_TAP_REPLY) if len(writes) == 1 else ONE_TAP_REPLY
+    return base
+
+
 def _reply(base, plan):
     acts = plan["actions"]
-    if any(a["confirm"] == "review" for a in acts):
-        base = REVIEW_REPLY  # models say "booked"/"recorded"; nothing is saved until a human confirms
-    elif any(a["confirm"] == "one_tap" for a in acts):
-        writes = {a["tool"] for a in acts if a["confirm"] == "one_tap"}
-        base = ONE_TAP_REPLY_BY_TOOL.get(writes.pop(), ONE_TAP_REPLY) if len(writes) == 1 else ONE_TAP_REPLY
+    base = _tier_reply(acts, base)
     notes = []
     if plan["no_patient"]:
         notes.append("Open a patient first to: " + _label(plan["no_patient"]) + ".")
@@ -342,6 +387,8 @@ def assist(cfg, prompt, message, context, model=None, caller=call_provider, prov
     patient = contract.valid_uuid(context.get("patientUuid"))
     ctx = {"screen": context.get("screen") if context.get("screen") in contract.SCREENS else None,
            "patientUuid": patient}
+    if chart_agent.is_locked(context):
+        return _assist_chart(cfg, prompt, message, context, ctx, t0, model, caller, providers, allowed, today, engine)
     names = route(cfg, engine) if providers is None else providers
     meta = {"prompt": prompt["version"], "provider": None, "model": None, "cost_usd": None, "fallbacks": [],
             "dropped": 0, "corrected": 0}
@@ -375,6 +422,62 @@ def assist(cfg, prompt, message, context, model=None, caller=call_provider, prov
     body = {"contractVersion": contract.CONTRACT_VERSION, "source": source, "reply": reply, "actions": actions}
     body["deniedTools"] = plan["denied"]
     # TASK-0019: who answered. provider = engine id (medgemma | claude-code) or null (rules parser / AI off).
+    body["engine"] = engine if engine in engines.ENGINES else engines.default_engine(cfg)
+    body["provider"] = engines.engine_of(cfg, meta["provider"]) if source == "llm" else None
+    body["model"] = meta["model"] if source == "llm" else None
+    return body, meta
+
+
+def _chart_build(proposed, message, chart, patient, allowed, today):
+    """TASK-0037 chart mode: chart_agent.process (lock, look-ups, grounding vs chart, allergy alerts) -> ground() ->
+    contract.build_plan(). Returns (plan, info, fixes)."""
+    raw, info = chart_agent.process(strip_server_keys(proposed), message, chart, today)
+    plan, fixes = build(raw, message, patient, allowed, today, raw=False)
+    return plan, info, fixes + info["fixes"]
+
+
+def _assist_chart(cfg, prompt, message, context, ctx, t0, model, caller, providers, allowed, today, engine):
+    """/v1/assist inside a patient chart (TASK-0028 lock, TASK-0037 chart agent). Same engines and fallback order;
+    the chart summary the phone sent is used for look-ups, grounding and allergy alerts. The reply is composed here
+    (the model's own reply text is never shown in a chart: it could quote a number that is not in the chart)."""
+    patient = ctx["patientUuid"]
+    chart = chart_agent.normalise_chart(context.get("chart")) or {}
+    ctx = {**ctx, "chart": chart}
+    names = route(cfg, engine) if providers is None else providers
+    meta = {"prompt": (prompt.get("chart") or prompt)["version"], "provider": None, "model": None, "cost_usd": None,
+            "fallbacks": [], "dropped": 0, "corrected": 0, "chart": True}
+    plan = info = None
+    for name in names:
+        try:
+            out, minfo = caller(cfg, name, prompt, message, ctx, model=model)
+            proposed = out.get("actions") or []
+            p, i, corrected = _chart_build(proposed, message, chart, patient, allowed, today)
+            if proposed and not (p["actions"] or p["denied"] or p["no_patient"] or i["answers"] or i["clarify"]
+                                 or i["refused"] or i["notes"]):
+                raise ProviderError("all_invalid")
+        except ProviderError as e:
+            meta["fallbacks"].append(f"{name}:{e.reason}")
+            continue
+        plan, info, source = p, i, "llm"
+        meta.update(provider=name, model=minfo.get("model"), cost_usd=minfo.get("cost_usd"), dropped=p["dropped"],
+                    corrected=corrected)
+        break
+    if plan is None:
+        source = "rules" if names else "off"
+        plan, info, corrected = _chart_build(rules.parse(message), message, chart, patient, allowed, today)
+        meta.update(dropped=plan["dropped"], corrected=corrected)
+    reply = chart_agent.reply(info, plan, _tier_reply(plan["actions"]))
+    if source == "off":
+        reply = "AI assistant is off. " + reply
+    actions = plan["actions"]
+    meta.update(source=source, tools=[a["tool"] for a in actions], intent=actions[0]["tool"] if actions else (
+        "lookup" if info["answers"] else "clarify" if info["clarify"] else "refused" if info["refused"] else "none"),
+        denied=plan["denied"], no_patient=plan["no_patient"], answers=[a["topic"] for a in info["answers"]],
+        latency_ms=int((time.monotonic() - t0) * 1000))
+    body = {"contractVersion": contract.CONTRACT_VERSION, "source": source, "reply": reply, "actions": actions,
+            "deniedTools": plan["denied"], "chart": {
+                "answers": info["answers"], "clarify": info["clarify"] if not actions else None,
+                "refused": info["refused"]}}
     body["engine"] = engine if engine in engines.ENGINES else engines.default_engine(cfg)
     body["provider"] = engines.engine_of(cfg, meta["provider"]) if source == "llm" else None
     body["model"] = meta["model"] if source == "llm" else None

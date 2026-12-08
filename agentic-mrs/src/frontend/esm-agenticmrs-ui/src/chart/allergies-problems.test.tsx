@@ -119,7 +119,7 @@ describe('Allergies edit / delete (TASK-0026 P5)', () => {
 
   it('edit: sheet opens prefilled; Save is one update of that allergy', async () => {
     const { props } = setupAllergies();
-    await userEvent.click(screen.getByRole('button', { name: 'Open Penicillin, Severe reaction' }));
+    await userEvent.click(screen.getByRole('button', { name: /^Open Penicillin, Severe reaction/ }));
     let sheet = screen.getByRole('dialog', { name: 'Penicillin' });
     expect(within(sheet).getByText('Anaphylaxis 2019')).toBeInTheDocument();
     await userEvent.click(within(sheet).getByRole('button', { name: 'Edit' }));
@@ -135,7 +135,7 @@ describe('Allergies edit / delete (TASK-0026 P5)', () => {
 
   it('BUG-0013: Save on an unchanged edit writes nothing, closes and says "No changes"', async () => {
     const { props } = setupAllergies();
-    await userEvent.click(screen.getByRole('button', { name: 'Open Penicillin, Severe reaction' }));
+    await userEvent.click(screen.getByRole('button', { name: /^Open Penicillin, Severe reaction/ }));
     await userEvent.click(within(screen.getByRole('dialog', { name: 'Penicillin' })).getByRole('button', { name: 'Edit' }));
     const sheet = screen.getByRole('dialog', { name: 'Edit allergy' });
     // whitespace-only edits are not changes
@@ -176,7 +176,7 @@ describe('Allergies edit / delete (TASK-0026 P5)', () => {
   it('persona 0 hides edit/delete/add; loading, empty, error, offline', async () => {
     const a = setupAllergies({ can: { add: false, edit: false, delete: false } });
     expect(screen.queryByRole('button', { name: 'Add allergy' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Open Penicillin, Severe reaction' }));
+    await userEvent.click(screen.getByRole('button', { name: /^Open Penicillin, Severe reaction/ }));
     expect(within(screen.getByRole('dialog', { name: 'Penicillin' })).queryByRole('button', { name: /^(Edit|Delete)$/ })).not.toBeInTheDocument();
     a.unmount();
     const b = setupAllergies({ records: loading() });
@@ -191,7 +191,7 @@ describe('Allergies edit / delete (TASK-0026 P5)', () => {
     expect(err.retry).toHaveBeenCalled();
     d.unmount();
     setupAllergies({ online: false });
-    await userEvent.click(screen.getByRole('button', { name: 'Open Penicillin, Severe reaction' }));
+    await userEvent.click(screen.getByRole('button', { name: /^Open Penicillin, Severe reaction/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
     expect(screen.getByRole('button', { name: 'Delete allergy' })).toBeDisabled();
   });
@@ -281,7 +281,7 @@ describe('Medicines active and past (TASK-0026 P5)', () => {
     const past = screen.getByRole('list', { name: 'Past medicines' });
     expect(within(past).getByText('Stopped 3 Oct 2026')).toBeInTheDocument();
     expect(within(past).getByText('Ended 8 Sep 2026')).toBeInTheDocument();
-    expect(within(screen.getByRole('list', { name: 'Active medicines' })).getByText('5.0 mg Oral Once daily')).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Active medicines' })).getByText('5 mg Oral Once daily')).toBeInTheDocument(); // TASK-0036 #10: no trailing ".0"
     expect(screen.queryByRole('button', { name: /Stop/ })).not.toBeInTheDocument();
   });
 

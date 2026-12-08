@@ -1,0 +1,17 @@
+{
+  "version": "0.1.0",
+  "status": "draft",
+  "description": "TASK-0037: drug classes the chart assistant (ai-gateway app/chart_agent.py) uses to FLAG a proposed drug order, renewal or dose change that hits a recorded allergy (same drug word or same class). It never blocks or decides: the order drops to the review tier with an ALLERGY ALERT and the clinician reviews and signs. Lower-case words; matched as whole words against the allergen text and the drug name. Same-class only (no cross-class rules such as penicillin -> cephalosporin; that is a clinical decision for the owner). Needs clinical sign-off before production (status: approved, approved_by, approved_on).",
+  "source": "Drug class membership as in WHO ATC level 3/4 groupings (https://atcddd.fhi.no/atc_ddd_index/) and common Indian brand names; allergy record semantics per HL7 FHIR AllergyIntolerance (https://hl7.org/fhir/R4/allergyintolerance.html). Not exhaustive.",
+  "classes": [
+    {"name": "penicillins", "aliases": ["penicillin", "penicillins", "pcn"], "members": ["amoxicillin", "amoxycillin", "ampicillin", "amoxiclav", "augmentin", "clavulanate", "cloxacillin", "flucloxacillin", "dicloxacillin", "piperacillin", "benzylpenicillin", "phenoxymethylpenicillin", "benzathine", "mox"], "active": true},
+    {"name": "cephalosporins", "aliases": ["cephalosporin", "cephalosporins"], "members": ["cefalexin", "cephalexin", "cefuroxime", "ceftriaxone", "cefixime", "cefpodoxime", "cefazolin", "cefotaxime", "ceftazidime", "cefepime", "cefadroxil"], "active": true},
+    {"name": "sulfonamide antibiotics", "aliases": ["sulfa", "sulpha", "sulfonamide", "sulfonamides", "sulphonamide"], "members": ["sulfamethoxazole", "cotrimoxazole", "co-trimoxazole", "trimethoprim-sulfamethoxazole", "bactrim", "septran", "sulfadiazine", "sulfasalazine"], "active": true},
+    {"name": "nsaids", "aliases": ["nsaid", "nsaids"], "members": ["aspirin", "ibuprofen", "diclofenac", "naproxen", "ketorolac", "aceclofenac", "mefenamic", "indomethacin", "piroxicam", "etoricoxib", "celecoxib", "brufen", "combiflam", "voveran"], "active": true},
+    {"name": "fluoroquinolones", "aliases": ["quinolone", "quinolones", "fluoroquinolone", "fluoroquinolones"], "members": ["ciprofloxacin", "levofloxacin", "ofloxacin", "moxifloxacin", "norfloxacin"], "active": true},
+    {"name": "macrolides", "aliases": ["macrolide", "macrolides"], "members": ["azithromycin", "clarithromycin", "erythromycin", "roxithromycin", "azee"], "active": true},
+    {"name": "opioids", "aliases": ["opioid", "opioids", "opiate", "opiates"], "members": ["codeine", "morphine", "tramadol", "oxycodone", "fentanyl", "tapentadol", "pethidine", "hydromorphone"], "active": true},
+    {"name": "ace inhibitors", "aliases": ["ace inhibitor", "acei"], "members": ["enalapril", "lisinopril", "ramipril", "perindopril", "captopril"], "active": true},
+    {"name": "tetracyclines", "aliases": ["tetracycline", "tetracyclines"], "members": ["doxycycline", "minocycline", "tetracycline"], "active": true}
+  ]
+}

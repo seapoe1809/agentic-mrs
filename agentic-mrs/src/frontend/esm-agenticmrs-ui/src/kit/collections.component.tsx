@@ -43,7 +43,8 @@ export function ChipFilter<K extends string>({
           style={o.tone ? ({ '--tone': o.tone } as React.CSSProperties) : undefined}
         >
           {o.tone ? <span className={styles.dot} aria-hidden="true" /> : null}
-          {o.label}
+          {/* long labels (episode titles, TASK-0034) end in "…" on screen; the full text stays in the accessible name */}
+          <span className={styles.chipText}>{o.label}</span>
           {o.count !== undefined ? <span className={styles.chipNum}>{o.count}</span> : null}
         </button>
       ))}
@@ -54,11 +55,29 @@ export function ChipFilter<K extends string>({
 // ---------------- section + lists ----------------
 
 /** Sticky glass section head (Smoother .section-head): heading left, uppercase meta right. */
-export function SectionHead({ id, title, meta, as: Tag = 'h2' }: { id?: string; title: React.ReactNode; meta?: React.ReactNode; as?: 'h2' | 'h3' }) {
+export function SectionHead({
+  id,
+  title,
+  meta,
+  action,
+  as: Tag = 'h2',
+}: {
+  id?: string;
+  title: React.ReactNode;
+  meta?: React.ReactNode;
+  /** TASK-0036 #9: one trailing action (a sm Button: Add, Book, Record), 48 px hit area. */
+  action?: React.ReactNode;
+  as?: 'h2' | 'h3';
+}) {
   return (
-    <div className={styles.sectionHead}>
+    <div className={classNames(styles.sectionHead, { [styles.sectionHeadWithAction]: Boolean(action) })}>
       <Tag id={id}>{title}</Tag>
-      {meta ? <span className={styles.label}>{meta}</span> : null}
+      {meta || action ? (
+        <span className={styles.sectionHeadEnd}>
+          {meta ? <span className={styles.label}>{meta}</span> : null}
+          {action}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -97,10 +116,17 @@ interface ListRowProps {
   trailing?: React.ReactNode;
   /** TASK-0028: put `trailing` on the right of the row (one compact button) instead of on a line below it. */
   trailingSide?: boolean;
+  /** DOM id on the <li> (scroll target). */
+  id?: string;
+  /**
+   * TASK-0037: the row the assistant pointed at: accent ring + soft fill. Never the only signal: pair it with a
+   * badge word ("From Assistant") in `extra`.
+   */
+  highlight?: boolean;
 }
 
 /** Dense list row (Smoother .list-row): avatar square, two lines, right-aligned time/value. The whole row is one target. */
-export function ListRow({ lead, title, subtitle, end, endSub, extra, onClick, href, ariaLabel, trailing, trailingSide }: ListRowProps) {
+export function ListRow({ lead, title, subtitle, end, endSub, extra, onClick, href, ariaLabel, trailing, trailingSide, id, highlight }: ListRowProps) {
   const inner = (
     <>
       {lead}
@@ -120,9 +146,10 @@ export function ListRow({ lead, title, subtitle, end, endSub, extra, onClick, hr
     </>
   );
   const cls = classNames(styles.row, { [styles.rowNoLead]: !lead });
+  const li = highlight ? styles.rowHighlight : undefined;
   if (href) {
     return (
-      <li>
+      <li id={id} className={li}>
         <a className={classNames(cls, styles.rowAction)} href={href} aria-label={ariaLabel} onClick={onClick ? (e) => { e.preventDefault(); onClick(); } : undefined}>
           {inner}
         </a>
@@ -131,7 +158,7 @@ export function ListRow({ lead, title, subtitle, end, endSub, extra, onClick, hr
   }
   if (onClick) {
     return (
-      <li className={trailing ? (trailingSide ? styles.rowWithTrailingSide : styles.rowWithTrailing) : undefined}>
+      <li id={id} className={classNames(trailing ? (trailingSide ? styles.rowWithTrailingSide : styles.rowWithTrailing) : undefined, li)}>
         <button type="button" className={classNames(cls, styles.rowAction)} onClick={onClick} aria-label={ariaLabel}>
           {inner}
         </button>
@@ -140,7 +167,7 @@ export function ListRow({ lead, title, subtitle, end, endSub, extra, onClick, hr
     );
   }
   return (
-    <li className={cls} aria-label={ariaLabel}>
+    <li id={id} className={classNames(cls, li)} aria-label={ariaLabel}>
       {inner}
     </li>
   );

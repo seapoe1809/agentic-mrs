@@ -12,6 +12,7 @@
   display: grid;
   gap: 8px;
   min-width: 0;
+  scroll-margin-top: calc(var(--amrs-sticky-top, 0px) + 8px); // TASK-0036 #13: menu anchors land under the app bar
 }
 
 .count {
@@ -36,4 +37,12 @@
   display: grid;
   gap: 10px;
   padding: 4px 2px;
+}
+
+// TASK-0036 #9: empty section line (no alert box)
+.empty {
+  @include t.amrs-small;
+  color: var(--ink-2);
+  margin: 0;
+  padding: 2px 4px;
 }

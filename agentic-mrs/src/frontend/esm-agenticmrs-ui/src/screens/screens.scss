@@ -265,6 +265,13 @@ p.about:has(> [role='img']) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+// TASK-0034: "Read full note" and "Move" side by side (each keeps its 48 px target)
+.noteActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
 .noteLabel {
   display: flex;
   align-items: center;
@@ -362,4 +369,9 @@ p.about:has(> [role='img']) {
   border-radius: 16px;
   object-fit: cover;
   display: block;
+}
+
+// TASK-0036 follow-up: `notes?episode=` scrolls the episode group under the app bar + compact banner
+.episodeGroup {
+  scroll-margin-top: calc(var(--amrs-sticky-top, 0px) + 8px);
 }

@@ -252,7 +252,7 @@ const SCREENS: Array<Shot> = [
     name: 't29-episode-sheet',
     path: (p) => `/patient/${p}/summary`,
     then: async (page) => {
-      await page.getByRole('button', { name: 'Episode of care' }).click();
+      await page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */.click();
       await expect(page.getByRole('dialog', { name: 'Episode of care' })).toBeVisible();
     },
   },

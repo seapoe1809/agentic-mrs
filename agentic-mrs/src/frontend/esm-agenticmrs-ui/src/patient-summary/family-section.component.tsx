@@ -12,21 +12,26 @@ import { useNavigate } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
 import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
-import { EmptyLine, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
 import { Avatar, Button, kitStyles } from '../kit/primitives.component';
 import { ChoiceList, Field, List, ListRow, SkeletonList } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
 import { useDebounced, usePatientSearch, searchable } from '../resources/patients.resource';
 import {
   type FamilyMember,
+  type NewPersonInput,
   type RelationOption,
   type RelationshipType,
   addRelationship,
+  createPerson,
+  newPersonName,
+  newPersonProblems,
   relationOptions,
   removeRelationship,
   useFamily,
   useRelationshipTypes,
 } from '../resources/relationships.resource';
+import { NewPersonFields, emptyPerson } from './new-person-fields.component';
 import type { PersonLite } from '../resources/today.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { useRevalidatePatient } from '../resources/revalidate';
@@ -75,17 +80,7 @@ export function FamilySectionView({ patientName, family, online, canLink, canUnl
     body = <SectionSkeleton lines={2} label={t('loadingFamily', 'Loading family')} />;
   } else if (!list.length) {
     body = (
-      <EmptyLine
-        action={
-          canLink ? (
-            <Button variant="moss" onClick={onAdd} disabled={!online}>
-              {t('linkFamily', 'Link family member')}
-            </Button>
-          ) : undefined
-        }
-      >
-        {t('noFamily', 'No family linked. Link a parent, child, sibling or partner who is also a patient here.')}
-      </EmptyLine>
+      <EmptyNote>{t('noFamilyShort', 'No family linked.')}</EmptyNote>
     );
   } else {
     body = (
@@ -136,18 +131,23 @@ export function FamilySectionView({ patientName, family, online, canLink, canUnl
             />
           ))}
         </List>
-        {canLink ? (
-          <div>
-            <Button size="sm" variant="secondary" onClick={onAdd} disabled={!online}>
-              {t('linkFamily', 'Link family member')}
-            </Button>
-          </div>
-        ) : null}
       </div>
     );
   }
   return (
-    <Section id="amrs-family" title={t('family', 'Family')} count={list?.length || undefined}>
+    <Section
+      id="amrs-family"
+      title={t('family', 'Family')}
+      count={list?.length || undefined}
+      action={
+        // TASK-0036 #9: one section pattern, the action in the head
+        canLink && list ? (
+          <Button size="sm" variant="secondary" onClick={onAdd} disabled={!online} aria-label={t('linkFamily', 'Link family member')}>
+            {t('link', 'Link')}
+          </Button>
+        ) : undefined
+      }
+    >
       {body}
       <Sheet
         open={Boolean(unlinking)}
@@ -203,31 +203,60 @@ export interface LinkFamilySheetProps {
   linked: Array<string>;
   useSearch: (q: string) => TrackedResult<Array<PersonLite>>;
   onLink: (other: PersonLite, opt: RelationOption) => Promise<void>;
+  /** TASK-0034: a relative who is not a patient here is added as a person first. Absent = patients only. */
+  onCreatePerson?: (input: NewPersonInput) => Promise<{ uuid: string; name: string }>;
 }
 
-/** Find the other patient -> choose what they are to this patient -> Link (one tap). */
-export function LinkFamilySheet({ open, onClose, patientUuid, patientName, online, types, linked, useSearch, onLink }: LinkFamilySheetProps) {
+/** Find the other patient (or add a person) -> choose what they are to this patient -> Link (one tap). */
+export function LinkFamilySheet({ open, onClose, patientUuid, patientName, online, types, linked, useSearch, onLink, onCreatePerson }: LinkFamilySheetProps) {
   const { t } = useTranslation();
   const [q, setQ] = useState('');
   const [other, setOther] = useState<PersonLite | null>(null);
   const [rel, setRel] = useState<string | undefined>(undefined);
   const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden'>('idle');
+  const [creating, setCreating] = useState(false);
+  const [person, setPerson] = useState<NewPersonInput>(emptyPerson());
+  const [touched, setTouched] = useState(false);
+  // created but not linked yet (the link failed): Link again links them, never a second person record
+  const [created, setCreated] = useState<{ uuid: string; name: string } | null>(null);
   const query = useDebounced(q, 300);
-  const results = useSearch(open && !other ? query : '');
+  const results = useSearch(open && !other && !creating ? query : '');
   useEffect(() => {
     if (!open) {
       setQ('');
       setOther(null);
       setRel(undefined);
       setState('idle');
+      setCreating(false);
+      setPerson(emptyPerson());
+      setTouched(false);
+      setCreated(null);
     }
   }, [open]);
   const options = useMemo(() => relationOptions(types.data ?? []), [types.data]);
   const picked = options.find((o) => o.key === rel);
   const candidates = (results.data ?? []).filter((p) => p.uuid !== patientUuid && !linked.includes(p.uuid));
   const saving = state === 'saving';
+  const problems = newPersonProblems(person);
+  const newName = created?.name ?? newPersonName(person);
 
   const link = async () => {
+    if (creating) {
+      setTouched(true);
+      if (!onCreatePerson || !picked || (!created && Object.keys(problems).length)) {
+        return;
+      }
+      setState('saving');
+      try {
+        const p = created ?? (await onCreatePerson(person));
+        setCreated(p);
+        await onLink({ uuid: p.uuid, name: p.name, gender: person.sex || undefined }, picked);
+        onClose();
+      } catch (e) {
+        setState(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      }
+      return;
+    }
     if (!other || !picked) {
       return;
     }
@@ -240,25 +269,68 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
     }
   };
 
+  const relationChoice = (who: string) =>
+    types.error && !types.data ? (
+      <SectionError message={t('relTypesFailed', "Relation types didn't load. Try again.")} onRetry={types.retry} />
+    ) : !types.data ? (
+      <SkeletonList rows={3} label={t('loadingRelTypes', 'Loading relation types')} />
+    ) : (
+      <ChoiceList
+        label={t('isPatientsRelation', '{{other}} is {{patient}}’s…', { other: who, patient: patientName })}
+        options={options.map((o) => ({ key: o.key, label: o.label }))}
+        value={rel}
+        onChange={setRel}
+      />
+    );
+  const errors = (
+    <>
+      {!online ? <p className={kitStyles.small}>{t('offlineLink', 'Offline. Connect to link.')}</p> : null}
+      {state === 'failed' ? <Alert level="critical" role="alert" title={t('linkFailed', 'Not linked. The server did not respond. Try again.')} /> : null}
+      {state === 'forbidden' ? (
+        <Alert level="critical" role="alert" title={t('linkForbidden', "You don't have access to link patients. Ask your clinic admin.")} />
+      ) : null}
+    </>
+  );
+  const back = other || (creating && !created);
+
   return (
     <Sheet
       open={open}
       onClose={onClose}
-      title={t('linkFamily', 'Link family member')}
+      title={creating ? t('addRelative', 'Add a relative who is not a patient') : t('linkFamily', 'Link family member')}
       footer={
         <>
-          <Button onClick={other ? () => setOther(null) : onClose} disabled={saving}>
-            {other ? t('back', 'Back') : t('cancel', 'Cancel')}
+          <Button onClick={back ? () => (other ? setOther(null) : setCreating(false)) : onClose} disabled={saving}>
+            {back ? t('back', 'Back') : t('cancel', 'Cancel')}
           </Button>
-          {other ? (
+          {other || creating ? (
             <Button variant="primary" onClick={link} disabled={saving || !picked || !online}>
-              {saving ? t('saving', 'Saving…') : t('link', 'Link')}
+              {saving ? t('saving', 'Saving…') : creating ? t('addAndLink', 'Add and link') : t('link', 'Link')}
             </Button>
           ) : null}
         </>
       }
     >
-      {!other ? (
+      {creating ? (
+        <div className={styles.formGrid}>
+          <p className={kitStyles.small} style={{ margin: 0 }}>
+            {t('newRelativeIntro', 'Added as a person only: no patient record, no ID. Their chart cannot be opened from Family.')}
+          </p>
+          <NewPersonFields value={person} onChange={setPerson} problems={problems} showProblems={touched} disabled={saving || Boolean(created)} />
+          {relationChoice(newName || t('thisPerson', 'This person'))}
+          <p className={kitStyles.small}>
+            {picked && newName
+              ? t('linkPreview', '{{other}} will be shown as {{patient}}’s {{relation}}, from today.', {
+                  other: newName,
+                  patient: patientName,
+                  relation: picked.label.toLowerCase(),
+                })
+              : t('pickRelation', 'Choose what this person is to the patient.')}
+          </p>
+          {created ? <Alert level="warning" role="status" title={t('personAddedNotLinkedFamily', '{{name}} was added but not linked yet. Tap Add and link again.', { name: created.name })} /> : null}
+          {errors}
+        </div>
+      ) : !other ? (
         <div className={styles.formGrid}>
           <Field
             label={t('findFamilyMember', 'Find the family member (name or ID)')}
@@ -266,7 +338,11 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
             onChange={(e) => setQ(e.target.value)}
             autoComplete="off"
             type="search"
-            hint={t('familyOnlyPatients', 'Only people registered as patients here can be linked.')}
+            hint={
+              onCreatePerson
+                ? t('familySearchPatientsOrAdd', 'Searches patients here. Someone who is not a patient can be added as a person below.')
+                : t('familyOnlyPatients', 'Only people registered as patients here can be linked.')
+            }
           />
           {!searchable(query) ? null : results.error ? (
             <SectionError message={t('searchFailed', "Search didn't work. Check your connection and try again.")} onRetry={results.retry} />
@@ -288,24 +364,28 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
               ))}
             </List>
           )}
+          {onCreatePerson ? (
+            <div>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setRel(undefined);
+                  setState('idle');
+                  setCreating(true);
+                }}
+              >
+                {t('addRelativeButton', 'Not a patient here? Add as a person')}
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className={styles.formGrid}>
           <p>
             <b>{other.name}</b> <span className={kitStyles.small}>{personLine(other, t)}</span>
           </p>
-          {types.error && !types.data ? (
-            <SectionError message={t('relTypesFailed', "Relation types didn't load. Try again.")} onRetry={types.retry} />
-          ) : !types.data ? (
-            <SkeletonList rows={3} label={t('loadingRelTypes', 'Loading relation types')} />
-          ) : (
-            <ChoiceList
-              label={t('isPatientsRelation', '{{other}} is {{patient}}’s…', { other: other.name, patient: patientName })}
-              options={options.map((o) => ({ key: o.key, label: o.label }))}
-              value={rel}
-              onChange={setRel}
-            />
-          )}
+          {relationChoice(other.name)}
           <p className={kitStyles.small}>
             {picked
               ? t('linkPreview', '{{other}} will be shown as {{patient}}’s {{relation}}, from today.', {
@@ -315,11 +395,7 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
                 })
               : t('pickRelation', 'Choose what this person is to the patient.')}
           </p>
-          {!online ? <p className={kitStyles.small}>{t('offlineLink', 'Offline. Connect to link.')}</p> : null}
-          {state === 'failed' ? <Alert level="critical" role="alert" title={t('linkFailed', 'Not linked. The server did not respond. Try again.')} /> : null}
-          {state === 'forbidden' ? (
-            <Alert level="critical" role="alert" title={t('linkForbidden', "You don't have access to link patients. Ask your clinic admin.")} />
-          ) : null}
+          {errors}
         </div>
       )}
     </Sheet>
@@ -361,6 +437,7 @@ export default function FamilySection({ patientUuid, patientName, online }: { pa
         types={types}
         linked={(family.data ?? []).map((m) => m.person.uuid)}
         useSearch={usePatientSearch}
+        onCreatePerson={(input) => createPerson(input, config.patientDetails?.phoneAttributeTypeUuid)}
         onLink={async (other, opt) => {
           await addRelationship(patientUuid, other.uuid, opt, todayIso());
           await Promise.all([revalidate(patientUuid), revalidate(other.uuid)]);

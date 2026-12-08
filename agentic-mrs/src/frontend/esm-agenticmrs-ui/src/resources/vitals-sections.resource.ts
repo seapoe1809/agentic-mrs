@@ -5,7 +5,8 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { fhirBaseUrl, openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { fhirBaseUrl, restBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import type { Bundle, FhirObservation } from './fhir-types';
 import { type FlowsheetField, type FlowsheetGroup, type ScoreBand, bandFor, scoreComponents } from './flowsheet.resource';
 import { useTrackedSWR } from './use-tracked-swr';

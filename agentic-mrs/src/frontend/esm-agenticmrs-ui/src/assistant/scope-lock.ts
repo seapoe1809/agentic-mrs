@@ -17,7 +17,7 @@ import { type AssistAction, type AssistResponse, PATIENT_SCOPED, PATIENT_SCREENS
  *                   today, patients...), which show other patients.
  * Deterministic and on the phone, so it holds for every engine (MedGemma, Claude Code, rules fallback).
  */
-// SEC[P2|AI-OUTPUT|SEC-0800]: the chart patient lock is enforced on the phone only. ai-gateway (docker/ai-gateway/app/contract.py build_plan) still binds steps to open_patient/search_by_phone results when context.patientUuid is set, and the reply text can still name other patients; enforce the same lock server-side (drop PATIENT_SOURCES + patientFrom + app-wide lists when a chart patient is in context, and tell the model) before production
+// SEC[P2|AI-OUTPUT|SEC-0800]: TASK-0037: ai-gateway now enforces the same lock server-side when the phone sends context.chart/locked (chart_agent.process: patient lookups, other-patient names, app-wide lists refused; the model's reply text is not shown in a chart), but the lock is still opt-in by the client flag — before production the gateway must lock on patientUuid alone and the session's patient-access rules must be checked per request
 export function chartAllows(action: AssistAction, patientUuid: string): boolean {
   if (action.patientFrom || PATIENT_SOURCES.includes(action.tool)) {
     return false;

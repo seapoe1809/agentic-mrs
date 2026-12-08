@@ -8,7 +8,8 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useConfig, usePatient, useSession } from '@openmrs/esm-framework';
+import { useConfig } from '@openmrs/esm-framework';
+import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
 import BottomActionBar from '../components/bottom-action-bar.component';
@@ -21,7 +22,7 @@ import { showToast } from '../kit/overlays.component';
 import { useOnline } from '../hooks/useOnline';
 import AppShell from '../shell/app-shell.component';
 import type { OrderDraftWords } from '../assistant/contract';
-import { useAssistantDraft } from '../assistant/use-assistant-draft';
+import { useAssistantDraftEvent } from '../assistant/use-assistant-draft';
 import {
   type BasketDraft,
   type BasketItem,
@@ -31,7 +32,15 @@ import {
   type OrderDraft,
   type OrderEntryConfig,
   type OrderSetItem,
+  type ExistingOrder,
+  type PrefillMode,
+  type ReplacesOrder,
   type Urgency,
+  draftFromExisting,
+  dosingLine,
+  formatAmount,
+  prefillPath,
+  useExistingOrder,
   basketFromSet,
   basketLine,
   buildBasketPayload,
@@ -51,6 +60,8 @@ import { httpStatus } from '../utils/errors';
 import { useRevalidatePatient } from '../resources/revalidate';
 import PatientHeader from '../screens/patient-header.component';
 import { useOrderBlocker } from './chart-lists.component';
+import { type OrderItem, useActiveOrders } from '../resources/chart-lists.resource';
+import { formatDisplayDate } from '../utils/format';
 import styles from './chart.scss';
 import { useShowButton } from '../shell/buttons';
 
@@ -60,6 +71,9 @@ import { useShowButton } from '../shell/buttons';
 // confirm, one encounter), order sets (core order_set) that fill the basket, and "Other" free-text orders.
 
 type Kind = 'lab' | 'set' | 'drug' | 'other';
+
+/** The unit's short name ("mg") when the old order carried it, else the server's name. */
+const unitWord = (u: CodedOption & { short?: string }) => u.short ?? u.display;
 
 function Select({
   label,
@@ -141,11 +155,30 @@ export interface NewOrderViewProps {
   orderSets?: TrackedResult<Array<OrderSetItem>>;
   /** Words from the assistant (draft_order). Prefill only; the Sign order tap is still required. */
   draft?: OrderDraftWords;
+  /**
+   * TASK-0037: the chart assistant's renew / change dose words, with `prefill` (?renew= / ?change=). For a dose change
+   * the NEW dose (and a unit / frequency the clinician said) replaces the old one in the form; Review still shows
+   * Was / Now and only Sign writes.
+   */
+  medChange?: { name: string; change: 'renew' | 'change_dose' | 'stop'; dose?: number; doseUnit?: string; frequency?: string };
   visitStart?: VisitStartProps;
   /** Start on Lab test or Medicine (TASK-0022: "Add medicine" on the summary opens ?kind=drug). */
   initialKind?: 'lab' | 'drug';
   /** The ONE write: called only from the "Sign" tap on the review card, with every basket order (one encounter). */
   onSign: (orders: Array<BasketDraft>) => Promise<void>;
+  /**
+   * TASK-0036 #3/#7/#18: opened from an existing order (Renew / Change dose / Order again). Renew and Order again land on
+   * Review with the same values in the basket; Change dose opens the form prefilled. Nothing is written before Sign.
+   */
+  prefill?: { mode: PrefillMode; order: TrackedResult<ExistingOrder> };
+  /** TASK-0036 #11: the patient's active orders: picking the same medicine or test shows an "already active" note (never blocks). */
+  activeOrders?: Array<OrderItem>;
+  /** Order type of drug orders (config): which active orders are medicines. */
+  drugOrderTypeUuid?: string;
+  /** "Other" free-text orders' concept (config): Order again of an Other order. */
+  otherConceptUuid?: string;
+  /** Open this screen again for an active order (the already-active note's Renew / Change dose). */
+  onOpenExisting?: (mode: PrefillMode, orderUuid: string) => void;
 }
 
 export function NewOrderView({
@@ -161,9 +194,15 @@ export function NewOrderView({
   useDrugs,
   orderSets,
   draft,
+  medChange,
   visitStart,
   initialKind,
   onSign,
+  prefill,
+  activeOrders,
+  drugOrderTypeUuid,
+  otherConceptUuid,
+  onOpenExisting,
 }: NewOrderViewProps) {
   const showButton = useShowButton();
   const { t } = useTranslation();
@@ -185,10 +224,131 @@ export function NewOrderView({
   const [step, setStep] = useState<'edit' | 'review'>('edit');
   const [showErrors, setShowErrors] = useState(false);
   const [signing, setSigning] = useState(false);
-  const [signError, setSignError] = useState<{ kind: 'failed' | 'forbidden' | 'refused'; detail?: string } | null>(null);
+  const [signError, setSignError] = useState<{ kind: 'failed' | 'forbidden' | 'refused' | 'duplicate'; detail?: string } | null>(null);
   const drugs = useDrugs(kind === 'drug' && !drug ? query : '');
-  const applied = useRef({ config: false, test: false, drug: false });
+  const applied = useRef({ config: false, test: false, drug: false, prefill: false, medChange: false });
   const cfg = orderConfig.data;
+  /** TASK-0036: the form's medicine replaces this active order (renew / change dose -> REVISE). */
+  const [replaces, setReplaces] = useState<ReplacesOrder | null>(null);
+  /** The existing order's own coded values, for options the server's order-entry lists may not hold any more. */
+  const [extraOpts, setExtraOpts] = useState<Array<CodedOption>>([]);
+  const [prefillNote, setPrefillNote] = useState<'ended' | 'incomplete' | null>(null);
+  const doseRef = useRef<HTMLInputElement>(null);
+  const [focusDose, setFocusDose] = useState(false);
+  useEffect(() => {
+    if (focusDose && doseRef.current) {
+      doseRef.current.focus();
+      setFocusDose(false);
+    }
+  });
+
+  /** A draft -> the form (Change dose, or Edit from the review card). */
+  const loadIntoForm = (d: BasketDraft) => {
+    setShowErrors(false);
+    setCompleting(null);
+    setQuery('');
+    if (d.kind === 'lab') {
+      setKind('lab');
+      setTest({ uuid: d.test.uuid, display: d.test.display, panel: false });
+      setUrgency(d.urgency);
+      setInstructions(d.instructions ?? '');
+      setReplaces(null);
+      return;
+    }
+    if (d.kind === 'other') {
+      setKind('other');
+      setOtherText(d.text);
+      setUrgency(d.urgency);
+      setReplaces(null);
+      return;
+    }
+    setKind('drug');
+    setDrug(d.drug);
+    setExtraOpts((x) => [...x, d.doseUnits, d.route, d.frequency, d.durationUnits, d.quantityUnits]);
+    setF({
+      dose: String(d.dose),
+      doseUnits: d.doseUnits.uuid,
+      route: d.route.uuid,
+      frequency: d.frequency.uuid,
+      duration: String(d.duration),
+      durationUnits: d.durationUnits.uuid,
+      quantity: String(d.quantity),
+      quantityUnits: d.quantityUnits.uuid,
+      asNeeded: d.asNeeded,
+    });
+    setInstructions(d.instructions ?? '');
+    setReplaces(d.replaces ?? null);
+  };
+
+  // TASK-0036: opened from an existing order -> basket (renew / order again) or form (change dose), once
+  const existing = prefill?.order.data;
+  useEffect(() => {
+    if (!prefill || !existing || applied.current.prefill) {
+      return;
+    }
+    applied.current.prefill = true;
+    const d = draftFromExisting(existing, prefill.mode, otherConceptUuid);
+    if (prefill.mode !== 'again' && !existing.active) {
+      setPrefillNote('ended');
+    }
+    if (!d) {
+      // a value the server needs is missing on the old order: the clinician completes the form
+      setPrefillNote('incomplete');
+      if (existing.type === 'drugorder' && existing.drug) {
+        setKind('drug');
+        setDrug(existing.drug);
+        const ds = existing.dosing;
+        const opts = [ds?.doseUnits, ds?.route, ds?.frequency, ds?.durationUnits, ds?.quantityUnits].filter(Boolean) as Array<CodedOption>;
+        setExtraOpts(opts.map((o) => ({ uuid: o.uuid, display: o.display })));
+        setF({
+          dose: ds?.dose !== undefined ? String(ds.dose) : '',
+          doseUnits: ds?.doseUnits?.uuid ?? '',
+          route: ds?.route?.uuid ?? '',
+          frequency: ds?.frequency?.uuid ?? '',
+          duration: ds?.duration !== undefined ? String(ds.duration) : '',
+          durationUnits: ds?.durationUnits?.uuid ?? '',
+          quantity: ds?.quantity !== undefined ? String(ds.quantity) : '',
+          quantityUnits: ds?.quantityUnits?.uuid ?? '',
+          asNeeded: Boolean(ds?.asNeeded),
+        });
+        setInstructions(ds?.instructions ?? '');
+        if (prefill.mode !== 'again' && existing.active) {
+          setReplaces({ mode: prefill.mode === 'change' ? 'change' : 'renew', previousOrder: existing.uuid, was: dosingLine(ds), ...(existing.expires ? { ends: existing.expires } : {}) });
+        }
+      }
+      return;
+    }
+    if (prefill.mode === 'change' && d.kind === 'drug') {
+      loadIntoForm(d);
+      setFocusDose(true);
+      return;
+    }
+    setBasket([{ id: newBasketId(), draft: d }]);
+    setStep('review');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefill, existing, otherConceptUuid]);
+
+  // TASK-0037: "change the metformin to 1000 mg" -> the NEW dose over the old order's values, once both are there. A unit
+  // or frequency the clinician said but the server's lists do not hold is left EMPTY (never the old unit: 1 g != 1 mg).
+  const doseChange = prefill?.mode === 'change' && medChange?.change === 'change_dose' ? medChange : undefined;
+  const [doseChangeNote, setDoseChangeNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!doseChange || !cfg || !applied.current.prefill || applied.current.medChange) {
+      return;
+    }
+    applied.current.medChange = true;
+    const unit = doseChange.doseUnit ? matchOption(doseChange.doseUnit, [...cfg.doseUnits, ...extraOpts]) : undefined;
+    const freq = doseChange.frequency ? matchOption(doseChange.frequency, [...cfg.frequencies, ...extraOpts]) : undefined;
+    setF((p) => ({
+      ...p,
+      ...(doseChange.dose !== undefined && doseChange.dose > 0 ? { dose: String(doseChange.dose) } : {}),
+      ...(doseChange.doseUnit ? { doseUnits: unit?.uuid ?? '' } : {}),
+      ...(doseChange.frequency ? { frequency: freq?.uuid ?? '' } : {}),
+    }));
+    const said = [doseChange.dose !== undefined ? `${doseChange.dose}${doseChange.doseUnit ? ` ${doseChange.doseUnit}` : ''}` : '', doseChange.frequency ?? ''].filter(Boolean).join(', ');
+    setDoseChangeNote(said || null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, after the old order is in the form
+  }, [doseChange, cfg, existing]);
 
   // Assistant words -> the server's own options, once each list has loaded. Unmatched words stay empty for the clinician.
   useEffect(() => {
@@ -236,7 +396,11 @@ export function NewOrderView({
 
   const testMatches = localTestMatches.length ? localTestMatches : (byAnyName.data ?? []).slice(0, 30);
 
-  const find = (list: Array<CodedOption> | undefined, uuid: string) => list?.find((o) => o.uuid === uuid);
+  // the old order's own value first (keeps its short unit name, "mg"), then the server's lists
+  const find = (list: Array<CodedOption> | undefined, uuid: string) => extraOpts.find((o) => o.uuid === uuid) ?? list?.find((o) => o.uuid === uuid);
+  /** The server's options + the old order's own value when the list no longer holds it (renew / change dose). */
+  const withValue = (list: Array<CodedOption>, value: string) =>
+    value && !list.some((o) => o.uuid === value) && extraOpts.some((o) => o.uuid === value) ? [...list, extraOpts.find((o) => o.uuid === value)!] : list;
   const errors: Partial<Record<keyof DrugFields | 'item', string>> = {};
   if (kind === 'lab' && !test) {
     errors.item = t('pickTest', 'Choose a test.');
@@ -267,6 +431,7 @@ export function NewOrderView({
         ? { kind: 'other', text: otherText.trim(), urgency }
         : {
             kind: 'drug',
+            ...(replaces ? { replaces } : {}),
             drug: drug!,
             dose: pos(f.dose)!,
             doseUnits: find(cfg?.doseUnits, f.doseUnits)!,
@@ -296,6 +461,7 @@ export function NewOrderView({
     setUrgency('ROUTINE');
     setShowErrors(false);
     setCompleting(null);
+    setReplaces(null);
   };
   /** Current form -> basket (or replaces the order-set medicine being completed). */
   const addCurrent = (): boolean => {
@@ -322,6 +488,15 @@ export function NewOrderView({
       resetForm();
     }
   };
+  /** Review card "Edit": the line goes back into the form (and out of the basket until it is added again). */
+  const edit = (item: BasketItem) => {
+    if (!item.draft) {
+      return;
+    }
+    setBasket((b) => b.filter((x) => x.id !== item.id));
+    loadIntoForm(item.draft);
+    setStep('edit');
+  };
   const complete = (item: BasketItem) => {
     resetForm();
     setStep('edit');
@@ -342,7 +517,15 @@ export function NewOrderView({
     } catch (e) {
       const status = httpStatus(e);
       const detail = (e as { responseBody?: { error?: { message?: string } } })?.responseBody?.error?.message;
-      setSignError(status === 403 ? { kind: 'forbidden' } : status === 400 ? { kind: 'refused', detail } : { kind: 'failed' });
+      setSignError(
+        status === 403
+          ? { kind: 'forbidden' }
+          : status === 400 && /cannot\.have\.more\.than\.one/i.test(detail ?? '')
+            ? { kind: 'duplicate' }
+            : status === 400
+              ? { kind: 'refused', detail }
+              : { kind: 'failed' },
+      );
       setSigning(false);
     }
   };
@@ -357,6 +540,20 @@ export function NewOrderView({
 
   const setField = (k: keyof DrugFields) => (v: string) => setF((p) => ({ ...p, [k]: v }));
   const err = (k: keyof typeof errors) => (showErrors ? errors[k] : undefined);
+
+  // TASK-0036 #11: same medicine (concept of the picked drug) or same test already active -> a note, never a block
+  const alreadyActive: { kind: 'drug' | 'lab'; order: OrderItem } | null = (() => {
+    const list = activeOrders ?? [];
+    if (kind === 'drug' && drug && !replaces) {
+      const o = list.find((x) => (drugOrderTypeUuid ? x.orderTypeUuid === drugOrderTypeUuid : true) && Boolean(drug.conceptUuid) && x.conceptUuid === drug.conceptUuid);
+      return o ? { kind: 'drug', order: o } : null;
+    }
+    if (kind === 'lab' && test) {
+      const o = list.find((x) => x.conceptUuid === test.uuid && (!drugOrderTypeUuid || x.orderTypeUuid !== drugOrderTypeUuid));
+      return o ? { kind: 'lab', order: o } : null;
+    }
+    return null;
+  })();
 
   const count = n + (started && !completing ? 1 : 0);
   const actionBar =
@@ -443,9 +640,11 @@ export function NewOrderView({
           {drug.display}
           {drug.form ? <span className={kitStyles.small}> · {drug.form}</span> : null}
         </span>
-        <Button variant="ghost" size="sm" onClick={() => setDrug(null)}>
-          {t('change', 'Change')}
-        </Button>
+        {replaces ? null : (
+          <Button variant="ghost" size="sm" onClick={() => setDrug(null)}>
+            {t('change', 'Change')}
+          </Button>
+        )}
       </div>
     ) : (
       <>
@@ -556,18 +755,18 @@ export function NewOrderView({
       ) : (
         <>
           <div className={styles.pair}>
-            <Field label={t('dose', 'Dose')} inputMode="decimal" value={f.dose} onChange={(e) => setField('dose')(e.target.value)} error={err('dose')} />
-            <Select label={t('doseUnit', 'Unit')} value={f.doseUnits} options={cfg.doseUnits} onChange={setField('doseUnits')} error={err('doseUnits')} />
+            <Field ref={doseRef} label={t('dose', 'Dose')} inputMode="decimal" value={f.dose} onChange={(e) => setField('dose')(e.target.value)} error={err('dose')} />
+            <Select label={t('doseUnit', 'Unit')} value={f.doseUnits} options={withValue(cfg.doseUnits, f.doseUnits)} onChange={setField('doseUnits')} error={err('doseUnits')} />
           </div>
-          <Select label={t('route', 'Route')} value={f.route} options={cfg.routes} onChange={setField('route')} error={err('route')} />
-          <Select label={t('frequency', 'How often')} value={f.frequency} options={cfg.frequencies} onChange={setField('frequency')} error={err('frequency')} />
+          <Select label={t('route', 'Route')} value={f.route} options={withValue(cfg.routes, f.route)} onChange={setField('route')} error={err('route')} />
+          <Select label={t('frequency', 'How often')} value={f.frequency} options={withValue(cfg.frequencies, f.frequency)} onChange={setField('frequency')} error={err('frequency')} />
           <div className={styles.pair}>
             <Field label={t('duration', 'For')} inputMode="numeric" value={f.duration} onChange={(e) => setField('duration')(e.target.value)} error={err('duration')} />
-            <Select label={t('durationUnit', 'Unit')} value={f.durationUnits} options={cfg.durationUnits} onChange={setField('durationUnits')} error={err('durationUnits')} />
+            <Select label={t('durationUnit', 'Unit')} value={f.durationUnits} options={withValue(cfg.durationUnits, f.durationUnits)} onChange={setField('durationUnits')} error={err('durationUnits')} />
           </div>
           <div className={styles.pair}>
             <Field label={t('quantity', 'Quantity to dispense')} inputMode="decimal" value={f.quantity} onChange={(e) => setField('quantity')(e.target.value)} error={err('quantity')} />
-            <Select label={t('quantityUnit', 'Unit')} value={f.quantityUnits} options={cfg.dispensingUnits} onChange={setField('quantityUnits')} error={err('quantityUnits')} />
+            <Select label={t('quantityUnit', 'Unit')} value={f.quantityUnits} options={withValue(cfg.dispensingUnits, f.quantityUnits)} onChange={setField('quantityUnits')} error={err('quantityUnits')} />
           </div>
           <SwitchRow label={t('asNeeded', 'As needed (PRN)')} checked={f.asNeeded} onChange={(v) => setF((p) => ({ ...p, asNeeded: v }))} />
         </>
@@ -588,14 +787,21 @@ export function NewOrderView({
             ]
           : [
               [t('medicine', 'Medicine'), d.drug.display],
-              [t('dose', 'Dose'), `${d.dose} ${d.doseUnits.display}`],
+              [t('dose', 'Dose'), `${formatAmount(d.dose)} ${unitWord(d.doseUnits)}`],
               [t('route', 'Route'), d.route.display],
               [t('frequency', 'How often'), `${d.frequency.display}${d.asNeeded ? ` · ${t('asNeededShort', 'as needed')}` : ''}`],
               [t('duration', 'For'), `${d.duration} ${d.durationUnits.display}`],
-              [t('quantity', 'Quantity to dispense'), `${d.quantity} ${d.quantityUnits.display}`],
+              [t('quantity', 'Quantity to dispense'), `${formatAmount(d.quantity)} ${unitWord(d.quantityUnits)}`],
             ];
     if (d.kind !== 'other' && d.instructions?.trim()) {
       rows.push([t('instructions', 'Instructions'), d.instructions.trim()]);
+    }
+    if (d.kind === 'drug' && d.replaces) {
+      const now = dosingLine(d, t('asNeededShort', 'as needed'));
+      rows.unshift([t('replacesWas', 'Was'), d.replaces.was || '—']);
+      if (d.replaces.mode === 'change') {
+        rows.splice(1, 0, [t('replacesNowLabel', 'Now'), now]);
+      }
     }
     return rows;
   };
@@ -635,7 +841,15 @@ export function NewOrderView({
 
   return (
     <AppShell
-      title={step === 'review' ? t('reviewOrderTitle', 'Review and sign') : t('newOrder', 'New order')}
+      title={
+        step === 'review'
+          ? t('reviewOrderTitle', 'Review and sign')
+          : replaces?.mode === 'change' && kind === 'drug'
+            ? t('changeDose', 'Change dose')
+            : replaces && kind === 'drug'
+              ? t('renewTitle', 'Renew medicine')
+              : t('newOrder', 'New order')
+      }
       crumb={name}
       back={{ label: t('backToOrders', 'Back to orders'), to: listPath }}
       actionBar={actionBar}
@@ -648,9 +862,33 @@ export function NewOrderView({
         <Alert level="info" role="status" title={t('orderDraftFromAssistant', 'Draft from Assistant: check every value')}>
           {t('orderDraftBody', 'Values the app could not match are left empty for you. Nothing is ordered until you tap Sign order.')}
         </Alert>
+      ) : doseChange ? (
+        <Alert level="info" role="status" title={t('orderDraftFromAssistant', 'Draft from Assistant: check every value')}>
+          {doseChangeNote
+            ? t('doseChangeDraftBody', 'New dose filled in from what you said: {{said}}. Check the quantity to dispense too. Nothing is ordered until you tap Sign order.', {
+                said: doseChangeNote,
+                interpolation: { escapeValue: false },
+              })
+            : t('doseChangeDraftNoDose', 'No new dose was heard. Enter it below. Nothing is ordered until you tap Sign order.')}
+        </Alert>
+      ) : medChange && prefill ? (
+        <Alert level="info" role="status" title={t('orderDraftFromAssistant', 'Draft from Assistant: check every value')}>
+          {t('renewDraftBody', 'Nothing is ordered until you tap Sign order.')}
+        </Alert>
       ) : null}
 
       {visit.data === null ? <NoActiveVisit purpose="order" patientName={name} online={online} visitStart={visitStart} autoOpen /> : null}
+
+      {prefill?.order.error ? (
+        <SectionError message={t('prefillFailed', "The order didn't load. Try again, or place a new order.")} onRetry={prefill.order.retry} />
+      ) : prefill && !prefill.order.data ? (
+        <SkeletonList rows={3} label={t('loadingTheOrder', 'Loading the order')} />
+      ) : null}
+      {prefillNote === 'ended' ? (
+        <Alert level="warning" role="status" title={t('prefillEnded', 'This order has already ended. Signing places a new order with the same values.')} />
+      ) : prefillNote === 'incomplete' ? (
+        <Alert level="warning" role="status" title={t('prefillIncomplete', 'Some values of the old order are missing. Fill in the empty fields.')} />
+      ) : null}
 
       {step === 'edit' ? (
         <>
@@ -672,7 +910,53 @@ export function NewOrderView({
             {completing ? (
               <Alert level="info" role="status" title={t('completingDose', 'Add the dose for this medicine from the order set.')} />
             ) : null}
+            {replaces && kind === 'drug' ? (
+              <Alert
+                level="info"
+                role="status"
+                title={
+                  replaces.mode === 'change'
+                    ? t('changingDoseOf', 'Changing the dose of {{name}}', { name: drug?.display ?? '', interpolation: { escapeValue: false } })
+                    : t('renewingName', 'Renewing {{name}}', { name: drug?.display ?? '', interpolation: { escapeValue: false } })
+                }
+              >
+                {t('replacesNow', 'Now: {{line}}. Edit what changes. When you sign, the current order stops and this one starts.', { line: replaces.was, interpolation: { escapeValue: false } })}
+              </Alert>
+            ) : null}
             {picker}
+            {replaces && kind === 'drug' ? (
+              <p className={kitStyles.small} style={{ margin: 0 }}>
+                {t('switchMedicineHint', 'To switch to another medicine, stop this one and order the new one.')}
+              </p>
+            ) : null}
+            {alreadyActive ? (
+              <div className={styles.activeNote} role="status">
+                <AlertBadge level="warning">{t('alreadyActiveBadge', 'Already active')}</AlertBadge>
+                <p className={kitStyles.small} style={{ margin: 0 }}>
+                  {alreadyActive.kind === 'drug'
+                    ? t('alreadyActiveDrug', '{{name}} is already active (since {{date}}). Renew or change the dose instead?', {
+                        name: alreadyActive.order.name,
+                        date: alreadyActive.order.activated ? formatDisplayDate(alreadyActive.order.activated) : '—',
+                        interpolation: { escapeValue: false },
+                      })
+                    : t('alreadyActiveTest', '{{name}} is already ordered (since {{date}}) and waiting for a result.', {
+                        name: alreadyActive.order.name,
+                        date: alreadyActive.order.activated ? formatDisplayDate(alreadyActive.order.activated) : '—',
+                        interpolation: { escapeValue: false },
+                      })}
+                </p>
+                {alreadyActive.kind === 'drug' && onOpenExisting ? (
+                  <span className={styles.basketActions}>
+                    <Button variant="moss" size="sm" onClick={() => onOpenExisting('renew', alreadyActive.order.uuid)}>
+                      {t('renew', 'Renew')}
+                    </Button>
+                    <Button variant="moss" size="sm" onClick={() => onOpenExisting('change', alreadyActive.order.uuid)}>
+                      {t('changeDose', 'Change dose')}
+                    </Button>
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             {kind === 'lab' && test ? (
               <Segmented<Urgency>
                 label={t('urgency', 'Urgency')}
@@ -727,19 +1011,37 @@ export function NewOrderView({
             <div key={b.id} className={styles.reviewItem}>
               <div className={styles.reviewItemHead}>
                 <span className={kitStyles.label}>{basket.length > 1 ? t('orderN', 'Order {{n}}', { n: i + 1 }) : t('theOrder', 'Order')}</span>
-                {basket.length > 1 || !b.draft ? (
-                  <span className={styles.basketActions}>
-                    {!b.draft ? (
-                      <Button variant="moss" size="sm" onClick={() => complete(b)}>
-                        {t('addDose', 'Add dose')}
-                      </Button>
-                    ) : null}
+                <span className={styles.basketActions}>
+                  {!b.draft ? (
+                    <Button variant="moss" size="sm" onClick={() => complete(b)}>
+                      {t('addDose', 'Add dose')}
+                    </Button>
+                  ) : (
+                    <Button variant="ghost" size="sm" onClick={() => edit(b)} disabled={signing} aria-label={t('editBasketItem', 'Edit {{name}}', { name: basketLine(b.draft).name, interpolation: { escapeValue: false } })}>
+                      {t('edit', 'Edit')}
+                    </Button>
+                  )}
+                  {basket.length > 1 || !b.draft ? (
                     <Button variant="ghost" size="sm" onClick={() => remove(b.id)} disabled={signing} aria-label={t('removeFromBasket', 'Remove {{name}}', { name: b.draft ? basketLine(b.draft).name : (b.incomplete?.name ?? '') })}>
                       {t('remove', 'Remove')}
                     </Button>
-                  </span>
-                ) : null}
+                  ) : null}
+                </span>
               </div>
+              {b.draft?.kind === 'drug' && b.draft.replaces ? (
+                <Alert
+                  level="info"
+                  title={
+                    b.draft.replaces.mode === 'change'
+                      ? t('changesDoseOf', 'Changes the dose of {{name}}', { name: b.draft.drug.display, interpolation: { escapeValue: false } })
+                      : t('renewsName', 'Renews {{name}}', { name: b.draft.drug.display, interpolation: { escapeValue: false } })
+                  }
+                >
+                  {b.draft.replaces.ends
+                    ? t('replacesHintEnds', 'The current order (ends {{date}}) stops when you sign. This one starts now.', { date: formatDisplayDate(b.draft.replaces.ends) })
+                    : t('replacesHint', 'The current order stops when you sign. This one starts now.')}
+                </Alert>
+              ) : null}
               {b.draft ? (
                 <dl className={styles.review}>
                   {rowsOf(b.draft).map(([k, v]) => (
@@ -769,6 +1071,8 @@ export function NewOrderView({
               title={
                 signError.kind === 'forbidden'
                   ? t('noOrderAccess', "You don't have access to place orders. Ask your clinic admin if you need it.")
+                  : signError.kind === 'duplicate'
+                    ? t('orderDuplicate', 'Order not signed. The patient already has an active order for this. Renew or change the active order instead, or stop it first.')
                   : signError.kind === 'refused'
                     ? t('orderRefused', 'Order not signed. The server refused it: {{detail}}', { detail: signError.detail ?? t('noDetail', 'no reason given') })
                     : t('orderNotSigned', 'Order not signed. The server did not respond. Your entries are kept. Try again.')
@@ -789,13 +1093,28 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
   const online = useOnline();
   const { patient, isLoading } = usePatient(patientUuid);
   const visit = useActiveVisit(patientUuid);
-  const draft = useAssistantDraft('order');
+  // TASK-0037: also picks up a draft sent while this form is already open (then the form below restarts with it)
+  const ev = useAssistantDraftEvent();
+  const draft = ev?.draft.order;
+  const medChange = ev?.draft.medChange;
   const providerUuid = session?.currentProvider?.uuid;
   const revalidate = useRevalidatePatient();
   const [params] = useSearchParams();
   const types = { testOrderTypeUuid: config.orders?.testOrderTypeUuid, drugOrderTypeUuid: config.orders?.drugOrderTypeUuid };
+  // TASK-0036: ?renew= / ?change= / ?again= <order uuid> opens the form for an existing order
+  const mode: PrefillMode | undefined = params.get('renew') ? 'renew' : params.get('change') ? 'change' : params.get('again') ? 'again' : undefined;
+  const fromUuid = mode ? (params.get(mode) ?? undefined) : undefined;
+  const existing = useExistingOrder(fromUuid);
+  const active = useActiveOrders(patientUuid, config.orders?.careSettingUuid, config.paging?.listMaxPages);
   return (
     <NewOrderView
+      key={`${mode ?? ''}:${fromUuid ?? ''}:${ev?.seq ?? 0}`}
+      medChange={medChange && typeof medChange === 'object' && mode !== 'again' ? medChange : undefined}
+      prefill={mode && fromUuid ? { mode, order: existing } : undefined}
+      activeOrders={active.data}
+      drugOrderTypeUuid={config.orders?.drugOrderTypeUuid}
+      otherConceptUuid={config.orders?.otherConceptUuid}
+      onOpenExisting={(m, uuid) => navigate(prefillPath(patientUuid, m, uuid))}
       patientUuid={patientUuid}
       patient={patient as BannerPatient | undefined}
       patientLoading={isLoading}

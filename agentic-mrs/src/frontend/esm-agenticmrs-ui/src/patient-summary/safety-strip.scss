@@ -17,8 +17,8 @@
 .card {
   @include t.amrs-card;
   display: grid;
-  gap: 8px;
-  padding: 8px;
+  gap: 6px;
+  padding: 6px;
 }
 
 .subheading {
@@ -67,4 +67,81 @@
 .later {
   font-weight: 400;
   color: var(--ink-2);
+}
+
+// ---- TASK-0036 #1/#2: compact safety rows (alert level colours + icon, one trailing sm action) ----
+.row {
+  --row-fill: var(--surface-2);
+  --row-ink: var(--ink-2);
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 4px;
+  min-height: 44px;
+  padding: 6px 8px 6px 12px;
+  border-radius: var(--r);
+  background: var(--row-fill);
+  color: var(--ink);
+
+  &[data-level='critical'] {
+    --row-fill: var(--danger-soft);
+    --row-ink: var(--danger);
+  }
+  &[data-level='warning'] {
+    --row-fill: var(--warning-soft);
+    --row-ink: var(--warning);
+  }
+  &[data-level='info'] {
+    --row-fill: var(--info-soft);
+    --row-ink: var(--info);
+  }
+  &[data-level='success'] {
+    --row-fill: var(--success-soft);
+    --row-ink: var(--success);
+  }
+}
+.rowIcon {
+  fill: var(--row-ink);
+  align-self: start;
+  margin-top: 8px;
+}
+.rowHead {
+  min-width: 0;
+  display: grid;
+  gap: 0;
+  padding: 4px 0;
+}
+.rowWord {
+  @include t.amrs-label;
+  color: var(--row-ink);
+  font-weight: 700;
+  line-height: 18px;
+}
+.rowAction {
+  align-self: start;
+  display: flex;
+  gap: 8px;
+}
+.rowBody {
+  grid-column: 2 / -1;
+  min-width: 0;
+  padding-bottom: 4px;
+}
+.okLine {
+  @include t.amrs-small;
+  color: var(--ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+// "Penicillin [Severe] Anaphylaxis": allergen, severity badge (icon + word), reactions
+.item .badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 6px;
+  vertical-align: middle;
+}
+.reactions {
+  color: var(--ink);
 }

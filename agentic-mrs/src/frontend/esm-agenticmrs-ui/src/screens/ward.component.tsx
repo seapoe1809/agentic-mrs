@@ -8,7 +8,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useSession } from '@openmrs/esm-framework';
+import { useSession } from '../utils/server-text';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { EmptyLine, SectionError } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';

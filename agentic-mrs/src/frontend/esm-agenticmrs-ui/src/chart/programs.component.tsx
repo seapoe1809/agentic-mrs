@@ -7,7 +7,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
-import { usePatient, useSession } from '@openmrs/esm-framework';
+import { usePatient, useSession } from '../utils/server-text';
 import { AlertBadge } from '../components/alert.component';
 import type { BannerPatient } from '../components/patient-banner-compact.component';
 import { displayName } from '../components/patient-banner-compact.component';

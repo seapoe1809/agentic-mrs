@@ -7,7 +7,8 @@
  */
 import { useCallback } from 'react';
 import { type ScopedMutator, useSWRConfig } from 'swr';
-import { openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { restBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import { type QueueEntryRow, mapQueueEntry } from './today.resource';
 import { useTrackedSWR } from './use-tracked-swr';
 

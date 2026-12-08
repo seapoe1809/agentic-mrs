@@ -7,7 +7,8 @@
  */
 import React from 'react';
 import { useTranslation } from '../utils/i18n';
-import { useConfig, usePatient, useSession } from '@openmrs/esm-framework';
+import { useConfig } from '@openmrs/esm-framework';
+import { usePatient, useSession } from '../utils/server-text';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
 import type { AgenticConfig } from '../config-schema';
 import { Alert } from '../components/alert.component';

@@ -7,7 +7,8 @@
  */
 import React from 'react';
 import { useTranslation } from '../utils/i18n';
-import { useConfig, useSession } from '@openmrs/esm-framework';
+import { useConfig } from '@openmrs/esm-framework';
+import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Alert } from '../components/alert.component';
 import { Button } from '../kit/primitives.component';

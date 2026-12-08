@@ -10,7 +10,8 @@ import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 import classNames from 'classnames';
-import { useConfig, usePatient } from '@openmrs/esm-framework';
+import { useConfig } from '@openmrs/esm-framework';
+import { usePatient } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Alert } from '../components/alert.component';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
@@ -28,10 +29,11 @@ import { type AssistantDeps, gatewayClient, mockClient, restPatientSearch, useAs
 import { type AnsweringEngine, type AssistAction, type AssistContext, type AssistSource, type AssistStatus, contextFromPath } from './contract';
 import { chartAllows, lockToPatient } from './scope-lock';
 import { executeAction } from './executors';
+import { useAssistChart } from './chart-context';
 import styles from './assistant.scss';
 import { useShowButton } from '../shell/buttons';
 
-const PATIENT_SCOPED = new Set(['open_checkout', 'record_vitals', 'draft_note', 'review_labs', 'draft_clinical_note', 'draft_order']);
+const PATIENT_SCOPED = new Set(['open_checkout', 'record_vitals', 'draft_note', 'review_labs', 'draft_clinical_note', 'draft_order', 'change_medication', 'add_allergy', 'start_episode', 'end_episode']);
 
 /** Client + fallback + patient search: config defaults, overridable by the design gallery and tests. */
 export function useAssistantDeps(): AssistantDeps {
@@ -53,10 +55,24 @@ export function useAssistantDeps(): AssistantDeps {
   );
 }
 
-export function useSuggestions(context: AssistContext) {
+export interface Suggestion {
+  label: string;
+  send?: boolean;
+  insert?: string;
+  /**
+   * TASK-0036 #19: a read-only view of THIS chart, opened directly (no AI, no write). The assistant gets no chart data
+   * from /v1/assist, so "what changed" is answered by the app's own filtered lists, not by a model (DEFERRED).
+   */
+  open?: string;
+}
+
+export function useSuggestions(context: AssistContext): Array<Suggestion> {
   const { t } = useTranslation();
+  const p = context.patientUuid ? `/patient/${encodeURIComponent(context.patientUuid)}` : '';
   return context.patientUuid
     ? [
+        { label: t('sugNewSinceVisit', 'New since the last visit'), open: `${p}/results?new=1` },
+        { label: t('sugLatestLabs', 'Review the latest labs'), open: `${p}/results?flagged=1` },
         { label: t('sugVitals', 'Record BP 120/80, pulse 72'), send: true },
         { label: t('sugNote', 'Add a note…'), insert: t('sugNoteInsert', 'Add a note: ') },
         { label: t('sugBill', 'Open bill'), send: true },
@@ -112,7 +128,30 @@ function actionButtonLabel(a: AssistAction, t: (k: string, d: string) => string)
       return t('actReviewOrder', 'Review order to sign');
     case 'send_message':
       return t('actReviewMessage', 'Review message to send');
+    case 'change_medication':
+      return a.args.change === 'stop' ? t('actOpenMedicines', 'Open medicines to stop') : t('actReviewOrder', 'Review order to sign');
+    case 'add_allergy':
+      return t('actOpenAllergies', 'Open allergies to add');
+    case 'start_episode':
+    case 'end_episode':
+      return t('actOpenEpisode', 'Open episodes');
   }
+}
+
+/**
+ * TASK-0037: the gateway's allergy alert on a drug proposal ("allergic to Penicillin") as words for a styled alert, and
+ * the summary without the gateway's "ALLERGY ALERT: ... ." text prefix (the alert says it once, above the summary).
+ */
+export function allergyAlertParts(action: AssistAction): { drug?: string; allergen: string; summary: string } | null {
+  if (!action.alert) {
+    return null;
+  }
+  const allergen = action.alert.replace(/^allergic to\s+/i, '').trim() || action.alert;
+  const prefix = `ALLERGY ALERT: ${action.alert}.`;
+  const summary = action.summary.startsWith(prefix) ? action.summary.slice(prefix.length).trim() : action.summary;
+  const args = action.args as { name?: unknown };
+  const drug = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : undefined;
+  return { drug, allergen, summary: summary || action.summary };
 }
 
 function ActionCard({
@@ -129,13 +168,30 @@ function ActionCard({
   const { t } = useTranslation();
   const review = action.confirm === 'review';
   const id = useId();
+  const alert = allergyAlertParts(action);
   return (
-    <div className={classNames(styles.action, { [styles.actionReview]: review })} role="group" aria-labelledby={id} data-tier={action.confirm}>
+    <div className={classNames(styles.action, { [styles.actionReview]: review, [styles.actionAlert]: alert })} role="group" aria-labelledby={id} data-tier={action.confirm}>
       <span className={styles.actionTier}>
         {review ? t('tierReview', 'Draft · you review and save') : t('tierTap', 'Runs when you tap')}
       </span>
+      {alert ? (
+        // safety first: above the summary, never behind a tap; role="alert" so a screen reader says it at once
+        <Alert
+          level="critical"
+          role="alert"
+          word={t('allergyAlert', 'Allergy alert')}
+          className={styles.actionAlertBox}
+          title={
+            alert.drug
+              ? t('assistAllergyAlert', '{{drug}} — patient allergic to {{allergen}}', { drug: alert.drug, allergen: alert.allergen, interpolation: { escapeValue: false } })
+              : t('assistAllergyAlertNoDrug', 'Patient allergic to {{allergen}}', { allergen: alert.allergen, interpolation: { escapeValue: false } })
+          }
+        >
+          {t('assistAllergyAlertBody', 'Check before you sign.')}
+        </Alert>
+      ) : null}
       <p id={id} className={styles.actionSummary}>
-        {action.summary}
+        {alert ? alert.summary : action.summary}
       </p>
       {stale ? (
         <p className={kitStyles.small}>{t('staleAction', 'This was for another screen or patient.')}</p>
@@ -193,6 +249,12 @@ export default function AssistantSheet() {
   const online = useOnline();
   const { patient } = usePatient(context.patientUuid ?? '');
   const patientName = nameOverride ?? (context.patientUuid && patient ? displayName(patient as BannerPatient) : '');
+  // TASK-0037: the open chart's summary goes with each message (look-ups, medicine binding, allergy alerts, lock)
+  const chart = useAssistChart(assistantOpen && context.patientUuid ? context.patientUuid : '', {
+    name: patientName || undefined,
+    birthDate: (patient as { birthDate?: string } | undefined)?.birthDate,
+    gender: (patient as { gender?: string } | undefined)?.gender,
+  });
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
@@ -249,7 +311,7 @@ export default function AssistantSheet() {
       if (!deps.client) {
         throw new Error('no client');
       }
-      const { res, refused } = lockToPatient(await deps.client.assist({ message, context }), context.patientUuid);
+      const { res, refused } = lockToPatient(await deps.client.assist({ message, context: chart ? { ...context, chart } : context }), context.patientUuid);
       setLastFailed(false);
       uiStore.addMessage({ role: 'assistant', text: res.reply, source: res.source, provider: res.provider, actions: res.actions, patientUuid: context.patientUuid });
       chartOnlyNotice(refused);
@@ -348,9 +410,13 @@ export default function AssistantSheet() {
                 key={s.label}
                 type="button"
                 className={kitStyles.chip}
-                disabled={!canType || busy}
+                disabled={s.open ? false : !canType || busy}
                 onClick={() => {
-                  if (s.insert) {
+                  if (s.open) {
+                    // read only: the chart's own list, same patient (chart scope); nothing is asked or written
+                    uiStore.closeAssistant();
+                    navigate(s.open);
+                  } else if (s.insert) {
                     setInput(s.insert);
                     inputRef.current?.focus();
                   } else {

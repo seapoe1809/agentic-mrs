@@ -15,6 +15,7 @@ import * as resource from '../resources/patient-summary.resource';
 import { PATIENT_UUID, fakePatient, setOnline, testConfig, tracked } from '../test-utils/fixtures';
 
 jest.mock('../resources/patient-summary.resource', () => ({
+  ...jest.requireActual('../resources/patient-summary.resource'),
   useAllergies: jest.fn(),
   useCriticalResults: jest.fn(),
   usePatientFlags: jest.fn(),
@@ -50,7 +51,10 @@ beforeEach(() => {
 describe('PatientSummary', () => {
   it('shows banner identifiers, safety strip first, then meds/vitals/problems with 0 taps', () => {
     renderInApp(<PatientSummary patientUuid={PATIENT_UUID} />, '/patient/' + PATIENT_UUID + '/summary');
-    expect(screen.getByRole('heading', { level: 1, name: 'Asha Example' })).toBeInTheDocument();
+    // TASK-0036 #1: the bar says where you are; the name is the identity card's heading (not repeated in the bar)
+    expect(screen.getByRole('heading', { level: 1, name: 'Patient summary' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Asha Example' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Asha Example' })).not.toBeInTheDocument();
     expect(screen.getByText(/TEST-000123/)).toBeInTheDocument();
     expect(screen.getByText(/OPD visit · started/)).toBeInTheDocument();
     const regions = screen.getAllByRole('region').map((r) => r.getAttribute('aria-labelledby'));
@@ -60,8 +64,11 @@ describe('PatientSummary', () => {
       'amrs-safety-heading',
       'amrs-meds-heading',
       'amrs-vitals-heading',
+      'amrs-labs-heading', // TASK-0036 #4: latest labs under latest vitals
       'amrs-conditions-heading',
+      'amrs-episodes-heading', // TASK-0036 #12
       'amrs-careplan-heading', // TASK-0029: care plan after the safety-relevant sections
+      'amrs-careteam-heading', // TASK-0036 #9: care team is its own section
       'amrs-immunizations-heading',
       'amrs-notes-heading',
       'amrs-records-heading', // TASK-0023: scanned records and photos
@@ -137,7 +144,7 @@ describe('PatientSummary', () => {
     mocked.useActiveMedications.mockReturnValue(tracked({ data: { active: [], everRecorded: true }, savedAt }));
     renderInApp(<PatientSummary patientUuid={PATIENT_UUID} />, '/patient/' + PATIENT_UUID + '/summary');
     expect(screen.getByText('Offline · showing data saved at 09:42. It may be out of date.')).toBeInTheDocument();
-    expect(screen.getAllByText('Saved at 09:42')).toHaveLength(7); // meds, vitals, conditions, immunizations, notes (TASK-0022), records (TASK-0023), contact (TASK-0020)
+    expect(screen.getAllByText('Saved at 09:42')).toHaveLength(8); // meds, vitals, labs (TASK-0036), conditions, immunizations, notes (TASK-0022), records (TASK-0023), contact (TASK-0020)
   });
 
   describe('TASK-0022 summary editing (integration)', () => {

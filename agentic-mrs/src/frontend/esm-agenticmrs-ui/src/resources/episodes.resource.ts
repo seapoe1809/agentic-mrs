@@ -5,8 +5,8 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
-import { decodeEntities } from '../utils/format';
+import { restBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import { useTrackedSWR } from './use-tracked-swr';
 
 // Episodes of care and care plans (TASK-0029 on the TASK-0031 contracts, ADR 0009). Both are core program enrollments
@@ -66,7 +66,7 @@ export const enrollmentsUrl = (patientUuid: string) => `${restBaseUrl}/programen
 
 const day = (s?: string | null) => (s ? s.slice(0, 10) : undefined);
 const attrs = (e: RawEnrollment, type?: string) =>
-  !type ? [] : (e.attributes ?? []).filter((a) => !a.voided && a.attributeType?.uuid === type && typeof a.value === 'string' && a.value.trim()).map((a) => decodeEntities((a.value as string).trim())); // BUG-0022: stored escaped by the server's sanitiser
+  !type ? [] : (e.attributes ?? []).filter((a) => !a.voided && a.attributeType?.uuid === type && typeof a.value === 'string' && a.value.trim()).map((a) => (a.value as string).trim()); // BUG-0022 / TASK-0034: already decoded once by utils/server-text openmrsFetch
 
 export function mapEpisodes(raw: { results?: Array<RawEnrollment> } | undefined, cfg: PatientChartCfg): Array<Episode> {
   return (raw?.results ?? [])
@@ -258,23 +258,74 @@ export function inEpisodeDates(datetime: string, e: Episode): boolean {
   return d >= e.start && (!e.end || d <= e.end);
 }
 
+/** The most recent episode whose dates contain this date-time (the date rule), if any. */
+export function episodeByDate(datetime: string, episodes: Array<Episode>): Episode | undefined {
+  return [...episodes].sort((a, b) => b.start.localeCompare(a.start)).find((e) => inEpisodeDates(datetime, e));
+}
+
 /**
- * Group encounters (notes, tests) by episode: an explicit link wins (an encounter may be in several episodes); an
- * unlinked encounter goes to the most recent episode whose dates contain it; otherwise "No episode". Groups are ordered
- * most recent first: an open episode first, then by the newest item (or the episode's end/start).
+ * THE episode rule (notes, results, orders): the episodes an encounter belongs to. An explicit link wins (an encounter
+ * may be in several episodes); an unlinked encounter goes to the most recent episode whose dates contain it; [] = none.
+ */
+export function episodeIdsFor(encounterUuid: string | undefined, datetime: string | undefined, episodes: Array<Episode>, links: Array<EpisodeLink> = []): Array<string> {
+  const known = new Set(episodes.map((e) => e.uuid));
+  const linked = encounterUuid ? links.filter((l) => l.encounterUuid === encounterUuid && known.has(l.episodeUuid)).map((l) => l.episodeUuid) : [];
+  if (linked.length) {
+    return [...new Set(linked)];
+  }
+  const hit = datetime ? episodeByDate(datetime, episodes) : undefined;
+  return hit ? [hit.uuid] : [];
+}
+
+/** Episode filter value: every item, one episode (its uuid), or items in no episode. */
+export type EpisodeFilterKey = 'all' | 'none' | string;
+
+/** Keep the items in the chosen episode (same rule as the notes). `all` keeps everything. */
+export function filterByEpisode<T>(
+  items: Array<T>,
+  key: EpisodeFilterKey,
+  episodes: Array<Episode>,
+  links: Array<EpisodeLink>,
+  of: (it: T) => { encounterUuid?: string; datetime?: string },
+): Array<T> {
+  if (key === 'all') {
+    return items;
+  }
+  return items.filter((it) => {
+    const { encounterUuid, datetime } = of(it);
+    const ids = episodeIdsFor(encounterUuid, datetime, episodes, links);
+    return key === 'none' ? ids.length === 0 : ids.includes(key);
+  });
+}
+
+/**
+ * Move one encounter (a note) to another episode, or out of every episode (`target` null). Explicit links only, via the
+ * existing link resource (TASK-0031 H2): first link it to the target (idempotent), then void (DELETE, not purge: the
+ * history is kept, with a reason) its other links to episodes. Called only from the Move sheet's confirm tap.
+ * Moving out only makes sense when no episode's dates contain the note (else the date rule puts it back): the sheet
+ * offers "Not in an episode" only then.
+ */
+// SEC[P3|AUTHZ|SEC-0841]: any user who sees "Move" (buttons.json note.write) can re-file another clinician's note under a different episode; the link resource checks only the module's privilege, not note authorship — review with the persona matrix before production
+export async function moveEncounterToEpisode(cfg: PatientChartCfg, encounterUuid: string, target: string | null, links: Array<EpisodeLink>, episodes: Array<Episode>) {
+  const known = new Set(episodes.map((e) => e.uuid));
+  const current = links.filter((l) => l.encounterUuid === encounterUuid && known.has(l.episodeUuid));
+  if (target && !current.some((l) => l.episodeUuid === target)) {
+    await linkEncounterToEpisode(cfg, target, encounterUuid);
+  }
+  for (const l of current.filter((x) => x.episodeUuid !== target)) {
+    await openmrsFetch(`${restBaseUrl}${cfg.episodeEncounterPath}/${l.uuid}?reason=${encodeURIComponent(target ? 'Moved to another episode' : 'Removed from episode')}`, { method: 'DELETE' });
+  }
+}
+
+/**
+ * Group encounters (notes, tests) by episode (`episodeIdsFor`). Groups are ordered most recent first: an open episode
+ * first, then by the newest item (or the episode's end/start).
  */
 export function groupByEpisode<T extends { uuid: string; datetime: string }>(items: Array<T>, episodes: Array<Episode>, links: Array<EpisodeLink> = []): Array<EpisodeGroup<T>> {
   const byEpisode = new Map<string, Array<T>>();
   const none: Array<T> = [];
-  const known = new Set(episodes.map((e) => e.uuid));
   for (const it of items) {
-    const linked = links.filter((l) => l.encounterUuid === it.uuid && known.has(l.episodeUuid)).map((l) => l.episodeUuid);
-    const targets = linked.length
-      ? [...new Set(linked)]
-      : (() => {
-          const hit = [...episodes].sort((a, b) => b.start.localeCompare(a.start)).find((e) => inEpisodeDates(it.datetime, e));
-          return hit ? [hit.uuid] : [];
-        })();
+    const targets = episodeIdsFor(it.uuid, it.datetime, episodes, links);
     if (!targets.length) {
       none.push(it);
     }

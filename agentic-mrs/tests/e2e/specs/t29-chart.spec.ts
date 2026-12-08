@@ -110,7 +110,7 @@ test.describe('patient chart TASK-0029 @t29', () => {
     test.skip(open.length > 0, 'patient already has an open episode');
 
     await openSummary(app, page, p.uuid);
-    await app.tap(page.getByRole('button', { name: 'Episode of care' }));
+    await app.tap(page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */);
     const sheet = page.getByRole('dialog', { name: 'Episode of care' });
     await expect(sheet.getByLabel('Start date')).toHaveValue(today());
     await sheet.getByLabel('Name (optional)').fill(title);
@@ -133,7 +133,7 @@ test.describe('patient chart TASK-0029 @t29', () => {
     await expect(first).toHaveAttribute('aria-expanded', 'false');
 
     await openSummary(app, page, p.uuid);
-    await app.tap(page.getByRole('button', { name: 'Episode of care' }));
+    await app.tap(page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */);
     await expect(sheet.getByText(title)).toBeVisible();
     await app.tap(sheet.getByRole('button', { name: 'End episode' }));
     await app.tap(sheet.getByRole('button', { name: 'End episode' }));
@@ -203,7 +203,7 @@ test.describe('patient chart TASK-0029 @t29', () => {
 
     test.skip(!prov, 'no provider to set as PCP');
     const pcpName: string = prov.person.display;
-    await app.tap(card.getByRole('button', { name: 'Change primary care provider' }));
+    await app.tap(page.locator('#amrs-careteam').getByRole('button', { name: 'Change primary care provider' }) /* TASK-0036 #9: Care team section */);
     const role = page.getByRole('dialog', { name: 'Primary care provider' });
     await role.getByLabel('Search by name').fill(pcpName.split(' ')[0]);
     await app.tap(role.getByRole('button', { name: new RegExp(`^Choose ${pcpName}`) }).first());
@@ -211,7 +211,7 @@ test.describe('patient chart TASK-0029 @t29', () => {
     await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
     const relWrites = ids(app.writes.slice(1));
     expect(relWrites[relWrites.length - 1]).toBe('POST /ws/rest/v1/relationship');
-    await expect(card.getByRole('group', { name: 'Primary care provider' })).toContainText(pcpName);
+    await expect(page.locator('#amrs-careteam').getByRole('group', { name: 'Primary care provider' }) /* TASK-0036 #9: Care team section */).toContainText(pcpName);
   });
 
   test('family: link another patient as child, open their chart (shows parent), unlink with a confirm', async ({ app, page, api, cleanup }, info) => {

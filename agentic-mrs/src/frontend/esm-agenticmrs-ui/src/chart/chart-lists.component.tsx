@@ -5,11 +5,12 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import dayjs from 'dayjs';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useConfig, usePatient, useSession } from '@openmrs/esm-framework';
+import { useConfig } from '@openmrs/esm-framework';
+import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge, type AlertLevel } from '../components/alert.component';
 import { alertLevelForFlag, FlagBadge, flagLevel, useFlagWord } from '../components/clinical-value.component';
@@ -19,7 +20,7 @@ import { type BannerPatient, displayName } from '../components/patient-banner-co
 import { EmptyLine, SectionError } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { Sparkline } from '../kit/charts.component';
-import { ChipFilter, Field, List, ListRow, Section, SkeletonList } from '../kit/collections.component';
+import { ChipFilter, Field, List, ListRow, Section, Segmented, SkeletonList } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
 import { useOnline } from '../hooks/useOnline';
 import AppShell from '../shell/app-shell.component';
@@ -34,13 +35,15 @@ import {
   usePatientLabResults,
 } from '../resources/chart-lists.resource';
 import { type LabGroup, groupLabResults, isFlaggedGroup } from '../resources/lab-review.resource';
-import { discontinueOrder } from '../resources/orders.resource';
+import { type PastOrderItem, type PrefillMode, discontinueOrder, dosingLine, prefillPath, tidyOrderText, usePastOrders } from '../resources/orders.resource';
+import { type MedicineRow, useMedicineHistory } from '../resources/medicines-history.resource';
+import { usePatientVisits } from '../resources/visits-history.resource';
 import type { PagedResult } from '../resources/paging';
 import { type AllergyItem, useActiveVisit, useAllergies } from '../resources/patient-summary.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { httpStatus, serverMessage } from '../utils/errors';
 import { useRevalidatePatient } from '../resources/revalidate';
-import { formatClinicalDateTime, formatValueUnit } from '../utils/format';
+import { formatClinicalDateTime, formatDisplayDate, formatValueUnit } from '../utils/format';
 import PatientHeader from '../screens/patient-header.component';
 import styles from './chart.scss';
 import { useShowButton } from '../shell/buttons';
@@ -65,6 +68,9 @@ import {
   type ResultSection,
   buildStandaloneResultEncounter,
   criticalTests,
+  localDay,
+  reportDateProblem,
+  reportDateTime,
   saveTypedResult,
   sectionResults,
   usePendingLabOrders,
@@ -72,6 +78,9 @@ import {
   useResultMembership,
 } from '../resources/result-groups.resource';
 import { type AddMode, AddResultMenu, ResultFiles, TypeResultPicker, UploadResultSheet, standaloneRequest } from './results-add.component';
+// TASK-0034: episode filter on Results and Orders
+import { type Episode, type EpisodeFilterKey, type EpisodeLink, filterByEpisode, useEpisodeLinks, useEpisodes } from '../resources/episodes.resource';
+import { EpisodeFilter } from '../components/episode-filter.component';
 
 // Orders and Results (W-13, docs/design/screens/orders-results.md). Allergies stay visible at the top (safety first).
 // TASK-0020: Orders can be placed ("New order") and stopped (confirm sheet); Results are grouped by test with a trend.
@@ -98,6 +107,9 @@ interface CommonProps {
   allergies: TrackedResult<Array<AllergyItem>>;
   chartBasePath: string;
   dashboard: string;
+  /** TASK-0034: episodes of care + explicit links; with at least one episode, an Episode filter is shown. */
+  episodes?: Array<Episode>;
+  episodeLinks?: Array<EpisodeLink>;
 }
 
 // ======================= orders =======================
@@ -119,7 +131,8 @@ function useStatusWord() {
       case 'DECLINED':
         return { word: t('orderDeclined', 'Declined'), level: 'warning' };
       default:
-        return { word: t('orderActive', 'Active'), level: 'neutral' };
+        // TASK-0036 #10: an active order is the good state (positive icon), not the dashed neutral "pending" one
+        return { word: t('orderActive', 'Active'), level: 'success' };
     }
   };
 }
@@ -135,12 +148,69 @@ export interface OrdersViewProps extends CommonProps {
   stopBlocked?: string;
   /** TASK-0030: order types (config) that make the Labs / Meds / Other groups. */
   kinds?: OrderKindConfig;
+  /** TASK-0036 #10: drug orders with their own dosing (medicine history), by order uuid. Readable rows. */
+  meds?: Record<string, MedicineRow>;
+  /** TASK-0036 #3/#7: open New order prefilled to renew / change the dose of an active medicine. Absent = no buttons. */
+  onRenew?: (o: OrderItem) => void;
+  onChangeDose?: (o: OrderItem) => void;
+  /** TASK-0036 #18: orders that ended in the last `pastDays` days ("Past" segment) + Order again. */
+  past?: PagedResult<Array<PastOrderItem>>;
+  pastDays?: number;
+  onOrderAgain?: (o: OrderItem) => void;
+  /** Called when the Active / Past segment changes (the screen loads past orders only when needed). */
+  onSegmentChange?: (s: OrdersSegment) => void;
 }
 
-export function OrdersView({ orders, online = true, onNewOrder, onStop, stopBlocked, kinds = {}, ...c }: OrdersViewProps) {
+export type OrdersSegment = 'active' | 'past';
+
+/** TASK-0036 #18: the Past segment shows orders that ended in the last 30 days (plan item; a UI window, not a clinical rule). */
+export const PAST_ORDER_DAYS = 30;
+
+/** Dosing line, instructions on their own line, then who ordered it (TASK-0036 #10). */
+export function OrderText({ line, instructions, meta }: { line?: string; instructions?: string; meta?: string }) {
+  if (!line && !instructions && !meta) {
+    return null;
+  }
+  return (
+    <span className={styles.orderText}>
+      {line ? <span className={styles.orderLine}>{line}</span> : null}
+      {instructions ? <span className={styles.orderInstr}>{instructions}</span> : null}
+      {meta ? <span className={styles.orderMeta}>{meta}</span> : null}
+    </span>
+  );
+}
+
+/** Line + instructions for one order row: the drug's own dosing when known, else the server's order text (tidied). */
+export function orderRowText(o: OrderItem, med: MedicineRow | undefined, isOther: boolean, asNeededWord: string): { line?: string; instructions?: string } {
+  if (isOther) {
+    return {};
+  }
+  const line = med?.dosing && med.dosing.dose !== undefined ? dosingLine(med.dosing, asNeededWord) : tidyOrderText(o.detail);
+  const instructions = med?.dosing?.instructions ?? o.instructions;
+  // the server text already ends with the dosing instructions; do not say them twice
+  return { line: line && instructions && !med?.dosing ? line.replace(` ${instructions}`, '').trim() : line, instructions };
+}
+
+export function OrdersView({
+  orders,
+  online = true,
+  onNewOrder,
+  onStop,
+  stopBlocked,
+  kinds = {},
+  meds = {},
+  onRenew,
+  onChangeDose,
+  past,
+  pastDays = 30,
+  onOrderAgain,
+  onSegmentChange,
+  ...c
+}: OrdersViewProps) {
   const { t } = useTranslation();
   const status = useStatusWord();
   const name = c.patient ? displayName(c.patient) : '';
+  const [segment, setSegment] = useState<OrdersSegment>('active');
   const [stopping, setStopping] = useState<OrderItem | null>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -148,17 +218,32 @@ export function OrdersView({ orders, online = true, onNewOrder, onStop, stopBloc
   // BUG-0001: orders stopped here stay visible (as "Stopped", no Stop button) until the list reloads without them,
   // so a second tap can never send a second DISCONTINUE.
   const [stoppedIds, setStoppedIds] = useState<Array<string>>([]);
+  // TASK-0034: Episode filter (explicit link wins, else the order's date); "All" by default
+  const [episodeKey, setEpisodeKey] = useState<EpisodeFilterKey>('all');
+  const episodes = c.episodes ?? [];
+  const byEpisode = <T extends OrderItem>(rows: Array<T>) =>
+    episodes.length ? filterByEpisode(rows, episodeKey, episodes, c.episodeLinks ?? [], (o) => ({ encounterUuid: o.encounterUuid, datetime: o.activated })) : rows;
+  const shownOrders = byEpisode(orders.data ?? []);
+  const asNeeded = t('asNeededShort', 'as needed');
+  const isOther = (o: OrderItem) => Boolean(kinds.otherConceptUuid && o.conceptUuid === kinds.otherConceptUuid);
   // TASK-0030: Labs, Meds, Other (by order type from config), newest first inside each; empty groups are not shown
   const kindLabel: Record<OrderKind, string> = { labs: t('ordersLabs', 'Labs'), meds: t('ordersMeds', 'Meds'), other: t('otherOrders', 'Other') };
-  const groups = new Map<string, Array<OrderItem>>();
-  for (const k of ['labs', 'meds', 'other'] as Array<OrderKind>) {
-    const rows = (orders.data ?? [])
-      .filter((o) => orderKind(o, kinds) === k)
-      .sort((a, b) => (b.activated ?? '').localeCompare(a.activated ?? ''));
-    if (rows.length) {
-      groups.set(kindLabel[k], rows);
+  const groupRows = <T extends OrderItem>(rows: Array<T>, by: (o: T) => string) => {
+    const groups = new Map<OrderKind, Array<T>>();
+    for (const k of ['labs', 'meds', 'other'] as Array<OrderKind>) {
+      const list = rows.filter((o) => orderKind(o, kinds) === k).sort((a, b) => by(b).localeCompare(by(a)));
+      if (list.length) {
+        groups.set(k, list);
+      }
     }
-  }
+    return groups;
+  };
+  const groups = groupRows(shownOrders, (o) => o.activated ?? '');
+  const showSegments = Boolean(past);
+  const changeSegment = (s: OrdersSegment) => {
+    setSegment(s);
+    onSegmentChange?.(s);
+  };
 
   const closeStop = () => {
     setStopping(null);
@@ -180,6 +265,12 @@ export function OrdersView({ orders, online = true, onNewOrder, onStop, stopBloc
     } finally {
       setBusy(false);
     }
+  };
+
+  const titleOf = (o: OrderItem) => (isOther(o) && o.instructions ? o.instructions : (meds[o.uuid]?.name ?? o.name));
+  const textOf = (o: OrderItem) => {
+    const { line, instructions } = orderRowText(o, meds[o.uuid], isOther(o), asNeeded);
+    return { line, instructions, meta: o.orderer ? t('orderedByName', 'Ordered by {{name}}', { name: o.orderer, interpolation: { escapeValue: false } }) : undefined };
   };
 
   let body: React.ReactNode;
@@ -209,23 +300,37 @@ export function OrdersView({ orders, online = true, onNewOrder, onStop, stopBloc
   } else {
     body = (
       <>
-        {[...groups.entries()].map(([type, rows]) => (
-          <Section key={type} title={type} meta={String(rows.length)}>
+        <EpisodeFilter episodes={episodes} value={episodeKey} onChange={setEpisodeKey} />
+        {!shownOrders.length ? <EmptyLine>{t('noOrdersInEpisode', 'No active orders in this episode.')}</EmptyLine> : null}
+        {[...groups.entries()].map(([kind, rows]) => (
+          <Section key={kind} title={kindLabel[kind]} meta={String(rows.length)}>
             <List>
               {rows.map((o) => {
                 const stoppedHere = stoppedIds.includes(o.uuid);
                 const s = stoppedHere ? { level: 'neutral' as const, word: t('orderStoppedWord', 'Stopped') } : status(o);
+                const text = textOf(o);
+                const med = kind === 'meds' && !stoppedHere;
                 return (
                   <ListRow
                     key={o.uuid}
-                    title={kinds.otherConceptUuid && o.conceptUuid === kinds.otherConceptUuid && o.instructions ? o.instructions : o.name}
-                    subtitle={[o.detail, kinds.otherConceptUuid && o.conceptUuid === kinds.otherConceptUuid ? '' : o.instructions, o.orderer].filter(Boolean).join(' · ')}
+                    title={titleOf(o)}
+                    subtitle={<OrderText {...text} />}
                     end={o.activated ? dayjs(o.activated).format('D MMM') : undefined}
                     endSub={o.expires ? t('untilDate', 'until {{date}}', { date: dayjs(o.expires).format('D MMM') }) : undefined}
                     extra={
                       <>
                         <AlertBadge level={s.level}>{s.word}</AlertBadge>
                         {o.urgency && o.urgency !== 'ROUTINE' ? <AlertBadge level="warning">{o.urgency === 'STAT' ? t('stat', 'STAT') : o.urgency}</AlertBadge> : null}
+                        {med && onRenew ? (
+                          <Button variant="ghost" size="sm" onClick={() => onRenew(o)} aria-label={t('renewNamed', 'Renew {{name}}', { name: titleOf(o), interpolation: { escapeValue: false } })}>
+                            {t('renew', 'Renew')}
+                          </Button>
+                        ) : null}
+                        {med && onChangeDose ? (
+                          <Button variant="ghost" size="sm" onClick={() => onChangeDose(o)} aria-label={t('changeDoseNamed', 'Change dose of {{name}}', { name: titleOf(o), interpolation: { escapeValue: false } })}>
+                            {t('changeDose', 'Change dose')}
+                          </Button>
+                        ) : null}
                         {onStop && !stoppedHere ? (
                           <Button variant="ghost" size="sm" onClick={() => setStopping(o)} aria-label={t('stopOrderNamed', 'Stop {{name}}', { name: o.name })}>
                             {t('stop', 'Stop')}
@@ -233,7 +338,9 @@ export function OrdersView({ orders, online = true, onNewOrder, onStop, stopBloc
                         ) : null}
                       </>
                     }
-                    ariaLabel={[o.name, o.detail, s.word, o.activated ? t('startedOn', 'started {{date}}', { date: dayjs(o.activated).format('D MMM YYYY') }) : ''].filter(Boolean).join(', ')}
+                    ariaLabel={[titleOf(o), text.line, text.instructions, s.word, o.activated ? t('startedOn', 'started {{date}}', { date: dayjs(o.activated).format('D MMM YYYY') }) : '']
+                      .filter(Boolean)
+                      .join(', ')}
                   />
                 );
               })}
@@ -244,10 +351,63 @@ export function OrdersView({ orders, online = true, onNewOrder, onStop, stopBloc
       </>
     );
   }
+
+  // TASK-0036 #18: orders that ended in the last N days, with Order again
+  let pastBody: React.ReactNode = null;
+  if (past && segment === 'past') {
+    const rows = byEpisode(past.data ?? []);
+    const pastGroups = groupRows(rows, (o) => o.ended);
+    pastBody = past.error ? (
+      httpStatus(past.error) === 403 ? (
+        <Alert level="warning" title={t('noOrdersAccess', "You don't have access to orders. Ask your clinic admin if you need it.")} />
+      ) : (
+        <SectionError message={t('pastOrdersFailed', "Past orders didn't load. Try again.")} onRetry={past.retry} />
+      )
+    ) : !past.data ? (
+      <SkeletonList rows={4} label={t('loadingPastOrders', 'Loading past orders')} />
+    ) : (
+      <>
+        <EpisodeFilter episodes={episodes} value={episodeKey} onChange={setEpisodeKey} />
+        {!rows.length ? <EmptyLine>{t('noPastOrders', 'No orders ended in the last {{days}} days.', { days: pastDays })}</EmptyLine> : null}
+        {[...pastGroups.entries()].map(([kind, list]) => (
+          <Section key={kind} title={kindLabel[kind]} meta={String(list.length)}>
+            <List>
+              {list.map((o) => {
+                const text = textOf(o);
+                const word = o.replaced
+                  ? t('orderReplacedOn', 'Replaced {{date}}', { date: dayjs(o.ended).format('D MMM') })
+                  : o.stopped
+                    ? t('orderStoppedOn', 'Stopped {{date}}', { date: dayjs(o.ended).format('D MMM') })
+                    : t('orderEndedOn', 'Ended {{date}}', { date: dayjs(o.ended).format('D MMM') });
+                return (
+                  <ListRow
+                    key={o.uuid}
+                    title={titleOf(o)}
+                    subtitle={<OrderText {...text} />}
+                    end={o.activated ? dayjs(o.activated).format('D MMM') : undefined}
+                    endSub={word}
+                    extra={
+                      onOrderAgain ? (
+                        <Button variant="ghost" size="sm" onClick={() => onOrderAgain(o)} aria-label={t('orderAgainNamed', 'Order {{name}} again', { name: titleOf(o), interpolation: { escapeValue: false } })}>
+                          {t('orderAgain', 'Order again')}
+                        </Button>
+                      ) : undefined
+                    }
+                    ariaLabel={[titleOf(o), text.line, text.instructions, word].filter(Boolean).join(', ')}
+                  />
+                );
+              })}
+            </List>
+          </Section>
+        ))}
+        <ListCapNotice page={past.page} onRetry={past.retry} what={t('ordersWord', 'orders')} />
+      </>
+    );
+  }
   const stopReason = !online ? t('offlineStop', 'Offline. Connect to stop an order.') : stopBlocked;
   return (
     <AppShell
-      title={t('activeOrders', 'Active orders')}
+      title={segment === 'past' ? t('pastOrders', 'Past orders') : t('activeOrders', 'Active orders')}
       crumb={name}
       back={{ label: t('backToSummary', 'Back to summary'), to: `/patient/${encodeURIComponent(c.patientUuid)}/summary` }}
       fab={
@@ -262,8 +422,21 @@ export function OrdersView({ orders, online = true, onNewOrder, onStop, stopBloc
       <PatientHeader patientUuid={c.patientUuid} patient={c.patient} isLoading={c.patientLoading} visit={c.visit}>
         <Allergies allergies={c.allergies} />
       </PatientHeader>
-      {body}
-      {onNewOrder ? <p className={kitStyles.small}>{t('ordersPhoneScopeShort', 'To change a dose, stop the order and place a new one.')}</p> : null}
+      {showSegments ? (
+        <div className={styles.segment}>
+          <Segmented<OrdersSegment>
+            label={t('ordersShow', 'Show orders')}
+            value={segment}
+            onChange={changeSegment}
+            options={[
+              { key: 'active', label: t('ordersActiveSeg', 'Active') },
+              { key: 'past', label: t('ordersPastSeg', 'Past ({{days}} days)', { days: pastDays }) },
+            ]}
+          />
+        </div>
+      ) : null}
+      {segment === 'past' ? pastBody : body}
+      {onNewOrder && !onChangeDose ? <p className={kitStyles.small}>{t('ordersPhoneScopeShort', 'To change a dose, stop the order and place a new one.')}</p> : null}
       <Sheet
         open={Boolean(stopping)}
         onClose={closeStop}
@@ -282,8 +455,8 @@ export function OrdersView({ orders, online = true, onNewOrder, onStop, stopBloc
         {stopping ? (
           <div style={{ display: 'grid', gap: 12 }}>
             <p>
-              <b>{stopping.name}</b>
-              {stopping.detail ? <span className={kitStyles.small}> · {stopping.detail}</span> : null}
+              <b>{titleOf(stopping)}</b>
+              {textOf(stopping).line ? <span className={kitStyles.small}> · {textOf(stopping).line}</span> : null}
             </p>
             <Field label={t('stopReason', 'Reason (optional)')} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} disabled={busy} />
             <p className={kitStyles.small}>{t('stopOrderHint', 'The order ends now, under your name. It stays in the record as stopped.')}</p>
@@ -334,8 +507,27 @@ export function OrdersScreen({ patientUuid }: { patientUuid: string }) {
   const blocked = useOrderBlocker(visit.data === undefined ? undefined : (visit.data?.uuid ?? null), providerUuid);
   const showButton = useShowButton();
   const revalidate = useRevalidatePatient();
+  const episodes = useEpisodes(patientUuid, config.patientChart ?? {});
+  const episodeLinks = useEpisodeLinks(patientUuid, config.patientChart ?? {});
+  // TASK-0036: drug orders with their dosing (readable rows; same request as the Medicines screen), past orders on demand
+  const medHistory = useMedicineHistory(patientUuid, config.orders?.careSettingUuid ?? '', config.orders?.drugOrderTypeUuid ?? '', config.paging?.listMaxPages);
+  const meds = useMemo(() => Object.fromEntries((medHistory.data ?? []).map((m) => [m.uuid, m])), [medHistory.data]);
+  const [showPast, setShowPast] = useState(false);
+  const pastDays = PAST_ORDER_DAYS;
+  const past = usePastOrders(patientUuid, config.orders?.careSettingUuid, pastDays, showPast, config.paging?.listMaxPages);
+  const canOrder = showButton('order.new');
+  const open = (mode: PrefillMode) => (o: OrderItem) => navigate(prefillPath(patientUuid, mode, o.uuid));
   return (
     <OrdersView
+      meds={meds}
+      past={past}
+      pastDays={pastDays}
+      onSegmentChange={(seg) => setShowPast(seg === 'past')}
+      onRenew={canOrder ? open('renew') : undefined}
+      onChangeDose={canOrder ? open('change') : undefined}
+      onOrderAgain={canOrder ? open('again') : undefined}
+      episodes={episodes.data}
+      episodeLinks={episodeLinks.data}
       patientUuid={patientUuid}
       patient={patient as BannerPatient | undefined}
       patientLoading={isLoading}
@@ -367,7 +559,18 @@ export function OrdersScreen({ patientUuid }: { patientUuid: string }) {
 
 // ======================= results (lab review) =======================
 
-type ResultFilter = 'all' | 'flagged';
+type ResultFilter = 'all' | 'new' | 'flagged';
+
+/**
+ * TASK-0036 #6: start of the "New" window = the start of the previous visit (the one before the active visit; with no
+ * active visit, the latest visit). No earlier visit: the last 24 hours. DEFERRED 2026-12-07 (TASK-0036).
+ */
+export function newResultsSince(visits: Array<{ start: string; stop?: string }> | undefined, now = new Date()): { since: string; byVisit: boolean } {
+  const sorted = [...(visits ?? [])].sort((a, b) => b.start.localeCompare(a.start));
+  const active = sorted.find((v) => !v.stop);
+  const previous = active ? sorted.find((v) => v !== active && v.start <= active.start) : sorted[0];
+  return previous ? { since: previous.start, byVisit: true } : { since: new Date(now.getTime() - 24 * 3_600_000).toISOString(), byVisit: false };
+}
 
 /**
  * "Normal 3.5–5.1 · Critical < 2.5 or > 6.5". BUG-0002: the O3 shell's i18next HTML-escapes interpolated values by
@@ -461,7 +664,7 @@ export interface ResultsViewProps extends CommonProps {
   results: ResultsPages;
   criticalCodes: Array<string>;
   trendCount?: number;
-  /** Start on "Flagged" (assistant review_labs, ?flagged=1). */
+  /** Start on "Flagged" (assistant review_labs, ?flagged=1) or "New" (assistant chip, ?new=1; TASK-0036 #19). */
   initialFilter?: ResultFilter;
   /** BUG-0005: earlier critical results count as flagged inside this rolling window (config lab.criticalWindowHours). */
   criticalWindowHours?: number;
@@ -476,6 +679,8 @@ export interface ResultsViewProps extends CommonProps {
   filePrefix?: string;
   /** TASK-0030: add a result by typing, photo or PDF. Absent = view only. */
   add?: AddResultActions;
+  /** TASK-0036 #6: start of the "New" window (ISO) and whether it is the previous visit's start (else the last 24 h). */
+  newSince?: { since: string; byVisit: boolean };
 }
 
 export interface AddResultActions {
@@ -485,7 +690,8 @@ export interface AddResultActions {
   labTests: TrackedResult<Array<LabTest>>;
   useDefinition: React.ComponentProps<typeof ResultsSheet>['useDefinition'];
   onSaveOrdered: (req: LabRequest, def: LabTestDefinition, values: LabValues) => Promise<void>;
-  onSaveTyped: (req: LabRequest, def: LabTestDefinition, values: LabValues) => Promise<void>;
+  /** TASK-0034: `reportDate` (YYYY-MM-DD) = the date on the outside report (today or earlier). */
+  onSaveTyped: (req: LabRequest, def: LabTestDefinition, values: LabValues, reportDate?: string) => Promise<void>;
   onMarkDone: (req: LabRequest) => Promise<void>;
   onUpload: (file: File, description: string) => Promise<void>;
   rules: AttachmentRules;
@@ -522,7 +728,9 @@ function ResultSectionBlock({
             ) : section.flagged ? (
               <AlertBadge level="warning">{t('nFlagged', '{{count}} flagged', { count: section.flagged })}</AlertBadge>
             ) : null}
-            <span className={secStyles.groupCount}>{t('nTests', '{{count}} tests', { count: section.tests.length })}</span>
+            <span className={secStyles.groupCount}>
+              {section.tests.length === 1 ? t('oneTest', '1 test') : t('nTests', '{{count}} tests', { count: section.tests.length })}
+            </span>
           </span>
         </button>
       </h2>
@@ -550,32 +758,71 @@ export function ResultsView({
   files,
   filePrefix = 'Lab result',
   add,
+  newSince,
   ...c
 }: ResultsViewProps) {
   const { t } = useTranslation();
   const [filter, setFilter] = useState<ResultFilter>(initialFilter);
-  const [trendOf, setTrendOf] = useState<{ conceptUuid: string; name: string } | null>(null);
+  const [trendOf, setTrendOf] = useState<{ conceptUuid: string; name: string; include?: string } | null>(null);
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({});
   const [mode, setMode] = useState<AddMode | null>(null);
   const [entering, setEntering] = useState<LabRequest | null>(null);
+  // TASK-0034: report date of a typed outside result (today by default; reset each time the sheet opens)
+  const [reportDate, setReportDate] = useState(() => localDay(now ?? new Date()));
+  useEffect(() => {
+    if (entering && !entering.uuid) {
+      setReportDate(localDay(now ?? new Date()));
+    }
+  }, [entering, now]);
+  const birthDate = (c.patient as { birthDate?: string } | undefined)?.birthDate;
+  const typing = Boolean(entering && !entering.uuid);
+  const dateProblem = typing ? reportDateProblem(reportDate, birthDate, now) : undefined;
+  const backdated = typing && !dateProblem && Boolean(reportDateTime(reportDate, now));
+  // TASK-0034: Episode filter (same rule as the notes); "All" by default
+  const [episodeKey, setEpisodeKey] = useState<EpisodeFilterKey>('all');
+  const episodes = c.episodes ?? [];
   const name = c.patient ? displayName(c.patient) : '';
   const shown = results.data?.length ?? 0;
   const groups = useMemo(
     () => groupLabResults(results.data ?? [], criticalCodes, trendCount, { windowHours: criticalWindowHours, now }),
     [results.data, criticalCodes, trendCount, criticalWindowHours, now],
   );
-  const flagged = groups.filter(isFlaggedGroup); // BUG-0005: includes tests with an earlier critical result
-  const visible = filter === 'flagged' ? flagged : groups;
-  // critical tests are listed once, at the top (never behind a tap); the groups hold every other test
-  const critical = useMemo(() => criticalTests(groups), [groups]);
-  const sections = useMemo(
-    () => sectionResults(visible.filter((g) => !critical.includes(g)), resultGroups, membership, t('resultsOther', 'Other')),
-    [visible, critical, resultGroups, membership, t],
+  const episodeGroups = useMemo(
+    () =>
+      episodeKey === 'all' || !episodes.length
+        ? groups
+        : groupLabResults(
+            filterByEpisode(results.data ?? [], episodeKey, episodes, c.episodeLinks ?? [], (r) => ({ encounterUuid: r.encounterUuid, datetime: r.effective })),
+            criticalCodes,
+            trendCount,
+            { windowHours: criticalWindowHours, now },
+          ),
+    [episodeKey, episodes, c.episodeLinks, groups, results.data, criticalCodes, trendCount, criticalWindowHours, now],
   );
+  const flagged = episodeGroups.filter(isFlaggedGroup); // BUG-0005: includes tests with an earlier critical result
+  // TASK-0036 #6: tests with a result on/after the window start, newest first, one flat list
+  const fresh = useMemo(() => {
+    if (!newSince) {
+      return [];
+    }
+    const from = new Date(newSince.since).getTime();
+    return episodeGroups.filter((g) => new Date(g.latest.effective).getTime() >= from).sort((a, b) => b.latest.effective.localeCompare(a.latest.effective));
+  }, [episodeGroups, newSince]);
+  const visible = filter === 'flagged' ? flagged : filter === 'new' ? fresh : episodeGroups;
+  // critical tests are listed once, at the top (never behind a tap, never hidden by the episode filter); the groups
+  // hold every other test
+  const critical = useMemo(() => criticalTests(groups), [groups]);
+  const sections = useMemo(() => {
+    const criticalKeys = new Set(critical.map((g) => g.key));
+    return sectionResults(visible.filter((g) => !criticalKeys.has(g.key)), resultGroups, membership, t('resultsOther', 'Other'));
+  }, [visible, critical, resultGroups, membership, t]);
   // open by default: sections with a flagged test, and the one holding the newest result
   const newestId = [...sections].sort((a, b) => (b.newest ?? '').localeCompare(a.newest ?? ''))[0]?.id;
   const isOpen = (s: ResultSection) => openIds[s.id] ?? (s.flagged > 0 || s.id === newestId);
-  const onTrend = (x: LabGroup) => x.latest.conceptUuid && setTrendOf({ conceptUuid: x.latest.conceptUuid, name: x.name });
+  // TASK-0036 #8: the trend always includes the value on the tapped row (an earlier critical one when that is the flag)
+  const onTrend = (x: LabGroup) =>
+    x.latest.conceptUuid &&
+    setTrendOf({ conceptUuid: x.latest.conceptUuid, name: x.name, include: [x.latest.effective, x.earlierCriticalItem?.effective].filter(Boolean).sort()[0] });
   const pendingRows = pending?.data ?? [];
   const fileRows = files?.data ?? [];
   const nothing = results.data?.length === 0 && !pendingRows.length && !fileRows.length;
@@ -614,10 +861,24 @@ export function ResultsView({
           value={filter}
           onChange={setFilter}
           options={[
-            { key: 'all', label: t('allTests', 'All tests'), count: groups.length },
+            { key: 'all', label: t('allTests', 'All tests'), count: episodeGroups.length },
+            ...(newSince ? [{ key: 'new' as ResultFilter, label: t('newResultsChip', 'New'), count: fresh.length }] : []),
             { key: 'flagged', label: t('flaggedOnly', 'Flagged only'), count: flagged.length },
           ]}
         />
+        {filter === 'new' && newSince ? (
+          <p className={kitStyles.small} style={{ margin: 0 }}>
+            {newSince.byVisit
+              ? t('newSinceVisit', 'Results since the previous visit ({{date}}), newest first.', { date: formatDisplayDate(newSince.since) })
+              : t('newSince24h', 'Results from the last 24 hours, newest first.')}
+          </p>
+        ) : null}
+        <EpisodeFilter episodes={episodes} value={episodeKey} onChange={setEpisodeKey} />
+        {episodeKey !== 'all' && critical.length ? (
+          <p className={kitStyles.small} style={{ margin: 0 }}>
+            {t('criticalAllEpisodes', 'Critical results are always shown, whatever the episode.')}
+          </p>
+        ) : null}
         {filter === 'flagged' && results.hasMore ? (
           <Alert level="warning" role="status" title={t('flaggedPartial', 'Checked the {{n}} newest results. Older results are not checked yet.', { n: shown })} />
         ) : null}
@@ -631,8 +892,30 @@ export function ResultsView({
             </List>
           </Section>
         ) : null}
-        {visible.length === 0 && !critical.length ? (
-          <EmptyLine>{t('noFlaggedTests', 'No flagged tests in the latest results.')}</EmptyLine>
+        {filter === 'new' && !newSince ? (
+          <SkeletonList rows={3} label={t('loadingNewResults', 'Finding new results')} />
+        ) : filter === 'new' ? (
+          (() => {
+            const criticalKeys = new Set(critical.map((g) => g.key));
+            const rows = fresh.filter((g) => !criticalKeys.has(g.key));
+            return rows.length ? (
+              <List label={t('newResultsChip', 'New')}>
+                {rows.map((g) => (
+                  <LabGroupRow key={g.key} g={g} criticalCodes={criticalCodes} onTrend={onTrend} />
+                ))}
+              </List>
+            ) : !critical.length || !fresh.length ? (
+              <EmptyLine>
+                {newSince?.byVisit
+                  ? t('noNewResultsVisit', 'No new results since the previous visit.')
+                  : t('noNewResults24h', 'No new results in the last 24 hours.')}
+              </EmptyLine>
+            ) : null;
+          })()
+        ) : visible.length === 0 && !critical.length ? (
+          <EmptyLine>
+            {filter === 'flagged' ? t('noFlaggedTests', 'No flagged tests in the latest results.') : t('noResultsInEpisode', 'No results in this episode.')}
+          </EmptyLine>
         ) : (
           sections.map((s) => (
             <ResultSectionBlock
@@ -731,7 +1014,8 @@ export function ResultsView({
       <Section
         title={t('resultsLatestFirst', 'Critical and latest first')}
         meta={
-          results.data
+          // TASK-0036 #6: only when not every result is loaded (the chips already carry the counts)
+          results.data && (results.hasMore || (results.total !== undefined && results.total > shown))
             ? results.total !== undefined
               ? t('showingNofM', 'Showing {{n}} of {{total}}', { n: shown, total: results.total })
               : t('showingN', 'Showing {{n}}', { n: shown })
@@ -780,10 +1064,36 @@ export function ResultsView({
             useDefinition={add.useDefinition}
             saveNote={
               entering && !entering.uuid
-                ? add.typedBlocked ?? t('typedResultNote', 'Saved as a final result in the chart, under your name. Leave a field empty if it was not done.')
+                ? add.typedBlocked ??
+                  (backdated
+                    ? t('typedResultNoteBackdated', 'Saved as a final result dated {{date}}, under your name. It is not added to today’s visit.', { date: formatDisplayDate(reportDate) })
+                    : t('typedResultNote', 'Saved as a final result in the chart, under your name. Leave a field empty if it was not done.'))
                 : undefined
             }
-            onSave={(req, def, values) => (req.uuid ? add.onSaveOrdered(req, def, values) : add.onSaveTyped(req, def, values))}
+            before={
+              typing ? (
+                <Field
+                  label={t('reportDate', 'Report date')}
+                  type="date"
+                  value={reportDate}
+                  min={birthDate?.slice(0, 10)}
+                  max={localDay(now ?? new Date())}
+                  onChange={(e) => setReportDate(e.target.value)}
+                  hint={t('reportDateHint', 'The date on the report. Leave today if it is from today.')}
+                  error={
+                    dateProblem === 'future'
+                      ? t('reportDateFuture', 'The report date cannot be in the future.')
+                      : dateProblem === 'beforeBirth'
+                        ? t('reportDateBeforeBirth', 'The report date cannot be before the patient was born.')
+                        : dateProblem
+                          ? t('reportDateEmpty', 'Enter the report date.')
+                          : undefined
+                  }
+                />
+              ) : undefined
+            }
+            blocked={Boolean(dateProblem)}
+            onSave={(req, def, values) => (req.uuid ? add.onSaveOrdered(req, def, values) : add.onSaveTyped(req, def, values, reportDate))}
             onMarkDone={add.onMarkDone}
           />
         </>
@@ -824,8 +1134,16 @@ export function ResultsScreen({ patientUuid }: { patientUuid: string }) {
       // saved; the lists load again on the next visit
     }
   };
+  const episodes = useEpisodes(patientUuid, config.patientChart ?? {});
+  const episodeLinks = useEpisodeLinks(patientUuid, config.patientChart ?? {});
+  // TASK-0036 #6: the previous visit's start opens the "New" window (first page of visits, newest first)
+  const visits = usePatientVisits(patientUuid, 5);
+  const newSince = useMemo(() => (visits.data || visits.error ? newResultsSince(visits.data) : undefined), [visits.data, visits.error]);
   return (
     <ResultsView
+      newSince={newSince}
+      episodes={episodes.data}
+      episodeLinks={episodeLinks.data}
       patientUuid={patientUuid}
       patient={patient as BannerPatient | undefined}
       patientLoading={isLoading}
@@ -835,7 +1153,7 @@ export function ResultsScreen({ patientUuid }: { patientUuid: string }) {
       criticalCodes={config.criticalInterpretationCodes}
       trendCount={config.results?.trendCount ?? 6}
       criticalWindowHours={config.lab?.criticalWindowHours ?? 72}
-      initialFilter={params.get('flagged') === '1' ? 'flagged' : 'all'}
+      initialFilter={params.get('flagged') === '1' ? 'flagged' : params.get('new') === '1' ? 'new' : 'all'}
       chartBasePath={config.chartBasePath}
       dashboard={config.chartDashboards?.results ?? 'results'}
       resultGroups={resultGroups}
@@ -864,9 +1182,10 @@ export function ResultsScreen({ patientUuid }: { patientUuid: string }) {
                 await refresh();
                 showToast(t('labMarkedDone', 'Marked done.'));
               },
-              onSaveTyped: async (_r, def, values) => {
+              onSaveTyped: async (_r, def, values, reportDate) => {
                 await saveTypedResult(
                   buildStandaloneResultEncounter({
+                    encounterDatetime: reportDateTime(reportDate),
                     patientUuid,
                     encounterTypeUuid: config.results?.encounterTypeUuid ?? '',
                     visitUuid: visit.data?.uuid,

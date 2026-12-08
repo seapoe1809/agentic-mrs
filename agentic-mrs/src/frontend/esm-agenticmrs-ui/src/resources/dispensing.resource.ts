@@ -5,7 +5,8 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { fhirBaseUrl, openmrsFetch } from '@openmrs/esm-framework';
+import { fhirBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import { PAGE_SIZE, type PagedResult, usePagedSWR } from './paging';
 import { useTrackedSWR } from './use-tracked-swr';
 

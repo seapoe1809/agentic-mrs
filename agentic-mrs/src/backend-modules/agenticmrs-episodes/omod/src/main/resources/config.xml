@@ -21,7 +21,7 @@
   <globalProperty>
     <property>agenticmrsepisodes.singleOpenProgramUuids</property>
     <defaultValue>b6a91e34-324c-4a29-b525-438fc91530c9,45c64aec-068c-472c-b023-0182ef898c0a,d15aba8b-07e5-41a1-a3ff-f920549481fb</defaultValue>
-    <description>Comma-separated program uuids that allow only one open (not completed, not voided) enrollment per patient: Episode of care, General care plan, Oncology care plan (BUG-0017, BUG-0018). Empty = no rule.</description>
+    <description>Comma-separated program uuids that allow only one open (not completed, not voided) enrollment per patient: Episode of care, General care plan, Oncology care plan (BUG-0017, BUG-0018). Empty value (stored as null), blank or only commas = no rule (BUG-0027). Only if this setting row is missing (deleted) are the three default programs used.</description>
   </globalProperty>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.EpisodeEncounter</mappedClass>
   <messages>

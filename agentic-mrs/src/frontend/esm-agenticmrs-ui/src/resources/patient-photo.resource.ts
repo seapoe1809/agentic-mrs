@@ -5,7 +5,8 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { restBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import { useTrackedSWR } from './use-tracked-swr';
 
 // Patient photo (TASK-0029): the O3 convention, so the desktop banner shows the same photo. The photo is a complex obs

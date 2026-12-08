@@ -9,7 +9,8 @@ import React, { useId, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
 import classNames from 'classnames';
-import { useConfig, useSession } from '@openmrs/esm-framework';
+import { useConfig } from '@openmrs/esm-framework';
+import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Avatar, Button, initials } from '../kit/primitives.component';
 import { Drawer } from '../kit/overlays.component';
@@ -168,101 +169,74 @@ export default function NavDrawer() {
         }
       >
         <nav aria-label={t('menu', 'Menu')}>
-          {context.patientUuid ? (
-            <NavGroup title={t('thisPatient', 'This patient')}>
-              <NavItem
-                label={t('appointments', 'Appointments')}
-                href={`${base}/patient/${context.patientUuid}/appointments`}
-                current={pathname === `/patient/${context.patientUuid}/appointments`}
-                onSelect={() => go(`/patient/${context.patientUuid}/appointments`)}
-              />
-              {showButton('patient.edit') ? (
-                <NavItem
-                  label={t('editPatientDetails', 'Edit patient details')}
-                  sub={t('editPatientDetailsSub', 'Name, sex, date of birth')}
-                  href={`${base}/patient/${context.patientUuid}/edit`}
-                  current={pathname === `/patient/${context.patientUuid}/edit`}
-                  onSelect={() => go(`/patient/${context.patientUuid}/edit`)}
-                />
-              ) : null}
-              {/* Parity #3: vitals history (desktop "Vitals & biometrics" table) */}
-              <NavItem
-                label={t('vitalsHistory', 'Vitals history')}
-                sub={t('vitalsHistorySub', 'Every reading, with flags')}
-                href={`${base}/patient/${context.patientUuid}/vitals/history`}
-                current={pathname === `/patient/${context.patientUuid}/vitals/history`}
-                onSelect={() => go(`/patient/${context.patientUuid}/vitals/history`)}
-              />
-              {/* TASK-0026 P1: visit history (desktop "Visits") */}
-              <NavItem
-                label={t('visits', 'Visits')}
-                sub={t('visitsSub', 'Past visits and what was recorded')}
-                href={`${base}/patient/${context.patientUuid}/visits`}
-                current={pathname === `/patient/${context.patientUuid}/visits`}
-                onSelect={() => go(`/patient/${context.patientUuid}/visits`)}
-              />
-              {/* TASK-0026 P3: programs (desktop "Programs") */}
-              <NavItem
-                label={t('programs', 'Programs')}
-                sub={t('programsSub', 'Enrol, status, complete')}
-                href={`${base}/patient/${context.patientUuid}/programs`}
-                current={pathname === `/patient/${context.patientUuid}/programs`}
-                onSelect={() => go(`/patient/${context.patientUuid}/programs`)}
-              />
-              {/* TASK-0026 P6: clinical forms (desktop "Clinical forms", the server's form engine) */}
-              <NavItem
-                label={t('clinicalForms', 'Clinical forms')}
-                sub={t('clinicalFormsSub', 'Fill a form for this visit')}
-                href={`${base}/patient/${context.patientUuid}/forms`}
-                current={pathname.startsWith(`/patient/${context.patientUuid}/forms`)}
-                onSelect={() => go(`/patient/${context.patientUuid}/forms`)}
-              />
-              {/* TASK-0022: Orders and Results are in the patient bar; Bill (checkout) moved here from the bar. */}
-              <NavItem
-                label={t('billCheckout', 'Bill and checkout')}
-                href={`${base}/patient/${context.patientUuid}/checkout`}
-                current={pathname === `/patient/${context.patientUuid}/checkout`}
-                onSelect={() => go(`/patient/${context.patientUuid}/checkout`)}
-              />
-              {messaging ? (
-                <NavItem
-                  label={t('messageAboutPatient', 'Message about this patient')}
-                  sub={t('messageAboutPatientSub', 'Sends a chart link only')}
-                  href={`${base}/messages?about=${encodeURIComponent(context.patientUuid)}`}
-                  onSelect={() => go(`/messages?about=${encodeURIComponent(context.patientUuid!)}`)}
-                />
-              ) : null}
-              {/* TASK-0026 P5: allergies, problems and medicines on the phone (desktop links removed) */}
-              {(
-                [
-                  ['allergies', t('allergies', 'Allergies'), t('allergiesSub', 'Edit or delete')],
-                  ['problems', t('problems', 'Problems'), t('problemsSub', 'Active and resolved')],
-                  ['medicines', t('medicines', 'Medicines'), t('medicinesSub', 'Active and past')],
-                ] as const
-              ).map(([seg, label, sub]) => (
-                <NavItem
-                  key={seg}
-                  label={label}
-                  sub={sub}
-                  href={`${base}/patient/${context.patientUuid}/${seg}`}
-                  current={pathname === `/patient/${context.patientUuid}/${seg}`}
-                  onSelect={() => go(`/patient/${context.patientUuid}/${seg}`)}
-                />
-              ))}
-              {/* TASK-0028: Add to queue from any chart screen (same sheet as the summary and the Patients row). */}
-              {showButton('queue.add') ? (
-                <NavItem
-                  label={t('addToQueue', 'Add to queue')}
-                  sub={t('addToQueueSub', 'Queue at this location')}
-                  icon={<QueueAddIcon />}
-                  onSelect={() => {
-                    close();
-                    setQueueing(true);
-                  }}
-                />
-              ) : null}
-            </NavGroup>
-          ) : null}
+          {context.patientUuid
+            ? (() => {
+                // TASK-0036 #13: two groups, clinical first; 1 tap to any part of the chart. Summary-only sections
+                // (immunizations, records, family, episodes) open the summary scrolled to that section.
+                const pu = context.patientUuid!;
+                const at = (seg: string) => `/patient/${pu}/${seg}`;
+                const item = (key: string, label: string, sub: string | undefined, path: string, isCurrent?: boolean) => (
+                  <NavItem
+                    key={key}
+                    label={label}
+                    sub={sub}
+                    href={`${base}${path}`}
+                    current={isCurrent ?? pathname === path}
+                    onSelect={() => go(path)}
+                  />
+                );
+                const clinical: Array<[string, string, string | undefined, string, boolean?]> = [
+                  ['problems', t('problems', 'Problems'), t('problemsSub', 'Active and resolved'), at('problems')],
+                  ['allergies', t('allergies', 'Allergies'), t('allergiesSub', 'Edit or delete'), at('allergies')],
+                  ['medicines', t('medicines', 'Medicines'), t('medicinesSub', 'Active and past'), at('medicines')],
+                  ['immunizations', t('immunizations', 'Immunizations'), t('onSummarySub', 'On the summary'), `${at('summary')}#immunizations`, false],
+                  ['records', t('records', 'Records'), t('recordsSub', 'Scanned records and photos'), `${at('summary')}#records`, false],
+                  ['family', t('family', 'Family'), t('onSummarySub', 'On the summary'), `${at('summary')}#family`, false],
+                  ['episodes', t('episodesOfCare', 'Episodes of care'), t('onSummarySub', 'On the summary'), `${at('summary')}#episodes`, false],
+                  ['visits', t('visits', 'Visits'), t('visitsSub', 'Past visits and what was recorded'), at('visits')],
+                  ['programs', t('programs', 'Programs'), t('programsSub', 'Enrol, status, complete'), at('programs')],
+                  ['forms', t('clinicalForms', 'Clinical forms'), t('clinicalFormsSub', 'Fill a form for this visit'), at('forms'), pathname.startsWith(at('forms'))],
+                  ['vitalsHistory', t('vitalsHistory', 'Vitals history'), t('vitalsHistorySub', 'Every reading, with flags'), at('vitals/history')],
+                ];
+                return (
+                  <>
+                    <NavGroup title={t('thisPatientClinical', 'This patient · Clinical')}>
+                      {clinical
+                        .filter(([k]) => k !== 'episodes' || Boolean(config?.patientChart?.episodeProgramUuid))
+                        .map(([k, label, sub, path, cur]) => item(k, label, sub, path, cur))}
+                    </NavGroup>
+                    <NavGroup title={t('thisPatientAdmin', 'This patient · Admin')}>
+                      {item('appointments', t('appointments', 'Appointments'), undefined, at('appointments'))}
+                      {/* TASK-0022: Orders and Results are in the patient bar; Bill (checkout) is here. */}
+                      {item('checkout', t('billCheckout', 'Bill and checkout'), undefined, at('checkout'))}
+                      {showButton('patient.edit')
+                        ? item('edit', t('editPatientDetails', 'Edit patient details'), t('editPatientDetailsSub', 'Name, sex, date of birth'), at('edit'))
+                        : null}
+                      {messaging ? (
+                        <NavItem
+                          label={t('messageAboutPatient', 'Message about this patient')}
+                          sub={t('messageAboutPatientSub', 'Sends a chart link only')}
+                          href={`${base}/messages?about=${encodeURIComponent(pu)}`}
+                          onSelect={() => go(`/messages?about=${encodeURIComponent(pu)}`)}
+                        />
+                      ) : null}
+                      {/* TASK-0028: Add to queue from any chart screen (same sheet as the summary and the Patients row). */}
+                      {showButton('queue.add') ? (
+                        <NavItem
+                          label={t('addToQueue', 'Add to queue')}
+                          sub={t('addToQueueSub', 'Queue at this location')}
+                          icon={<QueueAddIcon />}
+                          onSelect={() => {
+                            close();
+                            setQueueing(true);
+                          }}
+                        />
+                      ) : null}
+                    </NavGroup>
+                  </>
+                );
+              })()
+            : null}
 
           <NavGroup title={t('thisApp', 'This app')}>
             {app.map(({ key, label, path, Icon }) => (

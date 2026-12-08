@@ -75,7 +75,10 @@
   min-height: var(--touch, 48px);
 }
 .groupTitle {
-  @include t.amrs-label;
+  // TASK-0036 #9: sentence-case sub-heads (no ALL-CAPS), one step below the section head
+  @include t.amrs-body;
+  font-weight: 600;
+  color: var(--ink);
   margin: 0;
 }
 .lines {

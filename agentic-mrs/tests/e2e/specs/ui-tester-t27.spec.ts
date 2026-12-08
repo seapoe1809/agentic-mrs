@@ -344,7 +344,7 @@ test.describe('ui-tester TASK-0027 deceased + allergy words (mocked FHIR) @uites
     const body = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
     note('allergy-summary', body.slice(Math.max(0, body.indexOf('Allerg') - 20), body.indexOf('Allerg') + 260));
     await expect(page.getByText('Allergy alert').first()).toBeVisible();
-    await expect(page.getByText(/Severe reaction/).first()).toBeVisible();
+    await expect(page.getByText(/^Severe( reaction)?$/).first()).toBeVisible(); // TASK-0036 #2: chip word "Severe"
     expect(await page.getByText(/High risk/).count(), 'High risk once (penicillin only)').toBeGreaterThan(0);
     const aspirinLine = await page.getByText(/Zzaspirin/).first().locator('xpath=ancestor::*[self::li or self::div][1]').innerText();
     note('aspirin-line', aspirinLine.replace(/\s+/g, ' '));

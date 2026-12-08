@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useState } from 'react';
+import dayjs from 'dayjs';
 import { useTranslation } from '../utils/i18n';
 import { useConfig } from '@openmrs/esm-framework';
 import type { AgenticConfig } from '../config-schema';
@@ -31,6 +32,8 @@ export interface LabTrendViewProps {
   onShowAll: () => void;
   months: number;
   now?: Date;
+  /** TASK-0036 #8: the window was widened to include the tapped result; its start (ISO) is said above the chart. */
+  widenedFrom?: string;
 }
 
 /**
@@ -38,7 +41,7 @@ export interface LabTrendViewProps {
  * only), shaded normal band only when the server has a normal range, every flagged point marked. The list under the
  * chart, newest first, is the accessible version (value, time and flag in each row's text).
  */
-export function LabTrendView({ name, trend, all, onShowAll, months, now }: LabTrendViewProps) {
+export function LabTrendView({ name, trend, all, onShowAll, months, now, widenedFrom }: LabTrendViewProps) {
   const { t } = useTranslation();
   const flagWord = useFlagWord();
   if (trend.error) {
@@ -68,6 +71,11 @@ export function LabTrendView({ name, trend, all, onShowAll, months, now }: LabTr
   const newest = d.points[0];
   return (
     <div style={{ display: 'grid', gap: 10 }} data-testid="lab-trend">
+      {widenedFrom && !all ? (
+        <p className={kitStyles.small} style={{ margin: 0 }}>
+          {t('trendShowingSince', 'Showing since {{date}}', { date: dayjs(widenedFrom).format('MMM YYYY'), ...noEscape })}
+        </p>
+      ) : null}
       {numeric.length >= 3 ? (
         <>
           <TimeChart
@@ -103,26 +111,50 @@ export function LabTrendView({ name, trend, all, onShowAll, months, now }: LabTr
       <p className={kitStyles.small} style={{ margin: 0 }}>
         {all
           ? t('trendAllCount', '{{count}} results, all recorded.', { count: d.points.length })
-          : t('trendWindowCount', 'Up to {{max}} newest from the last {{months}} months.', { max: d.points.length, months })}
+          : widenedFrom
+            ? t('trendWidenedCount', 'Up to {{max}} newest since {{date}}.', { max: d.points.length, date: dayjs(widenedFrom).format('MMM YYYY'), ...noEscape })
+            : t('trendWindowCount', 'Up to {{max}} newest from the last {{months}} months.', { max: d.points.length, months })}
       </p>
       {showAll}
     </div>
   );
 }
 
-/** Container: loads the trend while mounted. `all` resets when the test changes. */
-export function LabTrendPanel({ patientUuid, conceptUuid, name, now }: { patientUuid: string; conceptUuid: string; name: string; now?: Date }) {
+/**
+ * TASK-0036 #8: months of window so that a result dated `include` is inside it (never fewer than `months`). The trend
+ * must always show the value the clinician tapped.
+ */
+export function windowMonthsToInclude(months: number, include: string | undefined, now = new Date()): number {
+  if (!include) {
+    return months;
+  }
+  const at = dayjs(include);
+  if (!at.isValid()) {
+    return months;
+  }
+  const since = dayjs(now).subtract(months, 'month');
+  if (!at.isBefore(since)) {
+    return months;
+  }
+  // whole months back to the start of the tapped result's month
+  return Math.max(months, dayjs(now).diff(at.startOf('month'), 'month') + 1);
+}
+
+/** Container: loads the trend while mounted. `all` resets when the test changes. `include` = the tapped result's date. */
+export function LabTrendPanel({ patientUuid, conceptUuid, name, now, include }: { patientUuid: string; conceptUuid: string; name: string; now?: Date; include?: string }) {
   const config = useConfig<AgenticConfig>();
   const [all, setAll] = useState(false);
   useEffect(() => setAll(false), [conceptUuid]);
-  const months = config.lab?.trendMonths ?? 12;
+  const baseMonths = config.lab?.trendMonths ?? 12;
+  const months = windowMonthsToInclude(baseMonths, include, now);
+  const widenedFrom = months > baseMonths ? dayjs(now).subtract(months, 'month').toISOString() : undefined;
   const trend = useLabTrend(patientUuid, conceptUuid, {
     all,
     months,
     max: config.lab?.trendMax ?? 10,
     criticalCodes: config.criticalInterpretationCodes ?? ['HH', 'LL', 'AA'],
   });
-  return <LabTrendView name={name} trend={trend} all={all} onShowAll={() => setAll(true)} months={months} now={now} />;
+  return <LabTrendView name={name} trend={trend} all={all} onShowAll={() => setAll(true)} months={months} now={now} widenedFrom={widenedFrom} />;
 }
 
 /** Trend in a sheet (Results screen: tap a flag). */
@@ -132,13 +164,14 @@ export function LabTrendSheet({
   onClose,
 }: {
   patientUuid: string;
-  test: { conceptUuid: string; name: string } | null;
+  /** `include`: the tapped result's date; the window widens to include it (TASK-0036 #8). */
+  test: { conceptUuid: string; name: string; include?: string } | null;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <Sheet open={Boolean(test)} onClose={onClose} title={t('trendTitle', 'Trend: {{name}}', { name: test?.name ?? '', ...noEscape })}>
-      {test ? <LabTrendPanel patientUuid={patientUuid} conceptUuid={test.conceptUuid} name={test.name} /> : null}
+      {test ? <LabTrendPanel patientUuid={patientUuid} conceptUuid={test.conceptUuid} name={test.name} include={test.include} /> : null}
     </Sheet>
   );
 }

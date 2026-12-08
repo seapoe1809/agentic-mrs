@@ -5,8 +5,13 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { useCallback } from 'react';
+import useSWR from 'swr';
+import { restBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import { type TrackedResult, useTrackedSWR } from './use-tracked-swr';
+import { type OrderItem, mapOrder } from './chart-lists.resource';
+import { PAGE_SIZE, type PagedResult, usePagedSWR } from './paging';
 
 // Placing and stopping orders on the phone (TASK-0020, W-21; owner go-ahead 2026-12-04). Same REST shape as the O3
 // order basket: ONE POST /encounter (encounter type "Order") carrying the order(s), in the active visit, with the
@@ -124,8 +129,24 @@ export interface LabOrderDraft {
   instructions?: string;
 }
 
+/**
+ * TASK-0036 #3/#7: the draft replaces an ACTIVE order. Sent as action REVISE with `previousOrder` (the server stops the
+ * old order the moment the new one starts: one encounter, one confirm, no gap and no duplicate). "renew" = same values,
+ * "change" = the clinician edited them. Checked live 2026-12-07: action RENEW leaves the old order active too (two active
+ * orders of one drug), so Renew of an active medicine also uses REVISE (DEFERRED 2026-12-07, TASK-0036 Lane B).
+ */
+export interface ReplacesOrder {
+  mode: 'renew' | 'change';
+  previousOrder: string;
+  /** The old order's line ("650 mg · oral · thrice daily · 30 days") for the review card. */
+  was: string;
+  /** Planned end of the old order (ISO), if any. */
+  ends?: string;
+}
+
 export interface DrugOrderDraft {
   kind: 'drug';
+  replaces?: ReplacesOrder;
   drug: DrugItem;
   dose: number;
   doseUnits: CodedOption;
@@ -188,7 +209,7 @@ export function buildNewOrderPayload(ctx: Ctx, d: OrderDraft): OrderEncounterPay
     return encounter(ctx, { action: 'NEW', type: 'testorder', concept: d.test.uuid, urgency: d.urgency, ...instructions });
   }
   return encounter(ctx, {
-    action: 'NEW',
+    ...(d.replaces ? { action: 'REVISE', previousOrder: d.replaces.previousOrder } : { action: 'NEW' }),
     type: 'drugorder',
     drug: d.drug.uuid,
     dosingType: 'org.openmrs.SimpleDosingInstructions',
@@ -475,4 +496,305 @@ export function basketFromSet(set: OrderSetItem): Array<BasketItem> {
 
 export function newBasketId() {
   return nextId();
+}
+
+// ---------------- TASK-0036 (Lane B): renew, change dose, order again, readable rows, past orders ----------------
+
+interface RawName {
+  name?: string;
+  conceptNameType?: string | null;
+  locale?: string;
+  voided?: boolean;
+}
+
+interface RawCoded {
+  uuid?: string;
+  display?: string;
+  names?: Array<RawName>;
+}
+
+/** A drug order's own dosing, read from the server (never computed). */
+export interface DrugDosing {
+  dose?: number;
+  doseUnits?: CodedOption & { short?: string };
+  route?: CodedOption;
+  frequency?: CodedOption;
+  duration?: number;
+  durationUnits?: CodedOption;
+  quantity?: number;
+  quantityUnits?: CodedOption & { short?: string };
+  asNeeded?: boolean;
+  /** Instructions written on the order (order instructions, else the dosing instructions text). */
+  instructions?: string;
+}
+
+/** The concept's English short name ("mg" for Milligram), else undefined. */
+export function shortName(c: RawCoded | null | undefined, locale = 'en'): string | undefined {
+  return (c?.names ?? []).find((n) => !n.voided && n.conceptNameType === 'SHORT' && (n.locale ?? '').startsWith(locale))?.name?.trim() || undefined;
+}
+
+const coded = (c: RawCoded | null | undefined): CodedOption | undefined => (c?.uuid ? { uuid: c.uuid, display: c.display ?? '' } : undefined);
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+
+export interface RawDosing {
+  dose?: number | null;
+  doseUnits?: RawCoded | null;
+  route?: RawCoded | null;
+  frequency?: RawCoded | null;
+  duration?: number | null;
+  durationUnits?: RawCoded | null;
+  quantity?: number | null;
+  quantityUnits?: RawCoded | null;
+  asNeeded?: boolean | null;
+  instructions?: string | null;
+  dosingInstructions?: string | null;
+}
+
+export function mapDosing(o: RawDosing): DrugDosing {
+  const du = coded(o.doseUnits);
+  const qu = coded(o.quantityUnits);
+  const instructions = (o.instructions ?? '').trim() || (o.dosingInstructions ?? '').trim() || undefined;
+  return {
+    ...(num(o.dose) !== undefined ? { dose: num(o.dose) } : {}),
+    ...(du ? { doseUnits: { ...du, ...(shortName(o.doseUnits) ? { short: shortName(o.doseUnits) } : {}) } } : {}),
+    ...(coded(o.route) ? { route: coded(o.route) } : {}),
+    ...(coded(o.frequency) ? { frequency: coded(o.frequency) } : {}),
+    ...(num(o.duration) !== undefined ? { duration: num(o.duration) } : {}),
+    ...(coded(o.durationUnits) ? { durationUnits: coded(o.durationUnits) } : {}),
+    ...(num(o.quantity) !== undefined ? { quantity: num(o.quantity) } : {}),
+    ...(qu ? { quantityUnits: { ...qu, ...(shortName(o.quantityUnits) ? { short: shortName(o.quantityUnits) } : {}) } } : {}),
+    asNeeded: Boolean(o.asNeeded),
+    ...(instructions ? { instructions } : {}),
+  };
+}
+
+/** 650 -> "650", 0.5 -> "0.5", 650.0 -> "650" (no trailing .0). */
+export function formatAmount(n: number | undefined): string {
+  if (n === undefined || !Number.isFinite(n)) {
+    return '';
+  }
+  return String(Math.round(n * 1000) / 1000);
+}
+
+const lowerFirst = (s: string | undefined) => (s ? s.charAt(0).toLowerCase() + s.slice(1) : '');
+
+/** "Days" with 1 -> "1 day"; with 30 -> "30 days". English unit words only; other words stay as the server says them. */
+function amountWithUnit(n: number | undefined, unit: string | undefined): string {
+  const a = formatAmount(n);
+  if (!a) {
+    return '';
+  }
+  const u = lowerFirst(unit);
+  return `${a}${u ? ` ${n === 1 && /^[a-z]+s$/.test(u) ? u.slice(0, -1) : u}` : ''}`;
+}
+
+/**
+ * One readable dosing line (TASK-0036 #10): "650 mg · oral · thrice daily · 30 days · as needed". Unit = the concept's
+ * short name when it has one; every word is the server's own; nothing is converted or computed.
+ */
+export function dosingLine(d: DrugDosing | undefined, asNeededWord = 'as needed'): string {
+  if (!d) {
+    return '';
+  }
+  const dose = formatAmount(d.dose);
+  return [
+    dose ? `${dose}${d.doseUnits ? ` ${d.doseUnits.short ?? d.doseUnits.display}` : ''}` : '',
+    lowerFirst(d.route?.display),
+    lowerFirst(d.frequency?.display),
+    amountWithUnit(d.duration, d.durationUnits?.display),
+    d.asNeeded ? asNeededWord : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/**
+ * Fallback when only the server's order text is known: "650.0 Milligram Oral Thrice daily 30 Days" ->
+ * "650 Milligram Oral Thrice daily 30 Days" (drops the trailing ".0" only; the words stay the server's).
+ */
+export function tidyOrderText(text: string | undefined): string | undefined {
+  return text ? text.replace(/(\d)\.0(?!\d)/g, '$1') : text;
+}
+
+/** An existing order, read in full to renew, change or order again (GET /order/{uuid}?v=full). */
+export interface ExistingOrder {
+  uuid: string;
+  type: 'drugorder' | 'testorder';
+  conceptUuid: string;
+  conceptName: string;
+  drug?: DrugItem;
+  dosing?: DrugDosing;
+  urgency?: string;
+  instructions?: string;
+  activated?: string;
+  stopped?: string;
+  expires?: string;
+  /** Not stopped and not past its end date (now). */
+  active: boolean;
+}
+
+interface RawFullOrder extends RawDosing {
+  uuid: string;
+  type?: string;
+  concept?: { uuid?: string; display?: string } | null;
+  drug?: { uuid?: string; display?: string; strength?: string | null; concept?: { uuid?: string } | null } | null;
+  urgency?: string;
+  dateActivated?: string | null;
+  dateStopped?: string | null;
+  autoExpireDate?: string | null;
+  voided?: boolean;
+}
+
+export function mapExistingOrder(o: RawFullOrder, now = new Date()): ExistingOrder {
+  const expired = Boolean(o.autoExpireDate && new Date(o.autoExpireDate).getTime() <= now.getTime());
+  const type = o.type === 'drugorder' ? 'drugorder' : 'testorder';
+  return {
+    uuid: o.uuid,
+    type,
+    conceptUuid: o.concept?.uuid ?? '',
+    conceptName: o.concept?.display ?? '',
+    ...(type === 'drugorder' && o.drug?.uuid
+      ? { drug: { uuid: o.drug.uuid, display: o.drug.display ?? o.concept?.display ?? '', strength: o.drug.strength ?? undefined, conceptUuid: o.concept?.uuid } }
+      : {}),
+    ...(type === 'drugorder' ? { dosing: mapDosing(o) } : {}),
+    urgency: o.urgency,
+    ...((o.instructions ?? '').trim() ? { instructions: (o.instructions ?? '').trim() } : {}),
+    activated: o.dateActivated ?? undefined,
+    stopped: o.dateStopped ?? undefined,
+    expires: o.autoExpireDate ?? undefined,
+    active: !o.voided && !o.dateStopped && !expired,
+  };
+}
+
+/** Read one order for prefill (only while the New order screen was opened from Renew / Change dose / Order again). */
+export function useExistingOrder(orderUuid: string | undefined): TrackedResult<ExistingOrder> {
+  const url = orderUuid ? `${restBaseUrl}/order/${orderUuid}?v=full` : null;
+  const { data, error, isLoading, mutate } = useSWR<{ data: RawFullOrder }, Error>(url ? ['amrs-existing-order', url] : null, () => fetchExistingOrder(url!), {
+    shouldRetryOnError: false,
+    revalidateOnFocus: false,
+  });
+  const retry = useCallback(() => {
+    mutate();
+  }, [mutate]);
+  return { data: data ? mapExistingOrder(data.data) : undefined, error, isLoading: Boolean(url) && isLoading, retry } as TrackedResult<ExistingOrder>;
+}
+
+/** Unit names with their types (v=full gives display only): "mg" for the readable line. Drug orders only. */
+export const UNIT_NAMES_REP = 'custom:(doseUnits:(uuid,display,names:(name,conceptNameType,locale,voided)),quantityUnits:(uuid,display,names:(name,conceptNameType,locale,voided)))';
+
+/** GET the order in full; for a drug order also its unit names (a second GET; a drug-only rep fails on test orders). */
+export async function fetchExistingOrder(url: string): Promise<{ data: RawFullOrder }> {
+  const { data } = await openmrsFetch<RawFullOrder>(url);
+  if (data?.type !== 'drugorder') {
+    return { data };
+  }
+  try {
+    const units = await openmrsFetch<Pick<RawFullOrder, 'doseUnits' | 'quantityUnits'>>(url.replace(/\?v=full$/, `?v=${UNIT_NAMES_REP}`));
+    return { data: { ...data, ...(units.data?.doseUnits ? { doseUnits: units.data.doseUnits } : {}), ...(units.data?.quantityUnits ? { quantityUnits: units.data.quantityUnits } : {}) } };
+  } catch {
+    return { data }; // the long unit name is fine
+  }
+}
+
+/** How the New order screen was opened from an existing order. */
+export type PrefillMode = 'renew' | 'change' | 'again';
+
+/**
+ * Existing order -> basket draft. renew/change of an ACTIVE drug order -> REVISE (replaces it); anything else ("Order
+ * again", or the order ended in the meantime) -> a NEW order with the same values. Returns undefined when a value the
+ * server needs is missing (then the clinician fills the form). `otherConceptUuid`: free-text "Other" orders.
+ */
+export function draftFromExisting(o: ExistingOrder, mode: PrefillMode, otherConceptUuid?: string): BasketDraft | undefined {
+  if (o.type === 'testorder') {
+    if (otherConceptUuid && o.conceptUuid === otherConceptUuid) {
+      return o.instructions ? { kind: 'other', text: o.instructions, urgency: o.urgency === 'STAT' ? 'STAT' : 'ROUTINE' } : undefined;
+    }
+    return o.conceptUuid
+      ? { kind: 'lab', test: { uuid: o.conceptUuid, display: o.conceptName }, urgency: o.urgency === 'STAT' ? 'STAT' : 'ROUTINE', ...(o.instructions ? { instructions: o.instructions } : {}) }
+      : undefined;
+  }
+  const d = o.dosing;
+  if (!o.drug || !d || d.dose === undefined || !d.doseUnits || !d.route || !d.frequency || d.duration === undefined || !d.durationUnits || d.quantity === undefined || !d.quantityUnits) {
+    return undefined;
+  }
+  // keep the short unit name ("mg") for the readable line; only the uuid is sent
+  const plain = <C extends CodedOption>(c: C): C => ({ ...c });
+  return {
+    kind: 'drug',
+    ...(mode !== 'again' && o.active ? { replaces: { mode: mode === 'change' ? 'change' : 'renew', previousOrder: o.uuid, was: dosingLine(d), ...(o.expires ? { ends: o.expires } : {}) } } : {}),
+    drug: o.drug,
+    dose: d.dose,
+    doseUnits: plain(d.doseUnits),
+    route: plain(d.route),
+    frequency: plain(d.frequency),
+    duration: d.duration,
+    durationUnits: plain(d.durationUnits),
+    quantity: d.quantity,
+    quantityUnits: plain(d.quantityUnits),
+    asNeeded: Boolean(d.asNeeded),
+    ...(d.instructions ? { instructions: d.instructions } : {}),
+  };
+}
+
+/** Where the New order screen opens for an existing order: `?renew=` / `?change=` / `?again=` + the order uuid. */
+export function prefillPath(patientUuid: string, mode: PrefillMode, orderUuid: string): string {
+  return `/patient/${encodeURIComponent(patientUuid)}/orders/new?${mode}=${encodeURIComponent(orderUuid)}`;
+}
+
+/** Drug-order rep with dosing (only valid with an orderType=<drug order> filter: test orders have no dose fields). */
+export const DRUG_ORDER_REP =
+  'custom:(uuid,orderNumber,display,dateActivated,autoExpireDate,dateStopped,urgency,action,fulfillerStatus,instructions,orderType:(uuid,display),concept:(uuid,display),orderer:(display),encounter:(uuid),previousOrder:(uuid),drug:(uuid,display),dose,doseUnits:(uuid,display,names:(name,conceptNameType,locale,voided)),route:(uuid,display),frequency:(uuid,display),duration,durationUnits:(uuid,display),quantity,quantityUnits:(uuid,display,names:(name,conceptNameType,locale,voided)),asNeeded,dosingInstructions)';
+
+/** Every-type rep for the Past orders list: ORDER_REP fields + previousOrder (to tell "replaced" from "stopped"). */
+export const PAST_ORDER_REP =
+  'custom:(uuid,orderNumber,display,dateActivated,autoExpireDate,dateStopped,urgency,action,fulfillerStatus,instructions,voided,orderType:(uuid,display),concept:(uuid,display),orderer:(display),encounter:(uuid),previousOrder:(uuid))';
+
+/** Ended (stopped or expired) within `days` before now, newest end first; DISCONTINUE records and voided rows dropped. */
+export function pastWithin<T extends { action?: string; voided?: boolean; dateStopped?: string | null; autoExpireDate?: string | null }>(
+  rows: Array<T>,
+  days: number,
+  now = new Date(),
+): Array<T & { ended: string }> {
+  const t = now.getTime();
+  const from = t - days * 86_400_000;
+  return rows
+    .filter((o) => !o.voided && o.action !== 'DISCONTINUE')
+    .map((o) => {
+      const exp = o.autoExpireDate && new Date(o.autoExpireDate).getTime() <= t ? o.autoExpireDate : undefined;
+      return { ...o, ended: (o.dateStopped ?? exp ?? '') as string };
+    })
+    .filter((o) => o.ended && new Date(o.ended).getTime() >= from)
+    .sort((a, b) => b.ended.localeCompare(a.ended));
+}
+
+/** A past order (Orders "Past" segment, TASK-0036 #18). */
+export interface PastOrderItem extends OrderItem {
+  /** When it ended (stop date, or the planned end date once passed). */
+  ended: string;
+  /** Stopped by the clinician (else it ran to its end date). */
+  stopped: boolean;
+  /** Replaced by a later order (changed dose / renewed). */
+  replaced: boolean;
+}
+
+type RawPast = Parameters<typeof mapOrder>[0] & { voided?: boolean; previousOrder?: { uuid?: string } | null };
+
+export function mapPastOrders(rows: Array<RawPast>, days: number, now = new Date()): Array<PastOrderItem> {
+  const replacedIds = new Set(rows.filter((o) => !o.voided && o.previousOrder?.uuid && o.action !== 'DISCONTINUE').map((o) => o.previousOrder!.uuid!));
+  return pastWithin(rows, days, now).map((o) => ({ ...mapOrder(o), ended: o.ended, stopped: Boolean(o.dateStopped), replaced: replacedIds.has(o.uuid) }));
+}
+
+/**
+ * Orders that ended in the last `days` days, every type, one care setting (same query shape as the O3 orders app's
+ * "status=any"). Loaded only while the Past segment is open (enabled).
+ */
+export function usePastOrders(patientUuid: string, careSettingUuid: string | undefined, days = 30, enabled = true, maxPages = 5): PagedResult<Array<PastOrderItem>> {
+  return usePagedSWR<RawPast, Array<PastOrderItem>>(
+    enabled && patientUuid && careSettingUuid
+      ? `${restBaseUrl}/order?patient=${patientUuid}&careSetting=${careSettingUuid}&status=any&limit=${PAGE_SIZE}&totalCount=true&v=${PAST_ORDER_REP}`
+      : null,
+    'rest',
+    maxPages,
+    (rows) => mapPastOrders(rows, days),
+  );
 }

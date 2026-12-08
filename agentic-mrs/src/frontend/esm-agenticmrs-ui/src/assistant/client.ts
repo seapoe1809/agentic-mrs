@@ -6,7 +6,8 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { createContext, useContext } from 'react';
-import { openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { restBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import { mapPatientLite, type PersonLite } from '../resources/today.resource';
 import { type AssistRequest, type AssistResponse, type AssistStatus, parseAssistResponse } from './contract';
 import { rulesAssist } from './local-rules';
@@ -56,7 +57,15 @@ export function gatewayClient(baseUrl: string, timeoutMs = 35000): AssistantClie
         const res = await openmrsFetch(`${base}/assist`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: { message: req.message, context: { screen: req.context.screen, ...(req.context.patientUuid ? { patientUuid: req.context.patientUuid } : {}) } },
+          // TASK-0037: in a chart, the chart summary + locked (the gateway answers look-ups and locks the plan server-side)
+          body: {
+            message: req.message,
+            context: {
+              screen: req.context.screen,
+              ...(req.context.patientUuid ? { patientUuid: req.context.patientUuid } : {}),
+              ...(req.context.patientUuid && req.context.chart ? { chart: req.context.chart, locked: true } : {}),
+            },
+          },
           signal: t.signal,
         });
         return parseAssistResponse(res.data);

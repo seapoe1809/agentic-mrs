@@ -1,5 +1,5 @@
 # Lean harness entry points. All gates run locally and in CI.
-.PHONY: gates gates-prod register phi license up down artifacts package repin-images status logs db-shell seed seed-patients seed-workflow seed-nostr seed-personas kb-check kb-sync kb-reload kb-watch kb-verify ui-build ui-test ui-reload ai-test ai-eval ai-eval-chart ai-reload ai-up ai-down ai-status
+.PHONY: gates gates-prod register phi license up down artifacts package repin-images status logs db-shell seed seed-patients seed-workflow seed-nostr seed-personas kb-check kb-sync kb-reload kb-watch kb-verify ui-build ui-test ui-reload ai-test ai-eval ai-eval-chart ai-eval-chart-agent ai-reload ai-up ai-down ai-status
 
 gates:          ## run every gate (unimplemented gates report SKIP)
 	@harness/gates/run-all.sh
@@ -78,12 +78,17 @@ ui-reload: ui-build  ## rebuild the module and re-register it in the running fro
 	@$(COMPOSE) up -d --force-recreate frontend
 
 # ── ai-gateway: in-app assistant backend (docker/ai-gateway, TASK-0012, ADR 0006) ─
+# $(or a,b,c) splits on commas, so comma lists live in variables (TASK-0037: ai-eval-chart ran medgemma only before)
+CHART_ASSIST_ENGINES = medgemma,claude-code
+CHART_AGENT_MODELS = rules,claude-code,medgemma2:latest,gemma4:e4b
 ai-test:        ## ai-gateway unit tests (stdlib unittest + PyYAML)
 	@cd docker/ai-gateway && python3 -m unittest discover -s tests -t . -q
 ai-eval:        ## score assistant models on harness/evals/assistant/cases.jsonl (Ollama + Claude Code); MODELS=claude-code=haiku,gemma3:latest,gpt-oss:latest=low
 	@python3 harness/evals/assistant/run.py $(if $(MODELS),--models $(MODELS),--models rules,claude-code,claude-code=haiku,gemma3:latest,gemma4:e4b,medgemma2:latest,gpt-oss:latest=low)
 ai-eval-chart:  ## score /v1/chart-assist drafts on harness/evals/chart-assist/cases.jsonl (TASK-0023; target MedGemma >= 0.9); ENGINES=medgemma
-	@python3 harness/evals/chart-assist/run.py --engines $(or $(ENGINES),medgemma,claude-code)
+	@python3 harness/evals/chart-assist/run.py --engines $(or $(ENGINES),$(CHART_ASSIST_ENGINES))
+ai-eval-chart-agent:  ## score in-chart clinician tasks (TASK-0037; target MedGemma >= 0.9, 0 safety violations); MODELS=medgemma2:latest PROMPT=prompts/assistant-chart.v1.md
+	@python3 harness/evals/chart-agent/run.py --models $(or $(MODELS),$(CHART_AGENT_MODELS)) $(if $(PROMPT),--prompt $(PROMPT) --out harness/evals/chart-agent/results.$(notdir $(basename $(PROMPT))).json)
 ai-up:          ## start ai-gateway as a host process (dev; Claude Code -> Ollama -> rules), bound to the docker bridge IP
 	@docker/ai-gateway/host.sh start
 ai-down:        ## stop the ai-gateway host process

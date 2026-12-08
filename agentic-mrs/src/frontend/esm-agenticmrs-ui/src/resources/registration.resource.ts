@@ -5,7 +5,8 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { restBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import { useTrackedSWR } from './use-tracked-swr';
 
 // Patient registration on the phone (TASK-0026 P2, wiring W-14; desktop @openmrs/esm-patient-registration-app).

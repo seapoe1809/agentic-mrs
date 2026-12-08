@@ -165,24 +165,31 @@ describe('top-left menu (drawer)', () => {
     expect(screen.queryByRole('button', { name: /Account menu/ })).not.toBeInTheDocument();
     await userEvent.click(buttons[buttons.length - 1]);
     const dialog = await screen.findByRole('dialog', { name: 'Menu' });
-    const group = within(dialog).getByRole('heading', { name: 'This patient' }).closest('section')!;
-    expect(
-      within(group)
+    // TASK-0036 #13: two groups, clinical first, then admin
+    const clinical = within(dialog).getByRole('heading', { name: 'This patient · Clinical' }).closest('section')!;
+    const group = within(dialog).getByRole('heading', { name: 'This patient · Admin' }).closest('section')!;
+    expect(clinical.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const texts = (g: HTMLElement) =>
+      within(g)
         .getAllByRole('link')
-        .map((l) => l.textContent?.replace('(full desktop view)', '').trim()),
-    ).toEqual([
+        .map((l) => l.textContent?.replace('(full desktop view)', '').trim());
+    const clinicalItems = texts(clinical);
+    expect(clinicalItems.slice(0, 4)).toEqual(['ProblemsActive and resolved', 'AllergiesEdit or delete', 'MedicinesActive and past', 'ImmunizationsOn the summary']);
+    expect(clinicalItems).toContain('RecordsScanned records and photos');
+    expect(clinicalItems).toContain('FamilyOn the summary');
+    expect(clinicalItems.slice(-4)).toEqual([
+      'VisitsPast visits and what was recorded',
+      'ProgramsEnrol, status, complete',
+      'Clinical formsFill a form for this visit',
+      'Vitals historyEvery reading, with flags',
+    ]);
+    expect(within(clinical).getByRole('link', { name: /Immunizations/ })).toHaveAttribute('href', `/openmrs/spa/agenticmrs/patient/${P1}/summary#immunizations`);
+    expect(texts(group)).toEqual([
       'Appointments',
-      'Edit patient detailsName, sex, date of birth', // TASK-0026 P2b
-      'Vitals historyEvery reading, with flags', // parity #3 (polish pass 2026-12-05)
-      'VisitsPast visits and what was recorded', // TASK-0026 P1: on the phone now (desktop link removed)
-      'ProgramsEnrol, status, complete', // TASK-0026 P3
-      'Clinical formsFill a form for this visit', // TASK-0026 P6
       'Bill and checkout',
+      'Edit patient detailsName, sex, date of birth',
       'Message about this patientSends a chart link only',
-      'AllergiesEdit or delete', // TASK-0026 P5: phone screens (desktop links removed)
-      'ProblemsActive and resolved',
-      'MedicinesActive and past',
-      'Add to queueQueue at this location', // TASK-0028 (button queue.add)
+      'Add to queueQueue at this location',
     ]);
     // TASK-0028: no desktop chart link in This patient; the top-right menu's one desktop item is "Full system".
     expect(within(group).queryByRole('link', { name: /full chart|full desktop view/ })).not.toBeInTheDocument();
@@ -202,7 +209,7 @@ describe('top-left menu (drawer)', () => {
     );
     expect(within(group).queryByRole('link', { name: 'Results' })).not.toBeInTheDocument();
     expect(within(group).queryByRole('link', { name: 'Orders' })).not.toBeInTheDocument();
-    expect(within(group).getByRole('link', { name: /Allergies/ })).toHaveAttribute(
+    expect(within(clinical).getByRole('link', { name: /Allergies/ })).toHaveAttribute(
       'href',
       `/openmrs/spa/agenticmrs/patient/${P1}/allergies`,
     );

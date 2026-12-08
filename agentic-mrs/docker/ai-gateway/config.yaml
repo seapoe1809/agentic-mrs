@@ -41,6 +41,9 @@ ai:
       provider: cloud         # primary (mode cloud|hybrid)
       fallback: local         # tried when the primary is disabled / down / slow / returns invalid JSON
       prompt: prompts/assistant.v2.md   # contract v2 (TASK-0018); v1 kept for comparison
+      # TASK-0037: inside a patient chart (the phone sends context.chart): chart tools only, look-ups answered from the
+      # chart, server-side patient lock. Scored by `make ai-eval-chart-agent` (harness/evals/chart-agent).
+      chart_prompt: prompts/assistant-chart.v2.md   # v1 kept for comparison (make ai-eval-chart-agent PROMPT=...)
       max_message_chars: 2000
     # TASK-0023 (ADR 0006 amendment "Charting"): dictation. Speech NEVER leaves this computer: only an api: ollama
     # provider is accepted (engine switch ignored). medgemma2 transcribes audio natively (Ollama 'audio' capability);
@@ -106,6 +109,12 @@ ai:
       review_labs: ["Get Observations"]
       draft_clinical_note: ["Add Encounters", "Add Observations"]
       draft_order: ["Add Encounters", "Add Orders"]
+      # TASK-0037 (chart agent): existing O3 privilege names (checked in the privilege table 2026-12-07). Map change =
+      # roles/privileges item for owner review (harness/board/DEFERRED.md). Each opens the chart's own form; its tap writes.
+      change_medication: ["Add Encounters", "Add Orders"]
+      add_allergy: ["Add Allergies"]
+      start_episode: ["Add Patient Programs"]
+      end_episode: ["Edit Patient Programs"]
   session:
     # Overridden by AI_GATEWAY_SESSION_URL (make ai-up: follows PORT / AGENTICMRS_PORT)
     check_url: http://127.0.0.1:80/openmrs/ws/rest/v1/session

@@ -126,3 +126,49 @@ Config: `summaryEditing.*` (concept class, allergen/reaction/severity concepts, 
 notes shown). Components: `allergy-sheet`, `diagnoses-sheet`, `immunizations-section`, `notes-timeline-section`,
 `medications-section` (stop/add), `edit-common` (save errors). Shared resource for TASK-0023: `resources/conditions.resource.ts`
 (`searchDiagnoses`, `addConditions`).
+
+## TASK-0036 Lane A (2026-12-07): safety-first fold, one section pattern
+- **Bar** says "Patient summary" (no name, no crumb). The identity card's name is the `h2`.
+- **Identity card** (`PatientHeader variant="full"`): avatar, name (wraps), "F · 28 y · DOB · ID", badges (visit, open
+  episodes, queue), then ONE row of 36 px pills with 48 px hit areas: Add to queue, Start/End visit. The Episode button
+  moved to the Episodes section. Measured 140–164 px at 360 px (A, C); a queued patient adds one badge row (B 194 px).
+- **Safety card** (`safety-strip`): the "Safety alerts" heading is visually hidden (screen readers still jump to it).
+  Compact rows (alert colours + icon, one trailing sm action): "Allergies not recorded · Record", "No known allergies ·
+  Add allergy", allergy list ("Allergy alert", Allergies (n), Add), "No critical results in the last 72 h." as one OK
+  line. Each allergy: **name**, severity badge (Severe = critical icon + word, Moderate = warning, Mild = neutral; High
+  risk badge), then reactions; no severity = "Name · reactions". Accessible name: "Allergy, Penicillin, severe,
+  anaphylaxis". Critical results and patient flags keep the full alert.
+- **Order**: Safety · Active medicines · Latest vitals · Latest labs · Active problems · Episodes of care · Care plan ·
+  Care team · Immunizations · Notes · Records · Family · Contact details.
+- **One section pattern** (`components/section` `action` prop, kit `SectionHead action`): head = title (count) + at most
+  one trailing sm Button (Add, Record, Write, Link, Edit, Start/Manage, All results, Order). Empty = `EmptyNote`, one grey
+  line, never an alert box. Care plan sub-heads are sentence case. Care team (proxy, PCP, specialists and clinicians
+  seen) is its own section (`CarePlanSectionView part="team"`).
+- **Latest labs**: newest result day, flagged first (critical, then high/low/abnormal), max 5, value + flag word (arrow +
+  word badge) + time; head meta "Today/Yesterday/7 Dec", action "All results"; rows open Results; "5 of 9 tests that
+  day" line. Same request as the safety strip's critical-results fetch (no extra request). Empty: "No lab results
+  yet." + Order (order.new).
+- **Stale vitals** (older than `staleVitalsHours`): head meta = age in words ("10 months ago"), "Old" warning badge +
+  "Recorded 13 Jan 04:40. Not today's values.", trend lines muted (values and flags not), Record in the head. Same badge
+  and words on the Vitals screen's Latest vitals card.
+- **Episodes of care**: open first ("Since 1 Dec 2026 · 1 note · 2 tests"), past behind "n past episodes"; tap = Notes
+  `?episode=<uuid>`; head: Start (none open, episode.start) or Manage (opens the episode sheet).
+- **Notes**: preview shows "Assessment: … · Plan: …" when present (structured, line or after a sentence end); head
+  action Write (note.write) → composer; "All n notes" when more than shown.
+- **Menu anchors**: `summary#immunizations|records|family|episodes` scrolls to `amrs-<name>` (scroll-margin under the bar).
+
+### Compact banner on chart sub-screens (#14)
+`PatientHeader` without avatar/visit action = compact: one glass line pinned under the app bar (fixed + in-flow
+placeholder, because the screen is a CSS grid where sticky only spans the item's row), 58 px: avatar 36 px, name (one
+line, ellipsis; full name in the accessible name), "F · 28 y · ID" (two identifiers), deceased badge, allergy chip (the
+screen's own chip, else the banner's: severe allergies by name in a critical chip, else all names in a warning chip).
+The whole name area is one link back to the summary (48 px).
+
+### TASK-0036 follow-ups (2026-12-07): Active medicines rows
+- Row: medicine name, dosing line ("650 mg · oral · thrice daily · 30 days"), one ⋮ button on the right (48×48,
+  "Actions for <medicine>"). Safety badges (High-alert, Stopped) stay on the row, never behind the ⋮.
+- ⋮ → bottom sheet: kicker "Active medicine", title = medicine, dosing line (+ High-alert badge), then Renew (primary),
+  Change dose, Stop (→ "Stop this medicine?" confirm). Renew: 2 taps to Review and sign; nothing written before Sign.
+- Head action: "Add" (sm, aria "Add medicine"). Empty: one grey line ("Medicines not recorded." / "No active
+  medicines.") with the Add in the head, no NOTE box.
+- Fold at 360×800 (patient A, 2 medicines): Latest vitals head at y 604–625, tab bar at 726.

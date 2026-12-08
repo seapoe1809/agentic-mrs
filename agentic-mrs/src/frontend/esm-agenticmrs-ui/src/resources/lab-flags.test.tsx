@@ -155,6 +155,8 @@ describe('results sheet: flag while typing', () => {
     await userEvent.type(within(sheet).getByLabelText('Vitamin X'), '123');
     await settle();
     expect(within(sheet).getByRole('button', { name: 'No reference range. Show Vitamin X trend' })).toBeInTheDocument();
+    // TASK-0036 (ui-tester S4): said once — the badge next to Trend replaces the hint
+    expect(within(sheet).getAllByText('No reference range')).toHaveLength(1);
   });
 });
 

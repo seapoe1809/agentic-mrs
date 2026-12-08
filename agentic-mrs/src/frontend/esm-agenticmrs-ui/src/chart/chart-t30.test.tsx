@@ -294,9 +294,10 @@ describe('TASK-0030 Results: critical + latest first, groups from config, pendin
     await userEvent.click(screen.getByRole('button', { name: 'Add result' }));
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Add a result' })).getByRole('radio', { name: /Type the values/ }));
     const pick = await screen.findByRole('dialog', { name: 'Which test?' });
+    await waitFor(() => expect(pick).toHaveFocus()); // the sheet takes focus on open: type only after that
     expect(within(pick).getByRole('radio', { name: /C-reactive protein/ })).toBeInTheDocument(); // the pending order first
     await userEvent.type(within(pick).getByLabelText('Another test (outside report)'), 'eryth');
-    await userEvent.click(within(pick).getByRole('radio', { name: /Erythrocyte sedimentation rate/ }));
+    await userEvent.click(await within(pick).findByRole('radio', { name: /Erythrocyte sedimentation rate/ }, { timeout: 4000 })); // the search is debounced
     const dlg = await screen.findByRole('dialog', { name: 'Results: Erythrocyte sedimentation rate' });
     expect(within(dlg).getByText(/Saved as a final result in the chart/)).toBeInTheDocument();
     await userEvent.type(within(dlg).getByLabelText(/C-reactive protein/), '5');

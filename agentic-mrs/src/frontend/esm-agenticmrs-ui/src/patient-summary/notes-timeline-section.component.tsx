@@ -9,7 +9,7 @@ import React, { useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { AlertBadge } from '../components/alert.component';
 import { AiSignedLine } from '../components/ai-signed.component';
-import { EmptyLine, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
 import { Button } from '../kit/primitives.component';
 import { List, ListRow } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
@@ -22,6 +22,38 @@ import styles from './summary-edit.scss';
 
 // Notes timeline on the summary (TASK-0022): newest first (whatever order the server sends, sorted again here),
 // tap a note to read it in full in a sheet. Read only: writing stays on the Notes tab (TASK-0023).
+
+/**
+ * TASK-0036 #17: the next clinician wants the conclusion. Assessment and Plan first, from a structured note (headings
+ * on their own lines) or from inline "Assessment: …" / "Plan: …" lines; else the start of the text.
+ */
+export function summaryNotePreview(text: string, max = 140): { structured: boolean; preview: string } {
+  const base = notePreview(text, max);
+  const parsed = parseNoteText(text);
+  const pick = (key: 'assessment' | 'plan'): string | undefined => {
+    if (parsed.structured && parsed.sections[key]) {
+      return parsed.sections[key];
+    }
+    // a line that starts with the heading, else the heading after a sentence end ("… no complaints. Plan: …")
+    const line = text.match(new RegExp(`^\\s*${SECTION_HEADINGS[key]}\\s*:\\s*(.+)$`, 'im'))?.[1];
+    if (line) {
+      return line;
+    }
+    const others = Object.values(SECTION_HEADINGS).join('|');
+    return text.match(new RegExp(`(?:^|[.!?]\\s+)${SECTION_HEADINGS[key]}\\s*:\\s*(.+?)(?=\\s+(?:${others})\\s*:|$)`, 'is'))?.[1];
+  };
+  const parts = (['assessment', 'plan'] as const)
+    .map((k) => {
+      const body = pick(k)?.replace(/\s+/g, ' ').trim();
+      return body ? `${SECTION_HEADINGS[k]}: ${body}` : '';
+    })
+    .filter(Boolean);
+  if (!parts.length) {
+    return base;
+  }
+  const flat = parts.join(' · ');
+  return { structured: base.structured, preview: flat.length > max ? `${flat.slice(0, max - 1)}…` : flat };
+}
 
 export function sortNewestFirst(notes: Array<VisitNoteRow>): Array<VisitNoteRow> {
   return [...notes].sort((a, b) => new Date(b.datetime).getTime() - new Date(a.datetime).getTime());
@@ -67,9 +99,11 @@ interface Props {
   savedAtStamp?: Date;
   /** "All notes": the Notes tab. */
   onAll?: () => void;
+  /** TASK-0036 #9: "Write" in the section head (note.write): the note composer. Absent = no button. */
+  onWrite?: () => void;
 }
 
-export default function NotesTimelineSection({ result, shown = 5, savedAtStamp, onAll }: Props) {
+export default function NotesTimelineSection({ result, shown = 5, savedAtStamp, onAll, onWrite }: Props) {
   const { t } = useTranslation();
   const [reading, setReading] = useState<VisitNoteRow | null>(null);
   const { data, error, isLoading, retry } = result;
@@ -82,7 +116,7 @@ export default function NotesTimelineSection({ result, shown = 5, savedAtStamp, 
   } else if (isLoading || !data) {
     content = <SectionSkeleton lines={2} label={t('loadingNotes', 'Loading notes')} />;
   } else if (data.length === 0) {
-    content = <EmptyLine>{t('noNotesYet', 'No visit notes yet for this patient.')}</EmptyLine>;
+    content = <EmptyNote>{t('noNotesYet', 'No visit notes yet for this patient.')}</EmptyNote>;
   } else {
     bare = true;
     const notes = sortNewestFirst(data);
@@ -90,7 +124,7 @@ export default function NotesTimelineSection({ result, shown = 5, savedAtStamp, 
       <>
         <List label={t('notesNewestFirst', 'Notes, newest first')}>
           {notes.slice(0, shown).map((n) => {
-            const { structured, preview } = notePreview(n.text, 110);
+            const { structured, preview } = summaryNotePreview(n.text, 140);
             const when = formatClinicalDateTime(n.datetime, t);
             return (
               <ListRow
@@ -116,10 +150,10 @@ export default function NotesTimelineSection({ result, shown = 5, savedAtStamp, 
             );
           })}
         </List>
-        {onAll ? (
+        {onAll && notes.length > shown ? (
           <div className={styles.actions}>
             <Button variant="ghost" size="sm" onClick={onAll}>
-              {notes.length > shown ? t('allNotesN', 'All {{count}} notes', { count: notes.length }) : t('allNotes', 'Open notes')}
+              {t('allNotesN', 'All {{count}} notes', { count: notes.length })}
             </Button>
           </div>
         ) : null}
@@ -127,7 +161,24 @@ export default function NotesTimelineSection({ result, shown = 5, savedAtStamp, 
     );
   }
   return (
-    <Section id="amrs-notes" title={t('notes', 'Notes')} savedAtStamp={savedAtStamp} bare={bare}>
+    <Section
+      id="amrs-notes"
+      title={t('notes', 'Notes')}
+      count={data?.length || undefined}
+      savedAtStamp={savedAtStamp}
+      bare={bare}
+      action={
+        onWrite ? (
+          <Button variant="secondary" size="sm" onClick={onWrite} aria-label={t('writeNote', 'Write note')}>
+            {t('write', 'Write')}
+          </Button>
+        ) : onAll && data?.length ? (
+          <Button variant="ghost" size="sm" onClick={onAll}>
+            {t('allNotes', 'Open notes')}
+          </Button>
+        ) : undefined
+      }
+    >
       {content}
       <NoteReader note={reading} onClose={() => setReading(null)} />
     </Section>

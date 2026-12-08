@@ -100,7 +100,8 @@ describe('phone redirect (docker/frontend/agenticmrs-phone-redirect.js)', () => 
     expect(phoneTarget('/openmrs/spa/home/', '', spa)).toBe('/openmrs/spa/agenticmrs/today');
     expect(phoneTarget('/openmrs/spa/login', '', spa)).toBe('/openmrs/spa/agenticmrs/login');
     expect(phoneTarget('/openmrs/spa/login/location', '', spa)).toBe('/openmrs/spa/agenticmrs/login');
-    expect(phoneTarget('/openmrs/spa/home/service-queues', '', spa)).toBeNull();
+    // BUG-0029: stock home sub-apps also land phones on the app (Full system sets the opt-out instead).
+    expect(phoneTarget('/openmrs/spa/home/service-queues', '', spa)).toBe('/openmrs/spa/agenticmrs/today');
     expect(phoneTarget('/openmrs/spa/patient/x/chart', '', spa)).toBeNull();
     expect(phoneTarget('/openmrs/spa/agenticmrs/today', '', spa)).toBeNull();
   });

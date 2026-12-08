@@ -88,7 +88,10 @@ class Contract(unittest.TestCase):
     def test_llm_schema_covers_all_tools(self):
         s = contract.llm_schema()
         tools = [o["properties"]["tool"]["enum"][0] for o in s["properties"]["actions"]["items"]["anyOf"]]
-        self.assertEqual(sorted(tools), sorted(contract.TOOLS))
+        # TASK-0037: chart-only tools (change_medication, add_allergy, episodes) are offered inside a chart only
+        chart = [o["properties"]["tool"]["enum"][0] for o in contract.schema_items(contract.llm_schema(True))]
+        self.assertEqual(sorted(set(tools) | set(chart) - set(contract.PSEUDO_TOOLS)), sorted(contract.TOOLS))
+        self.assertFalse(set(chart) & {"open_patient", "search_by_phone", "show_tasks"})
         json.dumps(s)
 
 

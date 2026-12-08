@@ -7,7 +7,8 @@
  */
 import { useCallback, useState } from 'react';
 import useSWRInfinite from 'swr/infinite';
-import { openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { restBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import { wsPath } from './paging';
 import { useTrackedSWR } from './use-tracked-swr';
 

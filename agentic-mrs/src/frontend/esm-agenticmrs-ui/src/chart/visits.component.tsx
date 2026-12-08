@@ -8,7 +8,7 @@
 import React, { useState } from 'react';
 import dayjs from 'dayjs';
 import { useTranslation } from '../utils/i18n';
-import { usePatient } from '@openmrs/esm-framework';
+import { usePatient } from '../utils/server-text';
 import { AlertBadge } from '../components/alert.component';
 import type { BannerPatient } from '../components/patient-banner-compact.component';
 import { displayName } from '../components/patient-banner-compact.component';

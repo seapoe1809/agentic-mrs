@@ -12,3 +12,33 @@
   @include t.amrs-link;
   padding: 0 12px;
 }
+
+// TASK-0036 #4: "5 of 12 tests that day" under Latest labs
+.more {
+  @include t.amrs-small;
+  color: var(--ink-2);
+  margin: 0;
+  padding: 0 4px;
+}
+
+// TASK-0036 #5: stale vitals. Badge + words carry the meaning; trend lines are muted (values and flags are not).
+.staleLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 4px;
+  @include t.amrs-small;
+  color: var(--ink-2);
+}
+.staleTiles svg[data-testid='sparkline'] {
+  opacity: 0.4;
+  filter: grayscale(1);
+}
+
+// TASK-0036 follow-up: one medicine's actions (Renew, Change dose, Stop) stacked in the bottom sheet, 48 px each
+.medActions {
+  display: grid;
+  gap: 8px;
+}

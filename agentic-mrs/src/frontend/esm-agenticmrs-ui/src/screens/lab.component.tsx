@@ -66,9 +66,15 @@ export function ResultsSheet({
   onSave,
   onMarkDone,
   saveNote,
+  before,
+  blocked,
 }: {
   /** TASK-0030: other words under the fields (a typed result without an order is not "marked done"). */
   saveNote?: string;
+  /** TASK-0034: extra fields above the results (the report date of an outside result). */
+  before?: React.ReactNode;
+  /** TASK-0034: Save is refused while the extra fields are wrong (their own message is shown with them). */
+  blocked?: boolean;
   request: LabRequest | null;
   onClose: () => void;
   online: boolean;
@@ -130,7 +136,7 @@ export function ResultsSheet({
   };
   const save = () => {
     setTouched(true);
-    if (!request || !def.data || saving || !online || check.empty || Object.keys(check.problems).length) {
+    if (!request || !def.data || saving || !online || blocked || check.empty || Object.keys(check.problems).length) {
       return;
     }
     run(() => onSave(request, def.data!, values));
@@ -195,6 +201,9 @@ export function ResultsSheet({
           </fieldset>
         );
       }
+      // TASK-0036 (ui-tester TASK-0034 S4): "No reference range" is said once: as the hint before a value is typed,
+      // then only as the badge next to Trend (the pattern used elsewhere)
+      const flagEl = f.kind === 'numeric' && request ? entryFlag(f, p) : null;
       return (
         <Field
           key={f.uuid}
@@ -207,13 +216,13 @@ export function ResultsSheet({
           hint={
             normal
               ? t('labNormalRange', 'Normal {{range}} {{units}}', { range: normal, units: f.units ?? '', interpolation: { escapeValue: false } }).trim()
-              : f.kind === 'numeric'
+              : f.kind === 'numeric' && !flagEl
                 ? t('noReferenceRange', 'No reference range')
                 : undefined
           }
           error={words(f, p)}
           disabled={saving || statusPending}
-          below={f.kind === 'numeric' && request ? entryFlag(f, p) : undefined}
+          below={flagEl ?? undefined}
         />
       );
     });
@@ -243,6 +252,7 @@ export function ResultsSheet({
       }
     >
       <div className={editStyles.form}>
+        {before}
         {body}
         {def.data?.fields.length ? (
           <p className={kitStyles.small} style={{ margin: 0 }}>

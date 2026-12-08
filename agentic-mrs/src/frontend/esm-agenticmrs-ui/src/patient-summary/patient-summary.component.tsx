@@ -5,10 +5,11 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
-import { useNavigate } from 'react-router-dom';
-import { useConfig, usePatient, useSession } from '@openmrs/esm-framework';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useConfig } from '@openmrs/esm-framework';
+import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { AddToQueueSheet, useAddToQueue } from '../queue/queue.component';
@@ -53,7 +54,7 @@ import AttachmentsSection from './attachments-section.component';
 import { useShowButton } from '../shell/buttons';
 // TASK-0029: photo + identity, care plan, family, episodes of care
 import { usePatientPhoto, uploadPatientPhoto } from '../resources/patient-photo.resource';
-import { setCareTeamLink, useCareTeam, useProviderSearch } from '../resources/relationships.resource';
+import { createPerson, setCareTeamLink, useCareTeam, useProviderSearch } from '../resources/relationships.resource';
 import { changeEpisodeStart, endEnrollment, groupByEpisode, startEpisodeChecked, useEpisodeLinks, useEpisodes } from '../resources/episodes.resource';
 import { useRecentEncounters } from '../resources/care-team.resource';
 import { buildChartFacts } from '../notes-ai/chart-facts';
@@ -64,6 +65,36 @@ import CarePlanCard from './care-plan-card.component';
 import { CareRoleSheet, todayIso } from './care-plan-section.component';
 import FamilySection from './family-section.component';
 import { EpisodeBadge, EpisodeSheet } from './episode-sheet.component';
+import EpisodesSection from './episodes-section.component';
+import LatestLabsSection from './latest-labs-section.component';
+import { useAssistantDraftEvent } from '../assistant/use-assistant-draft';
+
+/**
+ * TASK-0036 #13: the patient menu opens summary-only sections by anchor (`summary#immunizations` -> `amrs-immunizations`).
+ * Sections render after their data loads, so look again for up to ~3 s.
+ */
+export function useScrollToSectionHash(hash: string) {
+  useEffect(() => {
+    const key = decodeURIComponent(hash.replace(/^#/, ''));
+    if (!/^[a-z-]+$/.test(key)) {
+      return;
+    }
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const go = () => {
+      const el = document.getElementById(`amrs-${key}`);
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ block: 'start' });
+        return;
+      }
+      if (++tries < 30) {
+        timer = setTimeout(go, 100);
+      }
+    };
+    go();
+    return () => timer && clearTimeout(timer);
+  }, [hash]);
+}
 
 /**
  * Mobile patient summary (TASK-0011 screen 4, docs/design/screens/patient-summary.md). Read-only: who
@@ -75,6 +106,8 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
   const show = useShowButton();
   const online = useOnline();
   const navigate = useNavigate();
+  const location = useLocation();
+  useScrollToSectionHash(location.hash);
   const { patient, isLoading: patientLoading, error: patientError } = usePatient(patientUuid);
 
   // Safety first: these three are independent requests so nothing slower can hide them.
@@ -132,6 +165,90 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
   const openEpisodes = (episodes.data ?? []).filter((e) => e.open);
   const openEpisode = openEpisodes[0];
   const pcp = { ...careTeam, data: careTeam.data === undefined ? undefined : careTeam.data.pcp ? { name: careTeam.data.pcp.person.name } : null };
+
+  // TASK-0037: the chart assistant's review step for this screen (start / end visit, add to queue, start / end episode)
+  // opens the matching sheet once the facts it depends on have loaded. The sheet's own confirm tap is the only write;
+  // when the step cannot apply (already in a visit, no open episode, no access) an inline note says why.
+  const assistantEv = useAssistantDraftEvent();
+  const handledDraft = useRef(0);
+  const [episodePreset, setEpisodePreset] = useState<{ action: 'start' | 'end'; name?: string } | undefined>();
+  const [assistNote, setAssistNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!assistantEv || handledDraft.current === assistantEv.seq) {
+      return;
+    }
+    const { sheet, episode } = assistantEv.draft;
+    const b = patient as BannerPatient | undefined;
+    if (!sheet && !episode) {
+      handledDraft.current = assistantEv.seq;
+      return;
+    }
+    if (!b) {
+      return; // wait for the patient (deceased check)
+    }
+    const dead = Boolean(b.deceasedBoolean || b.deceasedDateTime);
+    const done = (note?: string) => {
+      handledDraft.current = assistantEv.seq;
+      setAssistNote(note ?? null);
+    };
+    if (sheet === 'startVisit' || sheet === 'endVisit') {
+      if (visit.data === undefined && !visit.error) {
+        return;
+      }
+      if (sheet === 'startVisit') {
+        if (visit.data) {
+          done(t('assistVisitAlready', 'This patient already has an active visit. Nothing was started.'));
+        } else if (dead || !show('visit.start')) {
+          done(t('assistNoVisitStart', "You can't start a visit for this patient here."));
+        } else {
+          done();
+          setStarting(true);
+        }
+      } else if (!visit.data) {
+        done(t('assistNoVisitToEnd', 'This patient has no active visit to end.'));
+      } else if (!show('visit.end')) {
+        done(t('assistNoVisitEnd', "You can't end visits here."));
+      } else {
+        done();
+        setEnding(true);
+      }
+      return;
+    }
+    if (sheet === 'addToQueue') {
+      if ((queueEntries.data === undefined && !queueEntries.error) || (visit.data === undefined && !visit.error)) {
+        return;
+      }
+      if (queueEntries.data?.length) {
+        done(t('assistAlreadyQueued', 'This patient is already in a queue. Nothing was added.'));
+      } else if (dead || !show('queue.add')) {
+        done(t('assistNoQueueAdd', "You can't add this patient to a queue here."));
+      } else {
+        done();
+        setQueueing(true);
+      }
+      return;
+    }
+    if (episode) {
+      if (!pc?.episodeProgramUuid) {
+        done(t('assistNoEpisodes', 'Episodes of care are not set up on this system.'));
+        return;
+      }
+      if (episodes.data === undefined && !episodes.error) {
+        return;
+      }
+      const hasOpen = (episodes.data ?? []).some((e) => e.open);
+      if (episode.action === 'end' && !hasOpen) {
+        done(t('assistNoOpenEpisode', 'This patient has no open episode of care to end.'));
+      } else if (episode.action === 'end' ? !show('episode.end') : dead || !show('episode.start')) {
+        done(t('assistNoEpisodeAccess', "You can't change episodes of care here."));
+      } else {
+        done();
+        setEpisodePreset({ action: episode.action, ...(episode.name ? { name: episode.name } : {}) });
+        setEpisodeOpen(true);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per assistant draft, when its facts have loaded
+  }, [assistantEv?.seq, patient, visit.data, visit.error, queueEntries.data, queueEntries.error, episodes.data, episodes.error, pc?.episodeProgramUuid]);
   const searchProviders = (q: string) => useProviderSearch(q);
 
   const banner = patient as BannerPatient | undefined;
@@ -200,8 +317,8 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
 
   return (
     <AppShell
-      title={name || t('patient', 'Patient')}
-      crumb={t('patientSummary', 'Patient summary')}
+      // TASK-0036 #1: the bar says where you are; the name is in full in the card right below (no duplicate)
+      title={t('patientSummary', 'Patient summary')}
       back={back}
       offlineBanner={<OfflineBanner savedAt={oldestSaved} />}
     >
@@ -230,11 +347,7 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
                 {t('startVisit', 'Start visit')}
               </Button>
             ) : null}
-            {pc?.episodeProgramUuid && (openEpisode || (!deceased && show('episode.start'))) ? (
-              <Button variant="ghost" size="sm" onClick={() => setEpisodeOpen(true)} aria-haspopup="dialog">
-                {t('episodeOfCare', 'Episode of care')}
-              </Button>
-            ) : null}
+            {/* TASK-0036 #12: Start / Manage episode moved to the "Episodes of care" section; the header keeps the badge */}
           </>
         }
       >
@@ -248,6 +361,7 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
           </AlertBadge>
         ))}
       </PatientHeader>
+      {assistNote ? <Alert level="info" role="status" title={assistNote} onDismiss={() => setAssistNote(null)} /> : null}
       <AddToQueueSheet
         open={queueing}
         onClose={() => setQueueing(false)}
@@ -327,6 +441,15 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
         savedAtStamp={offlineStamp}
         onOpenHistory={(key) => navigate(`/patient/${patientUuid}/vitals/history${key ? `?vital=${key}` : ''}`)}
       />
+      {/* TASK-0036 #4: labs at 0 taps (same request as the safety strip's critical results) */}
+      <LatestLabsSection
+        patientUuid={patientUuid}
+        criticalCodes={config.criticalInterpretationCodes}
+        lookback={config.criticalResultsLookbackCount}
+        savedAtStamp={offlineStamp}
+        onAll={() => navigate(`/patient/${encodeURIComponent(patientUuid)}/results`)}
+        onOrderLab={deceased || !show('order.new') ? undefined : () => navigate(`/patient/${encodeURIComponent(patientUuid)}/orders/new`)}
+      />
       <ConditionsSection
         result={conditions}
         patientUuid={patientUuid}
@@ -334,7 +457,27 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
         savedAtStamp={offlineStamp}
         onAdd={deceased || !show('diagnosis.add') ? undefined : () => setAddingDiagnoses(true)}
       />
-      <CarePlanCard patientUuid={patientUuid} online={online} deceased={deceased} aiFacts={aiFacts} careTeam={pc?.pcpRelationshipTypeUuid ? careTeam : undefined} />
+      {pc?.episodeProgramUuid ? (
+        // TASK-0036 #12: open episodes first, past ones collapsed; tap = that episode's notes
+        <EpisodesSection
+          episodes={episodes}
+          groups={episodes.data && encounters.data ? groupByEpisode(encounters.data, episodes.data, episodeLinks.data ?? []) : undefined}
+          onOpen={(e) => navigate(`/patient/${encodeURIComponent(patientUuid)}/notes?episode=${encodeURIComponent(e.uuid)}`)}
+          onStart={
+            !deceased && show('episode.start')
+              ? () => {
+                  setEpisodePreset(undefined);
+                  setEpisodeOpen(true);
+                }
+              : undefined
+          }
+          onManage={() => {
+            setEpisodePreset(undefined);
+            setEpisodeOpen(true);
+          }}
+        />
+      ) : null}
+      <CarePlanCard patientUuid={patientUuid} online={online} deceased={deceased} aiFacts={aiFacts} careTeam={pc?.pcpRelationshipTypeUuid ? careTeam : undefined} split />
       <ImmunizationsSection
         result={immunizations}
         patientUuid={patientUuid}
@@ -347,6 +490,7 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
         shown={editing?.notesShown ?? 5}
         savedAtStamp={offlineStamp}
         onAll={() => navigate(`/patient/${encodeURIComponent(patientUuid)}/notes`)}
+        onWrite={deceased || !show('note.write') ? undefined : () => navigate(`/patient/${encodeURIComponent(patientUuid)}/notes/new`)}
       />
       <AllergySheet
         open={addingAllergy}
@@ -440,6 +584,7 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
           current={careTeam.data?.pcp?.person.name}
           online={online}
           useSearch={searchProviders}
+          onCreatePerson={(input) => createPerson(input, config.patientDetails?.phoneAttributeTypeUuid)}
           onSave={async (p) => {
             await setCareTeamLink({ patientUuid, personUuid: p.personUuid, typeUuid: pc!.pcpRelationshipTypeUuid, replace: careTeam.data?.pcp?.uuid, startDate: todayIso() });
             await revalidate(patientUuid);
@@ -450,7 +595,11 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
       {pc?.episodeProgramUuid ? (
         <EpisodeSheet
           open={episodeOpen}
-          onClose={() => setEpisodeOpen(false)}
+          onClose={() => {
+            setEpisodeOpen(false);
+            setEpisodePreset(undefined);
+          }}
+          preset={episodePreset}
           episodes={episodes}
           groups={episodes.data && encounters.data ? groupByEpisode(encounters.data, episodes.data, episodeLinks.data ?? []) : undefined}
           online={online}

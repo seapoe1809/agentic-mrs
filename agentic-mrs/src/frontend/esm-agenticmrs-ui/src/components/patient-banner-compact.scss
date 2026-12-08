@@ -45,3 +45,123 @@
   justify-self: start;
   margin-top: 4px;
 }
+
+// ---------------- TASK-0036: patient header variants ----------------
+// Full (summary): identity, badges under it, then ONE row of visit actions (36 px pills, 48 px hit areas).
+.fullCard {
+  padding-top: 12px;
+  padding-bottom: 10px;
+}
+.fullName {
+  font-size: 19px;
+  line-height: 1.2;
+}
+.fullBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.fullActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+
+  > button {
+    padding: 0 12px;
+  }
+}
+
+// Compact (chart sub-screens): one glass line pinned under the app bar, <= 64 px. Name + "F · 28 y · ID" + allergy
+// chip. The page is a grid, and sticky only works inside a grid item's own row, so the line is fixed (like the app bar)
+// and an in-flow placeholder of the same height keeps the content below it.
+$col: 560px; // shell.scss column
+.compactWrap {
+  position: relative;
+  min-height: 56px;
+}
+.compactFixed {
+  position: fixed;
+  z-index: 9000; // under the app bar (9100) and sheets (9400+), over the content
+  top: calc(var(--safe-t, 0px) + var(--amrs-nav-h, 0px) + 6px + var(--appbar-h, 0px) + 6px);
+  left: max(8px, calc(50% - #{$col * 0.5} + 8px));
+  right: max(8px, calc(50% - #{$col * 0.5} + 8px));
+}
+// section heads further down stick below the banner, not under it
+// (.compactWrap twice: beats the shell's .screen rule whatever the CSS order)
+:global(*):has(> .compactWrap.compactWrap) {
+  // the screen's entry animation (transform, fill "both") would otherwise stay in effect and make the screen the
+  // containing block of this fixed line, so it scrolled away; "backwards" ends the effect when the animation ends
+  animation-fill-mode: backwards;
+  // BUG-0035: --amrs-banner-h = the banner's measured height (set by CompactHeader; it grows when the name wraps)
+  --amrs-sticky-top: calc(var(--safe-t, 0px) + var(--amrs-nav-h, 0px) + 6px + var(--appbar-h, 0px) + 6px + var(--amrs-banner-h, 64px));
+}
+.compact {
+  display: flex;
+  flex-wrap: wrap; // BUG-0035: when name + chip do not fit (long name, large text), the chip goes under the name
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 56px; // grows when the name, the ID or a long allergy chip wraps: identity and safety text are never cut
+  padding: 4px 10px 4px 6px;
+  border-radius: var(--r-xl);
+  @include t.amrs-glass;
+}
+.compactLink {
+  @include t.amrs-focus-ring;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  // BUG-0035: the name keeps at least ~11 characters' room before the chip wraps under it (em: follows text size,
+  // so at 200 % text the identity takes the whole line and the chip its own)
+  flex: 1 1 11em;
+  min-width: min(100%, 11em);
+  min-height: 48px;
+  padding: 0 4px;
+  border-radius: var(--r-lg, 14px);
+  color: inherit;
+  text-decoration: none;
+}
+.compactAvatar,
+.compactPhoto {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+}
+.compactPhoto {
+  object-fit: cover;
+}
+.compactText {
+  display: grid;
+  min-width: 0;
+}
+// BUG-0035 (test plan AX-3 / S-13): name and ID are must-not-truncate: they wrap, never an ellipsis
+.compactName {
+  font: 600 var(--fs-md, 15px) / 1.25 var(--font-sans);
+  color: var(--ink);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.compactMeta {
+  @include t.amrs-small;
+  @include t.amrs-clinical-numbers;
+  color: var(--ink-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.compactChips {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+
+  > span {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+}

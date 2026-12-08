@@ -8,7 +8,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
-import { EmptyLine, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { ChoiceList, Field, List, ListRow, SkeletonList } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
@@ -201,8 +201,8 @@ export default function ImmunizationsSection({ result, patientUuid, chartBasePat
   // TASK-0029: no desktop chart link; "View all" expands the list in place (no phone immunizations screen yet).
   const [all, setAll] = useState(false);
   const add = onAdd ? (
-    <Button variant="secondary" size="sm" onClick={onAdd}>
-      {t('addImmunization', 'Add immunization')}
+    <Button variant="secondary" size="sm" onClick={onAdd} aria-label={t('addImmunization', 'Add immunization')}>
+      {t('add', 'Add')}
     </Button>
   ) : undefined;
   let content: React.ReactNode;
@@ -215,7 +215,7 @@ export default function ImmunizationsSection({ result, patientUuid, chartBasePat
   } else if (isLoading || !data) {
     content = <SectionSkeleton lines={2} label={t('loadingImmunizations', 'Loading immunizations')} />;
   } else if (data.length === 0) {
-    content = <EmptyLine action={add}>{t('noImmunizations', 'No immunizations recorded.')}</EmptyLine>;
+    content = <EmptyNote>{t('noImmunizations', 'No immunizations recorded.')}</EmptyNote>;
   } else {
     bare = true;
     content = (
@@ -237,12 +237,11 @@ export default function ImmunizationsSection({ result, patientUuid, chartBasePat
             </Button>
           </div>
         ) : null}
-        {add ? <div className={styles.actions}>{add}</div> : null}
       </>
     );
   }
   return (
-    <Section id="amrs-immunizations" title={t('immunizations', 'Immunizations')} count={data?.length || undefined} savedAtStamp={savedAtStamp} bare={bare}>
+    <Section id="amrs-immunizations" title={t('immunizations', 'Immunizations')} count={data?.length || undefined} savedAtStamp={savedAtStamp} bare={bare} action={error ? undefined : add}>
       {content}
     </Section>
   );

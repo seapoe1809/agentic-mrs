@@ -8,7 +8,7 @@
 import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useSession } from '@openmrs/esm-framework';
+import { useSession } from '../utils/server-text';
 import { Alert } from '../components/alert.component';
 import { SectionError } from '../components/section.component';
 import { Button, Card, kitStyles } from '../kit/primitives.component';

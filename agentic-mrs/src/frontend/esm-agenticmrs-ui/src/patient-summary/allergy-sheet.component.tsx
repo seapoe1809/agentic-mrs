@@ -5,7 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
 import { SectionError } from '../components/section.component';
@@ -40,16 +40,44 @@ export interface AllergySheetProps {
   onSave: (draft: AllergyDraft) => Promise<void>;
   /** Edit mode (TASK-0026 P5): the recorded allergy as a draft; `existing` must then leave it out. */
   initial?: AllergyDraft;
+  /**
+   * TASK-0037: the chart assistant's words ("allergic to penicillin, rash, severe"). Add mode only. The sheet opens
+   * with them filled in, matched to the server's own allergen and reaction lists; it never saves by itself.
+   */
+  prefill?: AllergyPrefill;
+}
+
+export interface AllergyPrefill {
+  allergen: string;
+  reaction?: string;
+  severity?: string;
 }
 
 const EMPTY: AllergyDraft = { reactions: [] };
+const SEVERITIES: Array<AllergySeverity> = ['mild', 'moderate', 'severe'];
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** The coded allergen with exactly this name (any case), else none: then the words go in the search box to choose. */
+export function matchAllergen(word: string, options: Array<AllergenOption>): AllergenOption | undefined {
+  return word.trim() ? options.find((o) => same(o.display, word)) : undefined;
+}
+
+/** A coded reaction with this name -> that chip; anything else -> "Other reaction" text, as said. */
+export function matchReaction(word: string | undefined, options: Array<ReactionOption>): { reactions: Array<ReactionOption>; otherReaction?: string } {
+  const w = (word ?? '').trim();
+  if (!w) {
+    return { reactions: [] };
+  }
+  const hit = options.find((o) => same(o.display, w));
+  return hit ? { reactions: [hit] } : { reactions: [], otherReaction: w };
+}
 
 export function useAllergenTypeWord() {
   const { t } = useTranslation();
   return (k: AllergenType) => ({ DRUG: t('allergenDrug', 'Medicine'), FOOD: t('allergenFood', 'Food'), ENVIRONMENT: t('allergenEnvironment', 'Environment') })[k];
 }
 
-export default function AllergySheet({ open, onClose, online, existing, allergens, reactions, onSave, initial }: AllergySheetProps) {
+export default function AllergySheet({ open, onClose, online, existing, allergens, reactions, onSave, initial, prefill: prefillProp }: AllergySheetProps) {
   const { t } = useTranslation();
   const typeWord = useAllergenTypeWord();
   const [d, setD] = useState<AllergyDraft>(EMPTY);
@@ -58,15 +86,34 @@ export default function AllergySheet({ open, onClose, online, existing, allergen
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<SaveError | null>(null);
 
+  const prefill = initial ? undefined : prefillProp;
+  const applied = useRef({ allergen: false, reaction: false });
   useEffect(() => {
     if (open) {
-      setD(initial ?? EMPTY);
-      setQuery('');
+      const sev = SEVERITIES.find((x) => x === prefill?.severity?.trim().toLowerCase());
+      setD(initial ?? (prefill ? { reactions: [], ...(sev ? { severity: sev } : {}) } : EMPTY));
+      setQuery(prefill?.allergen.trim() ?? '');
       setShowErrors(false);
       setError(null);
+      applied.current = { allergen: !prefill, reaction: !prefill };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when the sheet opens
   }, [open]);
+  // TASK-0037: the assistant's words -> the server's own options, once each list is there (unmatched: left to choose)
+  useEffect(() => {
+    if (open && prefill && !applied.current.allergen && (allergens.data || allergens.error)) {
+      applied.current.allergen = true;
+      const hit = matchAllergen(prefill.allergen, allergens.data ?? []);
+      if (hit) {
+        setD((p) => ({ ...p, allergen: hit }));
+      }
+    }
+    if (open && prefill && !applied.current.reaction && (reactions.data || reactions.error)) {
+      applied.current.reaction = true;
+      const r = matchReaction(prefill.reaction, reactions.data ?? []);
+      setD((p) => ({ ...p, reactions: r.reactions, ...(r.otherReaction ? { otherReaction: r.otherReaction } : {}) }));
+    }
+  }, [open, prefill, allergens.data, allergens.error, reactions.data, reactions.error]);
 
   const q = query.trim().toLowerCase();
   const matches = useMemo(() => (q.length >= 2 ? (allergens.data ?? []).filter((a) => a.display.toLowerCase().includes(q)).slice(0, 30) : []), [q, allergens.data]);
@@ -188,6 +235,11 @@ export default function AllergySheet({ open, onClose, online, existing, allergen
       }
     >
       <div className={styles.form}>
+        {prefill ? (
+          <Alert level="info" role="status" title={t('draftFromAssistant', 'Draft from Assistant: review before saving')}>
+            {t('allergyDraftBody', 'Words the app could not match are left for you to choose. Nothing is saved until you tap Save.')}
+          </Alert>
+        ) : null}
         <fieldset className={styles.group}>
           <legend>{t('allergen', 'Allergen')}</legend>
           {allergenBlock}

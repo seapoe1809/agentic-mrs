@@ -8,7 +8,8 @@
 import React from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useConfig, usePatient } from '@openmrs/esm-framework';
+import { useConfig } from '@openmrs/esm-framework';
+import { usePatient } from '../utils/server-text';
 import type { AgenticConfig, VitalsConceptConfig } from '../config-schema';
 import { AlertBadge } from '../components/alert.component';
 import { alertLevelForFlag, flagLevel, type FlagLevel, useFlagWord } from '../components/clinical-value.component';

@@ -15,6 +15,8 @@ import { Button, Card, kitStyles } from '../kit/primitives.component';
 import type { VitalKey, VitalsSummary } from '../resources/patient-summary.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { formatClinicalDateTime, formatValueUnit } from '../utils/format';
+import { useConfig } from '@openmrs/esm-framework';
+import { ageInWords, isStale } from '../patient-summary/stale';
 import styles from './vitals-sections.scss';
 
 /**
@@ -27,14 +29,19 @@ export function LatestVitals({
   unitLabels,
   onOpenHistory,
   now,
+  staleHours,
 }: {
   latest: TrackedResult<VitalsSummary>;
   criticalCodes: Array<string>;
   unitLabels: Record<string, string>;
   onOpenHistory?: () => void;
   now?: Date;
+  /** TASK-0036 #5: older than this = "Old" (default: config staleVitalsHours). */
+  staleHours?: number;
 }) {
   const { t } = useTranslation();
+  const config = useConfig<{ staleVitalsHours?: number }>();
+  const staleAfter = staleHours ?? config?.staleVitalsHours ?? 24;
   const flagWord = useFlagWord();
   const unit = (u?: string) => (u ? (unitLabels[u] ?? u) : undefined);
   const data = latest.data;
@@ -82,9 +89,16 @@ export function LatestVitals({
         items.push({ key: k, label, value: o.value, unit: unit(o.unit), level: flagLevel(o.interpretationCode, criticalCodes) });
       }
     }
+    const stale = isStale(data.lastRecorded, staleAfter, now);
     body = (
       <Card className={styles.latestCard}>
-        <dl className={styles.latestGrid} data-testid="latest-vitals">
+        {stale ? (
+          <p className={styles.staleLine} data-testid="vitals-stale">
+            <AlertBadge level="warning">{t('oldWord', 'Old')}</AlertBadge>
+            <span>{t('vitalsOldLineAgo', 'Recorded {{ago}}. Not today’s values.', { ago: ageInWords(data.lastRecorded, t, now) })}</span>
+          </p>
+        ) : null}
+        <dl className={stale ? `${styles.latestGrid} ${styles.latestStale}` : styles.latestGrid} data-testid="latest-vitals">
           {items.map((x) => {
             const alert = alertLevelForFlag(x.level);
             return (

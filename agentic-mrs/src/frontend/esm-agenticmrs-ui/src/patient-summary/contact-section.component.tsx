@@ -10,7 +10,7 @@ import { useTranslation } from '../utils/i18n';
 import { useConfig } from '@openmrs/esm-framework';
 import type { AgenticConfig } from '../config-schema';
 import { Alert } from '../components/alert.component';
-import { EmptyLine, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { Field } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
@@ -57,6 +57,9 @@ export function ContactSectionView({ contact, online, canEdit = true, savedAtSta
   const [editing, setEditing] = useState(false);
   const c = contact.data;
   const open = () => setEditing(true);
+  const hasContact = Boolean(
+    c && (c.phone || [c.address.address1, c.address.address2, c.address.cityVillage, c.address.stateProvince, c.address.postalCode, c.address.country].some(Boolean)),
+  );
 
   let body: React.ReactNode;
   if (contact.error && !c) {
@@ -67,17 +70,7 @@ export function ContactSectionView({ contact, online, canEdit = true, savedAtSta
     const addressLines = [c.address.address1, c.address.address2, [c.address.cityVillage, c.address.stateProvince, c.address.postalCode].filter(Boolean).join(', '), c.address.country].filter(Boolean);
     body =
       !c.phone && addressLines.length === 0 ? (
-        <EmptyLine
-          action={
-            canEdit ? (
-              <Button variant="moss" onClick={open}>
-                {t('addContact', 'Add contact details')}
-              </Button>
-            ) : undefined
-          }
-        >
-          {t('noContact', 'No phone or address recorded.')}
-        </EmptyLine>
+        <EmptyNote>{t('noContact', 'No phone or address recorded.')}</EmptyNote>
       ) : (
         <div style={{ display: 'grid', gap: 6 }}>
           <p>
@@ -88,19 +81,24 @@ export function ContactSectionView({ contact, online, canEdit = true, savedAtSta
             <span className={kitStyles.small}>{t('address', 'Address')}: </span>
             {addressLines.length ? addressLines.join(' · ') : t('notRecorded', 'Not recorded')}
           </p>
-          {canEdit ? (
-            <div>
-              <Button variant="secondary" size="sm" onClick={open}>
-                {t('editContact', 'Edit contact details')}
-              </Button>
-            </div>
-          ) : null}
         </div>
       );
   }
 
   return (
-    <Section id="amrs-contact" title={t('contactDetails', 'Contact details')} savedAtStamp={savedAtStamp}>
+    <Section
+      id="amrs-contact"
+      title={t('contactDetails', 'Contact details')}
+      savedAtStamp={savedAtStamp}
+      action={
+        // TASK-0036 #9: one section pattern, the action in the head
+        canEdit && c ? (
+          <Button variant="secondary" size="sm" onClick={open} aria-label={hasContact ? t('editContact', 'Edit contact details') : t('addContact', 'Add contact details')}>
+            {hasContact ? t('edit', 'Edit') : t('add', 'Add')}
+          </Button>
+        ) : undefined
+      }
+    >
       {body}
       <ContactEditSheet open={editing} onClose={() => setEditing(false)} contact={c} online={online} onSave={onSave} />
     </Section>

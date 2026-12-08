@@ -282,7 +282,7 @@ test.describe('ui-tester t29 episode of care @uitester @t29', () => {
       }
     });
     await openSummary(page, app, p.uuid);
-    await app.tap(page.getByRole('button', { name: 'Episode of care' }));
+    await app.tap(page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */);
     const sheet = page.getByRole('dialog', { name: 'Episode of care' });
     const start = sheet.getByLabel('Start date');
     await expect(start).toHaveValue(today());
@@ -299,7 +299,7 @@ test.describe('ui-tester t29 episode of care @uitester @t29', () => {
     expect(await openEpisodes(api, p.uuid)).toHaveLength(1);
 
     // change start date (yesterday): one write
-    await app.tap(page.getByRole('button', { name: 'Episode of care' }));
+    await app.tap(page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */);
     await expect(sheet.getByText(t1)).toBeVisible();
     await axe(page, 'episode sheet open episode');
     await sheet.getByLabel('Start date').fill(daysFromNow(-1));
@@ -331,7 +331,7 @@ test.describe('ui-tester t29 episode of care @uitester @t29', () => {
     await axe(page, 'notes by episode');
 
     await openSummary(page, app, p.uuid);
-    await app.tap(page.getByRole('button', { name: 'Episode of care' }));
+    await app.tap(page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */);
     await expect(sheet.getByRole('heading', { name: /^In this episode \([1-9]\d*\)$/ })).toBeVisible();
 
     // start a new one: a date before the open one's start is refused; today = end current + start new (2 writes, 1 tap)
@@ -358,7 +358,7 @@ test.describe('ui-tester t29 episode of care @uitester @t29', () => {
     expect.soft(badge).not.toMatch(/&amp;|&#x2F;|&#39;/);
 
     // end: before start refused, today ends it (1 write)
-    await app.tap(page.getByRole('button', { name: 'Episode of care' }));
+    await app.tap(page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */);
     await app.tap(sheet.getByRole('button', { name: 'End episode' }));
     await sheet.getByLabel('End date').fill(daysFromNow(-5));
     await expect(sheet.getByText('The end date is before the start date.')).toBeVisible();
@@ -388,7 +388,7 @@ test.describe('ui-tester t29 episode of care @uitester @t29', () => {
 
     // (a) stale sheet: the phone opened the sheet with no episode; another user starts one; the phone taps Start
     await openSummary(page, app, p.uuid);
-    await app.tap(page.getByRole('button', { name: 'Episode of care' }));
+    await app.tap(page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */);
     const sheet = page.getByRole('dialog', { name: 'Episode of care' });
     await expect(sheet.getByRole('button', { name: 'Start episode' })).toBeVisible();
     expect((await enrol(`${tag} other user`)).status()).toBe(201);
@@ -429,8 +429,8 @@ test.describe('ui-tester t29 episode of care @uitester @t29', () => {
     expect(reopen.status(), 'BUG-0026: re-open A while B is open is refused').toBe(400);
     expect(reopenBody).toContain('agenticmrsepisodes.error.openEnrollmentExists');
     expect(await openEpisodes(api, p.uuid), 'A stays completed after the 400').toHaveLength(1);
-    // Seed legacy state: switch the rule off for the seeding write only (GP set to "," = no listed programs; an
-    // empty value is stored as null and falls back to the default list), then always restore the original value.
+    // Seed legacy state: switch the rule off for the seeding write only (GP set to "," = no listed programs; since
+    // BUG-0027 an empty/null value is also "no rule"), then always restore the original value.
     const gpUrl = `${REST}/systemsetting/${SINGLE_OPEN_GP}`;
     const gpOrig = ((await (await api.get(`${gpUrl}?v=full`)).json()).value ?? null) as string | null;
     expect(gpOrig, 'rule GP has a value before seeding').toBeTruthy();
@@ -452,7 +452,7 @@ test.describe('ui-tester t29 episode of care @uitester @t29', () => {
     expect(await openEpisodes(api, p.uuid)).toHaveLength(2);
     await openSummary(page, app, p.uuid);
     const badges = await page.getByText(new RegExp(`^Episode: ${tag} [AB] · since`)).count();
-    await app.tap(page.getByRole('button', { name: 'Episode of care' }));
+    await app.tap(page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */);
     await expect(sheet).toBeVisible();
     await page.waitForTimeout(800);
     const shownA = await sheet.getByText(`${tag} A`, { exact: true }).count();
@@ -493,7 +493,7 @@ test.describe('ui-tester t29 episode of care @uitester @t29', () => {
     let status = 400;
     await page.route('**/ws/rest/v1/programenrollment', (r) => (r.request().method() === 'POST' ? r.fulfill({ status, json: { error: { message: '[null]' } } }) : r.fallback()));
     await openSummary(page, app, p.uuid);
-    await app.tap(page.getByRole('button', { name: 'Episode of care' }));
+    await app.tap(page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */);
     const sheet = page.getByRole('dialog', { name: 'Episode of care' });
     await app.tap(sheet.getByRole('button', { name: 'Start episode' }));
     await expect(sheet.getByText(/they overlap another episode/)).toBeVisible();
@@ -508,7 +508,7 @@ test.describe('ui-tester t29 episode of care @uitester @t29', () => {
     body = { error: { message: '[null]' } };
     if (!(await sheet.getByRole('button', { name: 'Start episode' }).isVisible().catch(() => false))) {
       await page.keyboard.press('Escape');
-      await app.tap(page.getByRole('button', { name: 'Episode of care' }));
+      await app.tap(page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */);
     }
     status = 500;
     await app.tap(sheet.getByRole('button', { name: 'Start episode' }));
@@ -533,7 +533,7 @@ test.describe('ui-tester t29 episode of care @uitester @t29', () => {
     await page.screenshot({ path: `artifacts/ut29/enrollments-500-${info.project.name}.png`, fullPage: true });
     const card = page.getByRole('region', { name: /^Care plan/ });
     await expect(card.getByText("Care plans didn't load. Try again.")).toBeVisible();
-    const epBtn = page.getByRole('button', { name: 'Episode of care' });
+    const epBtn = page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */;
     if (await epBtn.count()) {
       await app.tap(epBtn);
       await expect(sheet.getByText("Episodes didn't load. Try again.")).toBeVisible();
@@ -675,7 +675,7 @@ test.describe('ui-tester t29 care plan @uitester @t29', () => {
     const card = page.getByRole('region', { name: /^Care plan/ });
 
     // proxy = another (synthetic) patient
-    await app.tap(card.getByRole('button', { name: 'Set health care proxy' }));
+    await app.tap(page.locator('#amrs-careteam').getByRole('button', { name: 'Set health care proxy' }) /* TASK-0036 #9: Care team section */);
     const proxy = page.getByRole('dialog', { name: 'Set health care proxy' });
     await proxy.getByLabel('Search by name').fill(other.name.split(' ')[0]);
     await app.tap(proxy.getByRole('button', { name: new RegExp(`^Choose ${other.name}`) }).first());
@@ -684,27 +684,27 @@ test.describe('ui-tester t29 care plan @uitester @t29', () => {
     await expect(page.getByText('Saved.', { exact: true }).first()).toBeVisible();
     await page.waitForTimeout(800);
     expect(ids(app.writes), 'double tap on Save (proxy)').toEqual(['POST /ws/rest/v1/relationship']);
-    await expect(card.getByRole('group', { name: 'Health care proxy' })).toContainText(other.name);
+    await expect(page.locator('#amrs-careteam').getByRole('group', { name: 'Health care proxy' }) /* TASK-0036 #9: Care team section */).toContainText(other.name);
 
     // specialist
     const spec = provs[0].person.display as string;
-    await app.tap(card.getByRole('button', { name: 'Add specialist' }));
+    await app.tap(page.locator('#amrs-careteam').getByRole('button', { name: 'Add specialist' }) /* TASK-0036 #9: Care team section */);
     const sp = page.getByRole('dialog', { name: 'Add specialist' });
     await sp.getByLabel('Search by name').fill(spec.split(' ')[0]);
     await app.tap(sp.getByRole('button', { name: new RegExp(`^Choose ${spec}`) }).first());
     await app.tap(sp.getByRole('button', { name: 'Save' }));
-    await expect(card.getByRole('group', { name: 'Specialists and clinicians seen' })).toContainText(spec);
+    await expect(page.locator('#amrs-careteam').getByRole('group', { name: 'Specialists and clinicians seen' }) /* TASK-0036 #9: Care team section */).toContainText(spec);
 
     // PCP twice -> exactly one active PCP relationship
     for (const pr of [provs[0], provs[1]]) {
       const nm = pr.person.display as string;
-      await app.tap(card.getByRole('button', { name: 'Change primary care provider' }));
+      await app.tap(page.locator('#amrs-careteam').getByRole('button', { name: 'Change primary care provider' }) /* TASK-0036 #9: Care team section */);
       const role = page.getByRole('dialog', { name: 'Primary care provider' });
       await role.getByLabel('Search by name').fill(nm.split(' ')[0]);
       await app.tap(role.getByRole('button', { name: new RegExp(`^Choose ${nm}`) }).first());
       await app.tap(role.getByRole('button', { name: 'Save' }));
       await expect(role).toHaveCount(0);
-      await expect(card.getByRole('group', { name: 'Primary care provider' })).toContainText(nm);
+      await expect(page.locator('#amrs-careteam').getByRole('group', { name: 'Primary care provider' }) /* TASK-0036 #9: Care team section */).toContainText(nm);
     }
     const rels = (await (await api.get(`${REST}/relationship?person=${p.uuid}&v=custom:(uuid,endDate,relationshipType:(uuid))`)).json()).results ?? [];
     const activePcp = rels.filter((r: { endDate: string | null; relationshipType: { uuid: string } }) => r.relationshipType.uuid === PCP_TYPE && !r.endDate);
@@ -876,13 +876,13 @@ test.describe('ui-tester t29 personas / a11y / text size @uitester @t29', () => 
       const checks: Array<[string, () => Promise<number>]> = [
         ['carePlan.add', () => card.getByRole('button', { name: 'Add care plan' }).count()],
         ['carePlan.aiSummary', () => card.getByRole('button', { name: 'Summarise with AI' }).count()],
-        ['proxy.edit', () => card.getByRole('button', { name: 'Set health care proxy' }).count()],
-        ['pcp.edit', () => card.getByRole('button', { name: 'Change primary care provider' }).count()],
-        ['careTeam.add', () => card.getByRole('button', { name: 'Add specialist' }).count()],
+        ['proxy.edit', () => page.locator('#amrs-careteam').getByRole('button', { name: 'Set health care proxy' }) /* TASK-0036 #9: Care team section */.count()],
+        ['pcp.edit', () => page.locator('#amrs-careteam').getByRole('button', { name: 'Change primary care provider' }) /* TASK-0036 #9: Care team section */.count()],
+        ['careTeam.add', () => page.locator('#amrs-careteam').getByRole('button', { name: 'Add specialist' }) /* TASK-0036 #9: Care team section */.count()],
         ['family.link', () => family.getByRole('button', { name: 'Link family member' }).count()],
       ];
       if (!hasOpen) {
-        checks.push(['episode.start', () => page.getByRole('button', { name: 'Episode of care' }).count()]);
+        checks.push(['episode.start', () => page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */.count()]);
       }
       const got: Record<string, number> = {};
       for (const [id, f] of checks) {
@@ -897,7 +897,7 @@ test.describe('ui-tester t29 personas / a11y / text size @uitester @t29', () => 
       if (!value && got['pcp.edit']) {
         await page.keyboard.press('Escape');
         await expect(sheet).toHaveCount(0);
-        await card.getByRole('button', { name: 'Change primary care provider' }).click();
+        await page.locator('#amrs-careteam').getByRole('button', { name: 'Change primary care provider' }) /* TASK-0036 #9: Care team section */.click();
         await page.waitForTimeout(800);
         note('persona0-pcp-tap-opens-sheet', String(await page.getByRole('dialog', { name: 'Primary care provider' }).count()));
       }
@@ -924,7 +924,7 @@ test.describe('ui-tester t29 personas / a11y / text size @uitester @t29', () => 
       ['identity', () => page.getByRole('button', { name: `Photo and details of ${p.name}` }).click(), 'Photo and details'],
       ['care plan add', () => page.getByRole('button', { name: 'Add care plan' }).click(), 'Add care plan'],
       ['family link', () => page.getByRole('region', { name: /^Family/ }).getByRole('button', { name: 'Link family member' }).click(), 'Link family member'],
-      ['episode', () => page.getByRole('button', { name: 'Episode of care' }).click(), 'Episode of care'],
+      ['episode', () => page.locator('#amrs-episodes').getByRole('button', { name: /^(Start|Manage) episode( of care)?$/ }) /* TASK-0036: in the Episodes section */.click(), 'Episode of care'],
     ];
     for (const [what, open, title] of sheets) {
       await open();
@@ -960,7 +960,8 @@ test.describe('ui-tester t29 personas / a11y / text size @uitester @t29', () => 
     await openSummary(page, app, p.uuid);
     await page.waitForTimeout(1500);
     const card = page.getByRole('region', { name: /^Care plan/ });
-    const retry = await card.getByRole('button', { name: /Try again/ }).count();
+    // TASK-0036 #9: relationships (proxy, PCP, specialists) moved to the Care team section
+    const retry = (await card.getByRole('button', { name: /Try again/ }).count()) + (await page.locator('#amrs-careteam').getByRole('button', { name: /Try again/ }).count());
     note('careplan-retry-buttons', String(retry));
     await page.screenshot({ path: `artifacts/ut29/careplan-errors-${info.project.name}.png`, fullPage: true });
     expect(retry).toBeGreaterThanOrEqual(3);

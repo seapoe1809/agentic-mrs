@@ -52,11 +52,16 @@ export interface EpisodeSheetProps {
   onStart: (d: { date: string; title: string; replacing?: Episode }) => Promise<void>;
   onChangeStart: (e: Episode, date: string) => Promise<void>;
   onEnd: (e: Episode, date: string) => Promise<void>;
+  /**
+   * TASK-0037: opened by the chart assistant ("start an episode for antenatal care" / "end the episode"): opens on the
+   * Start form with the name filled in, or on End for the open episode. The Start / End tap is still the only write.
+   */
+  preset?: { action: 'start' | 'end'; name?: string };
 }
 
 type Mode = 'view' | 'start' | 'end';
 
-export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart, canEnd, onStart, onChangeStart, onEnd }: EpisodeSheetProps) {
+export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart, canEnd, onStart, onChangeStart, onEnd, preset }: EpisodeSheetProps) {
   const { t } = useTranslation();
   // BUG-0017: every open episode is shown (core allows overlaps; made on the desktop or another phone), each with End.
   const openEps = (episodes.data ?? []).filter((e) => e.open);
@@ -72,11 +77,12 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
   const busy = useRef(false);
   useEffect(() => {
     if (open) {
-      setMode(current ? 'view' : 'start');
+      const endNow = preset?.action === 'end' && current;
+      setMode(preset?.action === 'start' ? 'start' : endNow ? 'end' : current ? 'view' : 'start');
       setDate(todayIso());
       setStartDate(current?.start ?? '');
-      setTitle('');
-      setEndTarget(undefined);
+      setTitle(preset?.action === 'start' ? (preset.name?.trim().slice(0, 255) ?? '') : '');
+      setEndTarget(endNow ? current : undefined);
       setState('idle');
     }
     // reset when the sheet opens only
@@ -162,6 +168,15 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
   return (
     <Sheet open={open} onClose={onClose} title={t('episodeOfCare', 'Episode of care')} footer={footer}>
       <div className={styles.formGrid}>
+        {preset && mode !== 'view' ? (
+          <Alert level="info" role="status" title={t('draftFromAssistant', 'Draft from Assistant: review before saving')}>
+            {mode === 'end'
+              ? t('episodeEndDraftBody', 'Nothing changes until you tap End episode.')
+              : current
+                ? t('episodeReplaceDraftBody', 'Nothing is saved until you tap End current and start.')
+                : t('episodeStartDraftBody', 'Nothing is saved until you tap Start episode.')}
+          </Alert>
+        ) : null}
         {episodes.error && !episodes.data ? (
           <SectionError message={t('episodesFailed', "Episodes didn't load. Try again.")} onRetry={episodes.retry} />
         ) : !episodes.data ? (

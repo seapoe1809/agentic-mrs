@@ -8,7 +8,8 @@
 import { useCallback, useState } from 'react';
 import dayjs from 'dayjs';
 import useSWR from 'swr';
-import { fhirBaseUrl, openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { fhirBaseUrl, restBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import type { FhirObservation } from './fhir-types';
 import { PAGE_SIZE, type PagedResult, usePagedSWR } from './paging';
 import { mapObservation, type ObservationItem } from './patient-summary.resource';

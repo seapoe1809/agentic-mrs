@@ -395,6 +395,7 @@
   align-items: center;
   gap: 6px;
   min-height: 36px;
+  max-width: calc(100vw - 2 * var(--gutter)); // a long label (an episode title can be 255 characters) never runs off screen
   padding: 0 14px;
   border: 0;
   border-radius: var(--r-pill);
@@ -434,6 +435,13 @@
   .chipNum {
     font-variant-numeric: tabular-nums;
     opacity: 0.9;
+  }
+  .chipText {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.3;
   }
 }
 .dot {
@@ -497,6 +505,14 @@
 }
 .rowNoLead {
   grid-template-columns: minmax(0, 1fr) auto;
+}
+// TASK-0037: the row the assistant pointed at (e.g. "stop the metformin"): accent ring + soft fill, paired with a
+// "From Assistant" badge in the row (colour is never the only signal). Static: no animation to miss or to distract.
+.rowHighlight {
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+  scroll-margin-block: 96px;
 }
 // TASK-0027: without a lead the extras line spans the whole row; in the end column alone a long badge
 // ("Earlier result critical: 7.3 mmol/L · Today 08:33") widened that column and squeezed the title to one letter a line
@@ -594,6 +610,17 @@
     margin: 0;
     font-size: 16px;
   }
+}
+// TASK-0036 #9: head with one trailing action (sm pill, 48 px hit area via the button's ::after)
+.sectionHeadWithAction {
+  align-items: center;
+  padding-bottom: 10px;
+}
+.sectionHeadEnd {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }
 .section {
   display: grid;

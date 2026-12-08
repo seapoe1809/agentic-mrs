@@ -5,9 +5,12 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
-import { useConfig, usePatient, useSession } from '@openmrs/esm-framework';
+import { fhirBaseUrl, useConfig } from '@openmrs/esm-framework';
+import { type Bundle, entries } from '../resources/fhir-types';
+import { useTrackedSWR } from '../resources/use-tracked-swr';
+import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import type { BannerPatient } from '../components/patient-banner-compact.component';
 import { displayName } from '../components/patient-banner-compact.component';
@@ -49,13 +52,17 @@ import {
   useConditionRecords,
   useDiagnosisSearch,
 } from '../resources/conditions.resource';
-import AllergySheet, { useAllergenTypeWord } from '../patient-summary/allergy-sheet.component';
+import AllergySheet, { type AllergyPrefill, useAllergenTypeWord } from '../patient-summary/allergy-sheet.component';
+import { useAssistantDraftEvent } from '../assistant/use-assistant-draft';
+import { Alert, AlertBadge } from '../components/alert.component';
 import DiagnosesSheet from '../patient-summary/diagnoses-sheet.component';
 import { OfflineNote, type SaveError, SaveErrorAlert, dateProblem, datePart, todayIso, toSaveError } from '../patient-summary/edit-common';
 import { formatDisplayDate } from '../utils/format';
 import editStyles from '../patient-summary/summary-edit.scss';
+import allergyStyles from './chart.scss';
 
 const day = (iso: string | undefined) => formatDisplayDate(datePart(iso));
+const SEV_ORDER: Record<string, number> = { severe: 0, moderate: 1, mild: 2 };
 
 /** One confirm-tap write inside a sheet: busy flag, error kept, sheet closes on success. */
 function useWrite(onDone: () => void) {
@@ -114,6 +121,8 @@ export interface AllergiesViewProps extends ChartScreenBase {
   onDelete: (r: AllergyRecord) => Promise<void>;
   /** Recorded allergy status (TASK-0027): "No known allergies" and "Allergies not recorded" are different facts. */
   allergyStatus?: AllergyStatus;
+  /** TASK-0037: the chart assistant's add_allergy draft: Add allergy opens prefilled; only its Save tap writes. */
+  assistantDraft?: AllergyPrefill & { seq: number };
 }
 
 const asItems = (rs: Array<AllergyRecord>): Array<AllergyItem> =>
@@ -123,13 +132,46 @@ const asItems = (rs: Array<AllergyRecord>): Array<AllergyItem> =>
  * Allergies (TASK-0026 P5; desktop "Allergies"): every recorded allergy, most severe first. Tap one to edit or delete
  * it; Add allergy opens the same sheet as the summary. One write per confirm tap.
  */
-export function AllergiesView({ patientUuid, patient, patientLoading, activeVisit, online, records, can, useOptions, onAdd, onUpdate, onDelete, allergyStatus }: AllergiesViewProps) {
+export function AllergiesView({
+  patientUuid,
+  patient,
+  patientLoading,
+  activeVisit,
+  online,
+  records,
+  can,
+  useOptions,
+  onAdd,
+  onUpdate,
+  onDelete,
+  allergyStatus,
+  assistantDraft,
+}: AllergiesViewProps) {
   const { t } = useTranslation();
   const typeWord = useAllergenTypeWord();
   const [open, setOpen] = useState<AllergyRecord | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [editing, setEditing] = useState<AllergyRecord | null>(null);
   const [adding, setAdding] = useState(false);
+  const [prefill, setPrefill] = useState<AllergyPrefill | undefined>();
+  const [noAddAccess, setNoAddAccess] = useState(false);
+  const handled = useRef(0);
+  useEffect(() => {
+    if (!assistantDraft || handled.current === assistantDraft.seq) {
+      return;
+    }
+    handled.current = assistantDraft.seq;
+    if (!can.add) {
+      setNoAddAccess(true);
+      return;
+    }
+    const { seq: _s, ...words } = assistantDraft;
+    setOpen(null);
+    setEditing(null);
+    setPrefill(words);
+    setAdding(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per assistant draft
+  }, [assistantDraft?.seq]);
   const { busy, error, setError, run } = useWrite(() => setOpen(null));
   const options = useOptions(adding || Boolean(editing));
   const rows = records.data ?? [];
@@ -163,16 +205,40 @@ export function AllergiesView({ patientUuid, patient, patientLoading, activeVisi
     body = (
       <Section title={t('allergies', 'Allergies')} meta={String(rows.length)}>
         <List label={t('allergies', 'Allergies')}>
-          {rows.map((r) => (
-            <ListRow
-              key={r.uuid}
-              title={r.name}
-              subtitle={[r.reactions.map((x) => x.display).join(', '), r.comment].filter(Boolean).join(' · ') || typeWord(r.type)}
-              end={sevWord(r)}
-              onClick={() => setOpen(r)}
-              ariaLabel={t('openAllergy', 'Open {{name}}, {{severity}}', { name: r.name, severity: sevWord(r) ?? '', interpolation: { escapeValue: false } })}
-            />
-          ))}
+          {[...rows]
+            // TASK-0036 #15: severe first (then moderate, mild, not recorded); the server order inside each
+            .map((r, i) => ({ r, i }))
+            .sort((a, b) => (SEV_ORDER[a.r.severity ?? ''] ?? 3) - (SEV_ORDER[b.r.severity ?? ''] ?? 3) || a.i - b.i)
+            .map(({ r }) => {
+              const reactions = r.reactions.map((x) => x.nonCoded?.trim() || x.display).filter(Boolean).join(', ');
+              const sev = sevWord(r);
+              return (
+                <ListRow
+                  key={r.uuid}
+                  title={r.name}
+                  subtitle={
+                    <span className={allergyStyles.allergyText}>
+                      <span className={allergyStyles.allergyReactions}>{reactions ? t('reactionsList', 'Reactions: {{list}}', { list: reactions }) : t('noReactionsRecorded', 'Reactions not recorded')}</span>
+                      {r.comment ? <span>{r.comment}</span> : null}
+                      <span>{typeWord(r.type)}</span>
+                    </span>
+                  }
+                  extra={
+                    <AlertBadge level={r.severity === 'severe' ? 'critical' : r.severity === 'moderate' ? 'warning' : r.severity === 'mild' ? 'info' : 'neutral'}>
+                      {sev ?? t('severityNotRecorded', 'Severity not recorded')}
+                    </AlertBadge>
+                  }
+                  onClick={() => setOpen(r)}
+                  ariaLabel={[
+                    t('openAllergy', 'Open {{name}}, {{severity}}', { name: r.name, severity: sev ?? t('severityNotRecorded', 'Severity not recorded'), interpolation: { escapeValue: false } }),
+                    reactions,
+                    r.comment,
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}
+                />
+              );
+            })}
         </List>
       </Section>
     );
@@ -229,6 +295,9 @@ export function AllergiesView({ patientUuid, patient, patientLoading, activeVisi
       }
     >
       <PatientHeader patientUuid={patientUuid} patient={patient} isLoading={patientLoading} visit={activeVisit} />
+      {noAddAccess ? (
+        <Alert level="info" role="status" onDismiss={() => setNoAddAccess(false)} title={t('noAllergyAccess', "You don't have access to record allergies. Ask your clinic admin if you need it.")} />
+      ) : null}
       {body}
       <Sheet open={Boolean(open)} onClose={() => setOpen(null)} title={open?.name ?? ''} kicker={open ? typeWord(open.type) : undefined} footer={footer}>
         {open ? (
@@ -262,12 +331,14 @@ export function AllergiesView({ patientUuid, patient, patientLoading, activeVisi
         onClose={() => {
           setAdding(false);
           setEditing(null);
+          setPrefill(undefined);
         }}
         online={online}
         existing={asItems(rows.filter((r) => r.uuid !== editing?.uuid))}
         allergens={options.allergens}
         reactions={options.reactions}
         initial={editing ? recordToDraft(editing) : undefined}
+        prefill={editing ? undefined : prefill}
         onSave={(d) => (editing ? onUpdate(editing, d) : onAdd(d))}
       />
     </AppShell>
@@ -288,8 +359,11 @@ export function AllergiesScreen({ patientUuid }: { patientUuid: string }) {
     allergens: useAllergenOptions(editing, enabled),
     reactions: useReactionOptions(editing, enabled),
   });
+  const ev = useAssistantDraftEvent();
+  const a = ev?.draft.allergy;
   return (
     <AllergiesView
+      assistantDraft={a && typeof a.allergen === 'string' && a.allergen.trim() ? { ...a, seq: ev.seq } : undefined}
       patientUuid={patientUuid}
       patient={patient as BannerPatient | undefined}
       patientLoading={isLoading}
@@ -318,6 +392,75 @@ export function AllergiesScreen({ patientUuid }: { patientUuid: string }) {
   );
 }
 
+// ================= Procedures (surgical history), read only — TASK-0036 #20 =================
+
+export interface ProcedureItem {
+  id: string;
+  name: string;
+  /** performedDateTime, or the start of performedPeriod. */
+  date?: string;
+  status?: string;
+}
+
+interface FhirProcedure {
+  id: string;
+  status?: string;
+  code?: { text?: string; coding?: Array<{ display?: string }> };
+  performedDateTime?: string;
+  performedPeriod?: { start?: string };
+}
+
+export function mapProcedures(bundle: Bundle<FhirProcedure> | undefined): Array<ProcedureItem> {
+  return entries(bundle)
+    .filter((p) => p.status !== 'entered-in-error')
+    .map((p) => ({
+      id: p.id,
+      name: p.code?.text || p.code?.coding?.find((c) => c.display)?.display || '',
+      date: p.performedDateTime ?? p.performedPeriod?.start,
+      status: p.status,
+    }))
+    .filter((p) => p.name)
+    .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+}
+
+/** The server lists FHIR Procedure in its capability statement (fhir2 here does not: then nothing is asked, no 404). */
+export function hasProcedureResource(meta: { rest?: Array<{ resource?: Array<{ type?: string }> }> } | undefined): boolean {
+  return Boolean(meta?.rest?.some((r) => r.resource?.some((x) => x.type === 'Procedure')));
+}
+
+/** Procedures for the patient, or [] when the server has no Procedure resource; errors hide the group (never block). */
+export function useProcedures(patientUuid: string): TrackedResult<Array<ProcedureItem>> {
+  const meta = useTrackedSWR<{ rest?: Array<{ resource?: Array<{ type?: string }> }> }, boolean>(`${fhirBaseUrl}/metadata?_summary=true` /* the O3 fetch adds _summary=data, and HAPI refuses _summary with _elements */, hasProcedureResource);
+  const list = useTrackedSWR<Bundle<FhirProcedure>, Array<ProcedureItem>>(
+    meta.data && patientUuid ? `${fhirBaseUrl}/Procedure?patient=${patientUuid}&_count=100&_summary=data` : null,
+    mapProcedures,
+  );
+  return meta.data === false ? { ...list, data: [] } : list;
+}
+
+/** Read-only Procedures group under the problems; hidden when there are none or they did not load. */
+export function ProceduresGroup({ procedures }: { procedures?: TrackedResult<Array<ProcedureItem>> }) {
+  const { t } = useTranslation();
+  const rows = procedures?.data ?? [];
+  if (!rows.length) {
+    return null;
+  }
+  return (
+    <Section title={t('procedures', 'Procedures')} meta={String(rows.length)}>
+      <List label={t('procedures', 'Procedures')}>
+        {rows.map((p) => (
+          <ListRow
+            key={p.id}
+            title={p.name}
+            subtitle={p.date ? day(p.date) : t('procedureDateUnknown', 'Date not recorded')}
+            ariaLabel={[p.name, p.date ? day(p.date) : t('procedureDateUnknown', 'Date not recorded')].join(', ')}
+          />
+        ))}
+      </List>
+    </Section>
+  );
+}
+
 // ================= Problems (conditions) =================
 
 export interface ProblemsViewProps extends ChartScreenBase {
@@ -330,13 +473,15 @@ export interface ProblemsViewProps extends ChartScreenBase {
   onAddClick: () => void;
   children?: React.ReactNode;
   now?: Date;
+  /** TASK-0036 #20: read-only surgical history (FHIR Procedure); absent / empty = no group. */
+  procedures?: TrackedResult<Array<ProcedureItem>>;
 }
 
 /**
  * Problems (TASK-0026 P5; desktop "Conditions"): active problems, then resolved ones. Tap one to mark it resolved
  * (with the date), active again, or delete it. One write per confirm tap.
  */
-export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit, online, records, can, onResolve, onReactivate, onDelete, onAddClick, children, now }: ProblemsViewProps) {
+export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit, online, records, can, onResolve, onReactivate, onDelete, onAddClick, children, now, procedures }: ProblemsViewProps) {
   const { t } = useTranslation();
   const today = todayIso(now);
   const [open, setOpen] = useState<ConditionRecord | null>(null);
@@ -484,6 +629,7 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
     >
       <PatientHeader patientUuid={patientUuid} patient={patient} isLoading={patientLoading} visit={activeVisit} />
       {body}
+      <ProceduresGroup procedures={procedures} />
       <Sheet
         open={Boolean(open)}
         onClose={() => setOpen(null)}
@@ -551,6 +697,7 @@ export function ProblemsScreen({ patientUuid }: { patientUuid: string }) {
   const show = useShowButton();
   const revalidate = useRevalidatePatient();
   const records = useConditionRecords(patientUuid);
+  const procedures = useProcedures(patientUuid);
   const [adding, setAdding] = useState(false);
   const useSearch = (q: string) => useDiagnosisSearch(q, config.summaryEditing?.diagnosisConceptClassUuid);
   const done = async (msg: string) => {
@@ -565,6 +712,7 @@ export function ProblemsScreen({ patientUuid }: { patientUuid: string }) {
       activeVisit={useActiveVisit(patientUuid).data}
       online={online}
       records={records}
+      procedures={procedures}
       can={{ add: show('diagnosis.add'), edit: show('condition.edit'), delete: show('condition.delete') }}
       onResolve={async (c, endDate) => {
         await setConditionStatus(c.uuid, 'INACTIVE', endDate);

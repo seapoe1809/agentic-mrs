@@ -17,7 +17,8 @@ import type { OrderItem } from '../resources/chart-lists.resource';
 import type { ClinicianSeen } from '../resources/care-team.resource';
 import { type CarePlan, type CarePlanType, isEnrollmentConflict } from '../resources/episodes.resource';
 import { useDebounced } from '../resources/patients.resource';
-import type { CareTeam, PersonPick } from '../resources/relationships.resource';
+import { type CareTeam, type NewPersonInput, type PersonPick, newPersonName, newPersonProblems } from '../resources/relationships.resource';
+import { NewPersonFields, emptyPerson } from './new-person-fields.component';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { httpStatus, isOpenEnrollmentExists } from '../utils/errors';
 import { formatClinicalDateTime, formatDisplayDate } from '../utils/format';
@@ -47,6 +48,11 @@ export interface CarePlanSectionViewProps {
   onSetRole?: (role: CareRole) => void;
   /** BUG-0020: which roles this user may set (buttons.json pcp.edit / proxy.edit / careTeam.add). Missing = allowed. */
   roleAllowed?: Partial<Record<CareRole, boolean>>;
+  /**
+   * TASK-0036 #9: `plan` = Care plan section (AI summary, plans, upcoming orders and visits); `team` = its own "Care
+   * team" section (proxy, PCP, specialists and clinicians seen); `all` (default) = both in one card, as before.
+   */
+  part?: 'all' | 'plan' | 'team';
 }
 
 function Group({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
@@ -118,8 +124,9 @@ export function CarePlanSectionView(p: CarePlanSectionViewProps) {
   // BUG-0020: a role button is rendered only when the user may set that role (no dead buttons)
   const setRole = (r: CareRole) => (p.onSetRole && p.roleAllowed?.[r] !== false ? () => p.onSetRole!(r) : undefined);
 
-  return (
-    <Section id="amrs-careplan" title={t('carePlan', 'Care plan')}>
+  const part = p.part ?? 'all';
+  const planPart = (
+    <>
       {p.aiSummary}
       {p.carePlans ? (
         <Group title={t('carePlans', 'Care plans')} action={add(t('add', 'Add'), p.onAddPlan, t('addCarePlan', 'Add care plan'))}>
@@ -197,7 +204,10 @@ export function CarePlanSectionView(p: CarePlanSectionViewProps) {
           }
         />
       </Group>
-
+    </>
+  );
+  const teamPart = (
+    <>
       {p.careTeam ? (
         <>
           <Group
@@ -243,6 +253,19 @@ export function CarePlanSectionView(p: CarePlanSectionViewProps) {
           )}
         />
       </Group>
+    </>
+  );
+  if (part === 'team') {
+    return (
+      <Section id="amrs-careteam" title={t('careTeam', 'Care team')}>
+        {teamPart}
+      </Section>
+    );
+  }
+  return (
+    <Section id="amrs-careplan" title={t('carePlan', 'Care plan')}>
+      {planPart}
+      {part === 'all' ? teamPart : null}
     </Section>
   );
 }
@@ -475,6 +498,7 @@ export function CareRoleSheet({
   online,
   useSearch,
   onSave,
+  onCreatePerson,
 }: {
   open: boolean;
   onClose: () => void;
@@ -483,20 +507,32 @@ export function CareRoleSheet({
   online: boolean;
   useSearch: (q: string) => TrackedResult<Array<PersonPick>>;
   onSave: (p: PersonPick) => Promise<void>;
+  /** TASK-0034: add someone who is not in the list (outside doctor, relative) as a person first. Absent = search only. */
+  onCreatePerson?: (input: NewPersonInput) => Promise<{ uuid: string; name: string }>;
 }) {
   const { t } = useTranslation();
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<PersonPick | null>(null);
   const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden'>('idle');
+  const [creating, setCreating] = useState(false);
+  const [person, setPerson] = useState<NewPersonInput>(emptyPerson());
+  const [touched, setTouched] = useState(false);
+  // a person already created whose link failed: Save again links them, never creates a second record
+  const [created, setCreated] = useState<{ uuid: string; name: string } | null>(null);
   const query = useDebounced(q, 300);
-  const results = useSearch(open ? query : '');
+  const results = useSearch(open && !creating ? query : '');
   useEffect(() => {
     if (open) {
       setQ('');
       setPicked(null);
       setState('idle');
+      setCreating(false);
+      setPerson(emptyPerson());
+      setTouched(false);
+      setCreated(null);
     }
   }, [open]);
+  const problems = newPersonProblems(person);
   const title = { pcp: t('setPcp', 'Primary care provider'), proxy: t('setProxy', 'Set health care proxy'), specialist: t('addSpecialist', 'Add specialist') }[role];
   const roleWord = { pcp: t('rolePcp', 'primary care provider'), proxy: t('roleProxy', 'health care proxy'), specialist: t('roleSpecialist', 'a specialist on the care team') }[role];
   const hint = {
@@ -506,6 +542,22 @@ export function CareRoleSheet({
   }[role];
   const saving = state === 'saving';
   const save = async () => {
+    if (creating) {
+      setTouched(true);
+      if (!onCreatePerson || (!created && Object.keys(problems).length)) {
+        return;
+      }
+      setState('saving');
+      try {
+        const p = created ?? (await onCreatePerson(person));
+        setCreated(p);
+        await onSave({ personUuid: p.uuid, name: p.name });
+        onClose();
+      } catch (e) {
+        setState(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      }
+      return;
+    }
     if (!picked) {
       return;
     }
@@ -517,6 +569,7 @@ export function CareRoleSheet({
       setState(httpStatus(e) === 403 ? 'forbidden' : 'failed');
     }
   };
+  const newName = created?.name ?? newPersonName(person);
   return (
     <Sheet
       open={open}
@@ -524,15 +577,29 @@ export function CareRoleSheet({
       title={title}
       footer={
         <>
-          <Button onClick={onClose} disabled={saving}>
-            {t('cancel', 'Cancel')}
+          <Button onClick={creating && !created ? () => setCreating(false) : onClose} disabled={saving}>
+            {creating && !created ? t('back', 'Back') : t('cancel', 'Cancel')}
           </Button>
-          <Button variant="primary" onClick={save} disabled={saving || !picked || !online}>
-            {saving ? t('saving', 'Saving…') : t('save', 'Save')}
+          <Button variant="primary" onClick={save} disabled={saving || (!creating && !picked) || !online}>
+            {saving ? t('saving', 'Saving…') : creating ? t('addAndSave', 'Add and save') : t('save', 'Save')}
           </Button>
         </>
       }
     >
+      {creating ? (
+        <div className={styles.formGrid}>
+          {current ? <p className={kitStyles.small}>{t('currentlyName', 'Now: {{name}}. Saving replaces it.', { name: current })}</p> : null}
+          <p className={kitStyles.small} style={{ margin: 0 }}>
+            {t('newPersonIntro', 'Someone who is not a patient here and not in the list. They are added as a person only: no patient record, no ID.')}
+          </p>
+          <NewPersonFields value={person} onChange={setPerson} problems={problems} showProblems={touched} disabled={saving || Boolean(created)} />
+          {newName ? <p>{t('newPersonWillBeSaved', '{{name}} will be added as a person and saved as {{role}}.', { name: newName, role: roleWord })}</p> : null}
+          {created ? <Alert level="warning" role="status" title={t('personAddedNotLinked', '{{name}} was added but not linked yet. Tap Add and save again.', { name: created.name })} /> : null}
+          {!online ? <p className={kitStyles.small}>{t('offlineSave', 'Offline. Connect to save.')}</p> : null}
+          {state === 'failed' ? <Alert level="critical" role="alert" title={t('notSavedTryAgain', 'Not saved. The server did not respond. Try again.')} /> : null}
+          {state === 'forbidden' ? <Alert level="critical" role="alert" title={t('noAccessSave', "You don't have access to change this. Ask your clinic admin.")} /> : null}
+        </div>
+      ) : (
       <div className={styles.formGrid}>
         {current ? <p className={kitStyles.small}>{t('currentlyName', 'Now: {{name}}. Saving replaces it.', { name: current })}</p> : null}
         <Field label={t('searchByName', 'Search by name')} type="search" autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} hint={hint} disabled={saving} />
@@ -557,10 +624,27 @@ export function CareRoleSheet({
           </List>
         )}
         {picked ? <p>{t('willBeSaved', '{{name}} will be saved as {{role}}.', { name: picked.name, role: roleWord })}</p> : null}
+        {onCreatePerson ? (
+          <div>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setPicked(null);
+                setState('idle');
+                setCreating(true);
+              }}
+              disabled={saving}
+            >
+              {role === 'pcp' ? t('addOutsideDoctor', 'Not in the list? Add an outside doctor') : t('addNewPerson', 'Not in the list? Add a new person')}
+            </Button>
+          </div>
+        ) : null}
         {!online ? <p className={kitStyles.small}>{t('offlineSave', 'Offline. Connect to save.')}</p> : null}
         {state === 'failed' ? <Alert level="critical" role="alert" title={t('notSavedTryAgain', 'Not saved. The server did not respond. Try again.')} /> : null}
         {state === 'forbidden' ? <Alert level="critical" role="alert" title={t('noAccessSave', "You don't have access to change this. Ask your clinic admin.")} /> : null}
       </div>
+      )}
     </Sheet>
   );
 }

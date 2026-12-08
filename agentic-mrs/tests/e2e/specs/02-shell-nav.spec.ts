@@ -139,7 +139,8 @@ test.describe("top-left menu @nav", () => {
       await app.goto(`/patient/${p.uuid}/summary`);
       const menu = await app.openMenu();
       await expect(
-        menu.getByRole("heading", { name: "This patient" }),
+        // TASK-0036 #13: the group is "This patient · Admin" (Clinical / Admin split)
+        menu.getByRole("heading", { name: "This patient · Admin" }),
       ).toBeVisible();
       await app.tap(menu.getByRole("link", { name: label, exact: true }));
       await expect(page).toHaveURL(url);

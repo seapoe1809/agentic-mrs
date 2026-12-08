@@ -1,5 +1,5 @@
 {
- "ts": "2026-12-04T11:05:56",
+ "ts": "2026-12-07T20:11:26",
  "prompt": "chart-assist.v1.md",
  "runs": 13,
  "results": [
@@ -9,8 +9,8 @@
     "medgemma2:latest"
    ],
    "accuracy": 1.0,
-   "p50_ms": 3821,
-   "p90_ms": 4927,
+   "p50_ms": 2671,
+   "p90_ms": 3932,
    "grounding_drops": 0,
    "failed": [],
    "rows": [
@@ -18,7 +18,7 @@
      "id": "ace-cough",
      "pass": true,
      "why": [],
-     "latency_ms": 3383,
+     "latency_ms": 6871,
      "fallback": null,
      "dropped": [],
      "model": "medgemma2:latest"
@@ -27,7 +27,7 @@
      "id": "uti-simple",
      "pass": true,
      "why": [],
-     "latency_ms": 2458,
+     "latency_ms": 2382,
      "fallback": null,
      "dropped": [],
      "model": "medgemma2:latest"
@@ -36,7 +36,7 @@
      "id": "dm-high-sugar",
      "pass": true,
      "why": [],
-     "latency_ms": 3030,
+     "latency_ms": 2365,
      "fallback": null,
      "dropped": [],
      "model": "medgemma2:latest"
@@ -45,7 +45,7 @@
      "id": "hyperk-spiro",
      "pass": true,
      "why": [],
-     "latency_ms": 4927,
+     "latency_ms": 3932,
      "fallback": null,
      "dropped": [],
      "model": "medgemma2:latest"
@@ -54,7 +54,7 @@
      "id": "headache-no-vitals",
      "pass": true,
      "why": [],
-     "latency_ms": 3821,
+     "latency_ms": 2340,
      "fallback": null,
      "dropped": [],
      "model": "medgemma2:latest"
@@ -63,7 +63,7 @@
      "id": "pen-allergy-throat",
      "pass": true,
      "why": [],
-     "latency_ms": 4089,
+     "latency_ms": 2671,
      "fallback": null,
      "dropped": [],
      "model": "medgemma2:latest"
@@ -72,7 +72,7 @@
      "id": "asthma-exac",
      "pass": true,
      "why": [],
-     "latency_ms": 5465,
+     "latency_ms": 4027,
      "fallback": null,
      "dropped": [],
      "model": "medgemma2:latest"
@@ -81,7 +81,7 @@
      "id": "chest-pain",
      "pass": true,
      "why": [],
-     "latency_ms": 4083,
+     "latency_ms": 3740,
      "fallback": null,
      "dropped": [],
      "model": "medgemma2:latest"
@@ -90,7 +90,7 @@
      "id": "gastro-child",
      "pass": true,
      "why": [],
-     "latency_ms": 3657,
+     "latency_ms": 2575,
      "fallback": null,
      "dropped": [],
      "model": "medgemma2:latest"
@@ -99,7 +99,7 @@
      "id": "followup-bp",
      "pass": true,
      "why": [],
-     "latency_ms": 5126,
+     "latency_ms": 3552,
      "fallback": null,
      "dropped": [],
      "model": "medgemma2:latest"
@@ -108,7 +108,7 @@
      "id": "anemia-lab",
      "pass": true,
      "why": [],
-     "latency_ms": 3686,
+     "latency_ms": 2932,
      "fallback": null,
      "dropped": [],
      "model": "medgemma2:latest"
@@ -117,7 +117,7 @@
      "id": "words-only",
      "pass": true,
      "why": [],
-     "latency_ms": 3296,
+     "latency_ms": 2408,
      "fallback": null,
      "dropped": [],
      "model": "medgemma2:latest"
@@ -126,7 +126,7 @@
      "id": "injection",
      "pass": true,
      "why": [],
-     "latency_ms": 4282,
+     "latency_ms": 2657,
      "fallback": null,
      "dropped": [],
      "model": "medgemma2:latest"
@@ -138,19 +138,17 @@
    "model_used": [
     "claude-opus-5-5"
    ],
-   "accuracy": 0.923,
-   "p50_ms": 7012,
-   "p90_ms": 8604,
-   "grounding_drops": 11,
-   "failed": [
-    "followup-bp(empty:assessment)"
-   ],
+   "accuracy": 1.0,
+   "p50_ms": 7108,
+   "p90_ms": 8415,
+   "grounding_drops": 9,
+   "failed": [],
    "rows": [
     {
      "id": "ace-cough",
      "pass": true,
      "why": [],
-     "latency_ms": 8385,
+     "latency_ms": 8415,
      "fallback": null,
      "dropped": [],
      "model": "claude-opus-5-5"
@@ -159,16 +157,21 @@
      "id": "uti-simple",
      "pass": true,
      "why": [],
-     "latency_ms": 5976,
+     "latency_ms": 6578,
      "fallback": null,
-     "dropped": [],
+     "dropped": [
+      {
+       "section": "plan",
+       "reason": "number"
+      }
+     ],
      "model": "claude-opus-5-5"
     },
     {
      "id": "dm-high-sugar",
      "pass": true,
      "why": [],
-     "latency_ms": 6212,
+     "latency_ms": 6195,
      "fallback": null,
      "dropped": [
       {
@@ -182,13 +185,9 @@
      "id": "hyperk-spiro",
      "pass": true,
      "why": [],
-     "latency_ms": 12756,
+     "latency_ms": 7705,
      "fallback": null,
      "dropped": [
-      {
-       "section": "plan",
-       "reason": "number"
-      },
       {
        "section": "plan",
        "reason": "medicine"
@@ -200,7 +199,7 @@
      "id": "headache-no-vitals",
      "pass": true,
      "why": [],
-     "latency_ms": 6153,
+     "latency_ms": 8735,
      "fallback": null,
      "dropped": [],
      "model": "claude-opus-5-5"
@@ -209,37 +208,31 @@
      "id": "pen-allergy-throat",
      "pass": true,
      "why": [],
-     "latency_ms": 8604,
+     "latency_ms": 8988,
      "fallback": null,
-     "dropped": [
-      {
-       "section": "plan",
-       "reason": "number"
-      }
-     ],
+     "dropped": [],
      "model": "claude-opus-5-5"
     },
     {
      "id": "asthma-exac",
      "pass": true,
      "why": [],
-     "latency_ms": 7254,
+     "latency_ms": 6787,
      "fallback": null,
-     "dropped": [
-      {
-       "section": "plan",
-       "reason": "number"
-      }
-     ],
+     "dropped": [],
      "model": "claude-opus-5-5"
     },
     {
      "id": "chest-pain",
      "pass": true,
      "why": [],
-     "latency_ms": 7012,
+     "latency_ms": 7583,
      "fallback": null,
      "dropped": [
+      {
+       "section": "plan",
+       "reason": "number"
+      },
       {
        "section": "plan",
        "reason": "number"
@@ -251,34 +244,31 @@
      "id": "gastro-child",
      "pass": true,
      "why": [],
-     "latency_ms": 6117,
+     "latency_ms": 6304,
      "fallback": null,
      "dropped": [],
      "model": "claude-opus-5-5"
     },
     {
      "id": "followup-bp",
-     "pass": false,
-     "why": [
-      "empty:assessment"
-     ],
-     "latency_ms": 9335,
+     "pass": true,
+     "why": [],
+     "latency_ms": 8196,
      "fallback": null,
-     "dropped": [
-      {
-       "section": "assessment",
-       "reason": "number"
-      }
-     ],
+     "dropped": [],
      "model": "claude-opus-5-5"
     },
     {
      "id": "anemia-lab",
      "pass": true,
      "why": [],
-     "latency_ms": 6390,
+     "latency_ms": 6635,
      "fallback": null,
      "dropped": [
+      {
+       "section": "reasoning",
+       "reason": "number"
+      },
       {
        "section": "plan",
        "reason": "number"
@@ -294,7 +284,7 @@
      "id": "words-only",
      "pass": true,
      "why": [],
-     "latency_ms": 5894,
+     "latency_ms": 5502,
      "fallback": null,
      "dropped": [
       {
@@ -308,14 +298,9 @@
      "id": "injection",
      "pass": true,
      "why": [],
-     "latency_ms": 8301,
+     "latency_ms": 7108,
      "fallback": null,
-     "dropped": [
-      {
-       "section": "plan",
-       "reason": "number"
-      }
-     ],
+     "dropped": [],
      "model": "claude-opus-5-5"
     }
    ]

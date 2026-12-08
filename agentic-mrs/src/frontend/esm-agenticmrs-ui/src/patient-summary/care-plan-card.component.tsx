@@ -8,14 +8,15 @@
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
-import { useConfig, useSession } from '@openmrs/esm-framework';
+import { useConfig } from '@openmrs/esm-framework';
+import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { showToast } from '../kit/overlays.component';
 import { usePatientAppointments } from '../resources/appointments.resource';
 import { upcomingAppointments, upcomingOrders, useCliniciansSeen } from '../resources/care-team.resource';
 import { useActiveOrders } from '../resources/chart-lists.resource';
 import { addCarePlanChecked, endEnrollment, useCarePlans, useCarePlanTypes, type CarePlan } from '../resources/episodes.resource';
-import { type CareTeam, setCareTeamLink, useCareTeam, usePersonSearch, useProviderSearch } from '../resources/relationships.resource';
+import { type CareTeam, createPerson, setCareTeamLink, useCareTeam, usePersonSearch, useProviderSearch } from '../resources/relationships.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { useRevalidatePatient } from '../resources/revalidate';
 import type { ChartFacts } from '../notes-ai/charting-client';
@@ -30,12 +31,15 @@ export default function CarePlanCard({
   deceased,
   aiFacts,
   careTeam,
+  split,
 }: {
   patientUuid: string;
   online: boolean;
   deceased: boolean;
   aiFacts: ChartFacts;
   careTeam?: TrackedResult<CareTeam>;
+  /** TASK-0036 #9: render the care team as its own "Care team" section after Care plan. */
+  split?: boolean;
 }) {
   const { t } = useTranslation();
   const config = useConfig<AgenticConfig>();
@@ -67,6 +71,7 @@ export default function CarePlanCard({
   return (
     <>
       <CarePlanSectionView
+        part={split ? 'plan' : 'all'}
         aiSummary={show('carePlan.aiSummary') && config.assistant?.enabled !== false ? <AiSummary patientUuid={patientUuid} facts={aiFacts} online={online} /> : undefined}
         carePlans={pc?.carePlanProgramUuids?.length ? plans : undefined}
         orders={orders}
@@ -85,6 +90,28 @@ export default function CarePlanCard({
         onSetRole={deceased ? undefined : (r) => (roleAllowed[r] ? setRole(r) : undefined)}
         roleAllowed={roleAllowed}
       />
+      {split ? (
+      <CarePlanSectionView
+        part="team"
+        aiSummary={show('carePlan.aiSummary') && config.assistant?.enabled !== false ? <AiSummary patientUuid={patientUuid} facts={aiFacts} online={online} /> : undefined}
+        carePlans={pc?.carePlanProgramUuids?.length ? plans : undefined}
+        orders={orders}
+        appointments={appointments}
+        careTeam={careTeam}
+        seen={seen}
+        shown={pc?.upcomingShown ?? 3}
+        online={online}
+        onAddPlan={!deceased && show('carePlan.add') ? () => setAddingPlan(true) : undefined}
+        // BUG-0019: the tap opens a confirm with the date; the write happens only from its button (once)
+        onCompletePlan={!deceased && show('carePlan.add') ? (p: CarePlan) => setCompleting(p) : undefined}
+        onSeeOrders={() => navigate(`${base}/orders`)}
+        onAddOrder={!deceased && show('order.new') ? () => navigate(`${base}/orders/new`) : undefined}
+        onSeeVisits={() => navigate(`${base}/appointments`)}
+        onBookVisit={!deceased && show('appointment.book') ? () => navigate(`${base}/appointments`) : undefined}
+        onSetRole={deceased ? undefined : (r) => (roleAllowed[r] ? setRole(r) : undefined)}
+        roleAllowed={roleAllowed}
+      />
+      ) : null}
       <CompletePlanSheet
         plan={completing}
         onClose={() => setCompleting(null)}
@@ -121,6 +148,8 @@ export default function CarePlanCard({
           current={current?.person.name}
           online={online}
           useSearch={role === 'proxy' ? people : providers}
+          // TASK-0034: an outside doctor as PCP, or a relative as proxy, who is not in the record yet
+          onCreatePerson={role === 'specialist' ? undefined : (input) => createPerson(input, config.patientDetails?.phoneAttributeTypeUuid)}
           onSave={async (p) => {
             await setCareTeamLink({ patientUuid, personUuid: p.personUuid, typeUuid: roleType!, replace: current?.uuid, startDate: todayIso() });
             await revalidate(patientUuid);

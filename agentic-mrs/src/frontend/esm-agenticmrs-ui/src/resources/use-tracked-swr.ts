@@ -7,7 +7,7 @@
  */
 import { useCallback, useState } from 'react';
 import useSWR from 'swr';
-import { openmrsFetch } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 
 export interface TrackedResult<T> {
   data: T | undefined;

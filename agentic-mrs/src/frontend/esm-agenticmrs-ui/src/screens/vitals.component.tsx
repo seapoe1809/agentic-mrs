@@ -8,7 +8,8 @@
 import React, { useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
-import { useConfig, usePatient, useSession } from '@openmrs/esm-framework';
+import { useConfig } from '@openmrs/esm-framework';
+import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig, VitalsConceptConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
 import BottomActionBar from '../components/bottom-action-bar.component';

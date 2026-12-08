@@ -337,6 +337,19 @@
 :root .cds--header-panel *:not(svg, svg *) {
   color: var(--ink);
 }
+/* BUG-0031: the stock Logout button is styled for Carbon's dark panel (near-white text); on the cream panel it was
+   invisible (1.04:1). Same accent as the panel's other actions. */
+:root .cds--header-panel button[class*='logout'],
+:root .cds--header-panel button[class*='logout'] * {
+  color: var(--accent-ink, #9a4322) !important;
+}
+:root .cds--header-panel button[class*='logout']:hover {
+  background-color: var(--glass-bg-strong, rgba(0, 0, 0, 0.06)) !important;
+}
+/* BUG-0032: on a phone in Full system the fixed "Phone app" pill covered the last row of stock pages. */
+body:has(> #agenticmrs-phone-app-pill) {
+  padding-block-end: calc(72px + env(safe-area-inset-bottom, 0px));
+}
 :root .cds--side-nav__link,
 :root .cds--side-nav a {
   border-radius: var(--r-sm);
@@ -361,6 +374,41 @@
 :root .cds--header [class*='currentLocationText'] {
   font-size: var(--fs-sm);
   line-height: 1.2;
+}
+/* BUG-0030: on a phone in "Full system" the right-hand header actions (My Account, App Menu) were pushed off
+   screen by the location label and the logo box. Under 672 px keep only the location pin, shrink the logo, and let
+   the action group take what is left. */
+@media (max-width: 41.98rem) {
+  :root .cds--header [class*='currentLocationText'] {
+    display: none;
+  }
+  :root .cds--header a[class*='logoLink'] {
+    flex: 0 0 auto;
+    padding-inline: 4px !important;
+  }
+  :root .cds--header a[class*='logoLink'] img {
+    block-size: 22px;
+    max-block-size: 22px;
+    inline-size: auto;
+    min-inline-size: 40px;
+  }
+  :root .cds--header .cds--header__global {
+    flex-shrink: 0;
+  }
+  :root .cds--header .cds--header__action {
+    min-inline-size: 44px;
+    inline-size: 44px;
+  }
+  /* Developer-only tool; no room for it on a phone (it stays on tablets and desktops). */
+  :root .cds--header button[aria-label='Implementer Tools'] {
+    display: none !important;
+  }
+}
+@media (max-width: 24.3rem) {
+  /* Narrowest phones (< 389 px): the logo gives its room to the account and app menus. */
+  :root .cds--header a[class*='logoLink'] {
+    display: none !important;
+  }
 }
 /* Logo: swap to the cream-text variant in dark mode (an <img> cannot inherit colour). */
 :root[data-amrs-auto-theme][data-theme='dark'] img[src$='agenticmrs-logo.svg'] {

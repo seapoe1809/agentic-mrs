@@ -5,7 +5,8 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { fhirBaseUrl, openmrsFetch, refetchCurrentUser, restBaseUrl, setSessionLocation } from '@openmrs/esm-framework';
+import { fhirBaseUrl, refetchCurrentUser, restBaseUrl, setSessionLocation } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import { PAGE_SIZE, usePagedSWR } from './paging';
 
 // Sign-in and location use the O3 framework's own session calls (the same ones esm-login-app uses):

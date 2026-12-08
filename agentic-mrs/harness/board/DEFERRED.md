@@ -141,3 +141,79 @@ Owner: "remove the blocked. work off what we have. it is in dev phase." None of 
 - 2026-12-06 · ✅ owner approved: schema-drift gate enabled (harness/gates/schema-drift.sh → docs/schema/tools/check_drift.py). make gates now 7 pass / 4 skip.
 - 2026-12-06 · TASK-0032 · platform version: upstream main (b3d3ab8) builds core **2.9.0-SNAPSHOT** (idgen 6.0.0, authentication 2.5.0, stockmanagement 4.0.0-SNAPSHOT, metadataexport 1.1.0-SNAPSHOT); upstream `qa` (2.8.10) has not moved since 2026-10-19. Stack now pinned to the `nightly` digests at owner's request ("original files updated and rebuilt"); dev DB migrated 2.8.10 → 2.9.0. Pre-upgrade backups: `docker/data/backups/openmrs-pre-task0032-core2.8.10.sql.gz` + `openmrs-data-pre-task0032.tgz`. Owner: keep SNAPSHOT nightly, or pin a released 3.9.0 when upstream cuts it (`make repin-images TAG=qa`).
 - 2026-12-06 · TASK-0032 · gate changes awaiting approval: `harness/gates/{build,unit,kb-check,license-headers,phi-scan}.sh` + `sec_tags.py` find the project root from their own location instead of `git rev-parse --show-toplevel` (needed when packaged as `agentic-mrs/` inside the distro repo; identical in the dev tree); `sec_tags.py`/`license-headers.sh` skip the packaged copy `src/distro/agentic-mrs/`. Also `.claude/agents/setup.md` still says `src/distro/` only (agent-file change needs approval).
+- 2026-12-06 · TASK-0034 (chart follow-ups, humanizer) · decided by best guess, owner may override:
+  - Server free text is decoded at the single place it enters the phone (`utils/server-text.ts`: REST/FHIR `openmrsFetch`, `usePatient`, `useSession`), not separately on each screen. Decoding only `&amp; &lt; &gt;`, once. Only REST/FHIR paths are decoded (AI gateway replies are not encoded by the server).
+  - Move note: "Not in an episode" is offered only when no episode's dates contain the note. Otherwise the date rule would put it back, and an explicit "no episode" marker would need new data. Notes can be moved only from the Notes screen (not from the summary note reader). Uses the existing `note.write` button id (no new id in buttons.json).
+  - Create a person: first + family name required (same as core/registration), sex required (core), one optional "age or year of birth" field (≤ 120 = age, 1900–this year = year, saved as an estimated birthdate), optional phone (core Telephone Number attribute). Offered for PCP and proxy (not specialists) and Family. No duplicate check against existing non-patient persons (SEC-0842); the Family search finds patients only, so the same relative could be added twice.
+  - Backdated outside result: the report date is a day (no time), sent as 12:00 local that day on the encounter and every obs, and not put in the active visit. Today = as before (now, in the active visit).
+  - Episode filter on Results/Orders: chips, default "All episodes". Critical results always stay at the top whatever the filter. Pending tests and result files are not filtered. Untitled episodes are named "Episode from <date>".
+- 2026-12-07 · TASK-0034 verification (humanizer) · decided by best guess, owner may override:
+  - A long chip label (an episode title can be 255 characters) is cut with "…" at the screen width; the full text stays in the button's accessible name. Applies to every chip row (kit `ChipFilter`).
+  - Report date in the future or before birth: the inline error shows and "Save results" does nothing until it is fixed (same pattern as the value checks in that sheet); the button is not greyed out.
+  - After "Move note" the note moves into its new episode group, which may be collapsed; the toast "Note moved." confirms it. Auto-opening the target group is a possible polish item, not done.
+  - Voided episode links are kept in the database with their reason ("Moved to another episode", checked live in SQL), but the link REST resource does not return voided rows (`includeAll=true` returns none). A visible move history would need that from the module (schema agent), not built.
+- 2026-12-06 · TASK-0035 (persona matrix proposal + L-12 design, humanizer) · decided by best guess, owner may override:
+  - The matrix (`docs/design/persona-matrix-proposal.md`) is strict per role. One-person or dispensing clinics are
+    covered by giving the user several roles (union rule). The admin row is split: `superuser` = System Developer, all
+    1, dev only; `admin` = System Administrator, config buttons only, no clinical writes (NIST AC-5/AC-6). Values are
+    judgement calls cited to minimum necessary and RBAC; nothing is applied, and every live value stays 1.
+  - Several O3 privilege names in the matrix are marked *(verify)*: Add Allergies, Edit Diagnoses, Delete
+    Conditions, Delete Relationships, Manage Bills, and Add vs Manage Patient Programs. They were not checked live
+    (no docker/curl this run).
+  - L-12: the dispensing entry point is keyed on the role name `Inventory Dispensing`, not a privilege, because the
+    role's privileges were not verified. Switch it to a privilege after the live check. The pharmacist will most
+    likely land on "You don't have access to prescriptions" until the owner picks a pharmacist role (option (b)
+    recommended).
+  - Sources were cited from the published standard texts without fetching them again (no web tool in this session).
+- 2026-12-06 · BUG-0027 (schema) · decided by best guess (orchestrator), owner may override: `agenticmrsepisodes.singleOpenProgramUuids` setting row missing → the three default programs (rule on); row present with an empty (stored as null), blank or comma-only value → no rule; `,` keeps working. The code now matches the GP description ("Empty = no rule"); the description states both cases. Note: the module re-creates a deleted row with the defaults at its next start. Alternative (keep the code, document "set to `,`") rejected: an admin clearing the field expects the rule off.
+- 2026-12-07 · TASK-0036 (phone chart audit + build plan, humanizer) · decided by best guess (industry practice), owner may override:
+  - Renew a medicine = the O3 desktop pattern: an order with action RENEW, `previousOrder` = the active order, same drug, dose, route, frequency and duration, placed through the normal basket → Review → Sign (one confirm). "Order again" on a stopped/expired med = a NEW order with the same fields. Change dose = action REVISE (the old order stops when the new one starts), as O3 "Modify". No new permissions: reuses `order.new` / `order.sign` buttons and the existing order privileges.
+  - "Already active" when ordering a drug the patient has an active order for (same drug uuid or same concept): display-only warning with Renew / Change dose shortcuts, never blocks Sign. It is an exact-match duplicate check, not a drug–allergy or interaction rule (those stay deferred, TASK-0020).
+  - "New" results = results dated on/after the start of the previous visit (the visit before the current one); with no earlier visit, the last 24 h. Summary "Latest labs" = the newest result day, max 5 tests, flagged first. Critical results stay in the safety strip whatever the window.
+  - Stale vitals: reuse the existing `staleVitalsHours` config (no new number); show age ("8 months ago") + "Old" warning badge + Record vitals. No clinical threshold invented.
+  - Procedures: read-only list from FHIR `Procedure` when the server returns any; hidden otherwise. No procedure recording on the phone.
+  - Care team (PCP, proxy, specialists) moves out of the Care plan card into its own summary section (layout only, same data).
+  - Not a UI item: patient B's BMI 38.5 shows "Critical high" from the BMI concept's critical range. Knowledgebase / ranges owner to confirm the BMI critical range (WHO: ≥ 40 is obesity class III; a "critical" BMI flag is unusual).
+- 2026-12-07 · TASK-0036 Lane B build (humanizer) · decided by best guess (industry practice / live server behaviour), owner may override:
+  - **Renew of an ACTIVE medicine = action REVISE with the same values** (not RENEW). Checked live on this core: a RENEW of an active drug order leaves the old order active too (two active orders of one drug, a duplicate the clinician cannot see is a safety risk). REVISE stops the old order the moment the new one starts (one encounter, one confirm, no gap), with `previousOrder` set; the old order then shows as "Replaced" in Past. Change dose = REVISE with the edited values. "Order again" (past order) and Renew of an order that ended meanwhile = NEW with the same values. This amends the RENEW line of the TASK-0036 audit entry above.
+  - Renew lands directly on Review and sign (2 taps from the Orders list: Renew, Sign); Change dose opens the prefilled form with Dose focused and the medicine locked (3 taps + typing). "Edit" on the review card puts any order back in the form.
+  - Already-active note also covers lab tests (same concept already ordered): display only, never blocks; the server's own duplicate refusal ("Order.cannot.have.more.than.one") is shown in plain words.
+  - Readable dosing line: the server's words, lower-cased first letter, unit = the concept's English SHORT name when it has one ("mg", "Tab"), trailing ".0" dropped, "1 days" -> "1 day". Frequencies are not reworded ("thrice daily" stays) so no wording is invented.
+  - Past orders window = 30 days (UI constant, plan item #18). "Replaced" = another order names it as `previousOrder`.
+  - Results "New": previous visit = the visit before the active one; with no active visit, the latest visit; no visits = last 24 h. "Showing n of N" only when not everything is loaded.
+  - Trend: the window widens to the month of the tapped value (or its earlier critical value) and says "Showing since <month>".
+  - Assistant read chips ("New since the last visit", "Review the latest labs") open this chart's own filtered Results list and never call the AI: /v1/assist gets no chart data, so a model answer to "what changed?" would be unsupported text. A real summary needs chart context in the gateway (ai-gateway owner).
+  - Visit diagnoses in the clinician note are encounter diagnoses inside the note's own POST (O3 visit-note shape: rank 1 primary / 2 secondary, certainty PROVISIONAL by default, "Mark confirmed" per item). They are not added to the problem list (Problems = conditions), same as desktop O3. Voiding the note encounter voids them (checked live).
+  - Procedures: fhir2 on this server has no Procedure resource; the app asks the capability statement first (`metadata?_summary=true`, no 404) and shows nothing. If a later fhir2 adds it, the read-only list appears.
+  - Allergies screen: allergies with no reactions / severity say "Reactions not recorded" / "Severity not recorded" (patient C's seeded allergies have neither) instead of leaving the line blank.
+- 2026-12-07 · TASK-0036 Lane A build (humanizer) · best guess (industry practice: Epic Haiku / Cerner PowerChart Touch sticky patient banner, HL7 FHIR AllergyIntolerance reaction.severity), owner may override:
+  - Compact banner on chart sub-screens truncates a long name to one line (ellipsis) and shows sex · age · ID as the second identifier; the full name stays in the accessible name and on the summary. Visit chip is not repeated in the banner (sub-screens show their own visit warnings).
+  - Allergy severity words: Severe / Moderate / Mild (FHIR reaction.severity), shown as badges (critical / warning / neutral icon + word); "High risk" = criticality high. "Critical" stays a lab-result word.
+  - Stale vitals reuse `staleVitalsHours` (default 24 h): older = "Old" badge + age in words; trend lines muted, values and flags never muted.
+  - Latest labs = the newest result DAY (local) within the safety strip's lab lookback (`criticalResultsLookbackCount`, default 50 obs), max 5, flagged first; panels without a value skipped.
+  - Episode counts on the summary classify encounters by type name (contains "note" = note, "lab"/"result"/"test" = test, else other): display only.
+  - Note preview: Assessment and Plan first, also when written inline ("… Plan: …") as the seeded demo notes are.
+  - Episode tap opens Notes with `?episode=<uuid>`; the Notes screen (Lane B file) does not filter on it yet: it already groups notes by episode. Handoff in TASK-0036.
+- 2026-12-07 · TASK-0036 follow-ups (humanizer) · best guess (industry practice: Carbon/O3 desktop medication rows use one overflow menu per row; iOS/Android action sheets), owner may override:
+  - Summary Active medicines: Renew / Change dose / Stop sit behind one ⋮ per row (bottom action sheet, Renew first as the primary). Renew = 2 taps to Review (was 1), traded for acceptance #1 (3 medicines + vitals head above the fold at 360×800). Orders and Medicines screens keep their inline buttons (not on the fold).
+  - Notes `?episode=`: opens only that episode's group (others collapsed) and focuses its head; a closed episode with no notes is still shown so the tap never lands on nothing; an unknown id falls back to the default (most recent group open).
+  - BUG-0033: phone and config paths use the O3 `${openmrsSpaBase}/…` form; our own resolver accepts both forms.
+
+- 2026-12-07 · TASK-0037 · chart agent (best guesses, owner to confirm):
+  - **Clinical content sign-off:** `knowledgebase/clinical/allergy-cross-reactivity.json` (status draft): same-class drug matching only (no penicillin→cephalosporin cross-class rule); a hit FLAGS (review tier + ALLERGY ALERT), never blocks. Prompt `docker/ai-gateway/prompts/assistant-chart.v2.md` and the deterministic rules in `app/chart_agent.py` (relative dose "by 2 units" never becomes the new dose; a medicine change needs the user's own verb; numbers/drugs only from words or chart).
+  - **Roles/privileges:** new `persona.tool_privileges` entries (existing O3 names): change_medication ["Add Encounters","Add Orders"], add_allergy ["Add Allergies"], start_episode ["Add Patient Programs"], end_episode ["Edit Patient Programs"]. Frontend `assistant.toolPrivileges` default not extended (config-schema.ts not touched).
+  - **PHI flow:** the phone now sends a chart summary (allergies, active medicines + order ids, last ~40 lab values, latest vitals, problems, episode, visit, patient name/age/sex) with each in-chart message (SEC-0903); the model gets names only (SEC-0901/0902). Server-side lock is opt-in by `context.locked`/`chart` (SEC-0800 updated).
+  - **Look-up answers are fixed-format text** composed by the gateway from the chart (no model wording, no clinical interpretation beyond the backend's own flag).
+  - **Makefile:** `$(or $(ENGINES),medgemma,claude-code)` only ever ran medgemma (make splits on commas); fixed with CHART_ASSIST_ENGINES / CHART_AGENT_MODELS variables.
+
+- 2026-12-07 · TASK-0037 UI handoffs (humanizer) · best guesses (industry practice: CPOE "pended order" review, EHR
+  allergy entry with coded-first picker), owner may override:
+  - Assistant allergen words pick a coded allergen only on an exact (case-insensitive) name match; anything else stays
+    in the search box for the clinician to pick or "Use as written" (no fuzzy auto-pick of a clinical code).
+  - Dose change: a spoken unit the server's lists do not hold leaves the unit EMPTY rather than keeping the old one;
+    the quantity to dispense is never recalculated (the note asks the clinician to check it).
+  - Medicines screen now has an inline Stop button on active rows (same `medicine.stop` button key and discontinue flow
+    as the Summary) so the assistant's "stop X" has a confirm to open there.
+  - A highlighted row (assistant target) = accent ring + "From Assistant" badge, static (no pulse animation).
+  - BUG-0035: compact banner name / ID wrap; the allergy chip drops under the name when both do not fit (name keeps
+    at least ~11 em). Banner can grow beyond 64 px (2-3 lines at 200 % text).

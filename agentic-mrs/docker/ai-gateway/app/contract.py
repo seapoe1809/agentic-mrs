@@ -16,8 +16,11 @@ import re
 CONTRACT_VERSION = 2
 
 SCREENS = ("today", "patients", "tasks", "more", "summary", "vitals", "notes", "checkout", "appointments", "queue",
-           "orders", "results", "messages")
-PATIENT_SCREENS = ("summary", "vitals", "notes", "checkout", "orders", "results")
+           "orders", "results", "messages", "allergies", "medicines", "problems", "visits")
+PATIENT_SCREENS = ("summary", "vitals", "notes", "checkout", "orders", "results", "allergies", "medicines", "problems",
+                   "visits")
+# TASK-0037: in-chart list filters the phone already supports (results?flagged=1 / ?new=1); results screen only
+SCREEN_FILTERS = ("flagged", "new")
 VITAL_KEYS = ("systolic", "diastolic", "pulse", "temperature", "respiratoryRate", "spo2", "weight", "height")
 # TASK-0024 Vitals+: point-of-care glucose and fluid volumes (mL) = flowsheet field ids (knowledgebase/clinical/
 # flowsheet-fields.json). Always the review tier: the vitals form opens prefilled, the human picks unit/timing and saves.
@@ -52,6 +55,13 @@ TIERS = {
     "review_labs": "auto",
     "draft_clinical_note": "one_tap",
     "draft_order": "one_tap",
+    # TASK-0037 (chart agent). Each opens the chart's own form/sheet prefilled; its Sign order / Save tap is the only
+    # write. change_medication = renew / change dose / stop ONE active medicine (bound to the chart's order id by the
+    # gateway, never by the model); add_allergy; start/end an episode of care.
+    "change_medication": "one_tap",
+    "add_allergy": "one_tap",
+    "start_episode": "one_tap",
+    "end_episode": "one_tap",
 }
 TOOLS = tuple(TIERS)
 WRITE_TOOLS = tuple(t for t, tier in TIERS.items() if tier != "auto")
@@ -59,7 +69,7 @@ WRITE_TOOLS = tuple(t for t, tier in TIERS.items() if tier != "auto")
 # never from the model. No patient -> the action is dropped and the reply says so.
 NEEDS_PATIENT = ("record_vitals", "draft_note", "start_visit", "end_visit", "check_in_appointment",
                  "book_appointment", "add_to_queue", "queue_transition", "review_labs", "draft_clinical_note",
-                 "draft_order")
+                 "draft_order", "change_medication", "add_allergy", "start_episode", "end_episode")
 # Patient-optional: patientUuid/patientFrom attached when known, kept without one (v1 behaviour).
 PATIENT_OPTIONAL = ("open_checkout", "open_screen")
 PATIENT_SOURCES = ("open_patient", "search_by_phone")
@@ -154,10 +164,11 @@ def validate_args(tool, args):
         _only(args, ("query",))
         return {"query": _str(args.get("query"), "query", MAX_QUERY)}
     if tool == "open_screen":
-        _only(args, ("screen",))
+        _only(args, ("screen", "filter"))
         if args.get("screen") not in SCREENS:
             raise Invalid("screen: not allowed")
-        return {"screen": args["screen"]}
+        f = _enum(args.get("filter"), "filter", SCREEN_FILTERS)
+        return {"screen": args["screen"], **({"filter": f} if f and args["screen"] == "results" else {})}
     if tool == "show_tasks":
         _only(args, ("filter",))
         f = _str(args.get("filter"), "filter", MAX_FILTER, required=False)
@@ -237,7 +248,39 @@ def validate_args(tool, args):
             "frequency": _str(args.get("frequency"), "frequency", 40, required=False),
             "duration": _qty(args.get("duration"), "duration"),
             "durationUnit": _str(args.get("durationUnit"), "durationUnit", 20, required=False)})
+    if tool == "change_medication":
+        _only(args, ("name", "change", "dose", "doseUnit", "frequency", "orderUuid"))
+        change = _enum(args.get("change"), "change", MED_CHANGES)
+        if not change:
+            raise Invalid("change: required")
+        out = {"name": _str(args.get("name"), "name", MAX_NAME), "change": change}
+        if change == "change_dose":
+            out.update(_drop_none({"dose": _qty(args.get("dose"), "dose"),
+                                   "doseUnit": _str(args.get("doseUnit"), "doseUnit", 30, required=False),
+                                   "frequency": _str(args.get("frequency"), "frequency", 40, required=False)}))
+        # orderUuid is set by the gateway from the chart the phone sent (chart_agent.ground_chart), never by the model
+        if args.get("orderUuid") is not None:
+            if not valid_uuid(args.get("orderUuid")):
+                raise Invalid("orderUuid: not a uuid")
+            out["orderUuid"] = args["orderUuid"]
+        return out
+    if tool == "add_allergy":
+        _only(args, ("allergen", "reaction", "severity"))
+        return _drop_none({"allergen": _str(args.get("allergen"), "allergen", MAX_NAME),
+                           "reaction": _str(args.get("reaction"), "reaction", MAX_NAME, required=False),
+                           "severity": _enum(args.get("severity"), "severity", SEVERITIES)})
+    if tool == "start_episode":
+        _only(args, ("name",))
+        return _drop_none({"name": _str(args.get("name"), "name", MAX_NAME, required=False)})
+    if tool == "end_episode":
+        _only(args, ())
+        return {}
     raise Invalid("tool: unknown")
+
+
+# TASK-0037 chart tools
+MED_CHANGES = ("renew", "change_dose", "stop")
+SEVERITIES = ("mild", "moderate", "severe")
 
 
 # TASK-0020 clinician tools
@@ -281,6 +324,14 @@ def tier(tool, args, today=None):
         return "review"
     if tool == "record_vitals" and set(args.get("values") or ()) & set(FLOWSHEET_KEYS):
         return "review"  # TASK-0024: glucose unit/timing and fluid entries are checked on the form
+    # TASK-0037: no chart order to bind to, or a dose change without the new dose -> the form, filled in by the human
+    if tool == "change_medication" and (not args.get("orderUuid") or (
+            args.get("change") == "change_dose" and args.get("dose") is None)):
+        return "review"
+    if tool == "add_allergy" and not args.get("severity"):
+        return "review"
+    if args.get("_alert"):
+        return "review"  # TASK-0037: an allergy conflict is never one tap
     return t
 
 
@@ -352,6 +403,20 @@ def _summary(tool, args, confirm="auto"):
         if args.get("duration") is not None:
             bits.append(f"for {args['duration']} {args.get('durationUnit') or ''}".strip())
         return f"Medicine order to sign{suffix}: " + " ".join(bits)
+    if tool == "change_medication":
+        verb = {"renew": "Renew", "change_dose": "Change dose", "stop": "Stop"}[args["change"]]
+        line = args["name"]
+        if args["change"] == "change_dose" and args.get("dose") is not None:
+            line += f" -> {args['dose']}{(' ' + args['doseUnit']) if args.get('doseUnit') else ''}"
+            line += f" {args['frequency']}" if args.get("frequency") else ""
+        return f"{verb} (order to sign{', review' if confirm == 'review' else ''}): {line}"
+    if tool == "add_allergy":
+        bits = [args["allergen"]] + [args[k] for k in ("reaction", "severity") if args.get(k)]
+        return f"Add allergy{suffix}: " + ", ".join(bits)
+    if tool == "start_episode":
+        return "Start episode" + (f": {args['name']}" if args.get("name") else "") + suffix
+    if tool == "end_episode":
+        return "End the open episode" + suffix
     return tool
 
 
@@ -359,11 +424,19 @@ def build_action(tool, args, patient_uuid=None, today=None):
     """Validate one proposed action -> {tool, args, summary, confirm} (no id/patientFrom: see build_plan)."""
     if tool not in TIERS:
         raise Invalid("tool: unknown")
+    args = dict(args) if isinstance(args, dict) else args
+    # TASK-0037: an allergy alert is attached by the gateway (chart_agent), never accepted from the model output
+    alert = args.pop("_alert", None) if isinstance(args, dict) else None
     clean = validate_args(tool, args if args is not None else {})
     if tool in NEEDS_PATIENT + ("open_checkout",) and patient_uuid:
         clean["patientUuid"] = patient_uuid
-    confirm = tier(tool, clean, today)
-    return {"tool": tool, "args": clean, "summary": _summary(tool, clean, confirm), "confirm": confirm}
+    confirm = tier(tool, {**clean, "_alert": alert}, today)
+    summary = _summary(tool, clean, confirm)
+    out = {"tool": tool, "args": clean, "summary": ("ALLERGY ALERT: " + alert + ". " + summary) if alert else summary,
+           "confirm": confirm}
+    if alert:
+        out["alert"] = alert
+    return out
 
 
 def _key(a):
@@ -460,8 +533,13 @@ def allowed_tools(tool_privileges, privileges, superuser=False):
     return frozenset(t for t in TOOLS if t in tool_privileges and set(tool_privileges[t] or ()) <= have)
 
 
-def llm_schema():
-    """JSON schema passed to the model (no patientUuid, tier, summary, id, date: those are server-side)."""
+def llm_schema(chart=False):
+    """JSON schema passed to the model (no patientUuid, tier, summary, id, date: those are server-side).
+
+    chart=True (TASK-0037, the assistant inside one patient's chart): only this patient's tools, plus three answers the
+    gateway turns into text deterministically: lookup_chart (answered from the chart the phone sent), clarify (a
+    question back), other_patient (the user named someone else -> refused by the chart lock).
+    """
     def tool(name, args_schema):
         return {"type": "object", "additionalProperties": False, "required": ["tool", "args"],
                 "properties": {"tool": {"type": "string", "enum": [name]}, "args": args_schema}}
@@ -471,7 +549,7 @@ def llm_schema():
 
     s = {"type": "string"}
     vitals = obj({k: {"type": "number"} for k in VITAL_KEYS})
-    return {
+    schema = {
         "type": "object",
         "additionalProperties": False,
         "required": ["reply", "actions"],
@@ -503,6 +581,24 @@ def llm_schema():
             ]}},
         },
     }
+    if chart:
+        items = schema_items(schema)
+        keep = [i for i in items if i["properties"]["tool"]["enum"][0] in CHART_LLM_TOOLS]
+        enum = lambda vals: {"type": "string", "enum": list(vals)}
+        keep[[i["properties"]["tool"]["enum"][0] for i in keep].index("open_screen")]["properties"]["args"] = obj(
+            {"screen": enum(PATIENT_SCREENS), "filter": enum(SCREEN_FILTERS)}, ["screen"])
+        keep += [
+            tool("change_medication", obj({"name": s, "change": enum(MED_CHANGES), "dose": {"type": "number"},
+                                           "doseUnit": s, "frequency": s}, ["name", "change"])),
+            tool("add_allergy", obj({"allergen": s, "reaction": s, "severity": enum(SEVERITIES)}, ["allergen"])),
+            tool("start_episode", obj({"name": s})),
+            tool("end_episode", obj({})),
+            tool("lookup_chart", obj({"topic": enum(LOOKUP_TOPICS), "term": s}, ["topic"])),
+            tool("clarify", obj({"question": s}, ["question"])),
+            tool("other_patient", obj({"name": s}, ["name"])),
+        ]
+        items[:] = keep
+    return schema
 
 
 def valid_uuid(v):
@@ -510,3 +606,15 @@ def valid_uuid(v):
 
 
 valid_patient_uuid = valid_uuid
+
+
+def schema_items(schema):
+    return schema["properties"]["actions"]["items"]["anyOf"]
+
+
+# TASK-0037: tools offered to the model inside a chart (the patient is fixed: no patient lookups, no app-wide lists)
+CHART_LLM_TOOLS = ("open_screen", "record_vitals", "draft_note", "start_visit", "end_visit", "review_labs",
+                   "draft_clinical_note", "draft_order", "send_message", "open_checkout")
+# answers the gateway gives itself (never sent to the phone as actions)
+LOOKUP_TOPICS = ("allergies", "medications", "labs", "vitals", "conditions", "episode", "visit")
+PSEUDO_TOOLS = ("lookup_chart", "clarify", "other_patient")

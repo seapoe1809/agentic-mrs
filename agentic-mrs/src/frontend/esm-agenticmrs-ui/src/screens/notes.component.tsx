@@ -5,10 +5,12 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useId, useMemo, useRef, useState } from 'react';
+import { type VisitDiagnosis, VisitDiagnosesField, visitDiagnosesPayload } from './visit-diagnoses-field.component';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
-import { useNavigate } from 'react-router-dom';
-import { useConfig, usePatient, useSession } from '@openmrs/esm-framework';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useConfig } from '@openmrs/esm-framework';
+import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
 import BottomActionBar from '../components/bottom-action-bar.component';
@@ -45,7 +47,7 @@ import type { TrackedResult } from '../resources/use-tracked-swr';
 import { useAssistantDraft } from '../assistant/use-assistant-draft';
 import { useRevalidatePatient } from '../resources/revalidate';
 import { type AttachmentItem, useAttachments } from '../resources/attachments.resource';
-import { addConditions, type ConditionInput } from '../resources/conditions.resource';
+import { addConditions, type ConditionInput, type DiagnosisOption, useDiagnosisSearch } from '../resources/conditions.resource';
 import type { ChartDraft, ChartFacts } from '../notes-ai/charting-client';
 import { useChartFacts } from '../notes-ai/chart-facts';
 import {
@@ -64,9 +66,18 @@ import { NoActiveVisit, type VisitStartProps, unlessDeceased, useVisitStart } fr
 import styles from './screens.scss';
 import { useShowButton } from '../shell/buttons';
 // TASK-0029: notes grouped by episode of care
-import { type Episode, type EpisodeLink, groupByEpisode, linkEncounterToEpisode, useEpisodeLinks, useEpisodes } from '../resources/episodes.resource';
+import {
+  type Episode,
+  type EpisodeLink,
+  groupByEpisode,
+  linkEncounterToEpisode,
+  moveEncounterToEpisode,
+  useEpisodeLinks,
+  useEpisodes,
+} from '../resources/episodes.resource';
 import { formatDisplayDate } from '../utils/format';
 import chartStyles from '../patient-summary/patient-chart.scss';
+import { MoveNoteSheet } from './move-note-sheet.component';
 
 function AllergyBadge({ allergies }: { allergies: TrackedResult<Array<AllergyItem>> }) {
   const { t } = useTranslation();
@@ -96,14 +107,34 @@ export interface NotesListViewProps {
   /** TASK-0029: episodes of care; with at least one, notes are grouped by episode (most recent first, expanded). */
   episodes?: TrackedResult<Array<Episode>>;
   episodeLinks?: Array<EpisodeLink>;
+  /** TASK-0034: move a note to another episode (or out of one). Absent = no Move buttons. */
+  onMoveNote?: (note: VisitNoteRow, target: string | null) => Promise<void>;
+  online?: boolean;
 }
 
 /** One collapsible episode group of notes. */
-function EpisodeNotes({ title, sub, open, onToggle, notes }: { title: string; sub: string; open: boolean; onToggle: () => void; notes: Array<VisitNoteRow> }) {
+function EpisodeNotes({
+  title,
+  sub,
+  open,
+  onToggle,
+  notes,
+  onMove,
+  groupKey,
+}: {
+  title: string;
+  sub: string;
+  open: boolean;
+  onToggle: () => void;
+  notes: Array<VisitNoteRow>;
+  onMove?: (n: VisitNoteRow) => void;
+  /** TASK-0036 follow-up: `data-episode` on the group, so `?episode=` can scroll to it. */
+  groupKey: string;
+}) {
   const { t } = useTranslation();
   const bodyId = useId();
   return (
-    <li>
+    <li className={styles.episodeGroup} data-episode={groupKey}>
       <Card>
         <button type="button" className={chartStyles.episodeHead} aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
           <span>
@@ -123,7 +154,7 @@ function EpisodeNotes({ title, sub, open, onToggle, notes }: { title: string; su
         ) : open ? (
           <ul id={bodyId} className={styles.notes} aria-label={title}>
             {notes.map((n) => (
-              <NoteItem key={n.uuid} n={n} />
+              <NoteItem key={n.uuid} n={n} onMove={onMove} />
             ))}
           </ul>
         ) : null}
@@ -132,16 +163,58 @@ function EpisodeNotes({ title, sub, open, onToggle, notes }: { title: string; su
   );
 }
 
-function GroupedNotes({ notes, episodes, links }: { notes: Array<VisitNoteRow>; episodes: Array<Episode>; links: Array<EpisodeLink> }) {
+function GroupedNotes({
+  notes,
+  episodes,
+  links,
+  onMove,
+  focus,
+  expand,
+}: {
+  notes: Array<VisitNoteRow>;
+  episodes: Array<Episode>;
+  links: Array<EpisodeLink>;
+  onMove?: (n: VisitNoteRow) => void;
+  /** TASK-0036 follow-up: `?episode=<uuid>` (summary Episodes section): open that group only and scroll to it. */
+  focus?: string;
+  /** TASK-0036 follow-up (DEFERRED TASK-0034): after "Move note", open the destination group ('none' = not in an episode). */
+  expand?: { key: string };
+}) {
   const { t } = useTranslation();
-  const groups = useMemo(() => groupByEpisode(notes, episodes, links).filter((g) => g.items.length || g.episode?.open), [notes, episodes, links]);
+  const groups = useMemo(
+    () => groupByEpisode(notes, episodes, links).filter((g) => g.items.length || g.episode?.open || (focus && g.episode?.uuid === focus)),
+    [notes, episodes, links, focus],
+  );
   const key = (g: (typeof groups)[number]) => g.episode?.uuid ?? 'none';
+  const focused = focus && groups.some((g) => key(g) === focus) ? focus : undefined;
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const list = useRef<HTMLUListElement>(null);
+  const scrolled = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!focused || scrolled.current === focused) {
+      return;
+    }
+    scrolled.current = focused;
+    // after the shell's scroll-to-top on a new route (a parent effect, so it runs after this one)
+    const id = window.setTimeout(() => {
+      const el = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-episode]') ?? []).find((x) => x.dataset.episode === focused);
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ block: 'start' });
+      }
+      el?.querySelector<HTMLElement>('button[aria-expanded]')?.focus({ preventScroll: true });
+    }, 60);
+    return () => window.clearTimeout(id);
+  }, [focused]);
+  useEffect(() => {
+    if (expand) {
+      setToggled((m) => ({ ...m, [expand.key]: true }));
+    }
+  }, [expand]);
   return (
-    <ul className={styles.notes} aria-label={t('notesByEpisode', 'Notes by episode of care')}>
+    <ul ref={list} className={styles.notes} aria-label={t('notesByEpisode', 'Notes by episode of care')}>
       {groups.map((g, i) => {
         const k = key(g);
-        const open = toggled[k] ?? i === 0;
+        const open = toggled[k] ?? (focused ? k === focused : i === 0);
         const e = g.episode;
         const title = e ? e.title || t('episodeOfCare', 'Episode of care') : t('notInEpisode', 'Not in an episode');
         const sub = e
@@ -149,19 +222,31 @@ function GroupedNotes({ notes, episodes, links }: { notes: Array<VisitNoteRow>; 
             ? t('openSince', 'Open since {{date}}', { date: formatDisplayDate(e.start) })
             : `${formatDisplayDate(e.start)} – ${formatDisplayDate(e.end)}`
           : t('notInEpisodeSub', 'Notes outside any episode');
-        return <EpisodeNotes key={k} title={title} sub={sub} open={open} onToggle={() => setToggled((m) => ({ ...m, [k]: !open }))} notes={g.items} />;
+        return (
+          <EpisodeNotes key={k} groupKey={k} title={title} sub={sub} open={open} onToggle={() => setToggled((m) => ({ ...m, [k]: !open }))} notes={g.items} onMove={onMove} />
+        );
       })}
     </ul>
   );
 }
 
 /** One note: type + date + author, a preview (the assessment for a clinician note), the full text on request. */
-function NoteItem({ n }: { n: VisitNoteRow }) {
+function NoteItem({ n, onMove }: { n: VisitNoteRow; onMove?: (n: VisitNoteRow) => void }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const { structured, preview } = notePreview(n.text);
   const long = structured || preview !== n.text.replace(/\s+/g, ' ').trim();
   const textId = useId();
+  const moveButton = onMove ? (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={() => onMove(n)}
+      aria-label={t('moveNoteFrom', 'Move note from {{when}} to another episode', { when: formatClinicalDateTime(n.datetime, t) })}
+    >
+      {t('moveShort', 'Move')}
+    </Button>
+  ) : null;
   return (
     <li>
       <Card className={styles.noteCard}>
@@ -178,16 +263,21 @@ function NoteItem({ n }: { n: VisitNoteRow }) {
         <p className={styles.noteText} id={textId}>
           {open ? n.text : preview}
         </p>
-        {long ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-expanded={open}
-            aria-controls={textId}
-            onClick={() => setOpen((v) => !v)}
-          >
-            {open ? t('showLess', 'Show less') : t('readFullNote', 'Read full note')}
-          </Button>
+        {long || moveButton ? (
+          <div className={styles.noteActions}>
+            {long ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-expanded={open}
+                aria-controls={textId}
+                onClick={() => setOpen((v) => !v)}
+              >
+                {open ? t('showLess', 'Show less') : t('readFullNote', 'Read full note')}
+              </Button>
+            ) : null}
+            {moveButton}
+          </div>
         ) : null}
       </Card>
     </li>
@@ -195,10 +285,14 @@ function NoteItem({ n }: { n: VisitNoteRow }) {
 }
 
 /** Notes (TASK-0013/0020, docs/design/screens/notes.md): recent visit notes, newest first; "Write note" in the thumb zone. */
-export function NotesListView({ patientUuid, patient, patientLoading, visit, allergies, notes, episodes, episodeLinks }: NotesListViewProps) {
+export function NotesListView({ patientUuid, patient, patientLoading, visit, allergies, notes, episodes, episodeLinks, onMoveNote, online = true }: NotesListViewProps) {
   const showButton = useShowButton();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [moving, setMoving] = useState<VisitNoteRow | null>(null);
+  const [expand, setExpand] = useState<{ key: string } | undefined>(undefined);
+  const [params] = useSearchParams();
+  const focus = params.get('episode') ?? undefined;
   const name = patient ? displayName(patient) : '';
   const compose = () => navigate(`/patient/${encodeURIComponent(patientUuid)}/notes/new`);
   return (
@@ -239,7 +333,7 @@ export function NotesListView({ patientUuid, patient, patientLoading, visit, all
             {t('noNotes', 'No visit notes yet for this patient.')}
           </EmptyLine>
         ) : episodes?.data?.length ? (
-          <GroupedNotes notes={notes.data} episodes={episodes.data} links={episodeLinks ?? []} />
+          <GroupedNotes notes={notes.data} episodes={episodes.data} links={episodeLinks ?? []} onMove={onMoveNote ? setMoving : undefined} focus={focus} expand={expand} />
         ) : (
           <ul className={styles.notes} aria-label={t('recentNotes', 'Recent notes')}>
             {notes.data.map((n) => (
@@ -248,6 +342,19 @@ export function NotesListView({ patientUuid, patient, patientLoading, visit, all
           </ul>
         )}
       </Section>
+      {onMoveNote && episodes?.data?.length ? (
+        <MoveNoteSheet
+          note={moving}
+          episodes={episodes.data}
+          links={episodeLinks ?? []}
+          online={online}
+          onClose={() => setMoving(null)}
+          onMove={async (n, target) => {
+            await onMoveNote(n, target);
+            setExpand({ key: target ?? 'none' });
+          }}
+        />
+      ) : null}
     </AppShell>
   );
 }
@@ -282,7 +389,11 @@ export interface NoteComposeViewProps {
     facts: Array<ObjectiveFact>,
     diagnoses?: Array<ConditionInput>,
     ai?: AiProvenance,
+    /** TASK-0036 #16: diagnoses for this visit, saved in the note's own encounter (one POST). */
+    visitDiagnoses?: Array<VisitDiagnosis>,
   ) => Promise<void>;
+  /** TASK-0036 #16: diagnosis search for "Diagnoses for this visit"; absent = no field. */
+  useDxSearch?: (q: string) => TrackedResult<Array<DiagnosisOption>>;
   /** Read-only facts for Objective (latest vitals, flagged labs). */
   facts?: ObjectiveFactsResult;
   /** Start a visit from the phone (W-08). */
@@ -402,6 +513,7 @@ export function NoteComposeView({
   aiFacts,
   attachments,
   onAttached,
+  useDxSearch,
 }: NoteComposeViewProps) {
   const showButton = useShowButton();
   const { t } = useTranslation();
@@ -418,6 +530,7 @@ export function NoteComposeView({
   const [aiDraft, setAiDraft] = useState<ChartDraft | null>(null);
   const [aiNote, setAiNote] = useState<ClinicalNote>({});
   const [dx, setDx] = useState<Array<DiagnosisPick>>([]);
+  const [visitDx, setVisitDx] = useState<Array<VisitDiagnosis>>([]);
   const [attaching, setAttaching] = useState(false);
   const areas = useRef<Partial<Record<NoteSectionKey | 'free', HTMLTextAreaElement | null>>>({});
   const fieldId = useId();
@@ -482,7 +595,9 @@ export function NoteComposeView({
     setSaving(true);
     try {
       if (clinician) {
-        if (dx.length || ai) {
+        if (visitDx.length) {
+          await onSaveClinical!(note, included, dx.length ? toConditionInputs(dx) : undefined, ai, visitDx);
+        } else if (dx.length || ai) {
           await onSaveClinical!(note, included, dx.length ? toConditionInputs(dx) : undefined, ai);
         } else {
           await onSaveClinical!(note, included);
@@ -612,6 +727,7 @@ export function NoteComposeView({
           {aiDraft ? (
             <DiagnosisChips suggestions={aiDraft.suggestedDiagnoses} picked={dx} onChange={setDx} disabled={saving} />
           ) : null}
+          {useDxSearch ? <VisitDiagnosesField value={visitDx} onChange={setVisitDx} useSearch={useDxSearch} disabled={saving} /> : null}
           {ai ? (
             <p className={kitStyles.small} role="note">
               {t('aiWillBeMarked', 'This note will be saved as "Drafted with AI assistant · reviewed and signed by" you.')}
@@ -705,13 +821,20 @@ export function NoteComposeView({
 // ======================= containers =======================
 
 export default function NotesScreen({ patientUuid }: { patientUuid: string }) {
+  const { t } = useTranslation();
   const config = useConfig<AgenticConfig>();
+  const showButton = useShowButton();
+  const online = useOnline();
+  const revalidate = useRevalidatePatient();
   const { patient, isLoading } = usePatient(patientUuid);
   const visit = useActiveVisit(patientUuid);
   const allergies = useAllergies(patientUuid);
   const notes = useVisitNotes(patientUuid, config.visitNote);
-  const episodes = useEpisodes(patientUuid, config.patientChart ?? {});
-  const links = useEpisodeLinks(patientUuid, config.patientChart ?? {});
+  const pc: Partial<AgenticConfig['patientChart']> = config.patientChart ?? {};
+  const episodes = useEpisodes(patientUuid, pc);
+  const links = useEpisodeLinks(patientUuid, pc);
+  // TASK-0034: Move needs the link resource, the episode list and the note.write button (no new button id)
+  const canMove = Boolean(pc.episodeEncounterPath) && showButton('note.write') && !links.error;
   return (
     <NotesListView
       patientUuid={patientUuid}
@@ -722,6 +845,20 @@ export default function NotesScreen({ patientUuid }: { patientUuid: string }) {
       notes={notes}
       episodes={episodes}
       episodeLinks={links.data}
+      online={online}
+      onMoveNote={
+        canMove && links.data
+          ? async (n, target) => {
+              await moveEncounterToEpisode(pc, n.uuid, target, links.data ?? [], episodes.data ?? []);
+              try {
+                await revalidate(patientUuid);
+              } catch {
+                // moved; the list loads again on the next visit
+              }
+              showToast(t('noteMoved', 'Note moved.'));
+            }
+          : undefined
+      }
     />
   );
 }
@@ -835,18 +972,21 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
           // uploaded; the list loads again next time
         }
       }}
-      onSaveClinical={async (note, included, diagnoses, ai) => {
+      useDxSearch={(q) => useDiagnosisSearch(q, config.summaryEditing?.diagnosisConceptClassUuid)}
+      onSaveClinical={async (note, included, diagnoses, ai, visitDiagnoses) => {
+        const payload = buildClinicalNotePayload({
+          patientUuid,
+          visitUuid: visit.data!.uuid,
+          note,
+          ...(ai ? { ai } : {}),
+          facts: included,
+          cfg: config.visitNote,
+          locationUuid: session?.sessionLocation?.uuid,
+          providerUuid: session?.currentProvider?.uuid,
+        });
+        // TASK-0036 #16: visit diagnoses ride in the same encounter (one POST, verified live 2026-12-07)
         const saved = await saveVisitNote(
-          buildClinicalNotePayload({
-            patientUuid,
-            visitUuid: visit.data!.uuid,
-            note,
-            ...(ai ? { ai } : {}),
-            facts: included,
-            cfg: config.visitNote,
-            locationUuid: session?.sessionLocation?.uuid,
-            providerUuid: session?.currentProvider?.uuid,
-          }),
+          visitDiagnoses?.length ? ({ ...payload, diagnoses: visitDiagnosesPayload(patientUuid, visitDiagnoses) } as typeof payload) : payload,
         );
         await linkToEpisode(saved);
         // TASK-0023: diagnoses the clinician ticked are recorded only now, after the note itself was saved.

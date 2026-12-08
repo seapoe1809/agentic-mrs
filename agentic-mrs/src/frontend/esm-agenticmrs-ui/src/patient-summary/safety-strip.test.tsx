@@ -121,10 +121,15 @@ describe('TASK-0027 allergy words (FHIR AllergyIntolerance) and BUG-0005 later r
     });
     expect(screen.getByText('Allergy alert')).toBeInTheDocument();
     expect(screen.queryByText('Critical')).not.toBeInTheDocument();
-    expect(screen.getByText('Penicillin').parentElement).toHaveTextContent('Penicillin · Rash · Severe reaction · High risk');
-    expect(screen.getByText('Latex').parentElement).toHaveTextContent('Latex · Rash · Moderate');
-    expect(screen.getByText('Latex').parentElement).not.toHaveTextContent('High risk');
-    expect(screen.getByText('Dust').parentElement).toHaveTextContent('Dust · Rash · Mild');
+    // TASK-0036 #2: allergen, severity (icon + word badge), then reactions; severe first
+    const row = (name: string) => screen.getByText(name).closest('li')!;
+    expect(row('Penicillin')).toHaveTextContent('PenicillinSevereHigh riskRash');
+    expect(row('Penicillin')).toHaveAttribute('aria-label', 'Allergy, Penicillin, severe, high risk, rash');
+    expect(row('Penicillin').querySelector('[data-level="critical"]')).toHaveTextContent('Severe');
+    expect(row('Latex')).toHaveTextContent('LatexModerateRash');
+    expect(row('Latex').querySelector('[data-level="warning"]')).toHaveTextContent('Moderate');
+    expect(row('Latex')).not.toHaveTextContent('High risk');
+    expect(row('Dust')).toHaveTextContent('DustMildRash');
   });
 
   it('no known allergies vs not recorded are different states', () => {
@@ -155,5 +160,28 @@ describe('TASK-0027 allergy words (FHIR AllergyIntolerance) and BUG-0005 later r
   it('no critical results: says the rolling window', () => {
     setup({ criticalWindowHours: 72 });
     expect(screen.getByText('No critical results in the last 72 h.')).toBeInTheDocument();
+  });
+
+  it('TASK-0036 #2: no severity recorded = reactions only (with a separator); screen reader reads the allergy', () => {
+    setup({ allergies: tracked({ data: [{ id: 'x', allergen: 'Bee stings', reactions: ['Hives', 'Swelling'], severity: 'unknown', highCriticality: false }] }) });
+    const li = screen.getByText('Bee stings').closest('li')!;
+    expect(li).toHaveTextContent('Bee stings · Hives, Swelling');
+    expect(li.querySelector('[data-level]')).toBeNull();
+    expect(li).toHaveAttribute('aria-label', 'Allergy, Bee stings, hives, swelling');
+  });
+
+  it('TASK-0036 #1: "no critical results" is one compact OK row, not an alert box; heading kept for screen readers', () => {
+    setup({ criticalWindowHours: 72 });
+    const ok = screen.getByText('No critical results in the last 72 h.');
+    expect(ok.closest('[data-level]')).toHaveAttribute('data-level', 'success');
+    expect(screen.getByRole('heading', { name: 'Critical results' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Safety alerts' })).toBeInTheDocument();
+  });
+
+  it('TASK-0036 #1: not recorded = one row with an inline Record action', async () => {
+    setup({ onAddAllergy: jest.fn() });
+    const row = screen.getByText('Allergies not recorded').closest('[data-level]')!;
+    expect(row).toHaveAttribute('data-level', 'neutral');
+    expect(row.querySelector('button')).toHaveTextContent('Record');
   });
 });

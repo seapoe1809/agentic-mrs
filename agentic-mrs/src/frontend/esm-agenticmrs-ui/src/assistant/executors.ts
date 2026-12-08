@@ -33,6 +33,16 @@ export interface AssistantDraftState {
     order?: OrderDraftWords;
     /** send_message (TASK-0021): Messages matches `to` to a colleague and prefills the composer; only the Send tap sends. */
     message?: { to: string; text: string };
+    /**
+     * TASK-0037 chart agent, read by the screens (use-assistant-draft.ts): Allergies opens Add allergy prefilled;
+     * Medicines scrolls to the medicine and opens its Stop confirm; the order form prefills the NEW dose for a dose
+     * change; the Summary opens the episode sheet. Each screen's own Save / Stop medicine / Sign / Start tap is the
+     * only write; nothing is written from here.
+     */
+    allergy?: { allergen: string; reaction?: string; severity?: string };
+    /** orderUuid: the chart's active order the gateway bound (Medicines finds the row by it, else by name). */
+    medChange?: { name: string; change: 'renew' | 'change_dose' | 'stop'; dose?: number; doseUnit?: string; frequency?: string; orderUuid?: string };
+    episode?: { action: 'start' | 'end'; name?: string };
   };
 }
 
@@ -76,7 +86,20 @@ export function resolvePatient(action: AssistAction, deps: Pick<ExecDeps, 'conte
   return { uuid: bound };
 }
 
-export type PatientScreen = 'summary' | 'vitals' | 'notes' | 'checkout' | 'notes/new' | 'appointments' | 'orders' | 'results' | 'orders/new';
+export type PatientScreen =
+  | 'summary'
+  | 'vitals'
+  | 'notes'
+  | 'checkout'
+  | 'notes/new'
+  | 'appointments'
+  | 'orders'
+  | 'results'
+  | 'orders/new'
+  | 'allergies'
+  | 'medicines'
+  | 'problems'
+  | 'visits';
 
 export function patientRoute(uuid: string, screen: PatientScreen) {
   return `/patient/${encodeURIComponent(uuid)}/${screen}`;
@@ -124,6 +147,25 @@ export function openReview(action: AssistAction, deps: ExecDeps, extra?: Assista
       const { patientUuid: _p, ...words } = action.args;
       return go(patientRoute(p.uuid, 'orders/new'), { order: words });
     }
+    case 'change_medication': {
+      // TASK-0037: renew / change dose open the order form on THE active order (?renew= / ?change=, TASK-0036): its
+      // Sign order tap is the only write. Stop, or no order bound: the Medicines list, where the clinician taps Stop.
+      const { patientUuid: _p, orderUuid, ...words } = action.args;
+      if (orderUuid && words.change !== 'stop') {
+        const mode = words.change === 'renew' ? 'renew' : 'change';
+        return go(`${patientRoute(p.uuid, 'orders/new')}?${mode}=${encodeURIComponent(orderUuid)}`, { medChange: words });
+      }
+      // Stop: Medicines finds the row (by the bound order, else the name) and opens its Stop confirm; it never stops it
+      return go(patientRoute(p.uuid, 'medicines'), { medChange: { ...words, ...(orderUuid ? { orderUuid } : {}) } });
+    }
+    case 'add_allergy': {
+      const { patientUuid: _p, ...allergy } = action.args;
+      return go(patientRoute(p.uuid, 'allergies'), { allergy });
+    }
+    case 'start_episode':
+      return go(patientRoute(p.uuid, 'summary'), { episode: { action: 'start', ...(action.args.name ? { name: action.args.name } : {}) } });
+    case 'end_episode':
+      return go(patientRoute(p.uuid, 'summary'), { episode: { action: 'end' } });
     case 'start_visit':
       return go(patientRoute(p.uuid, 'summary'), { sheet: 'startVisit' });
     case 'end_visit':
@@ -166,9 +208,11 @@ export async function executeAction(action: AssistAction, deps: ExecDeps): Promi
       if (s === 'appointments') {
         return bound ? go(patientRoute(bound, 'appointments')) : go('/patients?list=appointments');
       }
-      if (s === 'summary' || s === 'vitals' || s === 'notes' || s === 'checkout' || s === 'orders' || s === 'results') {
+      if (s === 'summary' || s === 'vitals' || s === 'notes' || s === 'checkout' || s === 'orders' || s === 'results' || s === 'allergies' || s === 'medicines' || s === 'problems' || s === 'visits') {
         const p = resolvePatient(action, deps);
-        return 'error' in p ? { kind: 'message', level: 'info', text: p.error } : go(patientRoute(p.uuid, s));
+        // TASK-0037: results filters the screen already supports (?flagged=1 / ?new=1)
+        const q = s === 'results' && action.args.filter ? `?${action.args.filter}=1` : '';
+        return 'error' in p ? { kind: 'message', level: 'info', text: p.error } : go(`${patientRoute(p.uuid, s)}${q}`);
       }
       return go(`/${s}`);
     }

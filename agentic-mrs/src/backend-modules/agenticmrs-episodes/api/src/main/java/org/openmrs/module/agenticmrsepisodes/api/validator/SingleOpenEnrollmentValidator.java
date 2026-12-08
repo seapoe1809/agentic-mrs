@@ -16,6 +16,7 @@ import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
 import org.hibernate.Session;
+import org.openmrs.GlobalProperty;
 import org.openmrs.PatientProgram;
 import org.openmrs.annotation.Handler;
 import org.openmrs.api.context.Context;
@@ -69,13 +70,7 @@ public class SingleOpenEnrollmentValidator implements Validator {
 		Context.addProxyPrivilege(PrivilegeConstants.GET_GLOBAL_PROPERTIES);
 		Context.addProxyPrivilege(PrivilegeConstants.GET_PATIENT_PROGRAMS);
 		try {
-			String gp = Context.getAdministrationService().getGlobalProperty(GP_PROGRAMS, DEFAULT_PROGRAMS);
-			Set<String> uuids = new HashSet<String>();
-			for (String u : Arrays.asList(StringUtils.defaultString(gp).split(","))) {
-				if (StringUtils.isNotBlank(u)) {
-					uuids.add(u.trim());
-				}
-			}
+			Set<String> uuids = programUuids(Context.getAdministrationService().getGlobalPropertyObject(GP_PROGRAMS));
 			if (!uuids.contains(pp.getProgram().getUuid())) {
 				return;
 			}
@@ -98,6 +93,21 @@ public class SingleOpenEnrollmentValidator implements Validator {
 			Context.removeProxyPrivilege(PrivilegeConstants.GET_GLOBAL_PROPERTIES);
 			Context.removeProxyPrivilege(PrivilegeConstants.GET_PATIENT_PROGRAMS);
 		}
+	}
+
+	/**
+	 * BUG-0027: program uuids the rule applies to. GP row missing → {@link #DEFAULT_PROGRAMS} (rule on). GP row present
+	 * → its value only, so a null, blank or comma-only value (core/REST stores an empty value as null) means no rule.
+	 */
+	static Set<String> programUuids(GlobalProperty gp) {
+		String value = gp == null ? DEFAULT_PROGRAMS : gp.getPropertyValue();
+		Set<String> uuids = new HashSet<String>();
+		for (String u : Arrays.asList(StringUtils.defaultString(value).split(","))) {
+			if (StringUtils.isNotBlank(u)) {
+				uuids.add(u.trim());
+			}
+		}
+		return uuids;
 	}
 
 	/**

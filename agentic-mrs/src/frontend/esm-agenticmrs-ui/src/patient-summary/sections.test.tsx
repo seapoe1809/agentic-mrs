@@ -126,7 +126,9 @@ describe('VitalsSection', () => {
     expect(screen.getByRole('group', { name: 'Temp, 37.2 °C' })).toBeInTheDocument();
     expect(screen.queryByText(/DEG C/)).not.toBeInTheDocument();
     expect(screen.getAllByTestId('sparkline')).toHaveLength(1);
-    expect(screen.getByText(/Last recorded 30 Nov/)).toBeInTheDocument();
+    // TASK-0036 #5: stale = age in words + date in the head, an "Old" badge and the recorded time
+    expect(screen.getByText('3 days ago')).toBeInTheDocument();
+    expect(screen.getByTestId('vitals-stale')).toHaveTextContent('OldRecorded 30 Nov 09:30. Not today’s values.');
   });
   it('vitals history (parity #3): a tile opens that vital, "All readings" opens the list', async () => {
     const onOpenHistory = jest.fn();

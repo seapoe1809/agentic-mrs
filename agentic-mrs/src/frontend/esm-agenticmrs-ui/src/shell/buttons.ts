@@ -6,7 +6,8 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useCallback, useMemo } from 'react';
-import { useConfig, useSession } from '@openmrs/esm-framework';
+import { useConfig } from '@openmrs/esm-framework';
+import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 
 /**

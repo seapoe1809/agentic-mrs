@@ -7,7 +7,7 @@
  */
 import { formatAge, formatClinicalDateTime, formatDisplayDate, formatValueUnit } from './format';
 import { formatMoney, parseBillingKeyValues, sameAmount } from './money';
-import { patientPath } from './paths';
+import { patientPath, phonePatientPath, resolveSpaTemplate } from './paths';
 import { httpStatus } from './errors';
 import { testKeyValues } from '../test-utils/fixtures';
 
@@ -62,5 +62,29 @@ describe('paths and errors', () => {
   it('reads http status from fetch errors', () => {
     expect(httpStatus({ response: { status: 403 } })).toBe(403);
     expect(httpStatus(undefined)).toBeUndefined();
+  });
+});
+
+describe('phonePatientPath (TASK-0036 follow-up)', () => {
+  it('resolves under the SPA base with a slash: the framework interpolates ${openmrsSpaBase} without its trailing slash', () => {
+    const path = phonePatientPath('p 1', 'orders/new?renew=o1');
+    expect(path).toBe('${openmrsSpaBase}/agenticmrs/patient/p%201/orders/new?renew=o1');
+    // as @openmrs/esm-navigation interpolateUrl does: trimTrailingSlash(getOpenmrsSpaBase())
+    expect(path.replace('${openmrsSpaBase}', '/openmrs/spa/'.replace(/\/$/, ''))).toBe('/openmrs/spa/agenticmrs/patient/p%201/orders/new?renew=o1');
+  });
+});
+
+describe('resolveSpaTemplate (BUG-0033): exactly one slash after the SPA base', () => {
+  it.each(['/openmrs/spa/', '/openmrs/spa', '/openmrs/spa//'])('base %s', (base) => {
+    expect(resolveSpaTemplate('${openmrsSpaBase}/home/appointments', base)).toBe('/openmrs/spa/home/appointments');
+    expect(resolveSpaTemplate('${openmrsSpaBase}home/appointments', base)).toBe('/openmrs/spa/home/appointments');
+    expect(resolveSpaTemplate(phonePatientPath('p1', 'summary'), base)).toBe('/openmrs/spa/agenticmrs/patient/p1/summary');
+    expect(resolveSpaTemplate('${openmrsSpaBase}', base)).toBe('/openmrs/spa/');
+  });
+  it('the framework way (base trimmed, then substituted) also gives one slash for every phone path', () => {
+    for (const base of ['/openmrs/spa/', '/openmrs/spa']) {
+      const trimmed = base.replace(/\/$/, '');
+      expect(phonePatientPath('p1', 'orders/new?renew=o1').split('${openmrsSpaBase}').join(trimmed)).toBe('/openmrs/spa/agenticmrs/patient/p1/orders/new?renew=o1');
+    }
   });
 });

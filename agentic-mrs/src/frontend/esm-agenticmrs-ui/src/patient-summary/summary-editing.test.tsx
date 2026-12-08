@@ -457,17 +457,20 @@ describe('Medicines review: Stop / Add', () => {
     expect(screen.queryByText('Test-drug 4')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Show all 4 medicines' }));
     expect(screen.getByText('Test-drug 4')).toBeInTheDocument();
+    // TASK-0036 follow-up: row actions sit behind one ⋮ (actions sheet)
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Test-drug 2' }));
     await userEvent.click(screen.getByRole('button', { name: 'Stop Test-drug 2' }));
     const dialog = screen.getByRole('dialog', { name: 'Stop this medicine?' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Keep medicine' }));
     expect(onStop).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Test-drug 2' }));
     await userEvent.click(screen.getByRole('button', { name: 'Stop Test-drug 2' }));
     await settled();
     await userEvent.type(screen.getByLabelText('Reason (optional)'), 'Course complete');
     await userEvent.click(screen.getByRole('button', { name: 'Stop medicine' }));
     expect(onStop).toHaveBeenCalledTimes(1);
     expect(onStop).toHaveBeenCalledWith(expect.objectContaining({ id: 'm2' }), 'Course complete');
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop Test-drug 2' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Actions for Test-drug 2' })).not.toBeInTheDocument());
     expect(screen.getByText('Stopped')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Add medicine' }));
     expect(onAdd).toHaveBeenCalled();
@@ -476,11 +479,13 @@ describe('Medicines review: Stop / Add', () => {
   it('blocked (no visit / offline) shows why and disables; failure shows the server text', async () => {
     const onStop = jest.fn().mockRejectedValue(refused);
     const { unmount } = render(<MedicationsSection result={result} patientUuid={P} chartBasePath={chart} onStop={onStop} stopBlocked="Orders are placed in a visit. Start a visit first." />);
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Test-drug 1' }));
     await userEvent.click(screen.getByRole('button', { name: 'Stop Test-drug 1' }));
     expect(screen.getByText('Orders are placed in a visit. Start a visit first.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Stop medicine' })).toBeDisabled();
     unmount();
     render(<MedicationsSection result={result} patientUuid={P} chartBasePath={chart} onStop={onStop} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Test-drug 1' }));
     await userEvent.click(screen.getByRole('button', { name: 'Stop Test-drug 1' }));
     await userEvent.click(screen.getByRole('button', { name: 'Stop medicine' }));
     expect(await screen.findByText('Medicine not stopped. Try again.')).toBeInTheDocument();
@@ -489,7 +494,7 @@ describe('Medicines review: Stop / Add', () => {
 
   it('view only (no handlers): no Stop / Add, full-chart link as before', () => {
     render(<MedicationsSection result={result} patientUuid={P} chartBasePath={chart} />);
-    expect(screen.queryByRole('button', { name: /Stop|Add medicine/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Stop|Add medicine|Actions for/ })).not.toBeInTheDocument();
     expect(screen.getByText('View all 4 medicines')).toBeInTheDocument();
   });
 });

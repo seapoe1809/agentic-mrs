@@ -28,7 +28,7 @@ export default function MobileSummaryLink({ patientUuid }: { patientUuid: string
         size="lg"
         className={styles.button}
         onClick={() =>
-          navigate({ to: '${openmrsSpaBase}agenticmrs/patient/' + encodeURIComponent(patientUuid) + '/summary' })
+          navigate({ to: '${openmrsSpaBase}/agenticmrs/patient/' + encodeURIComponent(patientUuid) + '/summary' })
         }
       >
         {t('openMobileSummary', 'Open mobile summary')}

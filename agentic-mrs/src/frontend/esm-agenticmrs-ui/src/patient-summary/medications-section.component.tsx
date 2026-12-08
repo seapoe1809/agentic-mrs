@@ -7,10 +7,15 @@
  */
 import React, { useState } from 'react';
 import { useTranslation } from '../utils/i18n';
-import { ConfigurableLink } from '@openmrs/esm-framework';
+import { ConfigurableLink, navigate, useConfig } from '@openmrs/esm-framework';
+import { OverflowMenuVertical } from '@carbon/react/icons';
+import type { AgenticConfig } from '../config-schema';
+import { useMedicineHistory } from '../resources/medicines-history.resource';
+import { dosingLine } from '../resources/orders.resource';
+import { useShowButton } from '../shell/buttons';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { Button } from '../kit/primitives.component';
-import { EmptyLine, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
 import { Field, List, ListRow } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
 import { kitStyles } from '../kit/primitives.component';
@@ -39,17 +44,31 @@ interface Props {
   onAdd?: () => void;
 }
 
-/** Stop-one-medicine confirm sheet. Nothing is written until "Stop medicine". */
-function StopMedicineSheet({
+/** What the Stop confirm shows: the name and the dosing (a ready `line`, or dose · route · frequency). */
+export interface StoppableMedicine {
+  name: string;
+  dose?: string;
+  route?: string;
+  frequency?: string;
+  line?: string;
+}
+
+/**
+ * Stop-one-medicine confirm sheet (Summary and Medicines). Nothing is written until "Stop medicine".
+ * TASK-0037: `fromAssistant` = opened by the chart assistant ("stop the metformin"): says so, still one human tap.
+ */
+export function StopMedicineSheet<T extends StoppableMedicine>({
   med,
   onClose,
   onStop,
   blocked,
+  fromAssistant,
 }: {
-  med: MedicationItem | null;
+  med: T | null;
   onClose: () => void;
-  onStop: (m: MedicationItem, reason: string) => Promise<void>;
+  onStop: (m: T, reason: string) => Promise<void>;
   blocked?: string;
+  fromAssistant?: boolean;
 }) {
   const { t } = useTranslation();
   const [reason, setReason] = useState('');
@@ -94,10 +113,15 @@ function StopMedicineSheet({
     >
       {med ? (
         <div className={editStyles.form}>
+          {fromAssistant ? (
+            <Alert level="info" role="status" title={t('stopDraftFromAssistant', 'Draft from Assistant: check this is the right medicine')}>
+              {t('stopDraftBody', 'Nothing is stopped until you tap Stop medicine.')}
+            </Alert>
+          ) : null}
           <p>
             <b>{med.name}</b>
-            {[med.dose, med.route, med.frequency].filter(Boolean).length ? (
-              <span className={kitStyles.small}> · {[med.dose, med.route, med.frequency].filter(Boolean).join(' · ')}</span>
+            {med.line || [med.dose, med.route, med.frequency].filter(Boolean).length ? (
+              <span className={kitStyles.small}> · {med.line || [med.dose, med.route, med.frequency].filter(Boolean).join(' · ')}</span>
             ) : null}
           </p>
           <Field label={t('stopReason', 'Reason (optional)')} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} disabled={busy} />
@@ -114,17 +138,84 @@ function StopMedicineSheet({
   );
 }
 
+/**
+ * TASK-0036 follow-up (acceptance #1): one medicine's actions in a bottom sheet (thumb zone), opened from the row's
+ * one "⋮" button, so a row stays two lines. Renew = 2 taps (⋮, Renew), then Sign on the order form.
+ */
+function MedicineActionsSheet({
+  med,
+  line,
+  onClose,
+  onRenew,
+  onChange,
+  onStop,
+}: {
+  med: MedicationItem | null;
+  line?: string;
+  onClose: () => void;
+  onRenew?: (m: MedicationItem) => void;
+  onChange?: (m: MedicationItem) => void;
+  onStop?: (m: MedicationItem) => void;
+}) {
+  const { t } = useTranslation();
+  const name = med?.name ?? '';
+  const named = { name, interpolation: { escapeValue: false } };
+  return (
+    <Sheet open={Boolean(med)} onClose={onClose} kicker={t('activeMedicine', 'Active medicine')} title={name}>
+      {med ? (
+        <div className={styles.medActions}>
+          {line || med.highAlert ? (
+            <p className={kitStyles.small}>
+              {med.highAlert ? <AlertBadge level="critical">{t('highAlert', 'High-alert')}</AlertBadge> : null} {line}
+            </p>
+          ) : null}
+          {onRenew ? (
+            <Button variant="primary" block onClick={() => onRenew(med)} aria-label={t('renewNamed', 'Renew {{name}}', named)}>
+              {t('renew', 'Renew')}
+            </Button>
+          ) : null}
+          {onChange ? (
+            <Button block onClick={() => onChange(med)} aria-label={t('changeDoseNamed', 'Change dose of {{name}}', named)}>
+              {t('changeDose', 'Change dose')}
+            </Button>
+          ) : null}
+          {onStop ? (
+            <Button variant="ghost" block onClick={() => onStop(med)} aria-label={t('stopMedicineNamed', 'Stop {{name}}', named)}>
+              {t('stop', 'Stop')}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </Sheet>
+  );
+}
+
 /** Active medicines: high-alert first, first 3 shown as dense rows, then "View all N medicines". */
 export default function MedicationsSection({ result, patientUuid, chartBasePath, savedAtStamp, onStop, stopBlocked, onAdd }: Props) {
   const { t } = useTranslation();
   const [stopping, setStopping] = useState<MedicationItem | null>(null);
+  const [acting, setActing] = useState<MedicationItem | null>(null);
   // Stopped here: shown as "Stopped" without a Stop button until the list reloads (no second discontinue, BUG-0001).
   const [stoppedIds, setStoppedIds] = useState<Array<string>>([]);
   const [expanded, setExpanded] = useState(false);
   const review = Boolean(onStop || onAdd);
+  // TASK-0036 #3/#7/#10: Renew / Change dose open the order form prefilled (nothing written until Sign); the row shows
+  // the order's own dosing ("650 mg · oral · thrice daily") from the medicine history (same request as Orders/Medicines).
+  const config = useConfig<AgenticConfig>();
+  // framework navigate (as the "View all" ConfigurableLink): the section is also rendered outside a router (gallery, tests)
+  const open = (mode: 'renew' | 'change', id: string) => navigate({ to: phonePatientPath(patientUuid, `orders/new?${mode}=${encodeURIComponent(id)}`) });
+  const show = useShowButton();
+  const canChange = review && show('order.new');
+  const history = useMedicineHistory(patientUuid, config.orders?.careSettingUuid ?? '', config.orders?.drugOrderTypeUuid ?? '', config.paging?.listMaxPages);
+  const asNeeded = t('asNeededShort', 'as needed');
+  const lineOf = (m: MedicationItem) => {
+    const h = history.data?.find((x) => x.uuid === m.id);
+    return h?.dosing && h.dosing.dose !== undefined ? dosingLine(h.dosing, asNeeded) : [m.dose?.replace(/(\d)\.0(?!\d)/g, '$1'), m.route, m.frequency].filter(Boolean).join(' · ') || m.instructions;
+  };
+  // TASK-0036 #9: the section's one action sits in the head (as Problems, Vitals, Episodes)
   const add = onAdd ? (
-    <Button variant="secondary" size="sm" onClick={onAdd}>
-      {t('addMedicine', 'Add medicine')}
+    <Button variant="secondary" size="sm" onClick={onAdd} aria-label={t('addMedicine', 'Add medicine')}>
+      {t('add', 'Add')}
     </Button>
   ) : undefined;
   const { data, error, isLoading, retry, page } = result;
@@ -153,11 +244,7 @@ export default function MedicationsSection({ result, patientUuid, chartBasePath,
   } else if (data.active.length === 0 && partial) {
     content = partialAlert;
   } else if (data.active.length === 0) {
-    content = (
-      <EmptyLine action={add}>
-        {data.everRecorded ? t('noActiveMedicines', 'No active medicines.') : t('medicinesNotRecorded', 'Medicines not recorded.')}
-      </EmptyLine>
-    );
+    content = <EmptyNote>{data.everRecorded ? t('noActiveMedicines', 'No active medicines.') : t('medicinesNotRecorded', 'Medicines not recorded.')}</EmptyNote>;
   } else {
     bare = true;
     content = (
@@ -170,17 +257,25 @@ export default function MedicationsSection({ result, patientUuid, chartBasePath,
               <ListRow
                 key={m.id}
                 title={m.name}
-                subtitle={[m.dose, m.route, m.frequency].filter(Boolean).join(' · ') || m.instructions}
+                subtitle={lineOf(m)}
+                end={
+                  (canChange || onStop) && !stopped ? (
+                    <Button
+                      variant="ghost"
+                      iconOnly
+                      onClick={() => setActing(m)}
+                      aria-haspopup="dialog"
+                      aria-label={t('medicineActionsNamed', 'Actions for {{name}}', { name: m.name, interpolation: { escapeValue: false } })}
+                    >
+                      <OverflowMenuVertical size={20} aria-hidden="true" />
+                    </Button>
+                  ) : undefined
+                }
                 extra={
-                  m.highAlert || onStop ? (
+                  m.highAlert || stopped ? (
                     <>
                       {m.highAlert ? <AlertBadge level="critical">{t('highAlert', 'High-alert')}</AlertBadge> : null}
                       {stopped ? <AlertBadge level="neutral">{t('orderStoppedWord', 'Stopped')}</AlertBadge> : null}
-                      {onStop && !stopped ? (
-                        <Button variant="ghost" size="sm" onClick={() => setStopping(m)} aria-label={t('stopMedicineNamed', 'Stop {{name}}', { name: m.name })}>
-                          {t('stop', 'Stop')}
-                        </Button>
-                      ) : null}
                     </>
                   ) : undefined
                 }
@@ -200,13 +295,29 @@ export default function MedicationsSection({ result, patientUuid, chartBasePath,
             {t('viewAllMedicines', 'View all {{count}} medicines', { count: data.active.length })}
           </ConfigurableLink>
         ) : null}
-        {add ? <div className={editStyles.actions}>{add}</div> : null}
       </>
     );
   }
   return (
-    <Section id="amrs-meds" title={title} count={data?.active.length || undefined} savedAtStamp={savedAtStamp} bare={bare}>
+    <Section id="amrs-meds" title={title} count={data?.active.length || undefined} savedAtStamp={savedAtStamp} bare={bare} action={add}>
       {content}
+      {canChange || onStop ? (
+        <MedicineActionsSheet
+          med={acting}
+          line={acting ? lineOf(acting) : undefined}
+          onClose={() => setActing(null)}
+          onRenew={canChange ? (m) => open('renew', m.id) : undefined}
+          onChange={canChange ? (m) => open('change', m.id) : undefined}
+          onStop={
+            onStop
+              ? (m) => {
+                  setActing(null);
+                  setStopping(m);
+                }
+              : undefined
+          }
+        />
+      ) : null}
       {onStop ? (
         <StopMedicineSheet
           med={stopping}

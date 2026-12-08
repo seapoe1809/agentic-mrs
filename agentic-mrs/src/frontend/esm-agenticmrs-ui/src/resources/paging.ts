@@ -7,7 +7,7 @@
  */
 import { useCallback, useState } from 'react';
 import useSWR from 'swr';
-import { openmrsFetch } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import type { TrackedResult } from './use-tracked-swr';
 
 // Paging for every list (TASK-0015 W-01/W-02, docs/schema/connections.md F-2). The server silently stops a REST list

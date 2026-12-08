@@ -130,6 +130,13 @@
 .actionReview {
   border-left-color: var(--accent);
 }
+// TASK-0037: a proposal with an allergy alert: danger edge (with the alert's icon + "Allergy alert" word inside).
+.actionAlert {
+  border-left-color: var(--danger);
+}
+.actionAlertBox {
+  width: 100%;
+}
 .actionTier {
   @include t.amrs-label;
   font-size: 10.5px;
@@ -190,7 +197,9 @@
 }
 .chips {
   margin: 0 calc(var(--gutter) * -1);
-  padding: 0 var(--gutter);
+  // BUG-0034: 6 px above and below so the chips' 48 px hit area (kit ::after, -6 px) is not clipped by the scroller
+  // (overflow-x: auto clips vertically too), as the Results ChipFilter row
+  padding: 6px var(--gutter);
 }
 .inputRow {
   display: flex;

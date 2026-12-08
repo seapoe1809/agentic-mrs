@@ -6,7 +6,8 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useMemo } from 'react';
-import { openmrsFetch, restBaseUrl, setUserProperties, useConfig, useSession } from '@openmrs/esm-framework';
+import { restBaseUrl, setUserProperties, useConfig } from '@openmrs/esm-framework';
+import { openmrsFetch, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { type TrackedResult, useTrackedSWR } from '../resources/use-tracked-swr';
 import { type Identity, identityFromNsec, newIdentity, pubkeyFromNpub } from './nostr';

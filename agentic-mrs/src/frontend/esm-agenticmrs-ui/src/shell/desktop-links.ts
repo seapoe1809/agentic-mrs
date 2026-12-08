@@ -8,6 +8,7 @@
 import useSWRImmutable from 'swr/immutable';
 import type { DesktopLinkConfig } from '../config-schema';
 import { setDesktopOptOut } from './phone-redirect';
+import { resolveSpaTemplate } from '../utils/paths';
 
 /**
  * Links from the phone menu to the stock O3 apps of the running distro (TASK-0013). The list is the config
@@ -37,7 +38,7 @@ export interface RoutesRegistry {
 const spa = () => window.getOpenmrsSpaBase();
 
 export function resolveSpaPath(path: string): string {
-  return path.split('${openmrsSpaBase}').join(spa());
+  return resolveSpaTemplate(path, spa());
 }
 
 const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

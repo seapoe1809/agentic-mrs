@@ -49,7 +49,9 @@ fi
 if [ -f "$HTML/agenticmrs-phone-redirect.js" ]; then
   RV=$(md5sum "$HTML/agenticmrs-phone-redirect.js" | cut -c1-10)
   sed -i -e '/agenticmrs-phone-redirect/d' "$HTML/index.html"  # idempotent on restart
-  sed -i -e "s|<head>|<head>\n<script src=\"/openmrs/spa/agenticmrs-phone-redirect.js?v=$RV\"></script>|" "$HTML/index.html"
+  # Own line on both sides (BUG-0029): the delete above removes the whole line, so nothing else may share it
+  # (the first version left <meta charset>, the importmap, etc. on the same line and a restart deleted them).
+  sed -i -e "s|<head>|<head>\n<script src=\"/openmrs/spa/agenticmrs-phone-redirect.js?v=$RV\"></script>\n|" "$HTML/index.html"
 fi
 
 # nginx prefers precompressed siblings; drop them so the edited files are served.

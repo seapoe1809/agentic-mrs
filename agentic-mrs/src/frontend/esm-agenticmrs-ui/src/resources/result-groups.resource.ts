@@ -6,7 +6,8 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import useSWR from 'swr';
-import { openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { restBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import type { LabGroup } from './lab-review.resource';
 import { isFlagged } from './lab-review.resource';
 import { LAB_ORDER_REP, type LabRequest, mapLabOrder } from './lab-worklist.resource';
@@ -200,8 +201,51 @@ export function usePendingLabOrders(patientUuid: string, testOrderTypeUuid: stri
 // ---------------- a typed result without an order ----------------
 
 /**
+ * TASK-0034: the report date of an outside result. `YYYY-MM-DD` from the date field. Problems: empty, in the future, or
+ * before the patient's birth date. Undefined = fine.
+ */
+export function reportDateProblem(date: string, birthDate: string | undefined, now = new Date()): 'empty' | 'future' | 'beforeBirth' | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return 'empty';
+  }
+  const today = localDay(now);
+  if (date > today) {
+    return 'future';
+  }
+  if (birthDate && date < birthDate.slice(0, 10)) {
+    return 'beforeBirth';
+  }
+  return undefined;
+}
+
+/** YYYY-MM-DD of a local date. */
+export function localDay(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/**
+ * Encounter/obs date-time for a report date: undefined for today (the server stamps "now", as before); an earlier day
+ * = 12:00 local time that day (no time is known; noon keeps the day the same in every time zone of the clinic).
+ */
+export function reportDateTime(date: string | undefined, now = new Date()): string | undefined {
+  if (!date || date >= localDay(now)) {
+    return undefined;
+  }
+  const [y, m, d] = date.split('-').map(Number);
+  const local = new Date(y, m - 1, d, 12, 0, 0, 0);
+  const off = -local.getTimezoneOffset();
+  const sign = off >= 0 ? '+' : '-';
+  const hh = String(Math.floor(Math.abs(off) / 60)).padStart(2, '0');
+  const mm = String(Math.abs(off) % 60).padStart(2, '0');
+  return `${date}T12:00:00.000${sign}${hh}${mm}`;
+}
+
+/**
  * Body for a typed result that has no order (an outside report): ONE encounter (config results.encounterTypeUuid,
  * "Lab Results") with the result obs, in the active visit when there is one. Panels are one group obs.
+ * TASK-0034: a backdated report (`encounterDatetime` set) is the date of the report itself: the encounter and every obs
+ * carry it, and it is NOT put in today's visit (a visit cannot hold an encounter from before it started).
  */
 export function buildStandaloneResultEncounter(args: {
   patientUuid: string;
@@ -211,16 +255,24 @@ export function buildStandaloneResultEncounter(args: {
   providerUuid?: string;
   encounterRoleUuid?: string;
   obs: Array<Record<string, unknown>>;
+  encounterDatetime?: string;
 }) {
+  const at = args.encounterDatetime;
+  const stamp = (o: Record<string, unknown>): Record<string, unknown> => ({
+    ...o,
+    obsDatetime: at,
+    ...(Array.isArray(o.groupMembers) ? { groupMembers: (o.groupMembers as Array<Record<string, unknown>>).map(stamp) } : {}),
+  });
   return {
     patient: args.patientUuid,
     encounterType: args.encounterTypeUuid,
-    ...(args.visitUuid ? { visit: args.visitUuid } : {}),
+    ...(at ? { encounterDatetime: at } : {}),
+    ...(args.visitUuid && !at ? { visit: args.visitUuid } : {}),
     ...(args.locationUuid ? { location: args.locationUuid } : {}),
     ...(args.providerUuid && args.encounterRoleUuid
       ? { encounterProviders: [{ provider: args.providerUuid, encounterRole: args.encounterRoleUuid }] }
       : {}),
-    obs: args.obs,
+    obs: at ? args.obs.map(stamp) : args.obs,
   };
 }
 

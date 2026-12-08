@@ -12,7 +12,6 @@ import { Button } from '../kit/primitives.component';
 import { useAttachments } from '../resources/attachments.resource';
 import { useRevalidatePatient } from '../resources/revalidate';
 import { AttachmentList, AttachSheet } from '../notes-ai/attachments.component';
-import styles from '../notes-ai/notes-ai.scss';
 import { useShowButton } from '../shell/buttons';
 
 /**
@@ -38,14 +37,20 @@ export default function AttachmentsSection({
   const [adding, setAdding] = useState(false);
   const show = useShowButton();
   return (
-    <Section id="amrs-records" title={t('records', 'Records')} count={result.data?.length} savedAtStamp={savedAtStamp}>
-      {!deceased && show('record.add') ? (
-        <div className={styles.recordsHead}>
-          <Button variant="moss" size="sm" onClick={() => setAdding(true)} disabled={!online}>
-            {t('addRecordShort', 'Add record')}
+    <Section
+      id="amrs-records"
+      title={t('records', 'Records')}
+      count={result.data?.length || undefined}
+      savedAtStamp={savedAtStamp}
+      action={
+        // TASK-0036 #9: one section pattern, the action in the head
+        !deceased && show('record.add') ? (
+          <Button variant="secondary" size="sm" onClick={() => setAdding(true)} disabled={!online} aria-label={t('addRecordShort', 'Add record')}>
+            {t('add', 'Add')}
           </Button>
-        </div>
-      ) : null}
+        ) : undefined
+      }
+    >
       <AttachmentList result={result} limit={8} />
       <AttachSheet
         open={adding}

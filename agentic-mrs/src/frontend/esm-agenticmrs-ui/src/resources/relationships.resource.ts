@@ -5,7 +5,8 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { restBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import { useTrackedSWR } from './use-tracked-swr';
 
 // Family (TASK-0029): core relationships between two patients, the same REST resource the desktop
@@ -247,6 +248,86 @@ export async function addRelationship(patientUuid: string, otherUuid: string, op
     headers: { 'Content-Type': 'application/json' },
     body: buildRelationshipPayload(patientUuid, otherUuid, opt, startDate),
   });
+}
+
+// ---------------- TASK-0034: "create a person" (outside PCP, a relative or proxy who is not a patient here) ----------------
+// Core person only (POST /person, as the desktop relationships widget's "create new person"): no patient record, no ID,
+// no new data model. Then the existing relationship type links them (PCP, proxy, or a family type).
+
+export type PersonSex = 'F' | 'M' | 'O' | 'U';
+
+export interface NewPersonInput {
+  givenName: string;
+  familyName: string;
+  sex: PersonSex | '';
+  /** Optional: an age in years ("45") or a year of birth ("1980"). */
+  ageOrYear?: string;
+  phone?: string;
+}
+
+export type NewPersonProblem = 'given' | 'family' | 'sex' | 'ageOrYear';
+
+/** Age or year of birth -> estimated birthdate (YYYY-MM-DD); undefined = empty; null = not a valid age or year. */
+export function birthdateFromAgeOrYear(raw: string | undefined, now = new Date()): string | undefined | null {
+  const s = (raw ?? '').trim();
+  if (!s) {
+    return undefined;
+  }
+  if (!/^\d{1,4}$/.test(s)) {
+    return null;
+  }
+  const n = Number(s);
+  const year = now.getFullYear();
+  if (n <= 120) {
+    const d = new Date(Date.UTC(year, now.getMonth(), now.getDate()));
+    d.setUTCFullYear(year - n);
+    return d.toISOString().slice(0, 10);
+  }
+  if (n >= 1900 && n <= year) {
+    return `${n}-01-01`;
+  }
+  return null;
+}
+
+export function newPersonProblems(input: NewPersonInput, now = new Date()): Partial<Record<NewPersonProblem, true>> {
+  const p: Partial<Record<NewPersonProblem, true>> = {};
+  if (!input.givenName.trim()) {
+    p.given = true;
+  }
+  if (!input.familyName.trim()) {
+    p.family = true;
+  }
+  if (!input.sex) {
+    p.sex = true;
+  }
+  if (birthdateFromAgeOrYear(input.ageOrYear, now) === null) {
+    p.ageOrYear = true;
+  }
+  return p;
+}
+
+export const newPersonName = (input: NewPersonInput) => `${input.givenName.trim()} ${input.familyName.trim()}`.trim();
+
+export function buildPersonPayload(input: NewPersonInput, phoneAttributeTypeUuid: string | undefined, now = new Date()) {
+  const birthdate = birthdateFromAgeOrYear(input.ageOrYear, now);
+  const phone = input.phone?.trim();
+  return {
+    names: [{ givenName: input.givenName.trim(), familyName: input.familyName.trim(), preferred: true }],
+    gender: input.sex,
+    ...(birthdate ? { birthdate, birthdateEstimated: true } : {}),
+    ...(phone && phoneAttributeTypeUuid ? { attributes: [{ attributeType: phoneAttributeTypeUuid, value: phone }] } : {}),
+  };
+}
+
+/** ONE POST /person, only from the sheet's "Add and save/link" tap. Returns the new person (to link next). */
+// SEC[P3|PHI-ACCESS|SEC-0842]: anyone who can set a PCP/proxy or link family can create person records (server "Add People" only); no duplicate check against existing non-patient persons and no audit beyond core created-by — add duplicate search and review with the persona matrix before production
+export async function createPerson(input: NewPersonInput, phoneAttributeTypeUuid: string | undefined, now = new Date()): Promise<{ uuid: string; name: string }> {
+  const res = await openmrsFetch<{ uuid: string }>(`${restBaseUrl}/person`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: buildPersonPayload(input, phoneAttributeTypeUuid, now),
+  });
+  return { uuid: res.data.uuid, name: newPersonName(input) };
 }
 
 /** Unlink = void the relationship (DELETE without purge), only from the confirm tap. */

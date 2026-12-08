@@ -8,7 +8,8 @@
 import { useCallback, useState } from 'react';
 import dayjs from 'dayjs';
 import useSWR, { type ScopedMutator, useSWRConfig } from 'swr';
-import { openmrsFetch, restBaseUrl } from '@openmrs/esm-framework';
+import { restBaseUrl } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 import { omrsDate, type PersonLite } from './today.resource';
 import { type TrackedResult, useTrackedSWR } from './use-tracked-swr';
 

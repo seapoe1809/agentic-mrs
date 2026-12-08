@@ -8,7 +8,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
-import { useSession } from '@openmrs/esm-framework';
+import { useSession } from '../utils/server-text';
 import BrandLogo from '../components/brand-logo.component';
 import LocationPicker from '../components/location-picker.component';
 import { Button, Card, initials, kitStyles } from '../kit/primitives.component';

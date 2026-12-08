@@ -88,3 +88,17 @@
   margin-bottom: 6px;
   border-radius: var(--r-sm);
 }
+
+// TASK-0036 #5: old vitals on the Vitals screen: "Old" badge + age in words; values a step quieter (flags unchanged)
+.staleLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--ink-2);
+  font: 400 var(--fs-sm) / 1.35 var(--font-sans);
+}
+.latestStale dd b {
+  color: var(--ink-2);
+}

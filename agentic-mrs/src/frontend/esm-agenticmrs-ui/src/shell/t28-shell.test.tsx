@@ -428,7 +428,12 @@ describe('assistant: in a chart it acts on that patient only', () => {
     const { dialog, client } = await openAssistant(mixed, `/patient/${P1}/summary`);
     expect(within(dialog).getByTestId('assistant-scope')).toHaveTextContent('Only for Asha Example while this chart is open.');
     await userEvent.type(within(dialog).getByLabelText('Ask the assistant'), 'open Ben Sample and bp 120{Enter}');
-    expect(client.assist).toHaveBeenCalledWith(expect.objectContaining({ context: { screen: 'summary', patientUuid: P1 } }));
+    // TASK-0037: the chart summary goes with the message; it is the OPEN patient's only (name from this chart)
+    expect(client.assist).toHaveBeenCalledWith(
+      expect.objectContaining({ context: expect.objectContaining({ screen: 'summary', patientUuid: P1, chart: expect.objectContaining({ patient: expect.objectContaining({ name: 'Asha Example' }) }) }) }),
+    );
+    const sent = (client.assist.mock.calls[0] as unknown as [{ context: { chart: unknown } }])[0].context.chart;
+    expect(JSON.stringify(sent)).not.toContain(P2);
     expect(await within(dialog).findByText(/In this chart I only work on Asha Example/)).toBeInTheDocument();
     expect(within(dialog).getByRole('group', { name: 'Record vitals (review): BP 120' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('group', { name: 'Open patient: Ben Sample' })).not.toBeInTheDocument();

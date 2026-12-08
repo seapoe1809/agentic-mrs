@@ -24,7 +24,8 @@ test.describe("summary @summary", () => {
     test.skip(!p, "no seeded visit today");
     await app.goto(`/patient/${p.uuid}/summary`);
     await expect(
-      page.getByRole("heading", { level: 1, name: p.name }),
+      // TASK-0036 #1: bar h1 = "Patient summary", name = card h2
+      page.getByRole("heading", { level: 2, name: p.name }),
     ).toBeVisible();
     const vh = page.viewportSize()!.height;
     const safety = page

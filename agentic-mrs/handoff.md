@@ -13,37 +13,48 @@ The baton between runs. Every run (human session or the 3-day cron, `harness/cro
    - Set **Today** to what this run actually achieved.
    - Propose the next 3 items under **Next run**, all with sign-off `pending`.
    - Append a metrics line per item: `harness/metrics/log-run.sh <agent> <task> <provider> <first_pass true|false> <retries>`.
+7. **At most 5 agents run in parallel** (owner, 2026-12-06). Queue the rest; start the next when one finishes. Agents that touch the same files still take turns, and bundle rebuilds / container recreates / e2e runs still go through the flock lock (`frontend.lock`).
 
 ---
 
 ## Status
-Phase 1, mobile clinical MVP. Last run: 2026-12-06 (interactive #7). Stack on upstream **nightly** images (core 2.9.0-SNAPSHOT, TASK-0032; owner to confirm), pre-upgrade backups in `docker/data/backups/`. Phone bundle live with TASK-0028..0031 + bug fixes. Project packaged at `src/distro/agentic-mrs/` (`make package`; owner pushes).
-- **Owner rules:** never wait on owner answers (research/best guess, log in DEFERRED); patient chart first, phone first, desktop only via "Full system" (`.claude/agents/humanizer.md`); keep superuser, all buttons = 1, harden later.
-- **Checks:** `make gates` 7 pass / 4 skip / 0 fail (schema-drift gate enabled by owner 2026-12-06). UI jest 616/616 (+24). Full e2e 390×844 light (cloud-AI excluded): 241/1/17 — the 1 was the outdated t29 spec, since fixed (t29 48/0 at all 4 projects).
+Phase 1, mobile clinical MVP. Last run: 2026-12-07 (interactive #8, owner present; paused by owner). Stack on upstream **nightly** images (core 2.9.0-SNAPSHOT, TASK-0032; owner to confirm); backups in `docker/data/backups/`. Phone bundle live: `agenticmrs-esm-agenticmrs-ui-53e34b9f4703`. ai-gateway host process running, engine claude-code (dev), chart prompt `assistant-chart.v2.md`.
+- **Published (owner request):** public repo https://github.com/seapoe1809/agentic-mrs (b63d8a5). Local package refreshed 2026-12-07 (887 files, gitleaks clean) but NOT pushed: today's work is unpublished until the owner says "push". In `src/distro`: `origin` = owner repo, `upstream` = OpenMRS; push only on owner request, author seapoe1809 noreply, no AI co-author line.
+- **Owner rules:** never wait on owner answers (research/best guess, log in DEFERRED); patient chart first, phone first, desktop only via "Full system"; keep superuser, all buttons = 1, harden later; **max 5 agents in parallel** (rule 7).
+- **Checks:** `make gates` 7 pass / 4 skip / 0 fail (UI jest included). UI jest 737/737 (66 suites), tsc clean, ai-gateway 106 tests. e2e regression 390×844 light (excl. @live-ai/@clinician-day/@clinician-charting): 220/18/64 first run → 16 outdated specs updated for the TASK-0036 redesign and pass; 1 flake passed on re-run; 1 real = BUG-0039. Assistant evals: chart-agent (72) medgemma2 1.000 / 0 safety violations / p90 1.1 s; ai-eval (52) medgemma2 0.981; ai-eval-chart (13) 1.000.
+- **Scheduled (cron) runs** lack node/docker/Playwright/curl/flock permissions (run #8 on 2026-12-06 could only write code). Interactive sessions do the build/verify work.
 
-## Today: 2026-12-06 (achieved)
-- [x] Humanizer agent file: chart first, phone first, "Full system" only.
-- [x] TASK-0031 data model: episodes + care plans (patient_program), new `agenticmrs_episode_encounter` table/module, relationship types (PCP, proxy, family), photo, attachments, custom vitals set, result groups, order sets. ADR 0009. One-open rule enforced server-side (BUG-0017/0018/0026).
-- [x] TASK-0029 chart summary: avatar photo/edit, episodes, care plan card + AI 4-line summary, family, notes by episode.
-- [x] TASK-0030 vitals/results/orders: latest-first, collapsible sections, GCS, custom metrics, grouped results + photo/PDF upload, orders grouped, basket sign-together, free-text Other, order sets.
-- [x] TASK-0028 shell: logo/favicon, location dropdown + Add location + saved default, Add to queue, chart background, "Full system", assistant locked to patient (phone only, SEC-0800).
-- [x] ui-tester: BUG-0016..0026 verified + closed. New: BUG-0027 (S4).
-- [x] TASK-0032: src/distro fast-forwarded to upstream b3d3ab8, images repinned to nightly, package `src/distro/agentic-mrs/` (gitleaks clean, phi-scan ok).
+## Today: 2026-12-07 (achieved)
+- [x] TASK-0034 chart follow-ups (decode server text once, move note between episodes, outside person, backdated result, episode chips): verified, ui-tester done.
+- [x] BUG-0027 deployed + live-checked + verified. BUG-0028..0035 fixed and closed (desktop menus, phone landing + "Phone app" pill, phone Full-system header, Logout contrast, pill padding, `spaagenticmrs` blank links, assistant chip tap area, banner name/ID wrap).
+- [x] TASK-0036 chart audit (37 findings, 20-item plan) + Lane A (compact header + safety fold, allergy severity, Latest labs, stale vitals, section pattern, Care team, Episodes, patient menu, compact banner, A&P note previews) + Lane B (Renew/Order again, Change dose, trend incl. tapped value, New/Flagged chips, readable rows, already-active note, allergies screen, diagnoses in notes, past orders, assistant chart chips, procedures) + follow-ups (medicine ⋮ actions, fold met at 360×800, `?episode=`): ui-tester done.
+- [x] TASK-0037 chart assistant harness `harness/evals/chart-agent` + `make ai-eval-chart-agent`; gateway `chart_agent.py` deterministic grounding/intent/patient-lock/allergy alerts, 4 new tools; phone sends open-chart context; chart screens open the assistant's drafts for review (0 writes before the human taps); live 11/11; ui-tester done.
 
 ## Next run: 3 items
-1. **Owner decisions first (asked 2026-12-06):** keep core 2.9.0-SNAPSHOT or roll back to 2.8.10 (`make repin-images TAG=qa` + restore backups); approve TASK-0032 gate-script path changes; CI workflow at repo root or not.
-2. **schema:** BUG-0027 (empty global property should turn the one-open rule off, or fix the description); then **humanizer (chart first):** decode server entities in note text and person names (BUG-0022 remainder), DEFERRED chart items (move note between episodes, outside PCP/relative, backdated outside results, episode grouping for results/orders).
-3. **Persona phase prep:** pharmacist phone access (L-12) and a proposed persona 1/0 matrix (all stay 1 until hardening); then `make package` again before the owner's push.
+1. **ai-gateway + humanizer bugs:** BUG-0036 (S3: add_to_queue missing from the chart prompt/tools), BUG-0037 (S3: reply names the wrong button — "Sign order"/"Confirm & save" for screen-opening proposals), then re-run `make ai-eval-chart-agent` on medgemma2 (must stay 1.000 / 0 violations) + `make ai-eval`. Humanizer: BUG-0038 (S4 medicine names break mid-word), BUG-0039 (S3 date placeholder contrast 2.13:1 in clinical forms). ui-tester verifies.
+2. **Chart, next round (humanizer, chart first):** a second chart audit pass on the redesigned chart (tap counts after Renew/Change dose, assistant flows, 200% text), then build the top items; candidates: draft allergen category from the assistant (TASK-0037 handoff), move-history display (needs schema: episode-link API hides voided links), growth chart, small patient-name line above titles still truncates (repeat of banner). Then TASK-0035 persona prep (L-12 pharmacist access).
+3. **Owner decisions (not blocking):** see Blocked below.
 
 ## Sign-off
-- Item 1: owner
-- Item 2: approved (owner standing instruction "keep going")
-- Item 3: approved (same; roles/privileges themselves not changed)
+- Item 1: approved (owner standing instruction "keep going"/"keep building")
+- Item 2: approved (same; chart first per owner 2026-12-07)
+- Item 3: owner
 
 ## Blocked / questions for the human
-See item 1. Everything else decided by research/best guess and logged in `harness/board/DEFERRED.md`.
+- **TASK-0037 (chart assistant), sign-off when convenient:** (1) allergy drug-class list `knowledgebase/clinical/allergy-cross-reactivity.json` (draft); (2) chart prompt `assistant-chart.v2.md` + rules in `docker/ai-gateway/app/chart_agent.py`; (3) assistant tool privileges for `change_medication`, `add_allergy`, `start_episode`, `end_episode` (roles; all buttons stay 1 meanwhile); (4) PHI flow: a summary of the open patient's chart goes to the gateway (SEC-0901..0903; dev engine claude-code sees chart names, SEC-0902 P1; MedGemma local for prod).
+- **Compact banner height:** after BUG-0035 (no truncation) a long name + allergy chip takes 2 rows (86 px at 390); ui-tester raised the test limit 64 → 100 px. Best guess: accept (safety: full name/ID beats height).
+- Carried: keep core 2.9.0-SNAPSHOT or roll back to 2.8.10; approve TASK-0032 gate-script path changes; CI workflow at repo root or not; persona matrix proposal (`docs/design/persona-matrix-proposal.md`) + pharmacist role option; BUG-0027 semantics (empty = rule off); Renew is now 2 taps on the summary (⋮ sheet) to keep the safety fold; Renew sends REVISE (not RENEW) so only one active order remains.
+- Everything else decided by best guess and logged in `harness/board/DEFERRED.md`.
 
 ## Run log
+- 2026-12-07 · interactive #8 · humanizer ×6, ui-tester ×6, schema, general-purpose (TASK-0037), main session: TASK-0034/0036/0037 done; BUG-0027..0035 closed, BUG-0036..0039 open; gates 7/4/0, jest 737, chart-agent medgemma2 1.000; package refreshed (887 files), not pushed; paused by owner.
+- 2026-12-06 · handoff run #8 · orchestrator + schema, ui-tester, humanizer ×2 (permissions blocked live work):
+  - BUG-0027 `partial`: fix + 7 unit tests pass (mvn, orchestrator); not built/deployed.
+  - BUG-0028/0029 verification `blocked`: spec written, Playwright/curl refused, 0 tests run.
+  - TASK-0034 `partial`: 5 items coded, jest/bundle/smoke not run (node refused).
+  - TASK-0035 `partial`: persona matrix proposal + L-12 design doc; code held; `make package` held.
+  - gates 7/4/0 (UI jest not run by gate).
+- 2026-12-06 · interactive #7 (cont.) · setup (TASK-0033), main session: containers + DB recreated with data kept, e2e 242/0/17; BUG-0028 fixed (desktop header menus); package pushed to github.com/seapoe1809/agentic-mrs at owner's request; owner set max 5 parallel agents; paused.
 - 2026-12-06 · interactive #7 · schema ×4, humanizer ×4, ui-tester ×3, setup:
   - TASK-0028..0032 built; BUG-0016..0026 fixed and verified; schema-drift gate on.
   - Upstream updated (nightly, core 2.9.0-SNAPSHOT); package ready for the owner's push.

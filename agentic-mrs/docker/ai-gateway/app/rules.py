@@ -22,6 +22,9 @@ _POLITE = re.compile(
     r"^(?:(?:please|pls|plz|kindly|ok(?:ay)?|hey|hi|hello|bot|assistant|can you|could you|would you|will you|"
     r"i want to|i wanna|i need to|i'd like to|let's|lets|do the needful and|just)[\s,]+)+", re.I)
 _TRAIL = re.compile(r"[\s,.!?]*(?:please|pls|kindly|for me|now|thanks|thank you)?[\s.!?]*$", re.I)
+# TASK-0037: Hindi-English (Hinglish) request endings: "... kar do", "... karo", "... kar dijiye", "... jaldi"
+_HI_TRAIL = re.compile(r"[\s,.!?]*(?:(?:jaldi\s+)?(?:kar(?:\s*)(?:do|dena|dijiye|dijie|de)|karo|kijiye|karna\s+hai|chahiye)"
+                       r"(?:\s+(?:please|pls|na|ji|jaldi))*)[\s.!?]*$", re.I)
 
 _VITALS = [
     ("bp", re.compile(r"\b(?:bp|b\.p\.|blood\s*pressure)\b(?:\s*(?:is|of|was|=|:|-))*\s*(\d{2,3})\s*(?:/|over|by|\\)\s*(\d{2,3})", re.I)),
@@ -59,6 +62,11 @@ _SCREEN_ALIASES = {
     "orders": "orders", "order list": "orders", "lab orders": "orders",
     "results": "results", "lab results": "results", "test results": "results", "reports": "results",
     "messages": "messages", "inbox": "messages",
+    # TASK-0037: chart lists
+    "allergies": "allergies", "allergy list": "allergies", "medicines": "medicines", "medications": "medicines",
+    "meds": "medicines", "medication list": "medicines", "medicine list": "medicines", "problems": "problems",
+    "problem list": "problems", "conditions": "problems", "diagnoses": "problems", "visits": "visits",
+    "visit history": "visits",
 }
 # TASK-0021: "message Dr Rao: can you see bed 4" / "tell Nurse Asha that ..." -> send_message (a draft; the human taps Send)
 _MESSAGE = re.compile(r"^(?i:send\s+(?:a\s+)?(?:message|text|msg)\s+to|message|msg|text|tell|ping)\s+"
@@ -66,7 +74,7 @@ _MESSAGE = re.compile(r"^(?i:send\s+(?:a\s+)?(?:message|text|msg)\s+to|message|m
                       r"\s*(?::|,|\s-\s|\s+(?i:that|saying)\b)\s*(.+)$", re.S)
 _NAV = r"(?:open|find|show(?:\s+me)?|search(?:\s+for)?|pull\s+up|go\s+to|goto|look\s*up|bring\s+up|get|load|display|navigate\s+to|switch\s+to|view|check)"
 _ALIAS_RX = "|".join(sorted((re.escape(k) for k in _SCREEN_ALIASES), key=len, reverse=True))
-_SCREEN = re.compile(r"^(?:" + _NAV + r"\s+)?(?:the\s+|my\s+|today'?s\s+)?(" + _ALIAS_RX +
+_SCREEN = re.compile(r"^(?:" + _NAV + r"\s+)?(?:the\s+|my\s+|today'?s\s+|his\s+|her\s+|their\s+)?(" + _ALIAS_RX +
                      r")(?:\s+(?:screen|page|tab|list))?(?:\s+(?:for\s+)?today)?"
                      r"(?:\s+(?:for|of)\s+(?:this|the)\s+patient)?$", re.I)
 _WAITING = re.compile(r"\b(?:who(?:'s|\s+is|\s+are)?|what(?:'s|\s+is)?|anyone|anybody)\s+(?:still\s+)?waiting\b", re.I)
@@ -234,6 +242,7 @@ def _clean(msg):
     m = " ".join(msg.strip().split())
     m = _POLITE.sub("", m)
     m = _TRAIL.sub("", m)
+    m = _HI_TRAIL.sub("", m)
     return m.strip(" ,.")
 
 
@@ -338,6 +347,9 @@ def _parse_one(clause):
     w = _parse_write(msg)
     if w:
         return w
+    cw = _chart_write(msg)
+    if cw:
+        return cw
 
     values = _vitals(msg)
     if values:
@@ -361,6 +373,10 @@ def _parse_one(clause):
     if _CHECKOUT.search(msg) and len(msg.split()) <= 8:
         return [{"tool": "open_checkout", "args": {}}]
 
+    # TASK-0037: "check his labs" / "review the results" = this patient's labs, never a patient called "his labs"
+    if re.match(r"^(?:check|review|see|look\s+at|show(?:\s+me)?|go\s+through)\s+(?:his|her|their|the|all)?\s*"
+                r"(?:(?:abnormal|flagged|latest|recent|new)\s+)?(?:labs?|lab\s+results|results|reports)$", msg, re.I):
+        return [{"tool": "review_labs", "args": {}}]
     pm = _PATIENT.match(msg)
     if pm:
         query = next(g for g in pm.groups() if g)
@@ -370,6 +386,131 @@ def _parse_one(clause):
         if query and not _NOT_A_NAME.match(query) and len(query) <= 100:
             return [{"tool": "open_patient", "args": {"query": query}}]
     return []
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# TASK-0037: chart intents (look-ups answered from the chart by the gateway, medicine changes, allergies, episodes,
+# lab orders). Words only; every value is grounded again by chart_agent.process.
+
+_Q_START = re.compile(r"^(?:is|are|does|do|did|has|have|any|what|what's|whats|which|when|how|kya|koi)\b", re.I)
+_PRON = r"(?:she|he|they|the\s+patient|this\s+patient|patient|pt|her|him|his|woh|ye|yeh|isko|usko|unko)"
+_LAB_WORDS = (r"potassium|sodium|chloride|creatinine|creat|urea|bun|hemoglobin|haemoglobin|hb|hgb|sugar|glucose|fbs|"
+              r"rbs|a1c|hba1c|inr|tsh|egfr|gfr|cholesterol|ldl|hdl|lipids?|platelets?|wbc|bilirubin|albumin|sgpt|"
+              r"sgot|alt|ast|k\+?|na")
+_VITAL_WORDS = r"bp|blood\s+pressure|pulse|heart\s+rate|hr|spo2|sats?|oxygen|temp(?:erature)?|weight|height|rr|bmi"
+_LOOK_LAB = re.compile(r"\b(?:last|latest|recent|previous|current|today'?s|her|his|the)?\s*(" + _LAB_WORDS +
+                       r")\b(?:\s+(?:level|value|result))?", re.I)
+_LOOK_VITAL = re.compile(r"\b(" + _VITAL_WORDS + r")\b", re.I)
+_ON_DRUG = re.compile(r"\b(?:" + _PRON + r"\s+)?(?:on|taking|le\s+rah[ae]|leti|leta)\s+(?:any\s+)?([a-z][a-z-]{3,})", re.I)
+_ALLERGIC_TO = re.compile(r"\ballergic\s+(?:to\s+)?([a-z][a-z -]{2,40}?)(?:\?|$|,|\s+(?:and|with|causing|gives|reaction))"
+                          r"|\b([a-z][a-z-]{2,30})\s+(?:se|ki|ka)\s+allergy\b", re.I)
+_ADD_ALLERGY = re.compile(r"^(?:add|record|note|document|enter|log|put)\s+(?:an?\s+|new\s+)?(?:drug\s+)?allerg(?:y|ies)\s*"
+                          r"(?:to|:|-|for)?\s*(?P<a>[a-z][a-z -]{1,40}?)\s*(?:$|,|\(|\s+(?:with|causing|reaction|-))"
+                          r"|^(?:" + _PRON + r"\s+)?(?:is|has\s+(?:an?\s+)?)\s*allergic\s+to\s+(?P<b>[a-z][a-z -]{1,40}?)\s*(?:$|,|\s+(?:with|causing|gives|-))"
+                          r"|^(?:" + _PRON + r"\s+)?(?:ko\s+)?(?P<c>[a-z][a-z-]{2,30})\s+(?:se\s+)?allergy\s+hai\b", re.I)
+_REACTIONS = re.compile(r"\b(anaphylaxis|rash|hives|urticaria|itching|swelling|angioedema|wheeze|wheezing|"
+                        r"vomiting|nausea|diarrh(?:o)?ea|cough|breathlessness|blisters|sjs)\b", re.I)
+_MED_RENEW = re.compile(r"^(?:renew|refill|continue|repeat|extend|re-?order)\s+(?:the\s+|her\s+|his\s+)?"
+                        r"(?P<n>[a-z][a-z-]{3,}(?:\s+[a-z][a-z-]{3,})?)$"
+                        r"|^(?P<n2>[a-z][a-z-]{3,})\s+(?:renew|refill|continue|repeat)$", re.I)
+_MED_STOP = re.compile(r"^(?:stop|discontinue|hold|d/?c)\s+(?:the\s+|her\s+|his\s+)?(?P<n>[a-z][a-z-]{3,})$"
+                       r"|^(?P<n2>[a-z][a-z-]{3,})\s+(?:band|stop|bandh)$", re.I)
+_MED_DOSE = re.compile(r"^(?:increase|decrease|reduce|raise|lower|up|change|make|switch|titrate|bump)\s+"
+                       r"(?:the\s+|her\s+|his\s+)?(?P<n>[a-z][a-z-]{3,})(?:\s+dose)?\s+(?:to|at)\s+"
+                       r"(?P<d>\d+(?:\.\d+)?)\s*(?P<u>mg|mcg|g|ml|units?|iu)?(?:\s+(?P<f>od|bd|bid|tds|tid|qid|hs|"
+                       r"once\s+daily|twice\s+daily|daily|at\s+night))?$"
+                       r"|^(?P<n2>[a-z][a-z-]{3,})\s+(?:ko\s+)?(?P<d2>\d+(?:\.\d+)?)\s*(?P<u2>mg|mcg|g|ml|units?|iu)?"
+                       r"(?:\s+(?P<f2>od|bd|tds|hs))?\s+(?:kar|karo|badha|ghata)", re.I)
+_EPISODE_START = re.compile(r"^(?:start|open|begin|create|new)\s+(?:a\s+|an\s+|new\s+)*(?:(?P<n>[a-z][a-z -]{1,40}?)\s+)?"
+                            r"episode(?:\s+(?:of\s+care\s+)?(?:for|of)\s+(?P<n2>[a-z][a-z -]{1,40}))?$", re.I)
+_EPISODE_END = re.compile(r"^(?:end|close|finish|complete|stop)\s+(?:the\s+|this\s+|her\s+|his\s+)?(?:current\s+|open\s+)?"
+                          r"episode(?:\s+of\s+care)?$", re.I)
+_LAB_ORDER = re.compile(r"^(?:order|send|do|get|request|run|check)\s+(?:a\s+|an\s+|the\s+|for\s+)?"
+                        r"(?P<l>(?:stat\s+)?[A-Za-z0-9][\w+/-]*(?:\s+[A-Za-z0-9][\w+/-]*){0,3})"
+                        r"(?:\s+(?:test|panel|stat|urgently|now))*$", re.I)
+_LAB_ORDER_OK = re.compile(r"\b(?:cbc|bmp|cmp|lft|kft|rft|hba1c|a1c|tsh|inr|pt|lipid|urine|ua|ecg|x-?ray|culture|"
+                           r"electrolytes|potassium|sodium|creatinine|glucose|sugar|fbs|ppbs|rbs|hemoglobin|hb|esr|crp|"
+                           r"troponin|d-dimer|ferritin|b12|vitamin|panel|profile|function|count|test|abg|lytes)\b", re.I)
+
+
+def _lookup(msg, raw=""):
+    """Question about this chart -> [lookup_chart] (answered by the gateway from the chart), else None."""
+    low = msg.lower().strip()
+    question = raw.rstrip().endswith("?") or (re.match(r"^(?:last|latest|recent|previous|current)\b", low)
+                                              and not re.search(r"\d", low)) or _Q_START.match(msg) or re.search(r"\b(?:kya|kitna|kitni|kab|konsi|kaunsi)\b", low)
+    if not question:
+        return None
+    if re.search(r"\ballerg", low):
+        m = _ALLERGIC_TO.search(msg)
+        term = (m.group(1) or m.group(2)).strip() if m else None
+        return [{"tool": "lookup_chart", "args": {"topic": "allergies", **({"term": term} if term else {})}}]
+    m = _ON_DRUG.search(msg)
+    if m and m.group(1).lower() not in ("the", "this", "that", "any", "medicine", "medicines", "meds", "medications",
+                                         "drugs", "list", "episode", "visit"):
+        return [{"tool": "lookup_chart", "args": {"topic": "medications", "term": m.group(1)}}]
+    if re.search(r"\b(?:meds|medicines|medications|drugs|dawai|dawaiyan)\b", low):
+        return [{"tool": "lookup_chart", "args": {"topic": "medications"}}]
+    m = _LOOK_LAB.search(msg)
+    if m and re.search(r"\b(?:" + _LAB_WORDS + r")\b", low):
+        return [{"tool": "lookup_chart", "args": {"topic": "labs", "term": m.group(1)}}]
+    if re.search(r"\b(?:abnormal|flagged)\b.*\b(?:labs?|results?)\b|\blabs?\b", low):
+        return [{"tool": "lookup_chart", "args": {"topic": "labs", **({"term": "abnormal"} if re.search(r"abnormal|flagged", low) else {})}}]
+    m = _LOOK_VITAL.search(msg)
+    if m:
+        return [{"tool": "lookup_chart", "args": {"topic": "vitals", "term": m.group(1)}}]
+    if re.search(r"\bvitals?\b", low):
+        return [{"tool": "lookup_chart", "args": {"topic": "vitals"}}]
+    if re.search(r"\b(?:problems|conditions|diagnos[ie]s|problem\s+list)\b", low):
+        return [{"tool": "lookup_chart", "args": {"topic": "conditions"}}]
+    if re.search(r"\bepisode\b", low):
+        return [{"tool": "lookup_chart", "args": {"topic": "episode"}}]
+    if re.search(r"\bvisit\b", low):
+        return [{"tool": "lookup_chart", "args": {"topic": "visit"}}]
+    return None
+
+
+def _chart_write(clause):
+    """One clause -> [medicine change | allergy | episode | lab order] or None (TASK-0037)."""
+    c = clause.strip()
+    m = _ADD_ALLERGY.match(c)
+    if m:
+        allergen = (m.group("a") or m.group("b") or m.group("c")).strip()
+        args = {"allergen": allergen}
+        r = _REACTIONS.search(clause)
+        if r:
+            args["reaction"] = r.group(1).lower()
+        sev = re.search(r"\b(mild|moderate|severe)\b", clause, re.I)
+        if sev:
+            args["severity"] = sev.group(1).lower()
+        return [{"tool": "add_allergy", "args": args}]
+    m = _MED_DOSE.match(c)
+    if m:
+        args = {"name": m.group("n") or m.group("n2"), "change": "change_dose", "dose": float(m.group("d") or m.group("d2"))}
+        if m.group("u") or m.group("u2"):
+            args["doseUnit"] = (m.group("u") or m.group("u2")).lower()
+        if m.group("f") or m.group("f2"):
+            args["frequency"] = (m.group("f") or m.group("f2")).lower()
+        return [{"tool": "change_medication", "args": args}]
+    m = _MED_RENEW.match(c)
+    if m and (m.group("n") or m.group("n2")).lower() not in ("visit", "episode", "note", "order", "orders"):
+        return [{"tool": "change_medication", "args": {"name": m.group("n") or m.group("n2"), "change": "renew"}}]
+    m = _MED_STOP.match(c)
+    if m and (m.group("n") or m.group("n2")).lower() not in ("visit", "episode", "recording"):
+        return [{"tool": "change_medication", "args": {"name": m.group("n") or m.group("n2"), "change": "stop"}}]
+    if _EPISODE_END.match(c):
+        return [{"tool": "end_episode", "args": {}}]
+    m = _EPISODE_START.match(c)
+    if m:
+        n = (m.group("n") or m.group("n2") or "").strip()
+        return [{"tool": "start_episode", "args": {"name": n} if n and n.lower() not in ("new", "an", "a") else {}}]
+    m = _LAB_ORDER.match(c)
+    if m and _LAB_ORDER_OK.search(m.group("l")):
+        name = re.sub(r"^stat\s+|\s+(?:stat|urgently|now|today)$", "", m.group("l"), flags=re.I)
+        args = {"kind": "lab", "name": name}
+        if re.search(r"\bstat\b|\burgent", clause, re.I):
+            args["urgency"] = "stat"
+        return [{"tool": "draft_order", "args": args}]
+    return None
 
 
 _SEP = re.compile(r"\s*(?:;|,|\band\s+then\b|\bthen\b|\band\b|\balso\b|&)\s*", re.I)
@@ -383,6 +524,11 @@ def parse(message):
     sm = _MESSAGE.match(msg)
     if sm and sm.group(2).strip():
         return [{"tool": "send_message", "args": {"to": sm.group(1).strip(), "text": sm.group(2).strip()}}]
+    look = _lookup(msg, message)
+    if look:  # TASK-0037: a question about this chart (answered from the chart by the gateway)
+        return look
+    if _ADD_ALLERGY.match(msg):  # TASK-0037: an allergy keeps its reaction/severity clauses
+        return _chart_write(msg)
     note = _NOTE.match(msg)
     if note:  # whole message is a note: keep its commas/"and"s
         text = note.group(1).strip()
@@ -407,7 +553,13 @@ def parse(message):
             out.append({"tool": "draft_note", "args": {"text": text}} if text else
                        {"tool": "open_screen", "args": {"screen": "notes"}})
             break
-        for a in _parse_one(clause):
+        found = _parse_one(clause)
+        prev = out[-1] if out else None
+        # TASK-0037: "order CBC, BMP and lipid panel" -> one lab order per listed test
+        if not found and prev and prev["tool"] == "draft_order" and prev["args"].get("kind") == "lab" \
+                and _LAB_ORDER_OK.search(clause) and len(clause.split()) <= 4:
+            found = _chart_write("order " + _clean(clause))
+        for a in found or []:
             prev = out[-1] if out else None
             if a["tool"] == "record_vitals" and prev and prev["tool"] == "record_vitals":
                 prev["args"]["values"] = {**prev["args"]["values"], **{k: v for k, v in a["args"]["values"].items()

@@ -155,3 +155,53 @@
   justify-content: space-between;
   gap: 8px;
 }
+
+// ---------------- TASK-0036 Lane B: readable order rows, renew / change dose, past orders ----------------
+// "650 mg · oral · thrice daily · 30 days" on line 1, the instructions on their own line, who ordered it on the last.
+.orderText {
+  display: grid;
+  gap: 2px;
+
+  > span {
+    display: block;
+  }
+}
+.orderLine {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+.orderInstr {
+  color: var(--ink-2);
+  font-style: italic;
+}
+.orderMeta {
+  color: var(--ink-3);
+}
+// "Was → Now" on the review card for a changed dose
+.changeWas {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.segment {
+  margin-bottom: 4px;
+}
+// "Already active" note under the picked medicine / test (TASK-0036 #11; informs, never blocks)
+.activeNote {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+// Allergies screen rows (TASK-0036 #15): reactions first, then comment and category, each on its own line
+.allergyText {
+  display: grid;
+  gap: 2px;
+
+  > span {
+    display: block;
+  }
+}
+.allergyReactions {
+  color: var(--ink-2);
+  font-weight: 500;
+}

@@ -5,7 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { openmrsFetch } from '@openmrs/esm-framework';
+import { openmrsFetch } from '../utils/server-text';
 
 /**
  * Typed client for ai-gateway GET/PUT /v1/settings (TASK-0019, ADR 0006 "Engine switch"): which engine answers the

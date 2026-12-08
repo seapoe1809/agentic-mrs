@@ -44,7 +44,7 @@ Desktop: `http://localhost/openmrs/spa`; phone: the same URL from a phone browse
 ## Update upstream
 
 ```
-cd <distro repo> && git pull                    # upstream files; agentic-mrs/ is untouched
+cd <distro repo> && git pull upstream main      # upstream OpenMRS files (origin = your repo); agentic-mrs/ is untouched
 cd agentic-mrs && make repin-images             # pull upstream nightly images, pin their digests (prints old -> new)
 make up && make gates                           # recreate and re-check; roll back by restoring the old digests
 ```

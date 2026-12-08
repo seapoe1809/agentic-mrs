@@ -10,13 +10,15 @@ import dayjs from 'dayjs';
 import { useTranslation } from '../utils/i18n';
 import { AlertBadge } from '../components/alert.component';
 import { alertLevelForFlag, flagLevel, useFlagWord, type FlagLevel } from '../components/clinical-value.component';
-import { EmptyLine, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
 import { Sparkline } from '../kit/charts.component';
 import { Button, Tile, kitStyles } from '../kit/primitives.component';
 import type { VitalKey, VitalsSummary } from '../resources/patient-summary.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { formatClinicalDateTime, formatValueUnit } from '../utils/format';
 import FlowsheetTiles from './flowsheet-tiles.component';
+import { ageInWords, isStale } from './stale';
+import styles from './summary-sections.scss';
 import type { HistoryKey } from '../resources/vitals-history.resource';
 
 interface Props {
@@ -64,31 +66,28 @@ export default function VitalsSection({ result, criticalCodes, staleHours, unitL
   let content: React.ReactNode;
   let bare = false;
   let meta: string | undefined;
+  // TASK-0036 #9: one section pattern; "Record" sits in the head when there is nothing current to rely on
+  const record = onRecord ? (
+    <Button variant="moss" size="sm" onClick={onRecord} aria-label={t('recordVitals', 'Record vitals')}>
+      {t('record', 'Record')}
+    </Button>
+  ) : undefined;
+  let action: React.ReactNode;
   if (error) {
     content = <SectionError message={t('vitalsFailed', "Vitals didn't load. Try again.")} onRetry={retry} />;
   } else if (isLoading || !data) {
     content = <SectionSkeleton label={t('loadingVitals', 'Loading vitals')} />;
   } else if (Object.keys(data.latest).length === 0) {
-    content = (
-      <EmptyLine
-        action={
-          onRecord ? (
-            <Button variant="moss" onClick={onRecord}>
-              {t('recordVitals', 'Record vitals')}
-            </Button>
-          ) : undefined
-        }
-      >
-        {t('noVitals', 'No vitals recorded for this patient yet.')}
-      </EmptyLine>
-    );
+    content = <EmptyNote>{t('noVitals', 'No vitals recorded for this patient yet.')}</EmptyNote>;
+    action = record;
   } else {
     bare = true;
     const { latest, history = {} } = data;
-    const stale = data.lastRecorded && dayjs(now ?? new Date()).diff(dayjs(data.lastRecorded), 'hour') > staleHours;
-    meta = stale
-      ? t('vitalsLastRecorded', 'Last recorded {{when}}', { when: formatClinicalDateTime(data.lastRecorded, t, now) })
-      : formatClinicalDateTime(data.lastRecorded, t, now);
+    // TASK-0036 #5: old vitals say how old, carry an "Old" badge, mute their trend lines and offer Record in the head
+    const stale = isStale(data.lastRecorded, staleHours, now);
+    // the head stays short at 360 px (title + age + Record); the full date and time are on the "Old" line below
+    meta = stale ? ageInWords(data.lastRecorded, t, now) : formatClinicalDateTime(data.lastRecorded, t, now);
+    action = stale ? record : undefined;
     const tile = (key: string, label: string, value: string, u: string | undefined, level: FlagLevel, trend?: Array<number>, tone?: string) => {
       const alert = alertLevelForFlag(level);
       const spoken = [label, formatValueUnit(value, u), flagWord(level)].filter(Boolean).join(', ');
@@ -114,7 +113,15 @@ export default function VitalsSection({ result, criticalCodes, staleHours, unitL
     const worstBp: FlagLevel = bpLevels.find((l) => l.startsWith('critical')) ?? bpLevels.find((l) => l !== 'none' && l !== 'normal') ?? 'none';
     content = (
       <>
-      <div className={kitStyles.grid2}>
+      {stale ? (
+        <p className={styles.staleLine} data-testid="vitals-stale">
+          <AlertBadge level="warning">{t('oldWord', 'Old')}</AlertBadge>
+          <span>
+            {t('vitalsOldLine', 'Recorded {{when}}. Not today’s values.', { when: formatClinicalDateTime(data.lastRecorded, t, now) })}
+          </span>
+        </p>
+      ) : null}
+      <div className={stale ? `${kitStyles.grid2} ${styles.staleTiles}` : kitStyles.grid2}>
         {sys || dia
           ? tile('bp', t('bp', 'BP'), `${sys?.value ?? '–'}/${dia?.value ?? '–'}`, unit(sys?.unit ?? dia?.unit), worstBp, history.systolicBloodPressure, 'var(--accent)')
           : null}
@@ -132,7 +139,7 @@ export default function VitalsSection({ result, criticalCodes, staleHours, unitL
     );
   }
   return (
-    <Section id="amrs-vitals" title={t('latestVitals', 'Latest vitals')} savedAtStamp={savedAtStamp} meta={meta} bare={bare}>
+    <Section id="amrs-vitals" title={t('latestVitals', 'Latest vitals')} savedAtStamp={savedAtStamp} meta={meta} bare={bare} action={action}>
       {content}
       {/* TASK-0024: glucose, I/O balance, GCS / CIWA-Ar totals; nothing without a knowledgebase flowsheet */}
       {!error ? <FlowsheetTiles patientUuid={patientUuid} unitLabels={unitLabels} /> : null}
