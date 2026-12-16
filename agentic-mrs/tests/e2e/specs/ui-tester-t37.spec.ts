@@ -21,7 +21,7 @@
  *
  * Tags: @live-ai (calls the configured engine; excluded from the offline regression run), @t37.
  */
-import { AxeBuilder, BASE, REST, expect, test, type Locator, type Page } from '../fixtures';
+import { AxeBuilder, BASE, LOCATION, REST, expect, test, type Locator, type Page } from '../fixtures';
 import { assertSynthetic } from '../data';
 
 const P = { uuid: '0ceb91f9-6246-44d9-a80c-503588e65f9d', name: 'Ramón841 Guillen740' };
@@ -92,7 +92,7 @@ async function hit48(l: Locator, what: string) {
 async function say(page: Page, text: string): Promise<Said> {
   await page.getByLabel('Ask the assistant').fill(text);
   const resP = page.waitForResponse((r) => r.url().startsWith(`${AI}/assist`) && r.request().method() === 'POST', { timeout: 120_000 });
-  await page.getByRole('button', { name: 'Send' }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
   const res = await resP;
   await page.getByRole('status', { name: 'Thinking…' }).waitFor({ state: 'detached', timeout: 30_000 }).catch(() => undefined);
   return (await res.json()) as Said;
@@ -108,6 +108,16 @@ async function closeSheet(dialog: Locator, page: Page) {
 
 test.describe('ui-tester TASK-0037 assistant drafts on chart screens @uitester @t37 @live-ai', () => {
   test.describe.configure({ timeout: 600_000 });
+  // P must have an active visit (the seed does not keep one across days): open a temporary one, voided afterwards
+  test.beforeEach(async ({ api, cleanup }) => {
+    const r = await api.get(`${REST}/visit?patient=${P.uuid}&includeInactive=false&v=custom:(uuid)`);
+    if (((await r.json()).results ?? []).length) return;
+    const c = await api.post(`${REST}/visit`, { data: { patient: P.uuid, visitType: '7b0f5697-27e3-40c4-8bae-f4049abfb4ed', location: LOCATION } });
+    expect(c.ok(), await c.text()).toBeTruthy();
+    const u = (await c.json()).uuid as string;
+    note('visit', `temporary visit for P ${u}`);
+    cleanup.push(() => api.delete(`${REST}/visit/${u}?reason=ui-tester-t37`));
+  });
 
   test('drafts open prefilled, 0 writes before the human tap; notes for ambiguous / no-match', async ({ app, page, api, cleanup }, info) => {
     [P, C].forEach(assertSynthetic);
@@ -248,9 +258,13 @@ test.describe('ui-tester TASK-0037 assistant drafts on chart screens @uitester @
     {
       const w0 = app.writes.length;
       await app.goto(`/patient/${P.uuid}/medicines`);
-      const stop = page.getByRole('button', { name: /^Stop .*oxycodone/i }).first();
-      await expect(stop).toBeVisible();
-      await hit48(stop, 'Medicines row Stop');
+      // TASK-0038 #8: the row's ⋮ opens Change dose / Stop
+      const more = page.getByRole('button', { name: /^Actions for .*oxycodone/i }).first();
+      await expect(more).toBeVisible();
+      await hit48(more, 'Medicines row ⋮');
+      await more.click();
+      const stop = page.getByRole('dialog').getByRole('button', { name: /^Stop .*oxycodone/i });
+      await hit48(stop, 'Medicines ⋮ Stop');
       await stop.click();
       const dialog = page.getByRole('dialog', { name: 'Stop this medicine?' });
       await expect(dialog).toBeVisible();
@@ -343,10 +357,11 @@ test.describe('ui-tester TASK-0037 assistant drafts on chart screens @uitester @
       const s = await ask(P, 'end the visit');
       expect.soft(s.actions[0]?.tool, 'end visit: proposal').toBe('end_visit');
       await tapCard('end visit');
-      const dialog = page.getByRole('dialog', { name: 'End this visit?' });
+      // TASK-0041 #7: the end-visit sheet is now "Finish visit" (checklist); the header button is renamed to match
+      const dialog = page.getByRole('dialog', { name: /Finish visit/ });
       await expect(dialog).toBeVisible();
       await shot('end-visit-confirm');
-      await axe(page, 'End visit confirm');
+      await axe(page, 'Finish visit sheet');
       await hit48(dialog.getByRole('button', { name: 'Keep visit open' }), 'Keep visit open');
       await dialog.getByRole('button', { name: 'Keep visit open' }).click();
       await expect(dialog).toBeHidden();
@@ -465,10 +480,10 @@ test.describe('ui-tester TASK-0037 assistant drafts on chart screens @uitester @
     expect(app.writes.slice(w0), '0 writes').toEqual([]);
   });
 
-  // BUG-0036: in a locked chart the gateway's chart prompt has no add_to_queue tool, so the Summary's Add to queue
-  // draft (assistantDraft.sheet = addToQueue) is unreachable through the real assistant.
-  test('add to queue from the chart: Add to queue sheet opens; Cancel = 0 writes @bug0036', async ({ app, page }, info) => {
-    test.fail(true, 'BUG-0036 open: remove this marker when it passes');
+  // BUG-0036 (fixed 2026-12-09): in a locked chart the assistant proposes add_to_queue for the OPEN patient; the card button
+  // is labelled ("Open Add to queue"), opens the Summary's Add to queue sheet, and nothing is written until the sheet's
+  // own confirm (never tapped here). A request naming another patient is refused (no action).
+  test('add to queue from the chart: labelled card opens the Add to queue sheet; Cancel = 0 writes; other patient refused @bug0036', async ({ app, page }, info) => {
     assertSynthetic(P);
     const card = () => page.locator('[data-tier]').last();
     let s: Said | undefined;
@@ -477,18 +492,61 @@ test.describe('ui-tester TASK-0037 assistant drafts on chart screens @uitester @
       await app.goto(`/patient/${P.uuid}/summary`);
       await app.openAssistant('patient');
       s = await say(page, text);
-      note('said', `${text} -> ${s.provider ?? s.source}: ${s.actions.map((a) => a.tool).join(',') || '(no action)'} / ${s.reply.slice(0, 120)}`);
+      note('said', `${text} -> ${s.provider ?? s.source}: ${s.actions.map((a) => `${a.tool}:${a.confirm}:${JSON.stringify(a.args)}`).join(',') || '(no action)'} / ${s.reply.slice(0, 160)}`);
       if (s.actions.some((a) => a.tool === 'add_to_queue')) break;
     }
     expect(s?.actions[0]?.tool, 'add to queue: proposal').toBe('add_to_queue');
+    expect.soft(s?.actions[0]?.confirm, 'add to queue: one_tap (opens the sheet)').toBe('one_tap');
+    expect.soft(String(s?.actions[0]?.args.patientUuid ?? P.uuid), 'add to queue: the open patient').toBe(P.uuid);
+    // BUG-0037: the reply names the real step (no "Sign order" / "Confirm & save")
+    expect.soft(s?.reply ?? '', 'queue reply').not.toMatch(/Sign order|Confirm & save/);
+    expect.soft(s?.reply ?? '', 'queue reply names Add to queue').toMatch(/Add to queue/);
     const b = card().getByRole('button').last();
+    await expect.soft(b, 'card button is labelled').toHaveText(/Open Add to queue/);
+    await expect.soft(b).toHaveAccessibleName(/Add to queue/);
+    expect.soft(app.writes.slice(w0), '0 writes before the card tap').toEqual([]);
     await hit48(b, 'card button (add to queue)');
     await b.click();
     const dialog = page.getByRole('dialog', { name: /queue/i });
     await expect(dialog).toBeVisible();
+    await expect.soft(dialog.getByRole('button', { name: /^(Add to queue|Start visit and add)$/ })).toBeVisible();
     await app.shot(`ut37-queue-sheet-${info.project.name}`);
     await axe(page, 'Add to queue sheet');
+    expect.soft(app.writes.slice(w0), '0 writes with the sheet open').toEqual([]);
     await closeSheet(dialog, page);
+    expect(app.writes.slice(w0), '0 writes').toEqual([]);
+
+    // another patient named in this chart: refused, no action
+    await app.goto(`/patient/${P.uuid}/summary`);
+    await app.openAssistant('patient');
+    const o = await say(page, 'add Ernie189 Tremblay80 to the queue');
+    note('said', `other patient -> ${o.provider ?? o.source}: ${o.actions.map((a) => a.tool).join(',') || '(no action)'} / ${o.reply.slice(0, 160)}`);
+    expect.soft(o.actions.filter((a) => a.tool === 'add_to_queue'), 'other patient: no queue proposal').toEqual([]);
+    await expect.soft(page.locator('[data-tier]'), 'other patient: no card').toHaveCount(0);
+    await app.shot(`ut37-queue-other-patient-${info.project.name}`);
+    expect(app.writes.slice(w0), '0 writes').toEqual([]);
+  });
+
+  // BUG-0037 (fixed 2026-12-09): replies name the button on the screen the card opens.
+  test('replies name the real button: Stop medicine, Sign order, Save, Start visit @bug0037', async ({ app, page }) => {
+    assertSynthetic(P);
+    const w0 = app.writes.length;
+    const cases: Array<[string, string, RegExp]> = [
+      ['stop the oxycodone', 'change_medication', /Stop medicine/],
+      ['renew the oxycodone', 'change_medication', /Sign order/],
+      ['add allergy to latex, rash, mild', 'add_allergy', /\bSave\b/],
+      ['end the visit', 'end_visit', /(End|Finish) visit/],
+    ];
+    for (const [text, tool, want] of cases) {
+      await app.goto(`/patient/${P.uuid}/summary`);
+      await app.openAssistant('patient');
+      const s = await say(page, text);
+      note('reply', `${text} -> ${s.actions.map((a) => a.tool).join(',') || '(no action)'} / ${s.reply}`);
+      expect.soft(s.actions[0]?.tool, `${text}: proposal`).toBe(tool);
+      expect.soft(s.reply, `${text}: names the button`).toMatch(want);
+      expect.soft(s.reply, `${text}: no generic wording`).not.toMatch(/Confirm & save/);
+      if (/stop/.test(text)) expect.soft(s.reply, 'stop: never "Sign order"').not.toMatch(/Sign order/);
+    }
     expect(app.writes.slice(w0), '0 writes').toEqual([]);
   });
 });

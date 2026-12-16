@@ -29,6 +29,7 @@ if [ ! -f "$JAR" ] || [ "$(sha "$JAR")" != "$SYNTHEA_SHA256" ]; then
   [ "$(sha "$JAR.part")" = "$SYNTHEA_SHA256" ] || { echo "Synthea checksum mismatch" >&2; rm -f "$JAR.part"; exit 1; }
   mv "$JAR.part" "$JAR"
 fi
+[ -n "${SYNTHEA_JAR_ONLY:-}" ] && exit 0      # used by seed-long-history.sh
 
 if [ ! -d "$OUT/fhir" ]; then
   echo "Generating $N synthetic patients (seed $SEED) ..."

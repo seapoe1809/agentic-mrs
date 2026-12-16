@@ -291,12 +291,14 @@ describe('Stop from the assistant: Medicines scrolls to the medicine and opens i
     await userEvent.click(within(dialog).getByRole('button', { name: 'Keep medicine' }));
     expect(onStop).not.toHaveBeenCalled();
     // the row's own Stop still works, and is one confirm away
-    await userEvent.click(screen.getByRole('button', { name: 'Stop Metformin 500 mg' }));
+    // TASK-0038 #8: the row's ⋮ holds Change dose and Stop
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Metformin 500 mg' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop Metformin 500 mg' }));
     await settled();
     await userEvent.click(screen.getByRole('button', { name: 'Stop medicine' }));
     expect(onStop).toHaveBeenCalledTimes(1);
     expect(onStop.mock.calls[0][0]).toMatchObject({ uuid: 'o-met' });
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop Metformin 500 mg' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Actions for Metformin 500 mg' })).not.toBeInTheDocument());
   });
 
   it('name matching two active medicines: both marked, no confirm opened, a note asks to choose', async () => {

@@ -108,28 +108,47 @@ export async function registerPatient(args: {
   auto: AutoIdOption;
   locationUuid: string;
   phoneAttributeTypeUuid: string;
+  /** TASK-0052: the ID reserved on an earlier try of this form (idgen is NOT asked again: each ask uses a number up). */
+  identifier?: string;
+  /** TASK-0052: client uuid for the patient (= person uuid), minted when the form opens (ADR 0014). */
+  uuid?: string;
 }): Promise<{ uuid: string; identifier: string }> {
-  const id = await openmrsFetch<{ identifier: string }>(
-    `${restBaseUrl}/idgen/identifiersource/${args.auto.sourceUuid}/identifier`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: {},
-    },
+  const identifier = args.identifier ?? (await reserveIdentifier(args.auto));
+  return createPatient({ ...args, identifier });
+}
+
+/** Write 1 of registration: reserve the next ID (idgen). Keep it in form state for every retry (TASK-0052). */
+export async function reserveIdentifier(auto: AutoIdOption): Promise<string> {
+  const id = await openmrsFetch<{ identifier: string }>(`${restBaseUrl}/idgen/identifiersource/${auto.sourceUuid}/identifier`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: {},
+  });
+  return id.data.identifier;
+}
+
+/** Write 2 of registration: POST /patient with the reserved ID (and the client uuid as patient = person uuid). */
+export async function createPatient(args: {
+  input: RegistrationInput;
+  auto: AutoIdOption;
+  locationUuid: string;
+  phoneAttributeTypeUuid: string;
+  identifier: string;
+  uuid?: string;
+}): Promise<{ uuid: string; identifier: string }> {
+  const body = buildPatientPayload(
+    args.input,
+    args.identifier,
+    args.auto.identifierTypeUuid,
+    args.locationUuid,
+    args.phoneAttributeTypeUuid,
   );
-  const identifier = id.data.identifier;
   const res = await openmrsFetch<{ uuid: string }>(`${restBaseUrl}/patient`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: buildPatientPayload(
-      args.input,
-      identifier,
-      args.auto.identifierTypeUuid,
-      args.locationUuid,
-      args.phoneAttributeTypeUuid,
-    ),
+    body: args.uuid ? { uuid: args.uuid, ...body, person: { uuid: args.uuid, ...body.person } } : body,
   });
-  return { uuid: res.data.uuid, identifier };
+  return { uuid: res.data?.uuid ?? args.uuid ?? '', identifier: args.identifier };
 }
 
 export interface PossibleMatch {

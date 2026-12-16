@@ -44,6 +44,33 @@ make down
 Desktop: `http://localhost/openmrs/spa`; phone: the same URL from a phone browser on the LAN
 (`http://<host-ip>/openmrs/spa`). Dev login `admin` / `Admin123` (upstream default, dev only).
 
+### Optional: HTTP/2 for slow networks
+
+Over plain HTTP a browser opens at most 6 connections per host, so on a slow mobile network the chart's 20+ parallel
+reads queue behind each other. Browsers only use HTTP/2 (all reads on one connection) over TLS, so the gateway can add
+a TLS listener next to port 80 (ADR 0013):
+
+```
+make h2-cert                                    # dev CA + certificate in docker/data/certs/h2/ (git-ignored, never commit)
+make h2-cert H2_CERT_HOSTS=192.168.1.20 FORCE=1 # add the host's LAN IP/name for phones
+make h2-up                                      # running stack: recreates only the gateway; or `make up` (on once a cert exists)
+```
+
+Then open `https://localhost:8443/openmrs/spa` (port: `AGENTICMRS_H2_PORT`). Port 80 keeps working unchanged.
+On a phone, install `docker/data/certs/h2/ca.pem` as a trusted CA (dev phones only): with an untrusted certificate
+the browser warns and stops caching. `AGENTICMRS_H2=0 make up` turns the listener off. Dev only: production needs a
+real certificate, HSTS and TLS-only (SEC-0003, SEC-1222..1225).
+
+Settings (environment or `docker/.env`; not listed in `docker/.env.example` yet):
+
+| Variable | Default | What it does |
+|---|---|---|
+| `AGENTICMRS_H2_PORT` | `8443` | Host port of the TLS + HTTP/2 listener (container port 443). Used by `make up`, `make h2-up` and `docker/compose.h2.yml`. Pick a free port if 8443 is taken; the URL becomes `https://<host>:<port>/openmrs/spa`. |
+| `AGENTICMRS_H2` | auto | `1` = add the listener, `0` = never. Auto: on when `docker/data/certs/h2/fullchain.pem` exists. |
+| `H2_CERT_HOSTS` | (none) | Extra names/IPs (comma separated) in the dev certificate, e.g. the host's LAN IP for phones. |
+
+The two ports are separate origins: a login, cookies and stored settings on `:80` are not shared with `:8443`.
+
 ## AI assistant: Ollama + MedGemma 2
 
 The assistant, note drafting and dictation run on MedGemma 2 through Ollama, on the same machine, so patient data
@@ -70,7 +97,8 @@ make up && make gates                           # recreate and re-check; roll ba
 
 Upstream's `qa` image tag only moves on release-candidate cuts; pushes to upstream `main` publish `nightly`
 (`make repin-images TAG=qa` to follow release candidates instead). After a gateway image bump, re-diff
-`docker/gateway/agenticmrs-default.conf.template` against the upstream `gateway/default.conf.template`.
+`docker/gateway/agenticmrs-default.conf.template` + `agenticmrs-locations.inc.template` (the shared server body) against
+the upstream `gateway/default.conf.template`.
 
 ## Secrets and local files
 

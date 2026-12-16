@@ -114,7 +114,7 @@ function KitGallery() {
       <Section title="Alerts">
         <div className={kitStyles.stack}>
           <Alert level="critical" title="Allergies (2)">Penicillin · Hives · Severe</Alert>
-          <Alert level="info" title="Offline. You can keep working." />
+          <Alert level="info" title="Offline. You can read what is already on screen." />
         </div>
       </Section>
       <Section title="Loading">

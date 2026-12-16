@@ -49,6 +49,21 @@ public class EpisodeEncounterServiceImpl extends BaseOpenmrsService implements E
 	}
 
 	@Override
+	public List<EpisodeEncounter> getByPatient(Patient patient, boolean includeVoided) {
+		return dao.getByPatient(patient, includeVoided);
+	}
+
+	@Override
+	public List<EpisodeEncounter> getByEpisode(PatientProgram episode, boolean includeVoided) {
+		return dao.getByEpisode(episode, includeVoided);
+	}
+
+	@Override
+	public List<EpisodeEncounter> getByEncounter(Encounter encounter, boolean includeVoided) {
+		return dao.getByEncounter(encounter, includeVoided);
+	}
+
+	@Override
 	public EpisodeEncounter saveEpisodeEncounter(EpisodeEncounter link) {
 		if (link.getEpisode() == null || link.getEncounter() == null) {
 			throw new ValidationException("episode and encounter are required");

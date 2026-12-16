@@ -5,7 +5,14 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useDiscardGuard } from '../components/discard-guard.component';
 import React, { useEffect, useMemo, useState } from 'react';
+import { useInRouterContext, useNavigate } from 'react-router-dom';
+import { useConfig } from '@openmrs/esm-framework';
+import { usePatient } from '../utils/server-text';
+import { AlertBadge } from '../components/alert.component';
+import { useSchedules } from '../chart/immunization-schedules';
+import { scheduleApplies, scheduleStatus } from '../resources/immunizations.resource';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
 import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
@@ -37,13 +44,18 @@ export interface ImmunizationSheetProps {
   online: boolean;
   /** Active visit: fhir2 files a new dose in it. null = no active visit (Save blocked, says why). */
   hasVisit: boolean | undefined;
+  /**
+   * BUG-0047: the signed-in user has a provider record. fhir2 needs a Clinician performer on every Immunization; without
+   * one the server answers 422 but still writes the obs and breaks the patient's immunization list. false = Save blocked.
+   */
+  hasProvider: boolean;
   vaccines: TrackedResult<Array<VaccineOption>>;
   /** Earlier doses (to suggest the next dose number; the clinician can change it). */
   history: Array<ImmunizationItem>;
   onSave: (draft: ImmunizationDraft) => Promise<void>;
 }
 
-export function ImmunizationSheet({ open, onClose, online, hasVisit, vaccines, history, onSave }: ImmunizationSheetProps) {
+export function ImmunizationSheet({ open, onClose, online, hasVisit, hasProvider, vaccines, history, onSave }: ImmunizationSheetProps) {
   const { t } = useTranslation();
   const today = todayIso();
   const [d, setD] = useState<ImmunizationDraft>({ date: today });
@@ -68,8 +80,8 @@ export function ImmunizationSheet({ open, onClose, online, hasVisit, vaccines, h
   const errors = immunizationDraftErrors(draft, today);
   const invalid = Object.keys(errors).length > 0;
   const q = query.trim().toLowerCase();
-  const list = useMemo(() => (vaccines.data ?? []).filter((v) => !q || v.display.toLowerCase().includes(q)), [vaccines.data, q]);
-  const blocked = !online || hasVisit === false;
+  const list = useMemo(() => (vaccines.data ?? []).filter((v) => !v.hidden && (!q || v.display.toLowerCase().includes(q))), [vaccines.data, q]);
+  const blocked = !online || hasVisit === false || !hasProvider;
 
   const pick = (v: VaccineOption | undefined) => setD((p) => ({ ...p, vaccine: v }));
   // A plain fact to help the clinician enter the dose number; nothing is suggested or computed (no schedule logic).
@@ -126,14 +138,17 @@ export function ImmunizationSheet({ open, onClose, online, hasVisit, vaccines, h
     );
   }
 
+  // TASK-0051 handoff: a vaccine, dose or lot entered asks before X / Back / Cancel throws it away
+  const guard = useDiscardGuard(open && !saving && Boolean(d.vaccine || d.lot?.trim() || dose.trim() || query.trim()), onClose);
   return (
+    <>
     <Sheet
       open={open}
-      onClose={onClose}
+      onClose={guard.requestClose}
       title={t('addImmunization', 'Add immunization')}
       footer={
         <>
-          <Button onClick={onClose} disabled={saving}>
+          <Button onClick={guard.requestClose} disabled={saving}>
             {t('cancel', 'Cancel')}
           </Button>
           <Button variant="primary" onClick={save} disabled={saving || blocked}>
@@ -147,6 +162,13 @@ export function ImmunizationSheet({ open, onClose, online, hasVisit, vaccines, h
           <Alert level="warning" role="status" title={t('noActiveVisit', 'No active visit')}>
             {t('immunizationNeedsVisit', 'Immunizations are saved to the current visit. Close this, tap Start visit, then add it.')}
           </Alert>
+        ) : null}
+        {!hasProvider ? (
+          <Alert
+            level="warning"
+            role="status"
+            title={t('immNeedsProvider', 'Your account is not linked to a provider, so vaccines cannot be saved. Ask your clinic admin.')}
+          />
         ) : null}
         <fieldset className={styles.group}>
           <legend>{t('vaccine', 'Vaccine')}</legend>
@@ -181,10 +203,21 @@ export function ImmunizationSheet({ open, onClose, online, hasVisit, vaccines, h
         />
       </div>
     </Sheet>
+    {guard.prompt}
+    </>
   );
 }
 
 // ---------------- section ----------------
+
+function OpenImmunizations({ patientUuid, label }: { patientUuid: string; label: string }) {
+  const navigate = useNavigate();
+  return (
+    <Button variant="ghost" size="sm" onClick={() => navigate(`/patient/${patientUuid}/immunizations`)}>
+      {label}
+    </Button>
+  );
+}
 
 interface Props {
   result: TrackedResult<Array<ImmunizationItem>>;
@@ -198,8 +231,29 @@ interface Props {
 export default function ImmunizationsSection({ result, patientUuid, chartBasePath, savedAtStamp, onAdd }: Props) {
   const { t } = useTranslation();
   const { data, error, isLoading, retry } = result;
-  // TASK-0029: no desktop chart link; "View all" expands the list in place (no phone immunizations screen yet).
+  // TASK-0029: no desktop chart link. TASK-0039 #6: the phone Immunizations screen has the schedule and every dose.
   const [all, setAll] = useState(false);
+  const inRouter = useInRouterContext();
+  const config = useConfig<{ immunizations?: { schedule?: string } }>();
+  const { patient } = usePatient(patientUuid);
+  const birth = (patient as { birthDate?: string } | undefined)?.birthDate;
+  const schedules = useSchedules(Boolean(birth) && Boolean(data));
+  const sched =
+    data && scheduleApplies(schedules.data, birth) ? scheduleStatus(schedules.data!, config?.immunizations?.schedule, birth, data) : undefined;
+  const overdue = sched?.rows.filter((r) => r.status === 'overdue').length ?? 0;
+  const dueNow = sched?.rows.filter((r) => r.status === 'due').length ?? 0;
+  const dueLine =
+    overdue || dueNow ? (
+      <p className={styles.actions} data-testid="imm-due-line">
+        {overdue ? <AlertBadge level="warning">{t('nOverdue', '{{n}} overdue', { n: overdue })}</AlertBadge> : null}
+        {dueNow ? <AlertBadge level="info">{t('nDueNow', '{{n}} due now', { n: dueNow })}</AlertBadge> : null}
+      </p>
+    ) : null;
+  const openButton = inRouter ? (
+    <div className={styles.actions}>
+      <OpenImmunizations patientUuid={patientUuid} label={sched ? t('scheduleAndDoses', 'Schedule and all doses') : t('allDoses', 'All doses')} />
+    </div>
+  ) : null;
   const add = onAdd ? (
     <Button variant="secondary" size="sm" onClick={onAdd} aria-label={t('addImmunization', 'Add immunization')}>
       {t('add', 'Add')}
@@ -215,11 +269,18 @@ export default function ImmunizationsSection({ result, patientUuid, chartBasePat
   } else if (isLoading || !data) {
     content = <SectionSkeleton lines={2} label={t('loadingImmunizations', 'Loading immunizations')} />;
   } else if (data.length === 0) {
-    content = <EmptyNote>{t('noImmunizations', 'No immunizations recorded.')}</EmptyNote>;
+    content = (
+      <>
+        {dueLine}
+        <EmptyNote>{t('noImmunizations', 'No immunizations recorded.')}</EmptyNote>
+        {sched ? openButton : null}
+      </>
+    );
   } else {
     bare = true;
     content = (
       <>
+        {dueLine}
         <List>
           {(all ? data : data.slice(0, SHOWN)).map((i) => (
             <ListRow
@@ -233,10 +294,11 @@ export default function ImmunizationsSection({ result, patientUuid, chartBasePat
         {data.length > SHOWN ? (
           <div className={styles.actions}>
             <Button variant="ghost" size="sm" onClick={() => setAll((x) => !x)} aria-expanded={all}>
-              {all ? t('showFewer', 'Show fewer') : t('viewAllImmunizations', 'View all {{count}} immunizations', { count: data.length })}
+              {all ? t('showFewer', 'Show fewer') : t('viewAllImmunizations', 'View all {{count}} immunizations', { defaultValue_one: 'View {{count}} immunization', count: data.length })}
             </Button>
           </div>
         ) : null}
+        {openButton}
       </>
     );
   }

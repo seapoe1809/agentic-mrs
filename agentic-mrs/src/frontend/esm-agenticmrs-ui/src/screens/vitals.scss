@@ -58,6 +58,8 @@
 }
 .body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
+  min-width: 0;
   gap: 16px;
 }
 .sub {
@@ -69,7 +71,7 @@
 // number + steppers
 .stepRow {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto; // BUG-0086
   align-items: end;
   gap: 8px;
 }
@@ -208,7 +210,7 @@
 }
 .inline {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto; // BUG-0086
   align-items: center;
   gap: 8px;
 

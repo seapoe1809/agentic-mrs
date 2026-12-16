@@ -20,8 +20,15 @@ def main():
     bad, notes = [], []
     rates = kb("billing/unit-rates.json"); cur = rates["active_currency"]; rate = rates["rates"][cur]["per_unit"]
     services = kb("billing/work-units.json")["codes"] + kb("billing/modifiers.json")["modifiers"]
-    for m in kb("billing/payment-modes.json")["modes"]:
+    pm = kb("billing/payment-modes.json")
+    for m in pm["modes"]:
         if not api("GET", f"/billing/paymentMode/{m['uuid']}", allow_404=True): bad.append(f"payment mode missing: {m['name']}")
+    # BUG-0081: the ACTIVE payment modes must be exactly the knowledgebase's active modes (no stock duplicates)
+    want = {m["uuid"]: m["name"] for m in pm["modes"] if m.get("active", True)}
+    live = {m["uuid"]: m.get("name") for m in (api("GET", "/billing/paymentMode?v=custom:(uuid,name,retired)") or {}).get("results", [])
+            if not m.get("retired")}
+    for u in sorted(set(live) - set(want)): bad.append(f"payment mode active but not in knowledgebase: {live[u]} {u} (add to retire_stock)")
+    for u in sorted(set(want) - set(live)): bad.append(f"knowledgebase payment mode not active: {want[u]} {u}")
     for s in services:
         if not s.get("active", True): continue
         svc = api("GET", f"/billing/billableService/{s['uuid']}?v=full", allow_404=True)
@@ -29,7 +36,15 @@ def main():
         want = round(s["units"] * rate, 2)
         prices = {round(float(p.get("price", 0)), 2) for p in svc.get("servicePrices", [])}
         if prices != {want}: bad.append(f"{s['code']}: prices {sorted(prices)} != {want} ({s['units']} u x {rate} {cur})")
-    for r in kb("labs/reference-ranges.json")["ranges"]:
+    labs = kb("labs/reference-ranges.json")
+    for r in labs["ranges"]:
+        # TASK-0043: draft rows are not synced (nothing to verify); local concepts are keyed by concept_uuid
+        if r.get("status", labs.get("status")) == "draft": continue
+        if not r.get("ciel"):
+            c = api("GET", f"/concept/{r['concept_uuid']}?v=full", allow_404=True)
+            if not c: bad.append(f"lab concept {r['concept_uuid']} ({r['test']}) not in dictionary"); continue
+            if (c.get("units") or "").strip().lower() != r["units"].strip().lower(): bad.append(f"UNITS {r['concept_uuid']} {r['test']}: knowledgebase '{r['units']}' vs OpenMRS '{c.get('units')}'")
+            continue
         c = api("GET", f"/concept/{r['ciel']}{'A' * (36 - len(str(r['ciel'])))}?v=full", allow_404=True)
         if not c: bad.append(f"lab concept CIEL:{r['ciel']} ({r['test']}) not in dictionary"); continue
         if c.get("datatype", {}).get("display") != "Numeric": bad.append(f"CIEL:{r['ciel']} is not numeric"); continue

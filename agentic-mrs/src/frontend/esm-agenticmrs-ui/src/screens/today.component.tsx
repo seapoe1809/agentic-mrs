@@ -27,21 +27,22 @@ import {
   type CriticalResultRow,
   type TodayStatus,
   type VisitRow,
-  useCriticalResultsToday,
   usePendingBills,
   useQueueEntries,
   useTodayVisits,
   useVisitHistory,
 } from '../resources/today.resource';
 import { rememberPatient } from '../resources/patients.resource';
+import { useCriticalWorklist } from '../resources/critical-worklist.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import type { PagedResult } from '../resources/paging';
 import { CriticalCheckIncomplete, ListCapNotice, useCheckedLine, useCriticalWindowHours } from '../components/paging-notes.component';
 import { httpStatus } from '../utils/errors';
 import PatientRow from './patient-row.component';
 import ScopeChips from '../components/scope-chips.component';
-import { TodayAppointmentsSection, useCheckIn } from '../appointments/appointments.component';
-import { useAppointmentsOn } from '../resources/appointments.resource';
+import { useCheckIn } from '../appointments/check-in';
+import { lazyPart } from '../shell/lazy-part';
+import { type AppointmentRow, useAppointmentsOn } from '../resources/appointments.resource';
 import { useOnline } from '../hooks/useOnline';
 import { SafetyFlagsProvider } from '../resources/safety-flags.resource';
 
@@ -56,7 +57,12 @@ export interface TodayViewProps {
   queue: PagedResult<Array<QueueEntryRow>>;
   history: TrackedResult<Array<DayCount>>;
   bills: PagedResult<Array<PendingBill>>;
-  critical: PagedResult<Array<CriticalResultRow>>;
+  critical: PagedResult<Array<CriticalResultRow & { count?: number }>>;
+  /**
+   * TASK-0040: 'ack' = the module's list of critical results nobody has acknowledged yet (one row per patient + test);
+   * 'scan' (or absent) = every critical lab result in the window (FHIR, no acknowledgements known).
+   */
+  criticalSource?: 'ack' | 'scan';
   statusNames: AgenticConfig['queueStatus'];
   now?: Date;
   /** "This location / All locations" chips (W-05). */
@@ -69,7 +75,7 @@ export interface TodayViewProps {
  * Today (TASK-0011 screen 2): clinic overview for the shift. Hero = patients today + 7-day bars; KPI tiles
  * (waiting, in consult, to bill, critical results); chips filter today's list; FAB "Find patient".
  */
-export function TodayView({ locationName, visits, queue, history, bills, critical, statusNames, now = new Date(), scopeChips, appointmentsSection }: TodayViewProps) {
+export function TodayView({ locationName, visits, queue, history, bills, critical, criticalSource, statusNames, now = new Date(), scopeChips, appointmentsSection }: TodayViewProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>('all');
@@ -120,9 +126,27 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
   const billCount = bills.data ? `${bills.data.length}${more(bills)}` : undefined;
   const critCount = critical.data?.length;
   const critIncomplete = Boolean(critical.page && !critical.page.complete);
-  const checkedLine = useCheckedLine()(critical.page);
+  const checkedLine = useCheckedLine(criticalSource)(critical.page);
   const hours = useCriticalWindowHours();
   const critPatients = new Set((critical.data ?? []).map((c) => c.patientUuid)).size;
+  const unacked = criticalSource === 'ack';
+  const critN = critCount ?? dash;
+  const patientsWords = critPatients === 1 ? t('onePatient', '1 patient') : t('nPatients', '{{count}} patients', { defaultValue_one: '{{count}} patient', count: critPatients });
+  // TASK-0040: say what the number is (not acknowledged yet), with correct plurals, and where the tap goes
+  const critAria = critIncomplete
+    ? unacked
+      ? // BUG-0062: the module list holds unacknowledged critical values, not every lab result
+        t('tileCriticalIncompleteAck', '{{n}} critical results found, but not all critical values from the last {{hours}} h were checked. Open tasks.', { defaultValue_one: '{{n}} critical result found, but not all critical values from the last {{hours}} h were checked. Open tasks.', n: critN, count: critCount ?? Number.NaN, hours })
+      : t('tileCriticalIncompleteWindow', '{{n}} critical results found, but not all lab results from the last {{hours}} h were checked. Open tasks.', { defaultValue_one: '{{n}} critical result found, but not all lab results from the last {{hours}} h were checked. Open tasks.', n: critN, count: critCount ?? Number.NaN, hours })
+    : unacked
+      ? critCount === 0
+        ? t('tileCriticalNoneOpen', 'No critical results waiting to be acknowledged. Open tasks.')
+        : critCount === 1
+          ? t('tileCriticalOneOpen', '1 critical result not acknowledged yet, for 1 patient. Open the list.')
+          : t('tileCriticalNOpen', '{{n}} critical results not acknowledged yet, for {{patients}}. Open the list.', { n: critN, patients: patientsWords })
+      : critCount === 1
+        ? t('tileCriticalWindowOne', '1 critical result in the last {{hours}} h. Open tasks.', { hours })
+        : t('tileCriticalWindow', '{{n}} critical results in the last {{hours}} h. Open tasks.', { n: critN, hours });
 
   // ---- list ----
   const order: Array<TodayStatus> = ['waiting', 'consult', 'visit', 'finished'];
@@ -233,7 +257,7 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
             tone="var(--accent)"
             aside={<span className={kitStyles.small}>{bills.error ? t('didntLoad', "didn't load") : t('pending', 'pending')}</span>}
             onClick={() => navigate('/tasks#bills')}
-            ariaLabel={t('tileBills', '{{n}} bills to take payment for. Open tasks.', { n: billCount ?? dash })}
+            ariaLabel={t('tileBills', '{{n}} bills to take payment for. Open tasks.', { defaultValue_one: '{{n}} bill to take payment for. Open tasks.', n: billCount ?? dash, count: bills.data?.length ?? Number.NaN })}
           >
             <ProgressBar value={total && bills.data ? Math.min(1, bills.data.length / total) : 0} />
           </Tile>
@@ -247,30 +271,28 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
               ) : critIncomplete ? (
                 <AlertBadge level="critical">{t('notAllChecked', 'Not all checked')}</AlertBadge>
               ) : critCount ? (
-                <AlertBadge level="critical">{critPatients === 1 ? t('onePatient', '1 patient') : t('nPatients', '{{count}} patients', { count: critPatients })}</AlertBadge>
+                <AlertBadge level="critical">{patientsWords}</AlertBadge>
               ) : critCount === 0 ? (
                 <AlertBadge level="success">{t('none', 'None')}</AlertBadge>
               ) : undefined
             }
             onClick={() => navigate('/tasks#critical')}
-            ariaLabel={
-              critIncomplete
-                ? t('tileCriticalIncompleteWindow', '{{n}} critical results found, but not all lab results from the last {{hours}} h were checked. Open tasks.', { n: critCount ?? dash, hours })
-                : t('tileCriticalWindow', '{{n}} critical results in the last {{hours}} h. Open tasks.', { n: critCount ?? dash, hours })
-            }
+            ariaLabel={critAria}
           >
-            <span className={kitStyles.small}>{checkedLine ?? t('labsWindow', 'Lab results, last {{hours}} h', { hours })}</span>
+            <span className={kitStyles.small}>
+              {unacked ? t('notAcknowledgedWindow', 'Not acknowledged · last {{hours}} h', { hours }) : checkedLine ?? t('labsWindow', 'Lab results, last {{hours}} h', { hours })}
+            </span>
           </Tile>
         </div>
       )}
 
-      {critIncomplete && critical.page ? <CriticalCheckIncomplete page={critical.page} onRetry={critical.retry} /> : null}
+      {critIncomplete && critical.page ? <CriticalCheckIncomplete page={critical.page} onRetry={critical.retry} source={criticalSource} /> : null}
 
       {appointmentsSection}
 
       {model && model.total > 0 ? <ChipFilter<Filter> label={t('filterPatients', 'Filter patients')} options={chips} value={filter} onChange={setFilter} /> : null}
 
-      <Section title={t('todaysPatients', "Today's patients")} meta={model ? (rows.length === 1 ? t('onePatient', '1 patient') : t('nPatients', '{{count}} patients', { count: rows.length })) : undefined}>
+      <Section title={t('todaysPatients', "Today's patients")} meta={model ? (rows.length === 1 ? t('onePatient', '1 patient') : t('nPatients', '{{count}} patients', { defaultValue_one: '{{count}} patient', count: rows.length })) : undefined}>
         {list}
       </Section>
     </AppShell>
@@ -284,6 +306,41 @@ const TONE: Record<TodayStatus, string> = {
   finished: 'var(--stone)',
 };
 
+// TASK-0056 part 2: "Appointments today" (front desk) is fetched with this screen's first render instead of riding in
+// the app's first chunk with the appointments screen and booking sheet. Meanwhile the section's own loading state.
+type TodayApptsProps = React.ComponentProps<(typeof import('../appointments/appointments.component'))['TodayAppointmentsSection']>;
+const todayAppointmentsPart = lazyPart<TodayApptsProps>(() =>
+  import('../appointments/appointments.component').then((m) => ({ default: m.TodayAppointmentsSection })),
+);
+
+/** The section's loading state (same head and skeleton rows), or its error with Try again when the code did not load. */
+function TodayAppointmentsFrame({ result, onRetry }: { result: TrackedResult<Array<AppointmentRow>>; onRetry?: () => void }) {
+  const { t } = useTranslation();
+  if (httpStatus(result.error) === 404) {
+    return null; // module not installed: the section shows nothing either
+  }
+  return (
+    <Section title={t('appointmentsToday', 'Appointments today')}>
+      {onRetry ? (
+        <SectionError message={t('appointmentsFailed', "Appointments didn't load. Try again.")} onRetry={onRetry} />
+      ) : (
+        <SkeletonList rows={3} label={t('loadingAppointments', 'Loading appointments')} />
+      )}
+    </Section>
+  );
+}
+
+/** "Appointments today", its code fetched with the screen's first render (frame meanwhile; Try again on failure). */
+export function TodayAppointments(props: TodayApptsProps) {
+  return (
+    <todayAppointmentsPart.Part
+      props={props}
+      loading={<TodayAppointmentsFrame result={props.result} />}
+      failed={(retry) => <TodayAppointmentsFrame result={props.result} onRetry={retry} />}
+    />
+  );
+}
+
 export default function TodayScreen() {
   const { t } = useTranslation();
   const config = useConfig<AgenticConfig>();
@@ -295,12 +352,8 @@ export default function TodayScreen() {
   const queue = useQueueEntries({ location: scope.location, maxPages });
   const history = useVisitHistory(7, undefined, scope.location);
   const bills = usePendingBills({ maxPages });
-  const critical = useCriticalResultsToday(
-    config.criticalInterpretationCodes,
-    undefined,
-    config.paging?.criticalResultsMaxPages,
-    config.lab?.criticalWindowHours ?? 72,
-  );
+  // TASK-0040: unacknowledged critical results of this location (module list; FHIR scan when the module is missing)
+  const critical = useCriticalWorklist({ location: scope.location });
   const showAppts = config.appointments?.showOnToday ?? true;
   const appointments = useAppointmentsOn(new Date(), scope.location, showAppts);
   const checkIn = useCheckIn();
@@ -317,13 +370,18 @@ export default function TodayScreen() {
       ready={Boolean((visits.data || visits.error) && (queue.data || queue.error) && (!showAppts || appointments.data || appointments.error))}
     >
     <TodayView
-      appointmentsSection={showAppts ? <TodayAppointmentsSection result={appointments} onCheckIn={checkIn} online={online} /> : undefined}
+      appointmentsSection={
+        showAppts ? (
+          <TodayAppointments result={appointments} onCheckIn={checkIn} online={online} />
+        ) : undefined
+      }
       locationName={scope.scope === 'all' ? t('allLocations', 'All locations') : sessionLoc?.display}
       visits={visits}
       queue={queue}
       history={history}
       bills={bills}
       critical={critical}
+      criticalSource={critical.source}
       statusNames={config.queueStatus}
       scopeChips={<ScopeChips scope={scope.scope} onChange={scope.setScope} canScope={scope.canScope} locationName={sessionLoc?.display} />}
     />

@@ -29,27 +29,57 @@ public class EpisodeEncounterDao {
 		        .createQuery("from EpisodeEncounter l where l.uuid = :uuid").setParameter("uuid", uuid).uniqueResult();
 	}
 
-	@SuppressWarnings("unchecked")
 	public List<EpisodeEncounter> getByPatient(Patient patient) {
-		return sessionFactory.getCurrentSession()
-		        .createQuery("from EpisodeEncounter l where l.voided = false and l.episode.patient = :p "
-		                + "order by l.encounter.encounterDatetime desc")
+		return getByPatient(patient, false);
+	}
+
+	public List<EpisodeEncounter> getByEpisode(PatientProgram episode) {
+		return getByEpisode(episode, false);
+	}
+
+	public List<EpisodeEncounter> getByEncounter(Encounter encounter) {
+		return getByEncounter(encounter, false);
+	}
+
+	/** Item 16 (TASK-0038): includeVoided=true also returns voided links (move history); newest change first. */
+	@SuppressWarnings("unchecked")
+	public List<EpisodeEncounter> getByPatient(Patient patient, boolean includeVoided) {
+		return sessionFactory.getCurrentSession().createQuery(hql("l.episode.patient = :p", includeVoided, true))
 		        .setParameter("p", patient).list();
 	}
 
 	@SuppressWarnings("unchecked")
-	public List<EpisodeEncounter> getByEpisode(PatientProgram episode) {
-		return sessionFactory.getCurrentSession()
-		        .createQuery("from EpisodeEncounter l where l.voided = false and l.episode = :e "
-		                + "order by l.encounter.encounterDatetime desc")
+	public List<EpisodeEncounter> getByEpisode(PatientProgram episode, boolean includeVoided) {
+		return sessionFactory.getCurrentSession().createQuery(hql("l.episode = :e", includeVoided, true))
 		        .setParameter("e", episode).list();
 	}
 
 	@SuppressWarnings("unchecked")
-	public List<EpisodeEncounter> getByEncounter(Encounter encounter) {
-		return sessionFactory.getCurrentSession()
-		        .createQuery("from EpisodeEncounter l where l.voided = false and l.encounter = :enc")
+	public List<EpisodeEncounter> getByEncounter(Encounter encounter, boolean includeVoided) {
+		return sessionFactory.getCurrentSession().createQuery(hql("l.encounter = :enc", includeVoided, false))
 		        .setParameter("enc", encounter).list();
+	}
+
+	/**
+	 * Builds the search HQL from fixed fragments only (no user input is concatenated). Default (includeVoided=false)
+	 * keeps the original queries exactly. With voided rows the encounter-date order is kept and ties (same encounter,
+	 * moved between episodes) are ordered by dateCreated so the history reads in order.
+	 */
+	static String hql(String condition, boolean includeVoided, boolean orderByEncounterDate) {
+		StringBuilder q = new StringBuilder("from EpisodeEncounter l where ");
+		if (!includeVoided) {
+			q.append("l.voided = false and ");
+		}
+		q.append(condition);
+		if (orderByEncounterDate) {
+			q.append(" order by l.encounter.encounterDatetime desc");
+			if (includeVoided) {
+				q.append(", l.dateCreated desc");
+			}
+		} else if (includeVoided) {
+			q.append(" order by l.dateCreated desc");
+		}
+		return q.toString();
 	}
 
 	public EpisodeEncounter getByPair(PatientProgram episode, Encounter encounter) {

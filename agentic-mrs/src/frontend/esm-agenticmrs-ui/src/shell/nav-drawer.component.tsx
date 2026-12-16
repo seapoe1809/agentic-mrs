@@ -13,12 +13,14 @@ import { useConfig } from '@openmrs/esm-framework';
 import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Avatar, Button, initials } from '../kit/primitives.component';
-import { Drawer } from '../kit/overlays.component';
+import { Drawer, SheetSkeleton } from '../kit/overlays.component';
+import { SectionError } from '../components/section.component';
 import { useRecentPatients } from '../resources/patients.resource';
 import { uiStore, useUiStore } from '../assistant/assistant-store';
-import { contextFromPath } from '../assistant/contract';
+import { contextFromPath } from '../assistant/screens';
 import { openFullSystem } from './desktop-links';
-import AddToQueueFor from '../queue/add-to-queue-for.component';
+import type { AddToQueueForProps } from '../queue/add-to-queue-for.component';
+import { lazyPart } from './lazy-part';
 import {
   AssistantIcon,
   ExternalIcon,
@@ -30,12 +32,14 @@ import {
   QueueAddIcon,
   SettingsIcon,
   MessagesIcon,
+  OrdersIcon,
 } from './icons.component';
 import { useUnreadCount } from '../messages/unread';
 import { useShellPath } from './shell-path';
 import { SignOutSheet } from './sign-out.component';
 import styles from './nav.scss';
 import { useShowButton } from './buttons';
+import { useAppAccess, useEntryLabel } from './app-access';
 
 function NavGroup({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   const id = useId();
@@ -104,6 +108,23 @@ function NavItem({
  * Top-left menu (TASK-0013, docs/design/screens/navigation.md): who and where, this patient (on patient
  * screens), this app, recent patients, the clinic's stock O3 apps, full system, sign out.
  */
+// TASK-0056: "Add to queue" (the queue sheets, visit start) is fetched when it is first opened, not with every screen.
+const addToQueuePart = lazyPart<AddToQueueForProps>(() => import('../queue/add-to-queue-for.component'));
+
+/** The add-to-queue sheet's frame while its code downloads (or failed to). */
+function AddToQueueFrame({ patientName, onClose, failed }: { patientName?: string; onClose: () => void; failed?: React.ReactNode }) {
+  const { t } = useTranslation();
+  return (
+    <SheetSkeleton
+      onClose={onClose}
+      title={t('addToQueue', 'Add to queue')}
+      kicker={patientName}
+      label={t('addToQueueLoading', 'Loading the queues')}
+      failed={failed}
+    />
+  );
+}
+
 export default function NavDrawer() {
   const { t } = useTranslation();
   const { drawerOpen } = useUiStore();
@@ -118,6 +139,9 @@ export default function NavDrawer() {
   const [confirmOut, setConfirmOut] = useState(false);
   const [queueing, setQueueing] = useState(false);
   const context = contextFromPath(pathname);
+  const access = useAppAccess();
+  const entryLabel = useEntryLabel();
+  const limited = access.mode === 'limited' ? access.entry : undefined;
 
   const person = session?.user?.person?.display ?? session?.user?.display ?? '';
   const location = session?.sessionLocation?.display;
@@ -144,6 +168,8 @@ export default function NavDrawer() {
         onClose={close}
         label={t('menu', 'Menu')}
         header={
+          // TASK-0038 #19: Sign out lives with the account (top), out of the thumb zone where Bill and checkout sit;
+          // it still asks first (SignOutSheet)
           <div className={styles.who}>
             <span className={styles.whoAvatar} aria-hidden="true">
               {person ? initials(person) : '·'}
@@ -152,24 +178,52 @@ export default function NavDrawer() {
               <b>{person || t('signedIn', 'Signed in')}</b>
               <small>{location ?? t('noLocation', 'No location chosen')}</small>
             </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                close();
+                setConfirmOut(true);
+              }}
+              className={styles.signOut}
+              data-testid="menu-sign-out"
+            >
+              {t('signOut', 'Sign out')}
+            </Button>
           </div>
-        }
-        footer={
-          <Button
-            variant="ghost"
-            block
-            onClick={() => {
-              close();
-              setConfirmOut(true);
-            }}
-            className={styles.signOut}
-          >
-            {t('signOut', 'Sign out')}
-          </Button>
         }
       >
         <nav aria-label={t('menu', 'Menu')}>
-          {context.patientUuid
+          {limited ? (
+            // L-12 limited mode (e.g. pharmacist): only the screens this account can use; no patients, no recent patients
+            <NavGroup title={t('thisApp', 'This app')}>
+              <NavItem
+                label={entryLabel(limited.key)}
+                sub={limited.key === 'dispensing' ? t('dispensingSub', 'Prescriptions to dispense') : undefined}
+                icon={<OrdersIcon />}
+                href={`${base}${limited.path}`}
+                current={pathname === limited.path}
+                onSelect={() => go(limited.path)}
+              />
+              <NavItem
+                label={t('tabMore', 'More')}
+                sub={t('moreSub', 'Profile, location, theme')}
+                icon={<MoreIcon />}
+                href={`${base}/more`}
+                current={pathname === '/more'}
+                onSelect={() => go('/more')}
+              />
+              <NavItem
+                label={t('settings', 'Settings')}
+                sub={t('settingsSub', 'Assistant engine')}
+                icon={<SettingsIcon />}
+                href={`${base}/settings`}
+                current={pathname === '/settings'}
+                onSelect={() => go('/settings')}
+              />
+            </NavGroup>
+          ) : null}
+          {!limited && context.patientUuid
             ? (() => {
                 // TASK-0036 #13: two groups, clinical first; 1 tap to any part of the chart. Summary-only sections
                 // (immunizations, records, family, episodes) open the summary scrolled to that section.
@@ -189,9 +243,11 @@ export default function NavDrawer() {
                   ['problems', t('problems', 'Problems'), t('problemsSub', 'Active and resolved'), at('problems')],
                   ['allergies', t('allergies', 'Allergies'), t('allergiesSub', 'Edit or delete'), at('allergies')],
                   ['medicines', t('medicines', 'Medicines'), t('medicinesSub', 'Active and past'), at('medicines')],
-                  ['immunizations', t('immunizations', 'Immunizations'), t('onSummarySub', 'On the summary'), `${at('summary')}#immunizations`, false],
-                  ['records', t('records', 'Records'), t('recordsSub', 'Scanned records and photos'), `${at('summary')}#records`, false],
+                  ['immunizations', t('immunizations', 'Immunizations'), t('immunizationsSub', 'Doses, due and overdue'), at('immunizations')],
+                  ['records', t('records', 'Records'), t('recordsSub', 'Scanned records and photos'), at('records')],
                   ['family', t('family', 'Family'), t('onSummarySub', 'On the summary'), `${at('summary')}#family`, false],
+                  // TASK-0038 #19: primary care provider, proxy, specialists (summary section amrs-careteam)
+                  ['careteam', t('careTeam', 'Care team'), t('onSummarySub', 'On the summary'), `${at('summary')}#careteam`, false],
                   ['episodes', t('episodesOfCare', 'Episodes of care'), t('onSummarySub', 'On the summary'), `${at('summary')}#episodes`, false],
                   ['visits', t('visits', 'Visits'), t('visitsSub', 'Past visits and what was recorded'), at('visits')],
                   ['programs', t('programs', 'Programs'), t('programsSub', 'Enrol, status, complete'), at('programs')],
@@ -209,6 +265,8 @@ export default function NavDrawer() {
                       {item('appointments', t('appointments', 'Appointments'), undefined, at('appointments'))}
                       {/* TASK-0022: Orders and Results are in the patient bar; Bill (checkout) is here. */}
                       {item('checkout', t('billCheckout', 'Bill and checkout'), undefined, at('checkout'))}
+                      {/* TASK-0042 #7: admission starts on the phone (sheet on the summary; its own tap is the only write) */}
+                      {showButton('ward.admit') || showButton('ward.transfer') ? item('admit', t('admitMenu', 'Admit to ward…'), t('admitMenuSub', 'Request admission or admit now'), `${at('summary')}?open=admit`, false) : null}
                       {showButton('patient.edit')
                         ? item('edit', t('editPatientDetails', 'Edit patient details'), t('editPatientDetailsSub', 'Name, sex, date of birth'), at('edit'))
                         : null}
@@ -238,6 +296,7 @@ export default function NavDrawer() {
               })()
             : null}
 
+          {limited ? null : (
           <NavGroup title={t('thisApp', 'This app')}>
             {app.map(({ key, label, path, Icon }) => (
               <NavItem
@@ -328,8 +387,9 @@ export default function NavDrawer() {
               />
             ) : null}
           </NavGroup>
+          )}
 
-          {recent.length ? (
+          {!limited && recent.length ? (
             <NavGroup title={t('recentPatients', 'Recent patients')}>
               {recent.map((p) => (
                 <NavItem
@@ -347,7 +407,7 @@ export default function NavDrawer() {
 
           {/* TASK-0028: phone first. No desktop links in this menu; on patient screens this menu IS the top-right
               menu, so it carries the one way to the desktop, "Full system" (app screens: the account menu). */}
-          {context.patientUuid ? (
+          {!limited && context.patientUuid ? (
             <NavGroup title={t('fullSystemGroup', 'Desktop')}>
               <NavItem
                 label={t('fullSystem', 'Full system')}
@@ -365,10 +425,16 @@ export default function NavDrawer() {
       </Drawer>
       <SignOutSheet open={confirmOut} onClose={() => setConfirmOut(false)} />
       {queueing && context.patientUuid ? (
-        <AddToQueueFor
-          patientUuid={context.patientUuid}
-          patientName={recentName}
-          onClose={() => setQueueing(false)}
+        <addToQueuePart.Part
+          props={{ patientUuid: context.patientUuid, patientName: recentName, onClose: () => setQueueing(false) }}
+          loading={<AddToQueueFrame patientName={recentName} onClose={() => setQueueing(false)} />}
+          failed={(retry) => (
+            <AddToQueueFrame
+              patientName={recentName}
+              onClose={() => setQueueing(false)}
+              failed={<SectionError message={t('queueSheetLoadFailed', "This didn't open. Check your connection and try again.")} onRetry={retry} />}
+            />
+          )}
         />
       ) : null}
     </>

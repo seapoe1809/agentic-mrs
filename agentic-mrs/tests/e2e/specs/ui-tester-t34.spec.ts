@@ -151,6 +151,14 @@ test.describe('ui-tester t34 @uitester @t34', () => {
     expect(enc.ok(), await enc.text()).toBeTruthy();
     const noteEnc = (await enc.json()).uuid as string;
     cleanup.push(() => api.delete(`${REST}/encounter/${noteEnc}?reason=ui-tester`));
+    // cleanup runs LIFO, so this runs before the encounter void: void every live link of this note (includeAll also
+    // finds links of voided episodes), so no live link is left pointing at a voided note
+    cleanup.push(async () => {
+      const all = ((await (await api.get(`${LINK}?patient=${P!.uuid}&includeAll=true&v=custom:(uuid,voided,encounter:(uuid))`)).json()).results ?? []).filter(
+        (l: { voided?: boolean; encounter: { uuid: string } }) => !l.voided && l.encounter.uuid === noteEnc,
+      );
+      for (const l of all) await api.delete(`${LINK}/${l.uuid}?reason=ui-tester`).catch(() => undefined);
+    });
     const stored = (await (await api.get(`${REST}/encounter/${noteEnc}?v=custom:(obs:(value))`)).json()).obs[0].value as string;
     note('stored-note', stored);
     const crit = await api.post(`${REST}/encounter`, {
@@ -246,9 +254,25 @@ test.describe('ui-tester t34 @uitester @t34', () => {
     await page.waitForTimeout(800);
     note('move-A-to-C', JSON.stringify(ids(app.writes.slice(w0))));
     expect(ids(app.writes.slice(w0))).toEqual(['POST /ws/rest/v1/agenticmrs/episodeencounter', 'DELETE /ws/rest/v1/agenticmrs/episodeencounter/:id']);
-    expect(app.writes[app.writes.length - 1].url, 'void (not purge) with a reason').toMatch(/\?reason=Moved%20to%20another%20episode$/);
+    expect(app.writes[app.writes.length - 1].url, 'void (not purge) with a reason').toMatch(/\?reason=[Mm]oved%20to%20/); // TASK-0038 #16: the reason names the target episode (move history line)
     await expect.poll(async () => (await liveLinks()).map((l: { episode: { uuid: string } }) => l.episode.uuid)).toEqual([epC]);
     linkUuids.push(...(await liveLinks()).map((l: { uuid: string }) => l.uuid));
+    expect(decodeURIComponent(app.writes[app.writes.length - 1].url.split('?reason=')[1] ?? ''), 'reason = target title').toBe(`moved to ${titleC}`);
+
+    // TASK-0038 #16: the moved note shows its move line (read-only); the group head counts "1 note" (singular)
+    {
+      const grp = page.getByRole('button', { name: new RegExp(`${tag} knee`) }).first();
+      await expect.poll(async () => (await grp.innerText()).replace(/\s+/g, ' ')).toMatch(/\b1 note\b/);
+      if ((await grp.getAttribute('aria-expanded')) === 'false') await grp.click();
+      const line = page.getByRole('listitem').filter({ hasText: `Zz ${tag}: Tom` }).getByTestId('note-move-line');
+      await expect(line).toBeVisible({ timeout: 15_000 });
+      const said = (await line.innerText()).trim();
+      note('move-line', said);
+      expect.soft(said).toMatch(new RegExp(`^Moved from ${esc(titleA)} to ${esc(titleC)} on \\d{1,2} [A-Z][a-z]{2} \\d{4} by \\S+`));
+      expect.soft(said, 'no raw HTML entities').not.toMatch(/&amp;|&lt;|&quot;/);
+      await app.shot(`ut34-move-line-${info.project.name}`);
+      await axe(page, 'notes with a move line');
+    }
 
     // out of all: offered because today is inside neither episode's dates
     sheet = await openMove();

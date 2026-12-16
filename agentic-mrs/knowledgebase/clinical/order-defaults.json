@@ -1,0 +1,27 @@
+{
+  "version": "0.1.0",
+  "status": "draft",
+  "description": "BUG-0078: one-tap choices and drug-record prefill for the phone's New order form (medicines). The app never invents a dose or a frequency: it only (1) fills the dose unit and the dispensing unit with the drug's own dosage form when the server lists that form as a unit (drug record, not this file), (2) fills the route from 'form_routes' below (dosage form -> route, by CIEL code), (3) shows the 'chips' as one-tap shortcuts (nothing is pre-selected; every other server option stays under 'More'), and (4) offers 'order_sentences' (dose + frequency [+ duration] for one drug or drug concept) as tap-to-fill chips, never pre-selected. Coded values are CIEL codes (the server's concept uuid is the code padded with 'A' to 36 characters) or, for order frequencies (which have their own uuids), the server's frequency name. A value the server does not list is skipped. The clinician sees every value on the form and on Review, and only the Sign tap orders. 'order_sentences' is empty on purpose: dose content needs clinical sign-off (status: approved, approved_by, approved_on) before any is added. The app bundles this file: rebuild the phone UI after a change (make ui-reload).",
+  "sources": [
+    "Dosage form -> route: EDQM Standard Terms (pharmaceutical dose forms with their intended site / route of administration, e.g. 'Tablet' and 'Capsule' -> oral use): https://standardterms.edqm.eu",
+    "Codes: CIEL concept dictionary as loaded on the server (dosage forms 1513 Tablet, 1608 Capsule; routes 160240 Oral, 160242 Intravenous, 160243 Intramuscular, 160245 Subcutaneous; units 161553 Milligram, 162263 Milliliter; duration units 1072 Days, 1073 Weeks, 1074 Months): https://app.openconceptlab.org/#/orgs/CIEL/sources/CIEL/",
+    "Order sentences (pre-built dose + frequency choices picked in one step) as in common CPOE systems: ISMP Guidelines for Safe Electronic Communication of Medication Information (2019), https://www.ismp.org/resources/guidelines-safe-electronic-communication-medication-information ; OpenMRS order entry model (SimpleDosingInstructions: dose, dose units, route, frequency, duration, quantity): https://wiki.openmrs.org/display/docs/Order+Entry+API"
+  ],
+  "form_routes": [
+    { "form": "1513", "form_name": "Tablet", "route": "160240", "route_name": "Oral" },
+    { "form": "1608", "form_name": "Capsule", "route": "160240", "route_name": "Oral" }
+  ],
+  "chips": {
+    "dose_units": ["1513", "1608", "161553", "162263"],
+    "routes": ["160240", "160242", "160243", "160245"],
+    "frequencies": ["Once daily", "Twice daily", "Thrice daily", "Every six hours"],
+    "durations": [
+      { "value": 3, "unit": "1072" },
+      { "value": 5, "unit": "1072" },
+      { "value": 7, "unit": "1072" }
+    ],
+    "duration_units": ["1072", "1073", "1074"],
+    "dispensing_units": ["1513", "1608", "162263"]
+  },
+  "order_sentences": []
+}

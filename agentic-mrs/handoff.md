@@ -13,40 +13,101 @@ The baton between runs. Every run (human session or the 3-day cron, `harness/cro
    - Set **Today** to what this run actually achieved.
    - Propose the next 3 items under **Next run**, all with sign-off `pending`.
    - Append a metrics line per item: `harness/metrics/log-run.sh <agent> <task> <provider> <first_pass true|false> <retries>`.
-7. **At most 5 agents run in parallel** (owner, 2026-12-06). Queue the rest; start the next when one finishes. Agents that touch the same files still take turns, and bundle rebuilds / container recreates / e2e runs still go through the flock lock (`frontend.lock`).
+7. **At most 7 agents run in parallel** (owner, 2026-12-15; was 5). Queue the rest; start the next when one finishes. Agents that touch the same files still take turns, and bundle rebuilds / container recreates / e2e runs still go through the flock lock (`frontend.lock`).
 
 ---
 
 ## Status
-Phase 1, mobile clinical MVP. Last run: 2026-12-07 (interactive #8, owner present; paused by owner). Stack on upstream **nightly** images (core 2.9.0-SNAPSHOT, TASK-0032; owner to confirm); backups in `docker/data/backups/`. Phone bundle live: `agenticmrs-esm-agenticmrs-ui-53e34b9f4703`. ai-gateway host process running, engine claude-code (dev), chart prompt `assistant-chart.v2.md`.
-- **Published (owner request):** public repo https://github.com/seapoe1809/agentic-mrs (b63d8a5). Local package refreshed 2026-12-07 (887 files, gitleaks clean) but NOT pushed: today's work is unpublished until the owner says "push". In `src/distro`: `origin` = owner repo, `upstream` = OpenMRS; push only on owner request, author seapoe1809 noreply, no AI co-author line.
-- **Owner rules:** never wait on owner answers (research/best guess, log in DEFERRED); patient chart first, phone first, desktop only via "Full system"; keep superuser, all buttons = 1, harden later; **max 5 agents in parallel** (rule 7).
-- **Checks:** `make gates` 7 pass / 4 skip / 0 fail (UI jest included). UI jest 737/737 (66 suites), tsc clean, ai-gateway 106 tests. e2e regression 390×844 light (excl. @live-ai/@clinician-day/@clinician-charting): 220/18/64 first run → 16 outdated specs updated for the TASK-0036 redesign and pass; 1 flake passed on re-run; 1 real = BUG-0039. Assistant evals: chart-agent (72) medgemma2 1.000 / 0 safety violations / p90 1.1 s; ai-eval (52) medgemma2 0.981; ai-eval-chart (13) 1.000.
-- **Scheduled (cron) runs** lack node/docker/Playwright/curl/flock permissions (run #8 on 2026-12-06 could only write code). Interactive sessions do the build/verify work.
+Phase 1, mobile clinical MVP. Last run: 2026-12-15/16 (interactive #11, orchestrator, owner "run the agents, max 7 shells, keep improving"). Stack on upstream nightly images (core 2.9.0-SNAPSHOT). Phone bundle last deployed 2026-12-16T10:56Z (deploys gated on tsc + full jest). ai-gateway host process running from docker/ai-gateway (`make ai-up`), engine claude-code (dev). Backups taken before every DB change today in `docker/data/backups/` (pre-task0046, pre-task0047, pre-task0048, pre-task0048-seed).
+- **Published:** public repo https://github.com/seapoe1809/agentic-mrs. All work since 2026-12-07 is unpublished until the owner says "push".
+- **Owner rules:** never wait on owner answers (research/best guess, log in DEFERRED); chart first, phone first; tag security only until prod; **max 7 agents in parallel** (rule 7).
+- **Checks:** `make gates` 7 pass / 4 skip / 0 fail. UI jest **1455/1455** (115 suites), tsc clean. ai-gateway 199 tests. Assistant eval 75 cases: MedGemma 2 0.987 / 0 unsafe, claude-code 1.000. Chart-agent eval 160 cases: MedGemma 2 1.000 / 0 unsafe. Security register 101 open (P1 3, P2 67, P3 26, P4 5).
+- **Tooling:** node via `docker run ... node:20-bookworm-slim` (repo mounted at its own path, `--user 1000:1000 --env HOME=/tmp --env TZ=UTC`); Playwright via `mcr.microsoft.com/playwright:v1.49.1-jammy --network host`. **Each ui-tester lane must use its own `--output` dir** (parallel lanes wiped the shared test-results folder). `log-run.sh` provider must be `cloud` or `local`. Frontend deploy: `npm run build` in the node container, then `docker compose --project-directory docker -f src/distro/docker-compose.yml -f docker/compose.agenticmrs.yml up -d --force-recreate --no-deps frontend`.
 
-## Today: 2026-12-07 (achieved)
-- [x] TASK-0034 chart follow-ups (decode server text once, move note between episodes, outside person, backdated result, episode chips): verified, ui-tester done.
-- [x] BUG-0027 deployed + live-checked + verified. BUG-0028..0035 fixed and closed (desktop menus, phone landing + "Phone app" pill, phone Full-system header, Logout contrast, pill padding, `spaagenticmrs` blank links, assistant chip tap area, banner name/ID wrap).
-- [x] TASK-0036 chart audit (37 findings, 20-item plan) + Lane A (compact header + safety fold, allergy severity, Latest labs, stale vitals, section pattern, Care team, Episodes, patient menu, compact banner, A&P note previews) + Lane B (Renew/Order again, Change dose, trend incl. tapped value, New/Flagged chips, readable rows, already-active note, allergies screen, diagnoses in notes, past orders, assistant chart chips, procedures) + follow-ups (medicine ⋮ actions, fold met at 360×800, `?episode=`): ui-tester done.
-- [x] TASK-0037 chart assistant harness `harness/evals/chart-agent` + `make ai-eval-chart-agent`; gateway `chart_agent.py` deterministic grounding/intent/patient-lock/allergy alerts, 4 new tools; phone sends open-chart context; chart screens open the assistant's drafts for review (0 writes before the human taps); live 11/11; ui-tester done.
+## Today: 2026-12-15/16 (achieved)
+- [x] **TASK-0042 chart round 5** closed (ui-tester): dark + 200 % on 9 screens clean, t42 spec 12/12; BUG-0058 closed.
+- [x] **TASK-0045 assistant round-5 intents** done: gateway routing + 32 eval cases (MedGemma 2 1.000 / 0 unsafe), phone offline rules, live walk 0 writes before the tap. Security reviewed (SEC-1196/1197 lowercase-name gap, tagged).
+- [x] **TASK-0044 chart round 6**: audit + Lane A #1-#10 built and deployed, ui-tester verified (8/10 clean, 4 gaps → BUG-0068..0071). Lane B items mostly picked up as TASK-0047/0048/0049.
+- [x] **TASK-0046 critical-result "who was told" record** (ADR 0010): obs group on the lab order, read-back rule (draft), phone switched; SEC-1121 removed; live verified.
+- [x] **TASK-0047 Synthea long-history patients** (7, up to 510 encounters / 4150 obs) + loader fixes; `make seed-patients` healed 18 mis-coded conditions on the 200-patient set.
+- [x] **TASK-0048 guardian relationship + phone + consent** (ADR 0012): Initializer config, phone side, seed; ui-tester 9/9 live; security complete (SEC-1191..1195, 1198, 1199).
+- [x] **TASK-0049 chart speed**: safety reads first, staged Summary, progressive vitals history. Slow-3G Summary first useful screen 10.4 s → 4.5 s; vitals history 13 s → 4.5 s.
+- [x] **BUG-0072** Latest vitals said "not recorded" for older readings → `$lastn` + age label; live verified.
+- [x] **TASK-0018 assistant evals** 52 → 75 cases, gateway guards (dictation, named patient, drug order fields; SEC-0402 removed), "no write without confirm" jest for all 16 write tools. Status review.
+- [x] **TASK-0003** catalogue now covers all 256 tables + column review + draft retention (ADR 0011). **TASK-0016**, 0014, 0015, 0024, 0025, 0026 closed; triage closed 10 more (TRIAGE-2026-12-15.md).
+- [x] Bugs closed: BUG-0058..0064, 0066, 0067, 0069..0072. Security reviews ×3 (SEC-REVIEW-2026-12-15.md).
+- [x] **TASK-0050 Phase 1 exit journey** (ui-tester): run 1 not met (72 taps, 6 steps out of thumb reach, results stale, order 25 taps). After BUG-0077..0086: **met except checkout payment** (BUG-0080, owner W-17/W-18): 55/56 taps, all 16 steps in the thumb zone, axe 0, targets ≥ 48 px. Tap budgets (incl. J6) await owner approval.
+- [x] Later bugs closed live: BUG-0065, 0068 (system back under single-spa), 0073-0079, 0081-0086, 0088, 0089. Order lab + tablet 25 → 11 taps (drug-record prefill, chips, one basket). Docked visit-action bar + Queue tab (thumb-zone pattern). Default queue per role (config). Stale-cache fixes for Results and vitals history. Plurals. 200 % text fixes (kit-wide). Flaky jest causes fixed (cache leak, missing waitFor, CPU-load timeouts).
+- [x] Speed/stability round closed live (verify10/11, 64-run matrix): BUG-0087 (staged summary slots, medicines +0.01-0.25 s after their read, CLS ≤ 0.0067), 0090, 0091, 0092, 0093 (queue read in first wave, dock paints once ~2.3 s slow 3G, 10 s fallback), 0094 (`?open=` sheet 12.7 s → 2.4 s slow 3G). Leftover verify10 patient voided.
+- In flight (2026-12-16 ~09:00Z): round 7 lanes, see Run log.
 
-## Next run: 3 items
-1. **ai-gateway + humanizer bugs:** BUG-0036 (S3: add_to_queue missing from the chart prompt/tools), BUG-0037 (S3: reply names the wrong button — "Sign order"/"Confirm & save" for screen-opening proposals), then re-run `make ai-eval-chart-agent` on medgemma2 (must stay 1.000 / 0 violations) + `make ai-eval`. Humanizer: BUG-0038 (S4 medicine names break mid-word), BUG-0039 (S3 date placeholder contrast 2.13:1 in clinical forms). ui-tester verifies.
-2. **Chart, next round (humanizer, chart first):** a second chart audit pass on the redesigned chart (tap counts after Renew/Change dose, assistant flows, 200% text), then build the top items; candidates: draft allergen category from the assistant (TASK-0037 handoff), move-history display (needs schema: episode-link API hides voided links), growth chart, small patient-name line above titles still truncates (repeat of banner). Then TASK-0035 persona prep (L-12 pharmacist access).
-3. **Owner decisions (not blocking):** see Blocked below.
+## Next run (resume 2026-12-17): agents stopped by owner 2026-12-16 ~11:40Z, nothing running
+Live: bundle 10:56Z (TASK-0052 phase 2, TASK-0056 parts 1-2, BUG-0099), gateway with HTTP/2 :8443, ai-gateway with TASK-0054 parts 1-2. Built but NOT deployed: BUG-0100/0101 + patient preload (src, jest 1471/1471 at build time), BUG-0102 loader failure state + top-nav CLS fix (docker/frontend boot files, frontend recreate only).
+1. **Deploy** (gated tsc + full jest, no tester running): frontend recreate picks up both the src build and the boot files. Check `grep -c amrs-boot-phone` = 4 on index.html.
+2. **Fix, then verify:** BUG-0103 (S2, 401 mid-save throws the user to login, entries lost, Today loads forever), BUG-0105 (S2, :80 medicines 4.39 s; may be fixed by the patient preload — measure first), BUG-0104 (S3, care plan / start episode read their own lost-reply save as someone else's), BUG-0106 (S3, h2 allergies +0.33 s; Low mount-time reads), CritK medicines 4.1 s (critical-result acks read now Low?), S4 copy "Diagnosis saved." / "Medicine stopped.". Chart-only chunks (~85 KB) preloaded on Today/Patients by the TASK-0055 preload list.
+3. **TASK-0057 roles (owner-approved):** apply per TASK-0057.md steps (fresh backup, compose mount, backend recreate, REST check vs effective.json, reassign labtech/cashier), smoke, then ui-tester persona re-run; humanizer hides/explains buttons that now 403 and moves lab-only mode to the new lab role; module endpoint for own user property + own npub (SEC-1270). Pharmacist option (b) undecided.
+4. **Verify remaining:** VERIFY14 untested list (queue, lab, ward, consent, family, immunization, appointments, attachments, typed result, 360 dark, discard prompts, BUG-0099, phase-1 regression); VERIFY15 untested list (tap-only parts, first assistant open, Latin-ext fonts, regression guard); BUG-0100/0101/0102 live.
+5. **Owner "yes to all" (2026-12-16):** writing the approvals record was blocked by auto mode, so nothing it covers was acted on (gates incl. SEC-0482 scanner, clinical/billing sign-offs, eval expected outputs, gen_catalog patch, wiring plan W-06..W-21 incl. phone payment). Owner to re-confirm item by item or allow the record.
+Tester bug-number collisions happened (BUG-0103/0104 overwritten; VERIFY15's re-filed as BUG-0105/0106): give parallel testers reserved number ranges.
 
 ## Sign-off
-- Item 1: approved (owner standing instruction "keep going"/"keep building")
-- Item 2: approved (same; chart first per owner 2026-12-07)
-- Item 3: owner
+- Items 1-4: approved (owner "run the agents... keep improving", 2026-12-15; roles approved 2026-12-16)
+- Item 5: owner to re-confirm
 
 ## Blocked / questions for the human
-- **TASK-0037 (chart assistant), sign-off when convenient:** (1) allergy drug-class list `knowledgebase/clinical/allergy-cross-reactivity.json` (draft); (2) chart prompt `assistant-chart.v2.md` + rules in `docker/ai-gateway/app/chart_agent.py`; (3) assistant tool privileges for `change_medication`, `add_allergy`, `start_episode`, `end_episode` (roles; all buttons stay 1 meanwhile); (4) PHI flow: a summary of the open patient's chart goes to the gateway (SEC-0901..0903; dev engine claude-code sees chart names, SEC-0902 P1; MedGemma local for prod).
-- **Compact banner height:** after BUG-0035 (no truncation) a long name + allergy chip takes 2 rows (86 px at 390); ui-tester raised the test limit 64 → 100 px. Best guess: accept (safety: full name/ID beats height).
-- Carried: keep core 2.9.0-SNAPSHOT or roll back to 2.8.10; approve TASK-0032 gate-script path changes; CI workflow at repo root or not; persona matrix proposal (`docs/design/persona-matrix-proposal.md`) + pharmacist role option; BUG-0027 semantics (empty = rule off); Renew is now 2 taps on the summary (⋮ sheet) to keep the safety fold; Renew sends REVISE (not RENEW) so only one active order remains.
+- **2026-12-16 MOST SERIOUS (security, owner decision: roles/privileges):** SEC-1270/1271 (P1): every clinical and front-desk role inherits `Privilege Level: High` (~305 privileges incl. Manage Providers, Edit Users, Edit User Passwords, Manage Roles, Manage Global Properties). Any staff login can set/swap any provider's messaging key and is close to admin. **Owner approved 2026-12-16: admin keeps everything; narrow all non-admin roles (TASK-0057, setup, backup first, ui-tester persona re-run).** See SEC-REVIEW-2026-12-16b.md.
+- **2026-12-16 register blind spot:** 58 tag lines (6 distinct P1 ids: SEC-0002, 0125, 0470, 0902, 0213, 0482) sit outside the SEC-tag scan, so `make gates-prod` can't see them; widening the scan (SEC-0482) needs owner approval.
+- 2026-12-15/16 additions (built as drafts unless noted, logged in DEFERRED):
+  - **Gate changes awaiting approval:** widen the SEC-tag scanner to docker/, docs/, ai-gateway (SEC-0482; SEC-1186/1187/1188/1196/1201 are invisible to the register until then); schema-drift to fail on any uncatalogued table; e2e/a11y/visual gates (TASK-0017); TASK-0012 unit.sh gate change + host-network trade-off (SEC-0124).
+  - **gen_catalog.py patch** (TASK-0003): auto mode blocked it; patch saved at `harness/board/proposed/gen_catalog-TASK-0003-proposed.patch` (not applied). Until applied, catalog.yaml shows retention TBD.
+  - Retention draft (ADR 0011, sources cited from memory, verify DPDP Rules log minimum); Mermaid ERD instead of SchemaSpy.
+  - Critical-result read-back rule + wording (lab director); guardian consent model, scopes, DPDP s.9 care exemption reading (privacy counsel); Hindi patient-paper wording (native speaker); paediatric weight staleness 30 d; "old vital" threshold (24 h, `staleVitalsHours`).
+  - Assistant: 23 new TASK-0018 expected outputs; locked-chart rule refuses a named patient when the phone sent no name; read cards wait for one tap (ADR 0006 says reads run at once); finish targets open without a card tap? (they wait for a tap today).
+  - "urgent" still prints on patient papers for critical labs (round 6 only banned it for BMI).
+- 2026-12-13 additions (built as drafts, logged in DEFERRED):
+  - Discharge summary content, and storing it as a visit note (SEC-1172) rather than its own encounter type.
+  - Critical-result notification wording and the read-back rule (lab director). "Who was told" is kept in the order's `fulfillerComment` until there is storage for it (schema).
+  - Lab-tech landing keyed on a stand-in role (SEC-1122; roles = owner).
+  - The chart reads the whole inpatient list to find one patient's stay (SEC-1171).
+  - Ward "vitals overdue" after 8 h. This is not an early-warning score; NEWS2 needs clinical sign-off.
+  - Urine ACR range stays `draft` until clinical sign-off.
+- 2026-12-10 (later):
+  - Speed on first visit needs one of: an HTTPS gateway for HTTP/2 (SEC-0003), a Capacitor app that bundles the O3 shell, or Latin-only fonts (−150 KB, affects Hindi).
+  - Medicine-review storage design and who may record (SEC-1001).
+  - Critical list visible to the front desk (SEC-0981/0962).
+  - add_immunization via assistant privileges.
+  - Pentavalent doses stored as DTP on the scenario child (keep or re-record).
+  - SBAR template wording.
+  - Patient-facing visit summary wording.
+- 2026-12-10 drafts (logged in DEFERRED):
+  - Clinical content and licences: immunization schedule (UIP/CDC), WHO growth tables licence, allergy class list + override reasons, eGFR rule, Indian Rx header, take-home wording, head circumference, critical-ack words + 72 h window, BMI cut-offs.
+  - Roles: pharmacist read access (BUG-0045), front desk can acknowledge criticals (SEC-0962).
+- **TASK-0037 (chart assistant), sign-off when convenient:**
+  - Allergy drug-class list (draft).
+  - The chart prompt and `chart_agent.py` rules.
+  - Assistant tool privileges.
+  - PHI flow to the gateway (SEC-0901..0903; the dev engine claude-code sees chart names, SEC-0902 P1; MedGemma local for prod).
+- **Compact banner height:** 2 rows (86 px) for a long name + allergy chip. Best guess: accept.
+- **Carried:**
+  - Core 2.9.0-SNAPSHOT vs 2.8.10.
+  - TASK-0032 gate-script path changes.
+  - CI workflow at the repo root.
+  - Persona matrix proposal + pharmacist role option.
+  - BUG-0027 semantics.
+  - Renew = 2 taps on the summary; Renew sends REVISE.
+- **Harness permissions (new):** scheduled/interactive runs can't reach node, `flock`, `curl`, or `log-run.sh` (the last only from subagents). Allow them, or bless the docker-node workaround and add a `make ui-test-docker` target. That is a Makefile change, so a human decides.
 - Everything else decided by best guess and logged in `harness/board/DEFERRED.md`.
 
 ## Run log
+- 2026-12-15/16 · interactive #11 · orchestrator + humanizer ×13, ui-tester ×7, security ×4, schema ×4, setup ×2, general-purpose (ai-gateway) ×2, orchestrator triage; ≤7 parallel:
+  - TASK-0042 `done`, 0044 `done` (Lane A), 0045 `done`, 0046 `done`, 0047 `done`, 0048 `done`, 0049 `done`, 0026 `done`, 0015 `done`, 0016 `done`, 0018 `review`, 0003 `in progress` (catalogue complete, generator patch blocked).
+  - BUG-0058..0074 filed/fixed; 0065 and 0068 reopened, in flight. Two combined deploys (00:39Z, 01:21Z). gates 7/4/0, jest 1198.
+- 2026-12-13 · interactive #10 · orchestrator + humanizer ×2, schema, ui-tester:
+  - TASK-0042 `partial`: 16/16 items built, jest 977/977, tsc clean, bundle deployed; ui-tester 11/12 at 390×844 light (BUG-0058), dark/200 % partly run.
+  - TASK-0043 `done`: live REST re-check passed (1.2.1, lab-only filter, NCD program, SBAR type, urine ACR).
+  - gates 7/4/0.
+- 2026-12-10 later · interactive #9 · TASK-0040 `done` (cross-patient critical list + tile, vaccines, lab catalog), TASK-0041 `done` (chart audit #4, 17 items; item 17 performance partial), TASK-0042 audit written (code-path), TASK-0043 backend deployed; gates 7/4/0, jest 936, chart specs 134/0.
+- 2026-12-09/10 · interactive #9 · BUG-0036..0053 closed; TASK-0035, 0038, 0039 `done`; MedGemma 2 chart-agent 1.000 / 0 unsafe; gates 7/4/0, jest 862+.
 - 2026-12-07 · interactive #8 · humanizer ×6, ui-tester ×6, schema, general-purpose (TASK-0037), main session: TASK-0034/0036/0037 done; BUG-0027..0035 closed, BUG-0036..0039 open; gates 7/4/0, jest 737, chart-agent medgemma2 1.000; package refreshed (887 files), not pushed; paused by owner.
 - 2026-12-06 · handoff run #8 · orchestrator + schema, ui-tester, humanizer ×2 (permissions blocked live work):
   - BUG-0027 `partial`: fix + 7 unit tests pass (mvn, orchestrator); not built/deployed.
@@ -81,3 +142,8 @@ Phase 1, mobile clinical MVP. Last run: 2026-12-07 (interactive #8, owner presen
 - 2026-12-03 · interactive #3 · TASK-0004 review, TASK-0005 review, TASK-0002 UI rebrand + 200 Synthea patients, TASK-0009 review (mobile summary + checkout live) — `make gates` 5 pass / 0 fail, 58 UI tests pass. TASK-0003 not run (pending).
 - 2026-12-01 · interactive #2 · TASK-0002 mostly done, TASK-0007 done (draft content), TASK-0008 done — `make kb-verify` 0 failures; rate-change test passed.
 - 2026-12-01 · interactive #1 · TASK-0001 done: harness skeleton verified with negative tests (bad file caught by every gate and by the hook).
+- 2026-12-16 ~09:00Z round 7 launched (6 lanes): ui-tester TASK-0017 persona write journeys (artifacts/ut-personas, prefix Zzpr); ui-tester review of TASK-0010/0011/0013/0021 (artifacts/ut-review4, prefix Zzrv); security review TASK-0018/0021 + sweep → SEC-REVIEW-2026-12-16.md; setup HTTP/2 TLS listener on a new gateway port (old port unchanged); humanizer TASK-0051 deep-link sheet skeleton + Android back on cold start (build only); orchestrator TASK-0006 agent eval seeds + TRIAGE-2026-12-16.md. No deploy until TASK-0051 lands and testers are idle.
+- 2026-12-16 round 7 results: TASK-0006 → review (40 agent eval cases); TASK-0017 personas done (BUG-0095/0096); TASK-0010 review: human only, TASK-0011/0013/0021 done (BUG-0097/0098); SEC-REVIEW-2026-12-16 (TASK-0018/0021 pass dev; SEC-1220/1221); HTTP/2 live on :8443 (ADR 0013); TASK-0052 ADR 0014 + phase 1; TASK-0053 usability kit; TASK-0054 chart-data injection evals (3 leaks fixed in gateway, ai-reload done); TASK-0055 cold-start loader (blank 22-24 s → "Opening…" at 2.1 s); TASK-0051 + part 2. Deployed 09:42Z (tsc OK, jest 1416/1416, loader + route registry verified, h2 up).
+- 2026-12-16 ~09:45Z round 8 launched (5 lanes): ui-tester VERIFY12 (0051, 0055, 0097/0098; artifacts/ut-verify12, Zzva), ui-tester VERIFY13 (0052 abort-after-response, 0095/0096; artifacts/ut-verify13, Zzvb), security SEC-REVIEW-2026-12-16b, humanizer TASK-0052 phase 2, humanizer TASK-0056 (h2 priority hints, bundle split, font subset). No deploy while testers run.
+- 2026-12-16 round 8 results: VERIFY13 (TASK-0052 phase 1 live: one record on every lost-reply path; BUG-0095/0096 closed; BUG-0099 filed+fixed); VERIFY12 (TASK-0051 parts 1-2 mostly pass, BUG-0097/0098 closed, TASK-0055 live: "Opening…" at 2.1 s, allergies 34.6 s :80 / 31.2 s :8443; new BUG-0100/0101/0102); SEC-REVIEW-2026-12-16b (SEC-1270/1271 P1 role breadth → owner); TASK-0054 part 2 (SEC-1273/1274 fixed, ai-reload); TASK-0052 phase 2 + 401/5xx read-back fix; TASK-0056 parts 1-2 (h2 priority hints, chart summary 239 → 152 KB br, fonts 249 → 82 KB). Deployed 10:56Z (tsc OK, jest 1455/1455).
+- 2026-12-16 ~11:00Z round 9 launched (4 lanes): ui-tester VERIFY14 (TASK-0052 phase 2 + BUG-0099; ut-verify14, Zzvc), ui-tester VERIFY15 (TASK-0056 speed both ports + CritK medicines delay; ut-verify15, Zzvd), humanizer BUG-0100/0101 + loader CLS + skeleton name, setup BUG-0102 loader failure state (staging only).

@@ -28,6 +28,7 @@
 }
 .whoText {
   display: grid;
+  flex: 1 1 auto;
   min-width: 0;
 
   b {
@@ -141,6 +142,8 @@
 }
 .signOut {
   color: var(--danger) !important;
+  flex: none;
+  margin-left: auto;
 }
 .srOnly {
   position: absolute;

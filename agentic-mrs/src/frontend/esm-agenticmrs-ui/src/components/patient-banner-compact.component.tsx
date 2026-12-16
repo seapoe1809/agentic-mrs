@@ -7,7 +7,6 @@
  */
 import React from 'react';
 import { useTranslation } from '../utils/i18n';
-import { SkeletonText } from '@carbon/react';
 import { formatAge, formatClinicalDateTime, formatDisplayDate, formatDeathDateTime } from '../utils/format';
 import { AlertBadge } from './alert.component';
 import styles from './patient-banner-compact.scss';
@@ -65,8 +64,10 @@ export default function PatientBannerCompact({ patient, isLoading, visit }: Prop
     return (
       <div className={styles.wrap}>
         <header className={styles.banner} aria-busy="true">
-          <SkeletonText heading width="60%" />
-          <SkeletonText width="80%" />
+          {/* TASK-0056: Carbon's SkeletonText markup (cds-- classes from the global styles), without importing
+              @carbon/react's index, which pulled ~135 KB of Carbon into every phone screen */}
+          <p className="cds--skeleton__text cds--skeleton__heading" style={{ width: '60%' }} />
+          <p className="cds--skeleton__text" style={{ width: '80%' }} />
         </header>
       </div>
     );

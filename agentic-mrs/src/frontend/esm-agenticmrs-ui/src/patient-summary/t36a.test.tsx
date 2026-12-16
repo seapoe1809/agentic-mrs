@@ -104,7 +104,7 @@ describe('#4 Latest labs', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0][0])).toBe(`/ws/fhir2/R4/Observation?patient=${PATIENT_UUID}&category=laboratory&_sort=-date&_count=50&_summary=data`);
     await userEvent.click(within(region).getByRole('button', { name: 'All results' }));
-    await userEvent.click(within(region).getByRole('button', { name: /^Potassium, 6.9 mmol\/L, Critical high/ }));
+    await userEvent.click(within(region).getByRole('button', { name: /^Potassium, 6.9 millimoles per litre, Critical high/ }));
     expect(onAll).toHaveBeenCalledTimes(2);
   });
 

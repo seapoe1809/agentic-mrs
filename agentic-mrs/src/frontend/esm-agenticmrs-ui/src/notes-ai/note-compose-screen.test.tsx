@@ -75,7 +75,8 @@ it('BUG-0001: Save note -> ONE encounter POST, then the patient lists are revali
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save note' })).toBeEnabled());
   await userEvent.click(screen.getByRole('button', { name: 'Save note' }));
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(`/patient/${P1}/notes`));
-  expect(order).toEqual(['POST /ws/rest/v1/encounter', 'revalidate']);
+  // TASK-0039 #9: the appointment search (a POST read for "This visit" follow-up) is not a write
+  expect(order.filter((x) => !x.includes('/appointments/search'))).toEqual(['POST /ws/rest/v1/encounter', 'revalidate']);
   expect(revalidateSpy).toHaveBeenCalledWith(P1);
 });
 
@@ -84,11 +85,14 @@ it('TASK-0023: AI draft + ticked diagnosis: nothing written before Save; then no
   await userEvent.type(await screen.findByLabelText('A few words'), 'cough on lisinopril');
   await userEvent.click(screen.getByRole('button', { name: 'Draft with AI' }));
   await userEvent.click(await screen.findByRole('checkbox', { name: /ACE inhibitor-induced cough · Saved as/ }));
-  expect(order).toEqual([]); // the draft and the tick wrote nothing
+  // the draft and the tick wrote nothing (the appointment search is a POST read; it used to be cached by the test above)
+  const writes = () => order.filter((x) => !x.includes('/appointments/search'));
+  expect(writes()).toEqual([]);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save note' })).toBeEnabled());
   await userEvent.click(screen.getByRole('button', { name: 'Save note' }));
   await waitFor(() => expect(order).toContain('revalidate'));
-  expect(order).toEqual(['POST /ws/rest/v1/encounter', 'POST /ws/fhir2/R4/Condition', 'revalidate']);
-  const condition = fetchMock.mock.calls.find(([u]) => String(u).includes('Condition'))![1].body;
-  expect(condition).toMatchObject({ code: { coding: [{ code: 'c-ace' }] }, subject: { reference: `Patient/${P1}` } });
+  // TASK-0052: coded problems are REST POST /condition now (fhir2 ignored the client uuid)
+  expect(writes()).toEqual(['POST /ws/rest/v1/encounter', 'POST /ws/rest/v1/condition', 'revalidate']);
+  const condition = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/condition'))![1].body;
+  expect(condition).toMatchObject({ condition: { coded: 'c-ace' }, patient: P1, clinicalStatus: 'ACTIVE' });
 });

@@ -24,6 +24,9 @@ test.describe('visits @visits', () => {
     if (firstType) {
       await expect(page.getByRole('heading', { name: firstType }).first()).toBeVisible();
     }
+    // TASK-0039 #10: a visit card shows diagnoses + counts; its encounters sit behind "Details (n encounters)"
+    const details = page.getByRole('button', { name: /^Details \(\d+ encounters?\)/ }).first();
+    if (await details.isVisible().catch(() => false)) await app.tap(details);
     const enc = page.getByRole('button', { name: /^Open / }).first();
     await expect(enc).toBeVisible();
     await app.tap(enc);

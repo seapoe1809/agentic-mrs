@@ -108,3 +108,7 @@ indicators per row** (W-16): one batched FHIR AllergyIntolerance search per scre
 request) + today's critical-result set; badges "Allergies" / "Severe allergy" / "Critical result", or "Allergies not
 checked" when the lookup failed (absence never means "none"). Patient flags per row are not shown (no batch endpoint).
 Phone-number search is config (setup, W-11). Still not built: "My queue" segment (use the Queue screen), scan.
+
+## BUG-0079 (2026-12-15): results anchored low
+While searching, results (and "Register new patient" when nothing matches) sit at the bottom, right above the docked
+search field (`.searchAnchor`, `../patterns/thumb-zone.md`). Reading order is unchanged.

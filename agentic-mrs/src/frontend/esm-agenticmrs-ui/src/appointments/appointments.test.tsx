@@ -113,7 +113,7 @@ describe('appointments UI (W-09)', () => {
     const book = within(dialog).getByRole('button', { name: 'Book' });
     expect(book).toBeDisabled();
     await userEvent.click(within(dialog).getByRole('radio', { name: 'Rehabilitation service' }));
-    expect(dialog).toHaveTextContent('Thu 3 Dec 10:15, 30 min, at OPD Block A.');
+    expect(dialog).toHaveTextContent('Thu 3 Dec 2026 10:15, 30 min, at OPD Block A.');
     const time = within(dialog).getByLabelText('Time');
     await userEvent.clear(time);
     await userEvent.type(time, '08:00');
@@ -122,10 +122,10 @@ describe('appointments UI (W-09)', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Tomorrow' }));
     expect(book).toBeEnabled();
     await userEvent.click(book);
-    expect(onBook).toHaveBeenCalledWith({ serviceUuid: 's2', start: new Date('2026-12-04T08:00:00'), durationMins: 30 });
+    expect(onBook).toHaveBeenCalledWith({ serviceUuid: 's2', start: new Date('2026-12-04T08:00:00'), durationMins: 30, providerUuid: undefined });
   });
 
-  it('patient screen: upcoming list titled by service, FAB opens the booking sheet', async () => {
+  it('patient screen: upcoming list titled by service, docked Book appointment opens the booking sheet', async () => {
     renderInApp(
       <PatientAppointmentsView
         patientUuid="fx-0004"

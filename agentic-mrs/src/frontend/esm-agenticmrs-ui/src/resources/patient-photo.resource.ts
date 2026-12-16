@@ -74,12 +74,15 @@ export const restDateTime = (d: Date) => d.toISOString().replace('Z', '+0000');
  * older ones stay in the record (as on desktop). The caller revalidates (useRevalidatePatient, BUG-0001).
  */
 // SEC[P2|PHI-AT-REST|SEC-0730]: patient photos are stored as complex obs files on the server file system (no encryption at rest, no malware scan) and the camera app may keep a copy in the phone gallery; review storage and retention with SEC-0472 before production
+// SEC[P3|PHI-AT-REST|SEC-1272]: TASK-0052 same-uuid retry of this multipart complex obs: core's complex-obs handler writes the image file before the obs row is flushed, so a retry rejected as duplicate uuid most likely leaves an orphan photo file in the complex_obs directory with no obs, no void and no retention (unverified, not probed live); the uuid is now wired (TASK-0052 phase 2, summary photo), so add an orphan-file sweep / write-after-insert to the SEC-0730 storage review before production (attachments retry by look-before-resend, no second file)
 export async function uploadPatientPhoto(args: {
   patientUuid: string;
   conceptUuid: string;
   file: Blob & { name?: string; type: string };
   now?: Date;
   signal?: AbortSignal;
+  /** TASK-0052: client uuid, inside the json part (ADR 0014). */
+  uuid?: string;
 }) {
   const form = new FormData();
   form.append('patient', args.patientUuid);
@@ -88,6 +91,7 @@ export async function uploadPatientPhoto(args: {
   form.append(
     'json',
     JSON.stringify({
+      ...(args.uuid ? { uuid: args.uuid } : {}),
       person: args.patientUuid,
       concept: args.conceptUuid,
       groupMembers: [],

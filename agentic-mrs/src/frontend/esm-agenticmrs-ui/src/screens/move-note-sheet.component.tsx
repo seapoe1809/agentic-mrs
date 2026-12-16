@@ -117,3 +117,77 @@ export function MoveNoteSheet({
     </Sheet>
   );
 }
+
+// ---------------- TASK-0038 #16: move history (read-only) ----------------
+
+/** One past move of a note, newest first: "Moved from Diabetes care to Pregnancy · 5 Dec 2026, Dr X". */
+export interface NoteMove {
+  from?: string;
+  /** undefined = taken out of every episode. */
+  to?: string;
+  when?: string;
+  by?: string;
+}
+
+export interface RawLinkHistory {
+  uuid: string;
+  voided?: boolean;
+  dateVoided?: string | null;
+  voidReason?: string | null;
+  voidedBy?: { person?: { display?: string } } | null;
+  dateCreated?: string | null;
+  episode?: { uuid?: string };
+  encounter?: { uuid?: string };
+}
+
+/**
+ * Moves per note (encounter uuid), newest first, from the link history (voided links = where a note WAS). Works only
+ * when the episode-link API returns voided links (includeAll=true; handoff to schema, TASK-0038 #16): today it returns
+ * none, so this returns an empty map and nothing is shown.
+ */
+export function noteMoves(raw: Array<RawLinkHistory> | undefined, episodes: Array<Episode>): Record<string, Array<NoteMove>> {
+  const title = (id?: string) => episodes.find((e) => e.uuid === id)?.title || (id ? 'Episode of care' : undefined);
+  const out: Record<string, Array<NoteMove>> = {};
+  const rows = (raw ?? []).filter((l) => l.encounter?.uuid && l.episode?.uuid);
+  for (const v of rows.filter((l) => l.voided && l.dateVoided)) {
+    const enc = v.encounter!.uuid!;
+    const at = new Date(v.dateVoided!).getTime();
+    // where it went: the link to this note created closest to the void (same move), else none (taken out)
+    const next = rows
+      .filter((l) => l.encounter!.uuid === enc && l.uuid !== v.uuid && l.dateCreated && Math.abs(new Date(l.dateCreated).getTime() - at) <= 5 * 60_000)
+      .sort((a, b) => Math.abs(new Date(a.dateCreated!).getTime() - at) - Math.abs(new Date(b.dateCreated!).getTime() - at))[0];
+    // fallbacks when no link was created with the void (the note was already in the target): the reason the phone
+    // sends ("moved to <episode>"), else the note's active link
+    const reasonTo = /^moved to (?!another episode$)(.+)$/i.exec(v.voidReason?.trim() ?? '')?.[1];
+    const active = rows.find((l) => l.encounter!.uuid === enc && !l.voided && l.episode!.uuid !== v.episode!.uuid);
+    const to = next ? title(next.episode!.uuid) : reasonTo || (active ? title(active.episode!.uuid) : undefined);
+    (out[enc] ??= []).push({ from: title(v.episode!.uuid), to, when: v.dateVoided!, by: v.voidedBy?.person?.display });
+  }
+  for (const k of Object.keys(out)) {
+    out[k].sort((a, b) => (b.when ?? '').localeCompare(a.when ?? ''));
+  }
+  return out;
+}
+
+/** "Moved from X to Y on 5 Dec 2026 by Dr X" / "Taken out of X on …" (read-only line under the note). */
+export function NoteMoveLine({ moves }: { moves?: Array<NoteMove> }) {
+  const { t } = useTranslation();
+  const m = moves?.[0];
+  if (!m) {
+    return null;
+  }
+  // plain sentence: "Moved from Diabetes care to Pregnancy on 5 Dec 2026 by Dr Test"
+  const when = m.when ? formatDisplayDate(m.when) : '';
+  const vars = { from: m.from, to: m.to, when, by: m.by, interpolation: { escapeValue: false } };
+  const what = m.to ? t('noteMovedFromTo', 'Moved from {{from}} to {{to}}', vars) : t('noteTakenOutOf', 'Taken out of {{from}}', vars);
+  const on = when ? ` ${t('noteMoveOn', 'on {{when}}', vars)}` : '';
+  const by = m.by ? ` ${t('noteMoveBy', 'by {{by}}', vars)}` : '';
+  return (
+    <p className={kitStyles.small} data-testid="note-move-line">
+      {what}
+      {on}
+      {by}
+      {moves!.length > 1 ? ` · ${t('noteMovesMore', '{{count}} earlier moves', { count: moves!.length - 1 })}` : ''}
+    </p>
+  );
+}

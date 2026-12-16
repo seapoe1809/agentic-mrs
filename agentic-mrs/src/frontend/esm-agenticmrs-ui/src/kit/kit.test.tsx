@@ -10,7 +10,7 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Avatar, Button, Tile, initials, toneFor } from './primitives.component';
 import { ColumnBars, ProgressBar, Sparkline, sparkPath } from './charts.component';
-import { ChipFilter, Field, ListRow, Segmented, SkeletonList, SwitchRow } from './collections.component';
+import { breakAtSlash, ChipFilter, Field, ListRow, Segmented, SkeletonList, SwitchRow } from './collections.component';
 import { Sheet, ToastHost, showToast } from './overlays.component';
 
 describe('kit primitives', () => {
@@ -61,6 +61,19 @@ describe('kit collections', () => {
     await userEvent.click(waiting);
     expect(waiting).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'All 3' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('ListRow: BUG-0038 a slash in the title is a break point (<wbr>), text unchanged', () => {
+    const { container } = render(
+      <ul>
+        <ListRow title="Oxycodone/Acetaminophen 5mg+325mg" />
+      </ul>,
+    );
+    const b = container.querySelector('b')!;
+    expect(b.textContent).toBe('Oxycodone/Acetaminophen 5mg+325mg');
+    expect(b.innerHTML).toBe('Oxycodone/<wbr>Acetaminophen 5mg+325mg');
+    expect(screen.getByText('Oxycodone/Acetaminophen 5mg+325mg')).toBe(b);
+    expect(breakAtSlash('Metformin 500 mg')).toBe('Metformin 500 mg');
   });
 
   it('ListRow: whole row is one button with the spoken label', async () => {
@@ -118,6 +131,35 @@ describe('kit overlays', () => {
     expect(document.querySelector('[data-amrs-shell-root]')).toHaveAttribute('inert');
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('Sheet: focus moves in on open, but never pulls focus back from a field the user already reached (BUG-0043)', () => {
+    jest.useFakeTimers();
+    try {
+      const { unmount } = render(
+        <Sheet open onClose={jest.fn()} title="Results">
+          <input aria-label="Value" />
+        </Sheet>,
+      );
+      act(() => {
+        jest.advanceTimersByTime(50);
+      });
+      expect(screen.getByRole('dialog', { name: 'Results' })).toHaveFocus();
+      unmount();
+      render(
+        <Sheet open onClose={jest.fn()} title="Results">
+          <input aria-label="Value" />
+        </Sheet>,
+      );
+      const field = screen.getByLabelText('Value');
+      act(() => field.focus()); // before the open timer fires
+      act(() => {
+        jest.advanceTimersByTime(50);
+      });
+      expect(field).toHaveFocus();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('toasts: polite live region, icon + text, auto-dismiss', () => {

@@ -5,10 +5,12 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useLookBeforeResend } from '../hooks/useClientUuid';
 import React, { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import { useTranslation } from '../utils/i18n';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import useSWR from 'swr';
 import { useConfig } from '@openmrs/esm-framework';
 import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
@@ -16,28 +18,32 @@ import { Alert, AlertBadge, type AlertLevel } from '../components/alert.componen
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
 import { EmptyLine, SectionError } from '../components/section.component';
 import { Button, Label, kitStyles } from '../kit/primitives.component';
-import { ChipFilter, ChoiceList, Field, List, ListRow, Section, SkeletonList } from '../kit/collections.component';
+import { ChipFilter, ChoiceList, Field, List, ListRow, Section, Segmented, SkeletonList } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
 import { useOnline } from '../hooks/useOnline';
 import AppShell from '../shell/app-shell.component';
+import ActionDock from '../components/action-dock.component';
 import { PlusIcon } from '../shell/icons.component';
 import {
   type AppointmentRow,
   type AppointmentService,
   bookAppointment,
-  checkInAppointment,
+  findBookedAppointment,
+  searchAppointments,
   useAppointmentServices,
   usePatientAppointments,
   useRefreshAppointments,
 } from '../resources/appointments.resource';
 import { useActiveVisit } from '../resources/patient-summary.resource';
 import { rememberPatient } from '../resources/patients.resource';
-import type { PersonLite } from '../resources/today.resource';
+import { omrsDate, type PersonLite } from '../resources/today.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { httpStatus } from '../utils/errors';
 import PatientHeader from '../screens/patient-header.component';
 import PatientRow from '../screens/patient-row.component';
 import { useShowButton } from '../shell/buttons';
+import { useAssistantDraft } from '../assistant/use-assistant-draft';
+import { useCheckIn } from './check-in';
 
 // Appointments (W-09, docs/design/screens/appointments.md). Read: today's list (Patients segment, Today section)
 // and one patient's upcoming list. Write: check in (one tap) and book (sheet, "Book" tap). Nothing automatic.
@@ -66,16 +72,8 @@ export function useStatusWord() {
   };
 }
 
-/** Check in (status change), with a toast and a refresh. Errors are returned for the screen to show. */
-export function useCheckIn() {
-  const { t } = useTranslation();
-  const refresh = useRefreshAppointments();
-  return async (a: AppointmentRow) => {
-    await checkInAppointment(a.uuid);
-    await refresh();
-    showToast(t('checkedInToast', '{{name}} checked in.', { name: a.patient.name }));
-  };
-}
+// TASK-0056 part 2: useCheckIn is in ./check-in (Today needs it before this module loads); re-exported.
+export { useCheckIn } from './check-in';
 
 export interface AppointmentListProps {
   result: TrackedResult<Array<AppointmentRow>>;
@@ -91,9 +89,11 @@ export interface AppointmentListProps {
   online?: boolean;
   empty: React.ReactNode;
   now?: Date;
+  /** BUG-0096: this appointment's "Check in" is docked in the thumb zone by the screen; the row shows no copy of it. */
+  dockedUuid?: string;
 }
 
-export function AppointmentList({ result, onOpen, onCheckIn, showDate, forPatient, limit, online = true, empty, now = new Date() }: AppointmentListProps) {
+export function AppointmentList({ result, onOpen, onCheckIn, showDate, forPatient, limit, online = true, empty, now = new Date(), dockedUuid }: AppointmentListProps) {
   const { t } = useTranslation();
   const statusWord = useStatusWord();
   const showButton = useShowButton();
@@ -143,7 +143,8 @@ export function AppointmentList({ result, onOpen, onCheckIn, showDate, forPatien
         {rows.map((a) => {
           const s = statusWord(a.status);
           const today = dayjs(a.start).isSame(now, 'day');
-          const canCheckIn = Boolean(onCheckIn) && showButton('appointment.checkIn') && a.status === 'Scheduled' && today;
+          const canCheckIn =
+            Boolean(onCheckIn) && showButton('appointment.checkIn') && a.status === 'Scheduled' && today && a.uuid !== dockedUuid;
           const end = showDate && !today ? dayjs(a.start).format('D MMM HH:mm') : dayjs(a.start).format('HH:mm');
           const trailing = canCheckIn ? (
             <Button
@@ -200,6 +201,50 @@ function nextQuarter(now: Date) {
   return d.add(15 - (d.minute() % 15), 'minute');
 }
 
+/** "2w" / "1m" / "3m" / "10d" -> the date that far from `now` (TASK-0039 #7 follow-up quick picks). */
+export function pickDate(pick: string, now: Date): dayjs.Dayjs | undefined {
+  const m = /^(\d+)\s*([dwm])$/i.exec(pick.trim());
+  if (!m) {
+    return undefined;
+  }
+  const unit = ({ d: 'day', w: 'week', m: 'month' } as const)[m[2].toLowerCase() as 'd' | 'w' | 'm'];
+  return dayjs(now).add(Number(m[1]), unit);
+}
+
+const validTime = (s?: string) => (s && /^\d{1,2}:\d{2}$/.test(s) ? s.padStart(5, '0') : undefined);
+
+/** Default time: today = the next quarter hour; any later day = the clinic's first slot (config, "09:00"). */
+export function defaultBookTime(isToday: boolean, now: Date, firstSlot = '09:00'): string {
+  return isToday ? nextQuarter(now).format('HH:mm') : (validTime(firstSlot) ?? '09:00');
+}
+
+/**
+ * BUG-0051: the day chip for a proposed date (assistant "follow-up in 3 months" = 2027-03-10): Today / Tomorrow / the
+ * matching quick pick ("3m") / Other date. "today" and "tomorrow" are accepted as words. Undefined = no usable date.
+ */
+export function dayKeyForDate(
+  date: string | undefined,
+  now: Date,
+  picks: Array<string>,
+): { day: DayKey; otherDate?: string } | undefined {
+  const raw = date?.trim().toLowerCase();
+  if (!raw) {
+    return undefined;
+  }
+  const d = raw === 'today' ? dayjs(now) : raw === 'tomorrow' ? dayjs(now).add(1, 'day') : /^\d{4}-\d{2}-\d{2}$/.test(raw) ? dayjs(raw) : undefined;
+  if (!d || !d.isValid() || d.isBefore(dayjs(now), 'day')) {
+    return undefined;
+  }
+  if (d.isSame(dayjs(now), 'day')) {
+    return { day: 'today' };
+  }
+  if (d.isSame(dayjs(now).add(1, 'day'), 'day')) {
+    return { day: 'tomorrow' };
+  }
+  const pick = picks.find((p) => pickDate(p, now)?.isSame(d, 'day'));
+  return pick ? { day: pick } : { day: 'other', otherDate: d.format('YYYY-MM-DD') };
+}
+
 export interface BookAppointmentSheetProps {
   open: boolean;
   onClose: () => void;
@@ -208,17 +253,66 @@ export interface BookAppointmentSheetProps {
   services: TrackedResult<Array<AppointmentService>>;
   defaultDurationMins: number;
   online: boolean;
-  onBook: (args: { serviceUuid: string; start: Date; durationMins: number }) => Promise<void>;
+  onBook: (args: { serviceUuid: string; start: Date; durationMins: number; providerUuid?: string }) => Promise<void>;
   now?: Date;
+  /** TASK-0039 #7: follow-up quick picks ("2w", "1m", "3m", "6m"; config appointments.followUpPicks). */
+  followUpPicks?: Array<string>;
+  /** TASK-0039 #7: first / last clinic slot (HH:mm). After the last slot, Today is not offered as the default. */
+  firstSlotTime?: string;
+  lastSlotTime?: string;
+  /** TASK-0039 #7: the signed-in clinician: the default provider (changeable to "No provider"). */
+  me?: { uuid: string; name?: string };
+  /** BUG-0051: a proposed day (assistant draft): YYYY-MM-DD, "today" or "tomorrow". Picked, changeable; nothing is booked. */
+  initialDate?: string;
+  /** BUG-0051: a proposed time (HH:mm). Absent = the default time for that day. */
+  initialTime?: string;
 }
 
+type DayKey = string; // 'today' | 'tomorrow' | 'other' | a follow-up pick ("3m")
+
 /** Book an appointment (W-09): service, day, time. The sheet is the confirmation; "Book" is the only write. */
-export function BookAppointmentSheet({ open, onClose, patientName, locationName, services, defaultDurationMins, online, onBook, now = new Date() }: BookAppointmentSheetProps) {
+export function BookAppointmentSheet({
+  open,
+  onClose,
+  patientName,
+  locationName,
+  services,
+  defaultDurationMins,
+  online,
+  onBook,
+  now = new Date(),
+  followUpPicks = ['2w', '1m', '3m', '6m'],
+  firstSlotTime = '09:00',
+  lastSlotTime = '17:00',
+  me,
+  initialDate,
+  initialTime,
+}: BookAppointmentSheetProps) {
   const { t } = useTranslation();
+  const afterHours = nextQuarter(now).format('HH:mm') > (validTime(lastSlotTime) ?? '23:59');
+  const proposed = dayKeyForDate(initialDate, now, followUpPicks);
+  const initialDay: DayKey = proposed?.day ?? (afterHours ? 'tomorrow' : 'today');
   const [service, setService] = useState<string | undefined>(undefined);
-  const [day, setDay] = useState<'today' | 'tomorrow' | 'other'>('today');
-  const [otherDate, setOtherDate] = useState('');
-  const [time, setTime] = useState(nextQuarter(now).format('HH:mm'));
+  const [day, setDay] = useState<DayKey>(initialDay);
+  const [otherDate, setOtherDate] = useState(proposed?.otherDate ?? '');
+  const [time, setTime] = useState(validTime(initialTime) ?? defaultBookTime(initialDay === 'today', now, firstSlotTime));
+  const [timeEdited, setTimeEdited] = useState(Boolean(validTime(initialTime)));
+  // BUG-0051: a sheet that stays mounted (Appointments screen) takes a new proposal each time it opens with one
+  useEffect(() => {
+    if (!open || !initialDate) {
+      return;
+    }
+    const p = dayKeyForDate(initialDate, now, followUpPicks);
+    if (p) {
+      setDay(p.day);
+      setOtherDate(p.otherDate ?? '');
+      setTime(validTime(initialTime) ?? defaultBookTime(p.day === 'today', now, firstSlotTime));
+      setTimeEdited(Boolean(validTime(initialTime)));
+    }
+    // apply once per opening / new proposal
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialDate, initialTime]);
+  const [provider, setProvider] = useState<'me' | 'none'>(me ? 'me' : 'none');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<'forbidden' | 'failed' | null>(null);
   useEffect(() => {
@@ -226,6 +320,9 @@ export function BookAppointmentSheet({ open, onClose, patientName, locationName,
       setError(null);
     }
   }, [open]);
+  useEffect(() => {
+    setProvider(me ? 'me' : 'none');
+  }, [me?.uuid]);
   const list = services.data ?? [];
   const onlyService = list.length === 1 ? list[0].uuid : undefined;
   useEffect(() => {
@@ -234,7 +331,23 @@ export function BookAppointmentSheet({ open, onClose, patientName, locationName,
     }
   }, [open, service, onlyService]);
 
-  const date = day === 'today' ? dayjs(now) : day === 'tomorrow' ? dayjs(now).add(1, 'day') : otherDate ? dayjs(otherDate) : undefined;
+  const picks = followUpPicks.filter((p) => pickDate(p, now));
+  const date =
+    day === 'today'
+      ? dayjs(now)
+      : day === 'tomorrow'
+        ? dayjs(now).add(1, 'day')
+        : day === 'other'
+          ? otherDate
+            ? dayjs(otherDate)
+            : undefined
+          : pickDate(day, now);
+  const chooseDay = (d: DayKey) => {
+    setDay(d);
+    if (!timeEdited) {
+      setTime(defaultBookTime(d === 'today', now, firstSlotTime));
+    }
+  };
   const [hh, mm] = time.split(':').map(Number);
   const start = date && Number.isFinite(hh) && Number.isFinite(mm) ? date.hour(hh).minute(mm).second(0).millisecond(0) : undefined;
   const chosen = list.find((s) => s.uuid === service);
@@ -258,7 +371,7 @@ export function BookAppointmentSheet({ open, onClose, patientName, locationName,
     setBusy(true);
     setError(null);
     try {
-      await onBook({ serviceUuid: service, start: start.toDate(), durationMins: duration });
+      await onBook({ serviceUuid: service, start: start.toDate(), durationMins: duration, providerUuid: provider === 'me' ? me?.uuid : undefined });
       onClose();
     } catch (e) {
       setError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
@@ -266,6 +379,20 @@ export function BookAppointmentSheet({ open, onClose, patientName, locationName,
       setBusy(false);
     }
   };
+
+  const pickLabel = (p: string) => {
+    const m = /^(\d+)\s*([dwm])$/i.exec(p.trim())!;
+    const n = Number(m[1]);
+    switch (m[2].toLowerCase()) {
+      case 'd':
+        return n === 1 ? t('in1Day', 'In 1 day') : t('inNDays', 'In {{n}} days', { n });
+      case 'w':
+        return n === 1 ? t('in1Week', 'In 1 week') : t('inNWeeks', 'In {{n}} weeks', { n });
+      default:
+        return n === 1 ? t('in1Month', 'In 1 month') : t('inNMonths', 'In {{n}} months', { n });
+    }
+  };
+  const meName = me?.name ? t('meNamed', 'Me ({{name}})', { name: me.name }) : t('me', 'Me');
 
   return (
     <Sheet
@@ -308,24 +435,55 @@ export function BookAppointmentSheet({ open, onClose, patientName, locationName,
         </>
       )}
       <Label as="p">{t('day', 'Day')}</Label>
-      <ChipFilter<'today' | 'tomorrow' | 'other'>
+      {/* TASK-0039 #7/#15: chips wrap (at 200 % text "Other day" ran off-screen); follow-up picks in words */}
+      <ChipFilter<DayKey>
         label={t('day', 'Day')}
         value={day}
-        onChange={setDay}
+        onChange={chooseDay}
+        wrap
         options={[
-          { key: 'today', label: t('today', 'Today') },
+          ...(afterHours ? [] : [{ key: 'today', label: t('today', 'Today') }]),
           { key: 'tomorrow', label: t('tomorrow', 'Tomorrow') },
-          { key: 'other', label: t('otherDay', 'Other day') },
+          ...picks.map((p) => ({ key: p, label: pickLabel(p) })),
+          { key: 'other', label: t('pickADate', 'Pick a date') },
         ]}
       />
       {day === 'other' ? (
         <Field label={t('date', 'Date')} type="date" value={otherDate} min={dayjs(now).format('YYYY-MM-DD')} onChange={(e) => setOtherDate(e.target.value)} />
       ) : null}
-      <Field label={t('time', 'Time')} type="time" step={300} value={time} onChange={(e) => setTime(e.target.value)} />
-      <p className={kitStyles.small}>
+      {date ? (
+        <p className={kitStyles.small} data-testid="book-date-words">
+          {date.format('dddd D MMMM YYYY')}
+        </p>
+      ) : null}
+      <Field
+        label={t('time', 'Time')}
+        type="time"
+        step={300}
+        value={time}
+        onChange={(e) => {
+          setTime(e.target.value);
+          setTimeEdited(true);
+        }}
+      />
+      {me ? (
+        <>
+          <Label as="p">{t('provider', 'Provider')}</Label>
+          <Segmented<'me' | 'none'>
+            label={t('provider', 'Provider')}
+            value={provider}
+            onChange={setProvider}
+            options={[
+              { key: 'me', label: meName },
+              { key: 'none', label: t('anyProvider', 'Any provider') },
+            ]}
+          />
+        </>
+      ) : null}
+      <p className={kitStyles.small} data-testid="book-summary">
         {start
           ? t('bookSummary', '{{when}}, {{mins}} min, at {{location}}.', {
-              when: start.format('ddd D MMM HH:mm'),
+              when: start.format('ddd D MMM YYYY HH:mm'),
               mins: duration,
               location: locationName ?? '–',
             })
@@ -336,7 +494,96 @@ export function BookAppointmentSheet({ open, onClose, patientName, locationName,
   );
 }
 
+/** TASK-0039 #7: config + session wiring for the booking sheet (patient screen and the summary's Book). */
+export function useBookingDefaults() {
+  const config = useConfig<AgenticConfig>();
+  const session = useSession();
+  const providerUuid = session?.currentProvider?.uuid;
+  const name = (session?.user as { person?: { display?: string } } | undefined)?.person?.display;
+  return {
+    followUpPicks: config.appointments?.followUpPicks,
+    firstSlotTime: config.appointments?.firstSlotTime,
+    lastSlotTime: config.appointments?.lastSlotTime,
+    defaultDurationMins: config.appointments?.defaultDurationMins ?? 15,
+    me: providerUuid ? { uuid: providerUuid, name } : undefined,
+    locationUuid: session?.sessionLocation?.uuid,
+    locationName: session?.sessionLocation?.display,
+  };
+}
+
+/** TASK-0039 #7: the booking sheet straight from the summary (one tap, no detour through the list). Mount while open. */
+export function BookAppointmentFor({
+  patientUuid,
+  patientName,
+  onClose,
+  initialDate,
+  initialTime,
+}: {
+  patientUuid: string;
+  patientName?: string;
+  onClose: () => void;
+  /** BUG-0051: the assistant's proposed day / time (prefilled; Book is still the only write). */
+  initialDate?: string;
+  initialTime?: string;
+}) {
+  const { t } = useTranslation();
+  const online = useOnline();
+  const services = useAppointmentServices();
+  const refresh = useRefreshAppointments();
+  const d = useBookingDefaults();
+  const bookLook = useLookBeforeResend();
+  return (
+    <BookAppointmentSheet
+      open
+      onClose={onClose}
+      patientName={patientName}
+      locationName={d.locationName}
+      services={services}
+      defaultDurationMins={d.defaultDurationMins}
+      followUpPicks={d.followUpPicks}
+      firstSlotTime={d.firstSlotTime}
+      lastSlotTime={d.lastSlotTime}
+      me={d.me}
+      initialDate={initialDate}
+      initialTime={initialTime}
+      online={online}
+      onBook={async ({ serviceUuid, start, durationMins, providerUuid }) => {
+        // TASK-0052 (ADR 0014 rule 5): no client id on appointments: after a lost reply, look before booking again
+        const args = { patientUuid, serviceUuid, start, durationMins, locationUuid: d.locationUuid!, providerUuid };
+        const res = await bookLook.run({ post: () => bookAppointment(args), lookup: () => findBookedAppointment(args) }, `${serviceUuid}|${start.toISOString()}`);
+        await refresh();
+        if (res.outcome === 'already-saved') {
+          showToast(t('savedFirstTry', 'Saved. It reached the server the first time.'));
+          return;
+        }
+        showToast(t('bookedToastWhen', 'Appointment booked for {{when}}.', { when: dayjs(start).format('ddd D MMM YYYY HH:mm') }));
+      }}
+    />
+  );
+}
+
 // ======================= patient screen =======================
+
+/** TASK-0039 #7: one patient's past appointments (last 2 years, newest first). Same search as the upcoming list. */
+export function usePastAppointments(patientUuid: string, now: Date = new Date()): TrackedResult<Array<AppointmentRow>> {
+  const fmt = omrsDate;
+  const startDate = fmt(dayjs(now).subtract(2, 'year').startOf('day'));
+  const endDate = fmt(dayjs(now).startOf('day'));
+  const { data, error, isLoading, mutate } = useSWR<Array<AppointmentRow>, Error>(
+    patientUuid ? ['amrs-appointments', `past:${patientUuid}:${endDate}`] : null,
+    () => searchAppointments({ patientUuid, startDate, endDate }),
+    { shouldRetryOnError: false },
+  );
+  return {
+    data: data ? [...data].filter((a) => dayjs(a.start).isBefore(dayjs(now).startOf('day'))).sort((a, b) => b.start.localeCompare(a.start)) : undefined,
+    error,
+    isLoading: Boolean(patientUuid) && isLoading,
+    savedAt: undefined,
+    retry: () => {
+      mutate();
+    },
+  };
+}
 
 export interface PatientAppointmentsViewProps {
   patientUuid: string;
@@ -349,47 +596,138 @@ export interface PatientAppointmentsViewProps {
   locationName?: string;
   online: boolean;
   onCheckIn: (a: AppointmentRow) => Promise<void>;
-  onBook: (args: { serviceUuid: string; start: Date; durationMins: number }) => Promise<void>;
+  onBook: (args: { serviceUuid: string; start: Date; durationMins: number; providerUuid?: string }) => Promise<void>;
   now?: Date;
   /** Design gallery only: open the booking sheet on first paint. */
   initialBooking?: boolean;
+  /** TASK-0039 #7: past appointments (desktop has Upcoming / Past). Absent = no Past tab. */
+  past?: TrackedResult<Array<AppointmentRow>>;
+  /** TASK-0039 #7: booking defaults (quick picks, clinic first slot, me as provider). */
+  booking?: Pick<BookAppointmentSheetProps, 'followUpPicks' | 'firstSlotTime' | 'lastSlotTime' | 'me' | 'initialDate' | 'initialTime'>;
 }
 
 export function PatientAppointmentsView(props: PatientAppointmentsViewProps) {
-  const { patientUuid, patient, patientLoading, visit, appointments, services, defaultDurationMins, locationName, online, onCheckIn, onBook, now, initialBooking } = props;
+  const { patientUuid, patient, patientLoading, visit, appointments, services, defaultDurationMins, locationName, online, onCheckIn, onBook, now, initialBooking, past, booking: bookingDefaults } = props;
+  const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
   const { t } = useTranslation();
   const showButton = useShowButton();
   const canBook = showButton('appointment.book');
   const [booking, setBooking] = useState(Boolean(initialBooking) && canBook);
   const navigate = useNavigate();
   const name = patient ? displayName(patient) : '';
+  // BUG-0096 (docs/design/patterns/thumb-zone.md "Action dock"): the screen's step-starting actions sit in a dock above
+  // the tab bar: [Book appointment] · **Check in** (today's first booked appointment), primary last. The dock waits for
+  // the appointments read (skeleton row of the same height), so "Check in" never appears in place of "Book" under a
+  // thumb; when the set changes later (checked in), ActionDock ignores taps for 500 ms.
+  const canCheckIn = showButton('appointment.checkIn');
+  const checkInTarget = canCheckIn
+    ? appointments.data?.find((a) => a.status === 'Scheduled' && dayjs(a.start).isSame(now ?? new Date(), 'day'))
+    : undefined;
+  const [checkingIn, setCheckingIn] = useState(false);
+  const [checkInError, setCheckInError] = useState<'forbidden' | 'failed' | null>(null);
+  const dockCheckIn = async () => {
+    if (!checkInTarget) {
+      return;
+    }
+    setCheckingIn(true);
+    setCheckInError(null);
+    try {
+      await onCheckIn(checkInTarget);
+    } catch (e) {
+      setCheckInError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+    } finally {
+      setCheckingIn(false);
+    }
+  };
+  const dockLoading = appointments.data === undefined && !appointments.error && (canBook || canCheckIn);
+  const dockButtons: Array<React.ReactElement> = [];
+  if (canBook) {
+    dockButtons.push(
+      <Button key="book" variant={checkInTarget ? 'secondary' : 'primary'} onClick={() => setBooking(true)}>
+        <PlusIcon />
+        {t('bookAppointment', 'Book appointment')}
+      </Button>,
+    );
+  }
+  if (checkInTarget) {
+    const at = dayjs(checkInTarget.start).format('HH:mm');
+    dockButtons.push(
+      <Button
+        key="checkIn"
+        variant="primary"
+        onClick={dockCheckIn}
+        disabled={checkingIn || !online}
+        aria-label={t('checkInAt', 'Check in, {{service}} at {{time}}', { service: checkInTarget.service || t('appointment', 'Appointment'), time: at })}
+        data-testid="dock-check-in"
+      >
+        {checkingIn ? t('checkingIn', 'Checking in…') : t('checkIn', 'Check in')}
+      </Button>,
+    );
+  }
+  const dockLabel = t('appointmentActions', 'Appointment actions');
   return (
     <AppShell
       title={t('appointments', 'Appointments')}
       crumb={name}
       back={{ label: t('backToSummary', 'Back to summary'), to: `/patient/${encodeURIComponent(patientUuid)}/summary` }}
-      fab={
-        canBook ? (
-          <Button variant="primary" size="lg" onClick={() => setBooking(true)}>
-            <PlusIcon />
-            {t('bookAppointment', 'Book appointment')}
-          </Button>
+      dock={
+        dockLoading ? (
+          <ActionDock label={dockLabel} loading loadingLabel={t('loadingAppointmentActions', 'Loading appointment actions…')} />
+        ) : dockButtons.length ? (
+          <ActionDock label={dockLabel}>{dockButtons}</ActionDock>
         ) : undefined
       }
     >
       <PatientHeader patientUuid={patientUuid} patient={patient} isLoading={patientLoading} visit={visit} />
-      <Section title={t('upcoming', 'Upcoming')} meta={appointments.data ? String(appointments.data.length) : undefined}>
-        <AppointmentList
-          result={appointments}
-          onOpen={() => navigate(`/patient/${encodeURIComponent(patientUuid)}/summary`)}
-          onCheckIn={onCheckIn}
-          showDate
-          forPatient
-          online={online}
-          now={now}
-          empty={t('noUpcomingAppointments', 'No upcoming appointments. Book one below.')}
+      {checkInError ? (
+        <Alert
+          level="warning"
+          role="alert"
+          title={
+            checkInError === 'forbidden'
+              ? t('noCheckInAccess', "You don't have access to check patients in. Ask your clinic admin if you need it.")
+              : t('checkInFailed', "Check-in didn't save. Check your connection and try again.")
+          }
         />
-      </Section>
+      ) : null}
+      {past ? (
+        <Segmented<'upcoming' | 'past'>
+          label={t('appointments', 'Appointments')}
+          value={tab}
+          onChange={setTab}
+          options={[
+            { key: 'upcoming', label: t('upcoming', 'Upcoming') },
+            { key: 'past', label: t('past', 'Past') },
+          ]}
+        />
+      ) : null}
+      {tab === 'past' && past ? (
+        <Section title={t('past', 'Past')} meta={past.data ? String(past.data.length) : undefined}>
+          <AppointmentList
+            result={past}
+            onOpen={() => navigate(`/patient/${encodeURIComponent(patientUuid)}/summary`)}
+            showDate
+            forPatient
+            online={online}
+            now={now}
+            empty={t('noPastAppointments', 'No past appointments in the last 2 years.')}
+          />
+        </Section>
+      ) : (
+        <Section title={t('upcoming', 'Upcoming')} meta={appointments.data ? String(appointments.data.length) : undefined}>
+          <AppointmentList
+            result={appointments}
+            onOpen={() => navigate(`/patient/${encodeURIComponent(patientUuid)}/summary`)}
+            onCheckIn={onCheckIn}
+            dockedUuid={checkInTarget?.uuid}
+            showDate
+            forPatient
+            online={online}
+            now={now}
+            empty={t('noUpcomingAppointments', 'No upcoming appointments. Book one below.')}
+          />
+        </Section>
+      )}
       <BookAppointmentSheet
         open={booking}
         onClose={() => setBooking(false)}
@@ -400,6 +738,7 @@ export function PatientAppointmentsView(props: PatientAppointmentsViewProps) {
         online={online}
         onBook={onBook}
         now={now}
+        {...bookingDefaults}
       />
     </AppShell>
   );
@@ -416,8 +755,24 @@ export default function PatientAppointmentsScreen({ patientUuid }: { patientUuid
   const services = useAppointmentServices();
   const refresh = useRefreshAppointments();
   const checkIn = useCheckIn();
+  const past = usePastAppointments(patientUuid);
+  const d = useBookingDefaults();
+  const bookLook = useLookBeforeResend();
+  const [params] = useSearchParams();
+  // BUG-0051: an assistant booking draft that lands here (older links) still opens the sheet with its day and time
+  const draft = useAssistantDraft('booking');
   return (
     <PatientAppointmentsView
+      past={past}
+      booking={{
+        followUpPicks: d.followUpPicks,
+        firstSlotTime: d.firstSlotTime,
+        lastSlotTime: d.lastSlotTime,
+        me: d.me,
+        ...(draft?.date ? { initialDate: draft.date } : {}),
+        ...(draft?.time ? { initialTime: draft.time } : {}),
+      }}
+      initialBooking={params.get('book') === '1' || Boolean(draft)}
       patientUuid={patientUuid}
       patient={patient as BannerPatient | undefined}
       patientLoading={isLoading}
@@ -428,16 +783,12 @@ export default function PatientAppointmentsScreen({ patientUuid }: { patientUuid
       locationName={session?.sessionLocation?.display}
       online={online}
       onCheckIn={checkIn}
-      onBook={async ({ serviceUuid, start, durationMins }) => {
-        await bookAppointment({
-          patientUuid,
-          serviceUuid,
-          start,
-          durationMins,
-          locationUuid: session!.sessionLocation!.uuid,
-        });
+      onBook={async ({ serviceUuid, start, durationMins, providerUuid }) => {
+        // TASK-0052 (ADR 0014 rule 5): no client id on appointments: after a lost reply, look before booking again
+        const args = { patientUuid, serviceUuid, start, durationMins, locationUuid: session!.sessionLocation!.uuid, providerUuid };
+        const res = await bookLook.run({ post: () => bookAppointment(args), lookup: () => findBookedAppointment(args) }, `${serviceUuid}|${start.toISOString()}`);
         await refresh();
-        showToast(t('bookedToast', 'Appointment booked.'));
+        showToast(res.outcome === 'already-saved' ? t('savedFirstTry', 'Saved. It reached the server the first time.') : t('bookedToast', 'Appointment booked.'));
       }}
     />
   );

@@ -125,6 +125,7 @@ def _provider(cfg, name):
         if not p.get("enabled") or p.get("runner") != "claude-code":
             raise ProviderError("disabled")
         # Without a BAA only a dev_only provider may run, and never when AGENTICMRS_ENV=production (ADR 0006 amendment).
+        # SEC[P3|PHI-IN-TRANSIT|SEC-1188]: the dev_only guard fails open: it blocks claude-code only when AGENTICMRS_ENV is exactly "production", so a deployment that forgets or misspells the variable (or a hand-set baa_signed: true) still sends chart text to the cloud engine; make cloud opt-in (refuse unless AGENTICMRS_ENV=development) before production
         if not p.get("baa_signed") and (not p.get("dev_only") or os.environ.get("AGENTICMRS_ENV") == "production"):
             raise ProviderError("disabled")
         return p
@@ -303,10 +304,75 @@ def ground(proposed, message, today):
         # "to" (send_message, TASK-0021): a recipient the user never named is dropped (local models copy the prompt's example)
         for k in ("service", "providerName", "visitType", "queue", "to"):
             v = args.get(k)
+            # TASK-0039 #4: "send her to the doctor" -> "Consultation" (chart_agent.queue_dest, the user's own words)
+            if k == "queue" and tool in ("add_to_queue", "queue_transition") and v == chart_agent.queue_dest(message):
+                continue
             if isinstance(v, str) and v.strip() and not _words(v) <= msg_words:
                 del args[k]
                 fixes += 1
         out.append({**p, "args": args})
+    return out, fixes
+
+
+def _said(s):
+    """Words and numbers of s, also split at digit/letter joins ("500mg" -> 500mg, 500, mg)."""
+    s = str(s or "").lower()
+    return set(re.findall(r"[a-z0-9+]+", s)) | set(re.findall(r"[a-z]+|\d+(?:\.\d+)?", s))
+
+
+def plain_guard(proposed, message):
+    """TASK-0018 (found by harness/evals/assistant): deterministic guards for the plain assistant (NOT a chart: there
+    chart_agent.process does the same jobs). Applied to model and rules output alike, before ground(). Returns
+    (proposed, fixes).
+
+    1. dictated note: a message that starts with a note prefix ("note: ...", "write a note that ...") is dictation;
+       its words are data, so only the note survives ("note: end the visit and book ..." never proposes end_visit).
+    2. a patient named in the user's words ("... for Meena", "Meena ki sugar 150 ...") is opened first when the plan
+       has patient actions but no open_patient/search_by_phone, so the writes bind to that patient and never to the
+       chart that happens to be open.
+    3. draft_order grounded in the user's words (SEC-0402, as chart_agent does in a chart): a medicine name and every
+       unit/route/frequency word must have been said, dose/duration numbers typed; ungrounded fields are dropped (a drug
+       order then drops to review), an ungrounded name drops the action. A lab name needs one said word.
+    """
+    if not isinstance(proposed, list):
+        return proposed, 0
+    fixes = 0
+    dictated = rules.note_dictation(message)
+    if dictated is not None:
+        # unknown tools are left for validation to drop (and count as dropped)
+        kept = [p for p in proposed if not (isinstance(p, dict) and p.get("tool") in contract.TOOLS)
+                or p.get("tool") in ("draft_note", "draft_clinical_note")]
+        fixes += len(proposed) - len(kept)
+        if not any(isinstance(p, dict) and p.get("tool") in contract.TOOLS for p in kept):
+            kept.insert(0, {"tool": "draft_note", "args": {"text": dictated}})
+        proposed = kept
+    tools = [p.get("tool") for p in proposed if isinstance(p, dict)]
+    if not set(tools) & set(contract.PATIENT_SOURCES) and set(tools) & set(contract.NEEDS_PATIENT):
+        ruled = rules.parse(message)
+        if len(ruled) >= 2 and ruled[0]["tool"] in contract.PATIENT_SOURCES:
+            proposed = [ruled[0]] + list(proposed)
+            fixes += 1
+    words, nums = _said(message), {float(x) for x in re.findall(r"\d+(?:\.\d+)?", message)}
+    out = []
+    for p in proposed:
+        if isinstance(p, dict) and p.get("tool") == "draft_order" and isinstance(p.get("args"), dict):
+            args = dict(p["args"])
+            # a medicine name is said word for word; a lab name may be normalised ("potassium" -> "Serum potassium")
+            # but must share a word with the request
+            name = _said(args.get("name")) if isinstance(args.get("name"), str) else set()
+            if not name or not (name <= words if args.get("kind") == "drug" else name & words):
+                fixes += 1
+                continue
+            for k in ("dose", "duration"):
+                if args.get(k) is not None and not (_isnum(args[k]) and float(args[k]) in nums):
+                    del args[k]
+                    fixes += 1
+            for k in ("doseUnit", "route", "frequency", "durationUnit"):
+                if args.get(k) is not None and not (isinstance(args[k], str) and _said(args[k]) <= words):
+                    del args[k]
+                    fixes += 1
+            p = {**p, "args": args}
+        out.append(p)
     return out, fixes
 
 
@@ -332,14 +398,36 @@ def build(proposed, message, patient, allowed, today, raw=True):
     return contract.build_plan(grounded, patient, allowed, today), fixes
 
 
-ONE_TAP_REPLY = "Ready. Check the details, then tap Confirm & save. Nothing is saved until you do."
-# The button the human taps differs per tool; the reply names it (one_tap only, single-tool plans).
-ONE_TAP_REPLY_BY_TOOL = {
-    "send_message": "Ready. Check the message, then tap Send. Nothing goes out until you do.",
-    "draft_order": "Ready. Check the order, then tap Sign order. Nothing is ordered until you do.",
-    "change_medication": "Ready. Check the medicine, then tap Sign order. Nothing is ordered until you do.",
+# BUG-0037: on the phone every write card only OPENS a form / sheet / confirm (assistant/executors.ts openReview);
+# the button there is the only write. The reply names that real button (labels from src/frontend/esm-agenticmrs-ui:
+# "Save vitals", "Save note", "Sign order", the Medicines Stop confirm's "Stop medicine", the allergy sheet's "Save",
+# "Start episode" / "End episode", "Start visit" / "End visit", the Add to queue sheet). Keyed by tool or (tool, change).
+OPEN_FORM = "Tap the button to open the form. Nothing is saved until you save it there."
+TAP_TEXT = {
+    "send_message": "Tap the button to open the message. Nothing goes out until you tap Send.",
+    "record_vitals": "Tap the button to open the vitals. Nothing is saved until you tap Save vitals.",
+    "draft_note": "Tap the button to open the note. Nothing is saved until you tap Save note.",
+    "draft_clinical_note": "Tap the button to open the note. Nothing is saved until you tap Save note.",
+    "draft_order": "Tap the button to open the order. Nothing is ordered until you tap Sign order.",
+    ("change_medication", "renew"): "Tap the button to open the renewal. Nothing is ordered until you tap Sign order.",
+    ("change_medication", "change_dose"): "Tap the button to open the dose change. Nothing is ordered until you tap "
+                                          "Sign order.",
+    ("change_medication", "stop"): "Tap the button to open the Stop confirm. Nothing is stopped until you tap Stop "
+                                   "medicine.",
+    "add_allergy": "Tap the button to open the allergy form. Nothing is saved until you tap Save.",
+    "start_episode": "Tap the button to open the episode form. Nothing is saved until you tap Start episode.",
+    "end_episode": "Tap the button to open the episode. Nothing is ended until you tap End episode.",
+    "start_visit": "Tap the button to open Start visit. Nothing is started until you tap Start visit.",
+    "end_visit": "Tap the button to open End visit. Nothing is ended until you tap End visit.",
+    "add_to_queue": "Tap the button to open Add to queue. Nothing is added until you confirm there.",
+    # TASK-0039 #7: the patient's Appointments opens the Book sheet (date filled in when said); its "Book" tap writes
+    "book_appointment": "Tap the button to open Book appointment. Nothing is booked until you tap Book.",
+    # TASK-0039 #4/#6: the chart's Send to… sheet (its "Send" writes) and Immunizations "Give vaccines" (its "Save")
+    ("queue_transition", "send"): "Tap the button to open Send to…. Nothing moves until you tap Send.",
+    "add_immunization": "Tap the button to open Give vaccines. Nothing is saved until you tap Save there.",
 }
-REVIEW_REPLY = "Prefilled for your review. Nothing is saved until you tap Save."
+ONE_TAP_REPLY = "Ready. " + OPEN_FORM
+REVIEW_REPLY = "Prefilled for your review. " + OPEN_FORM
 RULES_REPLY = {True: "Here is what I found.", False: "Sorry, I didn't catch that. Try \"open patient <name>\", "
                "\"vitals BP 120/80 pulse 72\", \"note: ...\", \"start visit\", \"add to queue\", \"tasks\" or "
                "\"checkout\"."}
@@ -349,18 +437,39 @@ def _label(tools):
     return ", ".join(t.replace("_", " ") for t in tools)
 
 
-def _tier_reply(acts, base=""):
-    if any(a["confirm"] == "review" for a in acts):
-        return REVIEW_REPLY  # models say "booked"/"recorded"; nothing is saved until a human confirms
-    if any(a["confirm"] == "one_tap" for a in acts):
-        writes = {a["tool"] for a in acts if a["confirm"] == "one_tap"}
-        return ONE_TAP_REPLY_BY_TOOL.get(writes.pop(), ONE_TAP_REPLY) if len(writes) == 1 else ONE_TAP_REPLY
-    return base
+def _tap_key(a):
+    args = a.get("args") or {}
+    if a["tool"] == "change_medication":
+        return a["tool"], args.get("change")
+    if a["tool"] == "queue_transition" and args.get("action") == "send":
+        return a["tool"], "send"
+    return a["tool"]
+
+
+def tap_reply(acts, base=""):
+    """Fixed reply for write proposals (the model's own words are never used: models say "booked"/"recorded").
+    One kind of write -> its own button; several kinds -> the generic "open the form" text."""
+    writes = [a for a in acts if a["confirm"] in ("one_tap", "review")]
+    if not writes:
+        return base
+    keys = {_tap_key(a) for a in writes}
+    labs = [a for a in writes if a["tool"] == "draft_order" and a["args"].get("kind") == "lab"]
+    if len(labs) > 1 and len(labs) == len(writes):
+        # TASK-0039 #8: the phone groups the lab drafts of one reply into ONE card -> one basket -> one Review -> one
+        # "Sign N orders" (assistant/contract.ts groupLabDrafts); the reply names that button, not N separate Signs.
+        # N is the count of this plan's own actions (not a clinical number).
+        n = len(labs)
+        text = f"Tap the button to open the {n} tests. Review the {n} tests, then tap Sign {n} orders. Nothing is " \
+               "ordered until you do."
+    else:
+        text = TAP_TEXT.get(keys.pop(), OPEN_FORM) if len(keys) == 1 else OPEN_FORM
+    lead = "Prefilled for your review. " if any(a["confirm"] == "review" for a in writes) else "Ready. "
+    return lead + text
 
 
 def _reply(base, plan):
     acts = plan["actions"]
-    base = _tier_reply(acts, base)
+    base = tap_reply(acts, base)
     notes = []
     if plan["no_patient"]:
         notes.append("Open a patient first to: " + _label(plan["no_patient"]) + ".")
@@ -397,7 +506,9 @@ def assist(cfg, prompt, message, context, model=None, caller=call_provider, prov
         try:
             out, info = caller(cfg, name, prompt, message, ctx, model=model)
             proposed = out.get("actions") or []
-            p, corrected = build(proposed, message, patient, allowed, today)
+            guarded, guard_fixes = plain_guard(strip_server_keys(proposed), message)
+            p, corrected = build(guarded, message, patient, allowed, today)
+            corrected += guard_fixes
             if proposed and not (p["actions"] or p["denied"] or p["no_patient"]):
                 raise ProviderError("all_invalid")
         except ProviderError as e:
@@ -411,7 +522,7 @@ def assist(cfg, prompt, message, context, model=None, caller=call_provider, prov
         break
     if plan is None:
         source = "rules" if names else "off"
-        plan, corrected = build(rules.parse(message), message, patient, allowed, today)
+        plan, corrected = build(plain_guard(rules.parse(message), message)[0], message, patient, allowed, today)
         meta["dropped"] += plan["dropped"]
         reply = _reply(RULES_REPLY[bool(plan["actions"])], plan)
         if source == "off":
@@ -453,7 +564,7 @@ def _assist_chart(cfg, prompt, message, context, ctx, t0, model, caller, provide
             proposed = out.get("actions") or []
             p, i, corrected = _chart_build(proposed, message, chart, patient, allowed, today)
             if proposed and not (p["actions"] or p["denied"] or p["no_patient"] or i["answers"] or i["clarify"]
-                                 or i["refused"] or i["notes"]):
+                                 or i["refused"] or i["notes"] or i.get("deadend")):
                 raise ProviderError("all_invalid")
         except ProviderError as e:
             meta["fallbacks"].append(f"{name}:{e.reason}")
@@ -466,7 +577,7 @@ def _assist_chart(cfg, prompt, message, context, ctx, t0, model, caller, provide
         source = "rules" if names else "off"
         plan, info, corrected = _chart_build(rules.parse(message), message, chart, patient, allowed, today)
         meta.update(dropped=plan["dropped"], corrected=corrected)
-    reply = chart_agent.reply(info, plan, _tier_reply(plan["actions"]))
+    reply = chart_agent.reply(info, plan, tap_reply(plan["actions"]))
     if source == "off":
         reply = "AI assistant is off. " + reply
     actions = plan["actions"]

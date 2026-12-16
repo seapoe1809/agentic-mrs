@@ -35,6 +35,44 @@ if ! grep -q "\"$NAME\"" "$HTML/routes.registry.json"; then
   ROUTES_ESC=$(printf '%s' "$ROUTES" | sed -e 's/[|&\\]/\\&/g')
   sed -i -e "s|\"routes\": *{|&\"$NAME\":$ROUTES_ESC,|" "$HTML/routes.registry.json"
 fi
+# TASK-0035 (L-12): the stock O3 top nav is not mounted on the phone app's pages (agenticmrs/...). Our shell
+# already hides it on phones and has its own header with "Full system". Without this, a user whose session has
+# no person (e.g. the pharmacist on role Inventory Dispensing, no 'Get People') is bounced by the stock nav to
+# /login on every phone screen, in a loop. Idempotent; navigation only (the server still checks every request).
+sed -i -e 's#"routeRegex":"^(?!(?:login|change-password)/?)","online":true,"offline":true,"containerDomId":"omrs-top-nav-app-container"#"routeRegex":"^(?!(?:login|change-password|agenticmrs)/?)","online":true,"offline":true,"containerDomId":"omrs-top-nav-app-container"#' "$HTML/routes.registry.json"
+# TASK-0055: four stock modules register a page with "route": true, i.e. they are fetched and mounted on EVERY page,
+# the phone screens included: esm-devtools-app (import-map override UI), esm-help-menu-app (help menu of the stock top
+# nav), esm-implementer-tools-app (implementer panel + "global" UI-editor overlay) and esm-user-onboarding-app (guided
+# tours). The phone screens show none of them (no stock top nav, TASK-0035), yet on a cold slow-3G start they cost
+# 15 requests / ~90 KB in the middle of the chart's own chunks. Same approach as the top nav above: their pages skip
+# agenticmrs/... routes; every stock (desktop, "Full system") page keeps them, and "Full system" is a full page load.
+# Exact-match, idempotent edits (each pattern only matches the stock "route": true form).
+sed -i \
+  -e 's#"pages":\[{"component":"devtools","route":true#"pages":[{"component":"devtools","routeRegex":"^(?!agenticmrs(?:/|$))"#' \
+  -e 's#\("@openmrs/esm-help-menu-app":{[^[]*"pages":\[{"component":"root",\)"route":true#\1"routeRegex":"^(?!agenticmrs(?:/|$))"#' \
+  -e 's#{"component":"implementerTools","route":true},{"component":"globalImplementerTools","route":true}#{"component":"implementerTools","routeRegex":"^(?!agenticmrs(?:/|$))"},{"component":"globalImplementerTools","routeRegex":"^(?!agenticmrs(?:/|$))"}#' \
+  -e 's#"component":"tutorialModal"}\],"pages":\[{"component":"root","route":true}#"component":"tutorialModal"}],"pages":[{"component":"root","routeRegex":"^(?!agenticmrs(?:/|$))"}#' \
+  "$HTML/routes.registry.json"
+
+# TASK-0055: preload hints for the phone screens. The module's chunks are found one level at a time (entry -> shared
+# chunk -> screen chunks -> route chunk), one slow-3G round trip (~2 s) each, and only after the app shell has booted.
+# A <script> in <head> adds <link rel="preload"> for the entry and, if the build lists them in dist/agenticmrs-preload.txt
+# (one file name per line, handoff TASK-0055 to the frontend build), the chart's critical chunks, so they download
+# in parallel with the shell. Phone paths (/openmrs/spa/agenticmrs/...) only: desktop pages do not pay for it.
+sed -i -e '/<!--amrs-preload-start-->/,/<!--amrs-preload-end-->/d' "$HTML/index.html"
+PRE="\"$DIR/agenticmrs-esm-agenticmrs-ui.js\""
+if [ -f "$SRC/agenticmrs-preload.txt" ]; then
+  for f in $(grep -E '^[A-Za-z0-9._-]+\.(js|css)$' "$SRC/agenticmrs-preload.txt" | head -40); do
+    [ -f "$SRC/$f" ] && PRE="$PRE,\"$DIR/$f\""
+  done
+fi
+# Inserted after the boot block's <meta charset> line (agenticmrs-startup.sh), which must stay in the first 1024 bytes.
+if grep -q '^<meta charset="utf-8">$' "$HTML/index.html"; then
+  PRELOAD_JS="(function(){if(location.pathname.indexOf('/openmrs/spa/agenticmrs/')!==0)return;[$PRE].forEach(function(f){var l=document.createElement('link');l.rel='preload';l.as=/[.]css\$/.test(f)?'style':'script';l.href='/openmrs/spa/'+f;document.head.appendChild(l);});})();"
+  sed -i -e "s|^<meta charset=\"utf-8\">\$|&\n<!--amrs-preload-start-->\n<script>$PRELOAD_JS</script>\n<!--amrs-preload-end-->|" "$HTML/index.html"
+  rm -f "$HTML/index.html.gz" "$HTML/index.html.br"
+fi
+
 # nginx serves precompressed siblings first; drop them so the merged files are served.
 rm -f "$HTML/importmap.json.gz" "$HTML/importmap.json.br" "$HTML/routes.registry.json.gz" "$HTML/routes.registry.json.br"
 

@@ -9,7 +9,7 @@
 // proposes: every screen opens its own sheet/form prefilled and the clinician's own tap is the only write.
 // Synthetic data only.
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { openmrsFetch, useConfig, usePatient, useSession } from '@openmrs/esm-framework';
 import PatientSummary from './patient-summary.component';
@@ -61,14 +61,21 @@ describe('Summary opens the sheet the assistant asked for (start / end visit, ad
 
   it('endVisit: the End visit confirm opens; nothing written', async () => {
     renderWith({ sheet: 'endVisit' });
-    expect(await screen.findByRole('dialog', { name: 'End this visit?' })).toBeInTheDocument();
+    // TASK-0056 part 2: the sheet's code loads on first use (its frame first), so wait for the real sheet
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: 'Finish visit' })).toBeInTheDocument(); // TASK-0041 #7
+      expect(screen.queryByTestId('sheet-skeleton')).not.toBeInTheDocument();
+    });
     expect(writes()).toHaveLength(0);
   });
 
   it('startVisit with no visit: the Start visit sheet opens; with a visit already: a note, no sheet', async () => {
     mocked.useActiveVisit.mockReturnValue(tracked({ data: null }));
     const { unmount } = renderWith({ sheet: 'startVisit' });
-    expect(await screen.findByRole('dialog', { name: 'Start a visit?' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: 'Start a visit?' })).toBeInTheDocument();
+      expect(screen.queryByTestId('sheet-skeleton')).not.toBeInTheDocument();
+    });
     unmount();
     mocked.useActiveVisit.mockReturnValue(tracked({ data: { uuid: 'v', type: 'OPD visit', started: '2026-12-03T09:12:00Z' } }));
     renderWith({ sheet: 'startVisit' });

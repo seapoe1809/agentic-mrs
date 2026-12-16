@@ -9,17 +9,22 @@ import React from 'react';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
 import { httpStatus, serverMessage } from '../utils/errors';
+import { isSaveConflict } from '../utils/client-uuid';
 
 // Shared bits of the summary editing sheets (TASK-0022): the same save-error and offline copy everywhere
 // (copy guide 3.1: what happened, then what to do; entries are always kept).
 
 export interface SaveError {
-  kind: 'forbidden' | 'failed';
+  /** `conflict` (TASK-0052): a client-uuid save the server could not confirm; it is not resent. */
+  kind: 'forbidden' | 'failed' | 'conflict';
   /** The server's own message (e.g. a validation refusal), shown under the title. */
   detail?: string;
 }
 
 export function toSaveError(e: unknown): SaveError {
+  if (isSaveConflict(e)) {
+    return { kind: 'conflict' };
+  }
   return httpStatus(e) === 403 ? { kind: 'forbidden' } : { kind: 'failed', detail: serverMessage(e) };
 }
 
@@ -30,7 +35,21 @@ export function SaveErrorAlert({ error, forbidden, failed }: { error: SaveError 
     return null;
   }
   return (
-    <Alert level="critical" role="alert" word={t('notSavedWord', 'Not saved')} title={error.kind === 'forbidden' ? forbidden : failed}>
+    <Alert
+      level="critical"
+      role="alert"
+      word={t('notSavedWord', 'Not saved')}
+      title={
+        error.kind === 'forbidden'
+          ? forbidden
+          : error.kind === 'conflict'
+            ? t(
+                'saveConflict',
+                'Not saved. The server could not confirm this save, so it was not sent again. Check the chart, then tap Save to try once more.',
+              )
+            : failed
+      }
+    >
       {error.kind === 'failed' && error.detail ? (
         <>
           {t('serverSaid', 'The server said:')} {error.detail}

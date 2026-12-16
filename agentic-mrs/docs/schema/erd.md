@@ -5,10 +5,49 @@ Keys only (PK, FK). Classification per table in brackets. Audit FKs to `users` o
 
 ```mermaid
 erDiagram
+  address_hierarchy_address_to_entry_map {
+    int address_to_entry_map_id PK
+    int address_id FK
+    int entry_id FK
+    string classification "PHI"
+  }
+  address_hierarchy_entry {
+    int address_hierarchy_entry_id PK
+    int level_id FK
+    int parent_id FK
+    string classification "REFERENCE"
+  }
+  address_hierarchy_level {
+    int address_hierarchy_level_id PK
+    int parent_level_id FK
+    string classification "REFERENCE"
+  }
+  agenticmrs_critical_result_ack {
+    int critical_result_ack_id PK
+    int obs_id FK
+    int acknowledged_by FK
+    string classification "PHI"
+  }
   agenticmrs_episode_encounter {
     int episode_encounter_id PK
     int patient_program_id FK
     int encounter_id FK
+    string classification "PHI"
+  }
+  agenticmrs_med_review {
+    int med_review_id PK
+    int patient_id FK
+    int visit_id FK
+    int encounter_id FK
+    int reviewed_by FK
+    string classification "PHI"
+  }
+  agenticmrs_med_review_item {
+    int med_review_item_id PK
+    int med_review_id FK
+    int order_id FK
+    int drug_id FK
+    int concept_id FK
     string classification "PHI"
   }
   allergy {
@@ -37,6 +76,10 @@ erDiagram
     int attribute_type_id FK
     string classification "REFERENCE"
   }
+  appointment_service_attribute_type {
+    int appointment_service_attribute_type_id PK
+    string classification "REFERENCE"
+  }
   appointment_service_type {
     int appointment_service_type_id PK
     int appointment_service_id FK
@@ -50,6 +93,69 @@ erDiagram
   appointment_speciality {
     int speciality_id PK
     string classification "REFERENCE"
+  }
+  bed {
+    int bed_id PK
+    int bed_type_id FK
+    string classification "REFERENCE"
+  }
+  bed_location_map {
+    int bed_location_map_id PK
+    int location_id FK
+    int bed_id FK
+    string classification "REFERENCE"
+  }
+  bed_patient_assignment_map {
+    int bed_patient_assignment_map_id PK
+    int patient_id FK
+    int bed_id FK
+    int encounter_id FK
+    string classification "PHI"
+  }
+  bed_tag {
+    int bed_tag_id PK
+    string classification "REFERENCE"
+  }
+  bed_tag_map {
+    int bed_tag_map_id PK
+    int bed_id FK
+    int bed_tag_id FK
+    string classification "REFERENCE"
+  }
+  bed_type {
+    int bed_type_id PK
+    string classification "REFERENCE"
+  }
+  bill_discount {
+    int bill_discount_id PK
+    int bill_id FK
+    int bill_line_item_id FK
+    int initiator_id FK
+    int approver_id FK
+    string classification "FINANCIAL"
+  }
+  bill_exemption {
+    int exemption_id PK
+    int concept_id FK
+    string classification "REFERENCE"
+  }
+  bill_exemption_rule {
+    int rule_id PK
+    int exemption_id FK
+    string classification "REFERENCE"
+  }
+  bill_refund {
+    int bill_refund_id PK
+    int bill_id FK
+    int bill_line_item_id FK
+    int initiator_id FK
+    int approver_id FK
+    int completer_id FK
+    string classification "FINANCIAL"
+  }
+  calculation_registration {
+    int calculation_registration_id PK
+    string classification "OPERATIONAL"
   }
   care_setting {
     int care_setting_id PK
@@ -95,6 +201,30 @@ erDiagram
     int location_id FK
     string classification "OPERATIONAL"
   }
+  cashier_department {
+    int department_id PK
+    string classification "REFERENCE"
+  }
+  cashier_item {
+    int item_id PK
+    int department_id FK
+    string classification "REFERENCE"
+  }
+  cashier_item_attribute {
+    int item_attribute_id PK
+    int item_id FK
+    int item_attribute_type_id FK
+    string classification "REFERENCE"
+  }
+  cashier_item_attribute_type {
+    int item_attribute_type_id PK
+    string classification "REFERENCE"
+  }
+  cashier_item_code {
+    int item_code_id PK
+    int item_id FK
+    string classification "REFERENCE"
+  }
   cashier_item_price {
     int item_price_id PK
     int item_id FK
@@ -111,9 +241,59 @@ erDiagram
     int payment_mode_id FK
     string classification "REFERENCE"
   }
+  cashier_seq_group_sequence {
+    int seq_group_sequence_id PK
+    string classification "OPERATIONAL"
+  }
   cashier_seq_receipt_number_generator {
     int seq_receipt_number_generator_id PK
     string classification "OPERATIONAL"
+  }
+  cashier_timesheet {
+    int timesheet_id PK
+    int provider_id FK
+    int cash_point_id FK
+    string classification "PII"
+  }
+  clob_datatype_storage {
+    int id PK
+    string classification "PHI"
+  }
+  cohort {
+    int cohort_id PK
+    int location_id FK
+    int cohort_type_id FK
+    string classification "REFERENCE"
+  }
+  cohort_attribute {
+    int cohort_attribute_id PK
+    int cohort_id FK
+    int attribute_type_id FK
+    string classification "REFERENCE"
+  }
+  cohort_attribute_type {
+    int cohort_attribute_type_id PK
+    string classification "REFERENCE"
+  }
+  cohort_member {
+    int cohort_id FK
+    int patient_id FK
+    int cohort_member_id PK
+    string classification "PHI"
+  }
+  cohort_member_attribute {
+    int cohort_member_attribute_id PK
+    int cohort_member_id FK
+    int cohort_member_attribute_type_id FK
+    string classification "PHI"
+  }
+  cohort_member_attribute_type {
+    int cohort_member_attribute_type_id PK
+    string classification "REFERENCE"
+  }
+  cohort_type {
+    int cohort_type_id PK
+    string classification "REFERENCE"
   }
   concept {
     int concept_id PK
@@ -132,6 +312,10 @@ erDiagram
     int concept_attribute_id PK
     int concept_id FK
     int attribute_type_id FK
+    string classification "REFERENCE"
+  }
+  concept_attribute_type {
+    int concept_attribute_type_id PK
     string classification "REFERENCE"
   }
   concept_class {
@@ -160,8 +344,30 @@ erDiagram
     int concept_id FK
     string classification "REFERENCE"
   }
+  concept_name_tag {
+    int concept_name_tag_id PK
+    string classification "REFERENCE"
+  }
+  concept_name_tag_map {
+    int concept_name_id FK
+    int concept_name_tag_id FK
+    string classification "REFERENCE"
+  }
   concept_numeric {
     int concept_id PK
+    string classification "REFERENCE"
+  }
+  concept_proposal {
+    int concept_proposal_id PK
+    int concept_id FK
+    int encounter_id FK
+    int obs_id FK
+    int obs_concept_id FK
+    string classification "PHI"
+  }
+  concept_proposal_tag_map {
+    int concept_proposal_id FK
+    int concept_name_tag_id FK
     string classification "REFERENCE"
   }
   concept_reference_map {
@@ -185,9 +391,27 @@ erDiagram
     int concept_source_id FK
     string classification "REFERENCE"
   }
+  concept_reference_term_map {
+    int concept_reference_term_map_id PK
+    int term_a_id FK
+    int term_b_id FK
+    int a_is_to_b_id FK
+    string classification "REFERENCE"
+  }
   concept_set {
     int concept_set_id PK
     int concept_set FK
+    string classification "REFERENCE"
+  }
+  concept_state_conversion {
+    int concept_state_conversion_id PK
+    int concept_id FK
+    int program_workflow_id FK
+    int program_workflow_state_id FK
+    string classification "REFERENCE"
+  }
+  concept_stop_word {
+    int concept_stop_word_id PK
     string classification "REFERENCE"
   }
   conditions {
@@ -199,6 +423,30 @@ erDiagram
     int encounter_id FK
     string classification "PHI"
   }
+  diagnosis_attribute {
+    int diagnosis_attribute_id PK
+    int diagnosis_id FK
+    int attribute_type_id FK
+    string classification "PHI"
+  }
+  diagnosis_attribute_type {
+    int diagnosis_attribute_type_id PK
+    string classification "REFERENCE"
+  }
+  drug {
+    int drug_id PK
+    int concept_id FK
+    int dosage_form FK
+    int route FK
+    int dose_limit_units FK
+    string classification "REFERENCE"
+  }
+  drug_ingredient {
+    int drug_id PK
+    int ingredient_id PK
+    int units FK
+    string classification "REFERENCE"
+  }
   drug_order {
     int order_id PK
     int drug_inventory_id FK
@@ -208,6 +456,28 @@ erDiagram
     int dose_units FK
     int frequency FK
     string classification "PHI"
+  }
+  drug_reference_map {
+    int drug_reference_map_id PK
+    int drug_id FK
+    int term_id FK
+    int concept_map_type FK
+    string classification "REFERENCE"
+  }
+  emrapi_procedure {
+    int procedure_id PK
+    int patient_id FK
+    int procedure_type_id FK
+    int encounter_id FK
+    int procedure_coded FK
+    int body_site_coded FK
+    int duration_unit_coded FK
+    int outcome_coded FK
+    string classification "PHI"
+  }
+  emrapi_procedure_type {
+    int procedure_type_id PK
+    string classification "REFERENCE"
   }
   encounter {
     int encounter_id PK
@@ -249,11 +519,30 @@ erDiagram
     int concept_source_id FK
     string classification "REFERENCE"
   }
+  fhir_contact_point_map {
+    int fhir_contact_point_map_id PK
+    string classification "REFERENCE"
+  }
   fhir_diagnostic_report {
     int diagnostic_report_id PK
     int concept_id FK
     int subject_id FK
     int encounter_id FK
+    string classification "PHI"
+  }
+  fhir_diagnostic_report_performers {
+    int diagnostic_report_id PK
+    int provider_id PK
+    string classification "PHI"
+  }
+  fhir_diagnostic_report_results {
+    int diagnostic_report_id PK
+    int obs_id PK
+    string classification "PHI"
+  }
+  fhir_diagnostic_report_service_request {
+    int diagnostic_report_id PK
+    int order_id PK
     string classification "PHI"
   }
   fhir_encounter_class_map {
@@ -271,9 +560,74 @@ erDiagram
     int patient_identifier_type_id FK
     string classification "REFERENCE"
   }
+  fhir_reference {
+    int reference_id PK
+    string classification "PHI"
+  }
+  fhir_task {
+    int task_id PK
+    int owner_reference_id FK
+    int encounter_reference_id FK
+    int for_reference_id FK
+    int location_reference_id FK
+    int task_code FK
+    int focus_reference_id FK
+    string classification "PHI"
+  }
+  fhir_task_based_on_reference {
+    int task_id FK
+    int reference_id PK
+    string classification "PHI"
+  }
+  fhir_task_input {
+    int task_input_id PK
+    int task_id FK
+    int type_id FK
+    int value_reference_id FK
+    string classification "PHI"
+  }
+  fhir_task_output {
+    int task_output_id PK
+    int task_id FK
+    int type_id FK
+    int value_reference_id FK
+    string classification "PHI"
+  }
+  fhir_task_part_of_reference {
+    int task_id FK
+    int reference_id FK
+    string classification "PHI"
+  }
+  field {
+    int field_id PK
+    int field_type FK
+    int concept_id FK
+    string classification "REFERENCE"
+  }
+  field_answer {
+    int field_id PK
+    int answer_id PK
+    string classification "REFERENCE"
+  }
+  field_type {
+    int field_type_id PK
+    string classification "REFERENCE"
+  }
   form {
     int form_id PK
     int encounter_type FK
+    string classification "REFERENCE"
+  }
+  form_field {
+    int form_field_id PK
+    int form_id FK
+    int field_id FK
+    int parent_form_field FK
+    string classification "REFERENCE"
+  }
+  form_resource {
+    int form_resource_id PK
+    int form_id FK
     string classification "REFERENCE"
   }
   global_property {
@@ -281,6 +635,35 @@ erDiagram
     varchar view_privilege FK
     varchar edit_privilege FK
     varchar delete_privilege FK
+    string classification "OPERATIONAL"
+  }
+  hl7_in_archive {
+    int hl7_in_archive_id PK
+    string classification "PHI"
+  }
+  hl7_in_error {
+    int hl7_in_error_id PK
+    string classification "PHI"
+  }
+  hl7_in_queue {
+    int hl7_in_queue_id PK
+    int hl7_source FK
+    string classification "PHI"
+  }
+  hl7_source {
+    int hl7_source_id PK
+    string classification "REFERENCE"
+  }
+  idgen_auto_generation_option {
+    int id PK
+    int identifier_type FK
+    int source FK
+    int location FK
+    string classification "REFERENCE"
+  }
+  idgen_id_pool {
+    int id PK
+    int source FK
     string classification "OPERATIONAL"
   }
   idgen_identifier_source {
@@ -294,8 +677,49 @@ erDiagram
     int generated_by FK
     string classification "PII"
   }
+  idgen_pooled_identifier {
+    int id PK
+    int pool_id FK
+    string classification "PII"
+  }
+  idgen_remote_source {
+    int id PK
+    string classification "OPERATIONAL"
+  }
+  idgen_reserved_identifier {
+    int id PK
+    int source FK
+    string classification "OPERATIONAL"
+  }
   idgen_seq_id_gen {
     int id PK
+    string classification "OPERATIONAL"
+  }
+  jobrunr_backgroundjobservers {
+    char id PK
+    string classification "OPERATIONAL"
+  }
+  jobrunr_jobs {
+    char id PK
+    string classification "OPERATIONAL"
+  }
+  jobrunr_metadata {
+    varchar id PK
+    string classification "OPERATIONAL"
+  }
+  jobrunr_migrations {
+    char id PK
+    string classification "OPERATIONAL"
+  }
+  jobrunr_recurring_jobs {
+    char id PK
+    string classification "OPERATIONAL"
+  }
+  liquibasechangelog {
+    string classification "OPERATIONAL"
+  }
+  liquibasechangeloglock {
+    int ID PK
     string classification "OPERATIONAL"
   }
   location {
@@ -343,6 +767,64 @@ erDiagram
     int substitution_reason FK
     string classification "PHI"
   }
+  metadataexport_build {
+    int build_id PK
+    int package_id FK
+    string classification "OPERATIONAL"
+  }
+  metadataexport_package {
+    int package_id PK
+    string classification "REFERENCE"
+  }
+  metadataexport_package_entry {
+    int entry_id PK
+    int package_id FK
+    string classification "REFERENCE"
+  }
+  metadataexport_package_entry_item {
+    int entry_id PK
+    char item_uuid PK
+    string classification "REFERENCE"
+  }
+  metadatamapping_metadata_set {
+    int metadata_set_id PK
+    string classification "REFERENCE"
+  }
+  metadatamapping_metadata_set_member {
+    int metadata_set_member_id PK
+    int metadata_set_id FK
+    string classification "REFERENCE"
+  }
+  metadatamapping_metadata_source {
+    int metadata_source_id PK
+    string classification "REFERENCE"
+  }
+  metadatamapping_metadata_term_mapping {
+    int metadata_term_mapping_id PK
+    int metadata_source_id FK
+    string classification "REFERENCE"
+  }
+  note {
+    int note_id PK
+    int patient_id FK
+    int obs_id FK
+    int encounter_id FK
+    int parent FK
+    string classification "PHI"
+  }
+  notification_alert {
+    int alert_id PK
+    string classification "PHI"
+  }
+  notification_alert_recipient {
+    int alert_id PK
+    int user_id PK
+    string classification "OPERATIONAL"
+  }
+  notification_template {
+    int template_id PK
+    string classification "REFERENCE"
+  }
   obs {
     int obs_id PK
     int person_id FK
@@ -362,9 +844,63 @@ erDiagram
     int obs_id FK
     string classification "PHI"
   }
+  openconceptlab_import {
+    bigint import_id PK
+    string classification "OPERATIONAL"
+  }
+  openconceptlab_item {
+    bigint item_id PK
+    bigint import_id FK
+    string classification "OPERATIONAL"
+  }
+  order_attribute {
+    int order_attribute_id PK
+    int order_id FK
+    int attribute_type_id FK
+    string classification "PHI"
+  }
+  order_attribute_type {
+    int order_attribute_type_id PK
+    string classification "REFERENCE"
+  }
+  order_frequency {
+    int order_frequency_id PK
+    int concept_id FK
+    string classification "REFERENCE"
+  }
+  order_group {
+    int order_group_id PK
+    int order_set_id FK
+    int patient_id FK
+    int encounter_id FK
+    int order_group_reason FK
+    int parent_order_group FK
+    int previous_order_group FK
+    string classification "PHI"
+  }
+  order_group_attribute {
+    int order_group_attribute_id PK
+    int order_group_id FK
+    int attribute_type_id FK
+    string classification "PHI"
+  }
+  order_group_attribute_type {
+    int order_group_attribute_type_id PK
+    string classification "REFERENCE"
+  }
   order_set {
     int order_set_id PK
     int category FK
+    string classification "REFERENCE"
+  }
+  order_set_attribute {
+    int order_set_attribute_id PK
+    int order_set_id FK
+    int attribute_type_id FK
+    string classification "REFERENCE"
+  }
+  order_set_attribute_type {
+    int order_set_attribute_type_id PK
     string classification "REFERENCE"
   }
   order_set_member {
@@ -374,9 +910,20 @@ erDiagram
     int concept_id FK
     string classification "REFERENCE"
   }
+  order_template {
+    int order_template_id PK
+    int concept FK
+    int drug FK
+    string classification "REFERENCE"
+  }
   order_type {
     int order_type_id PK
     int parent FK
+    string classification "REFERENCE"
+  }
+  order_type_class_map {
+    int order_type_id PK
+    int concept_class_id PK
     string classification "REFERENCE"
   }
   orders {
@@ -389,6 +936,10 @@ erDiagram
     int previous_order_id FK
     int care_setting FK
     int order_group_id FK
+    string classification "PHI"
+  }
+  outbox_event {
+    int id PK
     string classification "PHI"
   }
   patient {
@@ -410,6 +961,11 @@ erDiagram
     int appointment_id FK
     string classification "PHI"
   }
+  patient_appointment_fulfilling_encounter_map {
+    int patient_appointment_id PK
+    int fulfilling_encounter_id PK
+    string classification "PHI"
+  }
   patient_appointment_occurrence {
     int patient_appointment_timings_id FK
     int patient_appointment_id FK
@@ -419,6 +975,16 @@ erDiagram
     int patient_appointment_provider_id PK
     int patient_appointment_id FK
     int provider_id FK
+    string classification "PHI"
+  }
+  patient_appointment_reason {
+    int patient_appointment_reason_id PK
+    int patient_appointment_id FK
+    int reason_code FK
+    string classification "PHI"
+  }
+  patient_appointment_recurring_time {
+    int patient_appointment_timings_id PK
     string classification "PHI"
   }
   patient_identifier {
@@ -447,8 +1013,24 @@ erDiagram
     int attribute_type_id FK
     string classification "PHI"
   }
+  patient_state {
+    int patient_state_id PK
+    int patient_program_id FK
+    int state FK
+    int encounter_id FK
+    string classification "PHI"
+  }
+  patientflags_displaypoint {
+    int displaypoint_id PK
+    string classification "REFERENCE"
+  }
   patientflags_flag {
     int flag_id PK
+    string classification "REFERENCE"
+  }
+  patientflags_flag_tag {
+    int flag_id FK
+    int tag_id FK
     string classification "REFERENCE"
   }
   patientflags_patient_flag {
@@ -456,6 +1038,24 @@ erDiagram
     int patient_id FK
     int flag_id FK
     string classification "PHI"
+  }
+  patientflags_priority {
+    int priority_id PK
+    string classification "REFERENCE"
+  }
+  patientflags_tag {
+    int tag_id PK
+    string classification "REFERENCE"
+  }
+  patientflags_tag_displaypoint {
+    int tag_id FK
+    int displaypoint_id FK
+    string classification "REFERENCE"
+  }
+  patientflags_tag_role {
+    int tag_id FK
+    varchar role FK
+    string classification "REFERENCE"
   }
   person {
     int person_id PK
@@ -478,6 +1078,12 @@ erDiagram
     varchar edit_privilege FK
     string classification "REFERENCE"
   }
+  person_merge_log {
+    int person_merge_log_id PK
+    int winner_person_id FK
+    int loser_person_id FK
+    string classification "PHI"
+  }
   person_name {
     int person_name_id PK
     int person_id FK
@@ -497,6 +1103,18 @@ erDiagram
     int program_attribute_type_id PK
     string classification "REFERENCE"
   }
+  program_workflow {
+    int program_workflow_id PK
+    int program_id FK
+    int concept_id FK
+    string classification "REFERENCE"
+  }
+  program_workflow_state {
+    int program_workflow_state_id PK
+    int program_workflow_id FK
+    int concept_id FK
+    string classification "REFERENCE"
+  }
   provider {
     int provider_id PK
     int person_id FK
@@ -513,6 +1131,10 @@ erDiagram
   }
   provider_attribute_type {
     int provider_attribute_type_id PK
+    string classification "REFERENCE"
+  }
+  provider_role {
+    int provider_role_id PK
     string classification "REFERENCE"
   }
   queue {
@@ -558,6 +1180,33 @@ erDiagram
     int relationship_type_id PK
     string classification "REFERENCE"
   }
+  report_object {
+    int report_object_id PK
+    string classification "REFERENCE"
+  }
+  report_schema_xml {
+    int report_schema_id PK
+    string classification "REFERENCE"
+  }
+  reporting_report_design {
+    int id PK
+    string classification "REFERENCE"
+  }
+  reporting_report_design_resource {
+    int id PK
+    int report_design_id FK
+    string classification "REFERENCE"
+  }
+  reporting_report_processor {
+    int id PK
+    int report_design_id FK
+    string classification "REFERENCE"
+  }
+  reporting_report_request {
+    int id PK
+    int requested_by FK
+    string classification "OPERATIONAL"
+  }
   role {
     varchar role PK
     string classification "REFERENCE"
@@ -565,6 +1214,199 @@ erDiagram
   role_privilege {
     varchar role PK
     varchar privilege PK
+    string classification "REFERENCE"
+  }
+  role_role {
+    varchar parent_role PK
+    varchar child_role PK
+    string classification "REFERENCE"
+  }
+  room_provider_map {
+    int room_provider_map_id PK
+    int queue_room_id FK
+    int provider_id FK
+    string classification "OPERATIONAL"
+  }
+  scheduler_task_config {
+    int task_config_id PK
+    int created_by FK
+    string classification "OPERATIONAL"
+  }
+  scheduler_task_config_property {
+    int task_config_property_id PK
+    int task_config_id FK
+    string classification "OPERATIONAL"
+  }
+  serialized_object {
+    int serialized_object_id PK
+    string classification "REFERENCE"
+  }
+  shedlock {
+    varchar name PK
+    string classification "OPERATIONAL"
+  }
+  stockmgmt_batch_job {
+    int batch_job_id PK
+    int location_scope FK
+    int cancelled_by FK
+    string classification "OPERATIONAL"
+  }
+  stockmgmt_batch_job_owner {
+    int batch_job_owner_id PK
+    int batch_job_id FK
+    int owner FK
+    string classification "OPERATIONAL"
+  }
+  stockmgmt_location_tree {
+    int stockmgmt_location_tree_id PK
+    string classification "REFERENCE"
+  }
+  stockmgmt_operation_type_location_scope {
+    int stock_operation_type_location_scope_id PK
+    int stock_operation_type_id FK
+    string classification "REFERENCE"
+  }
+  stockmgmt_order_item {
+    int order_item_id PK
+    int order_id FK
+    int stock_item_id FK
+    int stock_item_packaging_uom_id FK
+    int created_from FK
+    int fulfilment_location_id FK
+    string classification "PHI"
+  }
+  stockmgmt_party {
+    int party_id PK
+    int location_id FK
+    int stock_source_id FK
+    string classification "REFERENCE"
+  }
+  stockmgmt_reservation_transaction {
+    int stock_item_transaction_id PK
+    int stock_operation_id FK
+    int stock_operation_item_id FK
+    int stock_item_id FK
+    int stock_item_packaging_uom_id FK
+    int stock_batch_id FK
+    int party_id FK
+    int patient_id FK
+    string classification "PHI"
+  }
+  stockmgmt_stock_batch {
+    int stock_batch_id PK
+    int stock_item_id FK
+    string classification "OPERATIONAL"
+  }
+  stockmgmt_stock_item {
+    int stock_item_id PK
+    int drug_id FK
+    int concept_id FK
+    int preferred_vendor_id FK
+    int purchase_price_uom_id FK
+    int dispensing_unit_id FK
+    int dispensing_unit_packaging_uom_id FK
+    int default_stock_operations_uom_id FK
+    int reorder_level_uom_id FK
+    int category_id FK
+    string classification "REFERENCE"
+  }
+  stockmgmt_stock_item_packaging_uom {
+    int stock_item_packaging_uom_id PK
+    int stock_item_id FK
+    int packaging_uom_id FK
+    string classification "REFERENCE"
+  }
+  stockmgmt_stock_item_packaging_uom_reference {
+    int stock_item_packaging_uom_reference_id PK
+    int stock_item_packaging_uom_id FK
+    int stock_source_id FK
+    string classification "REFERENCE"
+  }
+  stockmgmt_stock_item_reference {
+    int stock_item_reference_id PK
+    int stock_source_id FK
+    int stock_item_id FK
+    string classification "REFERENCE"
+  }
+  stockmgmt_stock_item_transaction {
+    int stock_item_transaction_id PK
+    int stock_operation_id FK
+    int stock_operation_item_id FK
+    int stock_item_id FK
+    int stock_item_packaging_uom_id FK
+    int stock_batch_id FK
+    int party_id FK
+    int patient_id FK
+    int order_id FK
+    int encounter_id FK
+    string classification "PHI"
+  }
+  stockmgmt_stock_operation {
+    int stock_operation_id PK
+    int reason_id FK
+    int at_location_id FK
+    int source_id FK
+    int destination_id FK
+    int completed_by FK
+    int cancelled_by FK
+    int responsible_person FK
+    int submitted_by FK
+    int dispatched_by FK
+    int returned_by FK
+    int rejected_by FK
+    string classification "OPERATIONAL"
+  }
+  stockmgmt_stock_operation_item {
+    int stock_operation_item_id PK
+    int stock_operation_id FK
+    int stock_item_id FK
+    int stock_item_packaging_uom_id FK
+    int stock_batch_id FK
+    int qty_rcvd_packaging_uom_id FK
+    int qty_req_packaging_uom_id FK
+    string classification "OPERATIONAL"
+  }
+  stockmgmt_stock_operation_link {
+    int stock_operation_link_id PK
+    int parent_stock_operation_id FK
+    int child_stock_operation_id FK
+    string classification "OPERATIONAL"
+  }
+  stockmgmt_stock_operation_type {
+    int stock_operation_type_id PK
+    string classification "REFERENCE"
+  }
+  stockmgmt_stock_rule {
+    int stock_rule_id PK
+    int stock_item_id FK
+    int location_id FK
+    int stock_item_packaging_uom_id FK
+    string classification "REFERENCE"
+  }
+  stockmgmt_stock_source {
+    int stock_source_id PK
+    int source_type_id FK
+    string classification "REFERENCE"
+  }
+  stockmgmt_user_role_scope {
+    int user_role_scope_id PK
+    int user_id FK
+    varchar role FK
+    string classification "OPERATIONAL"
+  }
+  stockmgmt_user_role_scope_location {
+    int user_role_scope_location_id PK
+    int user_role_scope_id FK
+    string classification "OPERATIONAL"
+  }
+  stockmgmt_user_role_scope_operation_type {
+    int user_role_scope_operation_type_id PK
+    int user_role_scope_id FK
+    string classification "OPERATIONAL"
+  }
+  tasks_systemtask {
+    int tasks_systemtask_id PK
+    int default_assignee_provider_role_id FK
     string classification "REFERENCE"
   }
   tasks_task {
@@ -593,6 +1435,11 @@ erDiagram
     varchar role PK
     string classification "OPERATIONAL"
   }
+  user_security_state {
+    int user_security_state_id PK
+    int user_id FK
+    string classification "PII"
+  }
   users {
     int user_id PK
     int person_id FK
@@ -620,6 +1467,11 @@ erDiagram
     int visit_type_id PK
     string classification "REFERENCE"
   }
+  address_hierarchy_entry ||--o{ address_hierarchy_address_to_entry_map : entry_id
+  address_hierarchy_entry ||--o{ address_hierarchy_entry : parent_id
+  address_hierarchy_level ||--o{ address_hierarchy_entry : level_id
+  address_hierarchy_level ||--o{ address_hierarchy_level : parent_level_id
+  agenticmrs_med_review ||--o{ agenticmrs_med_review_item : med_review_id
   allergy ||--o{ allergy_reaction : allergy_id
   appointment_service ||--o{ appointment_service_attribute : appointment_service_id
   appointment_service ||--o{ appointment_service_type : appointment_service_id
@@ -628,21 +1480,44 @@ erDiagram
   appointment_service_attribute_type ||--o{ appointment_service_attribute : attribute_type_id
   appointment_service_type ||--o{ patient_appointment : appointment_service_type_id
   appointment_speciality ||--o{ appointment_service : speciality_id
+  bed ||--o{ bed_location_map : bed_id
+  bed ||--o{ bed_patient_assignment_map : bed_id
+  bed ||--o{ bed_tag_map : bed_id
+  bed_tag ||--o{ bed_tag_map : bed_tag_id
+  bed_type ||--o{ bed : bed_type_id
+  bill_exemption ||--o{ bill_exemption_rule : exemption_id
   care_setting ||--o{ orders : care_setting
+  cashier_bill ||--o{ bill_discount : bill_id
+  cashier_bill ||--o{ bill_refund : bill_id
   cashier_bill ||--o{ cashier_bill : adjusted_bill_id
   cashier_bill ||--o{ cashier_bill_line_item : bill_id
   cashier_bill ||--o{ cashier_bill_payment : bill_id
+  cashier_bill_line_item ||--o{ bill_discount : bill_line_item_id
+  cashier_bill_line_item ||--o{ bill_refund : bill_line_item_id
   cashier_bill_payment ||--o{ cashier_bill_payment_attribute : bill_payment_id
   cashier_billable_service ||--o{ cashier_bill_line_item : service_id
   cashier_billable_service ||--o{ cashier_item_price : service_id
   cashier_cash_point ||--o{ cashier_bill : cash_point_id
+  cashier_cash_point ||--o{ cashier_timesheet : cash_point_id
+  cashier_department ||--o{ cashier_item : department_id
+  cashier_item ||--o{ cashier_item_attribute : item_id
+  cashier_item ||--o{ cashier_item_code : item_id
+  cashier_item_attribute_type ||--o{ cashier_item_attribute : item_attribute_type_id
   cashier_payment_mode ||--o{ cashier_bill_payment : payment_mode_id
   cashier_payment_mode ||--o{ cashier_item_price : payment_mode
   cashier_payment_mode ||--o{ cashier_payment_mode_attribute_type : payment_mode_id
   cashier_payment_mode_attribute_type ||--o{ cashier_bill_payment_attribute : payment_mode_attribute_type_id
+  cohort ||--o{ cohort_attribute : cohort_id
+  cohort ||--o{ cohort_member : cohort_id
+  cohort_attribute_type ||--o{ cohort_attribute : attribute_type_id
+  cohort_member ||--o{ cohort_member_attribute : cohort_member_id
+  cohort_member_attribute_type ||--o{ cohort_member_attribute : cohort_member_attribute_type_id
+  cohort_type ||--o{ cohort : cohort_type_id
+  concept ||--o{ agenticmrs_med_review_item : concept_id
   concept ||--o{ allergy : coded_allergen
   concept ||--o{ allergy : severity_concept_id
   concept ||--o{ allergy_reaction : reaction_concept_id
+  concept ||--o{ bill_exemption : concept_id
   concept ||--o{ cashier_billable_service : concept_id
   concept ||--o{ concept_answer : answer_concept
   concept ||--o{ concept_answer : concept_id
@@ -651,15 +1526,33 @@ erDiagram
   concept ||--o{ concept_description : concept_id
   concept ||--o{ concept_name : concept_id
   concept ||--o{ concept_numeric : concept_id
+  concept ||--o{ concept_proposal : concept_id
+  concept ||--o{ concept_proposal : obs_concept_id
   concept ||--o{ concept_reference_map : concept_id
   concept ||--o{ concept_set : concept_set
+  concept ||--o{ concept_state_conversion : concept_id
   concept ||--o{ conditions : condition_coded
+  concept ||--o{ drug : concept_id
+  concept ||--o{ drug : dosage_form
+  concept ||--o{ drug : dose_limit_units
+  concept ||--o{ drug : route
+  concept ||--o{ drug_ingredient : ingredient_id
+  concept ||--o{ drug_ingredient : units
   concept ||--o{ drug_order : dose_units
   concept ||--o{ drug_order : duration_units
   concept ||--o{ drug_order : quantity_units
   concept ||--o{ drug_order : route
+  concept ||--o{ emrapi_procedure : body_site_coded
+  concept ||--o{ emrapi_procedure : duration_unit_coded
+  concept ||--o{ emrapi_procedure : outcome_coded
+  concept ||--o{ emrapi_procedure : procedure_coded
   concept ||--o{ encounter_diagnosis : diagnosis_coded
   concept ||--o{ fhir_diagnostic_report : concept_id
+  concept ||--o{ fhir_task : task_code
+  concept ||--o{ fhir_task_input : type_id
+  concept ||--o{ fhir_task_output : type_id
+  concept ||--o{ field : concept_id
+  concept ||--o{ field_answer : answer_id
   concept ||--o{ location : location_type_concept_id
   concept ||--o{ medication_dispense : concept
   concept ||--o{ medication_dispense : dose_units
@@ -672,13 +1565,19 @@ erDiagram
   concept ||--o{ medication_dispense : type
   concept ||--o{ obs : concept_id
   concept ||--o{ obs : value_coded
+  concept ||--o{ order_frequency : concept_id
+  concept ||--o{ order_group : order_group_reason
   concept ||--o{ order_set : category
   concept ||--o{ order_set_member : concept_id
+  concept ||--o{ order_template : concept
   concept ||--o{ orders : order_reason
+  concept ||--o{ patient_appointment_reason : reason_code
   concept ||--o{ patient_program : outcome_concept_id
   concept ||--o{ person : cause_of_death
   concept ||--o{ program : concept_id
   concept ||--o{ program : outcomes_concept_id
+  concept ||--o{ program_workflow : concept_id
+  concept ||--o{ program_workflow_state : concept_id
   concept ||--o{ provider : role_id
   concept ||--o{ provider : speciality_id
   concept ||--o{ queue : priority_concept_set
@@ -688,47 +1587,113 @@ erDiagram
   concept ||--o{ queue_entry : status
   concept ||--o{ referral_order : location
   concept ||--o{ referral_order : specimen_source
+  concept ||--o{ stockmgmt_stock_item : category_id
+  concept ||--o{ stockmgmt_stock_item : concept_id
+  concept ||--o{ stockmgmt_stock_item : dispensing_unit_id
+  concept ||--o{ stockmgmt_stock_item_packaging_uom : packaging_uom_id
+  concept ||--o{ stockmgmt_stock_operation : reason_id
+  concept ||--o{ stockmgmt_stock_source : source_type_id
   concept ||--o{ test_order : location
   concept ||--o{ test_order : specimen_source
   concept ||--o{ visit : indication_concept_id
   concept_attribute_type ||--o{ concept_attribute : attribute_type_id
   concept_class ||--o{ concept : class_id
   concept_class ||--o{ fhir_observation_category_map : concept_class_id
+  concept_class ||--o{ order_type_class_map : concept_class_id
   concept_datatype ||--o{ concept : datatype_id
   concept_map_type ||--o{ concept_reference_map : concept_map_type_id
+  concept_map_type ||--o{ concept_reference_term_map : a_is_to_b_id
+  concept_map_type ||--o{ drug_reference_map : concept_map_type
+  concept_name ||--o{ concept_name_tag_map : concept_name_id
   concept_name ||--o{ conditions : condition_coded_name
   concept_name ||--o{ encounter_diagnosis : diagnosis_coded_name
   concept_name ||--o{ obs : value_coded_name_id
+  concept_name_tag ||--o{ concept_name_tag_map : concept_name_tag_id
+  concept_name_tag ||--o{ concept_proposal_tag_map : concept_name_tag_id
   concept_numeric ||--o{ concept_reference_range : concept_id
+  concept_proposal ||--o{ concept_proposal_tag_map : concept_proposal_id
   concept_reference_source ||--o{ concept_reference_term : concept_source_id
   concept_reference_source ||--o{ fhir_concept_source : concept_source_id
   concept_reference_term ||--o{ concept_reference_map : concept_reference_term_id
+  concept_reference_term ||--o{ concept_reference_term_map : term_a_id
+  concept_reference_term ||--o{ concept_reference_term_map : term_b_id
+  concept_reference_term ||--o{ drug_reference_map : term_id
   conditions ||--o{ conditions : previous_version
   conditions ||--o{ encounter_diagnosis : condition_id
+  diagnosis_attribute_type ||--o{ diagnosis_attribute : attribute_type_id
+  drug ||--o{ agenticmrs_med_review_item : drug_id
   drug ||--o{ concept_answer : answer_drug
+  drug ||--o{ drug_ingredient : drug_id
   drug ||--o{ drug_order : drug_inventory_id
+  drug ||--o{ drug_reference_map : drug_id
   drug ||--o{ medication_dispense : drug_id
   drug ||--o{ obs : value_drug
+  drug ||--o{ order_template : drug
+  drug ||--o{ stockmgmt_stock_item : drug_id
   drug_order ||--o{ medication_dispense : drug_order_id
+  drug_order ||--o{ stockmgmt_stock_item_transaction : order_id
+  emrapi_procedure_type ||--o{ emrapi_procedure : procedure_type_id
   encounter ||--o{ agenticmrs_episode_encounter : encounter_id
+  encounter ||--o{ agenticmrs_med_review : encounter_id
   encounter ||--o{ allergy : encounter_id
+  encounter ||--o{ bed_patient_assignment_map : encounter_id
+  encounter ||--o{ concept_proposal : encounter_id
   encounter ||--o{ conditions : encounter_id
+  encounter ||--o{ emrapi_procedure : encounter_id
   encounter ||--o{ encounter_diagnosis : encounter_id
   encounter ||--o{ encounter_provider : encounter_id
   encounter ||--o{ fhir_diagnostic_report : encounter_id
   encounter ||--o{ medication_dispense : encounter_id
+  encounter ||--o{ note : encounter_id
   encounter ||--o{ obs : encounter_id
+  encounter ||--o{ order_group : encounter_id
   encounter ||--o{ orders : encounter_id
+  encounter ||--o{ patient_appointment_fulfilling_encounter_map : fulfilling_encounter_id
+  encounter ||--o{ patient_state : encounter_id
+  encounter ||--o{ stockmgmt_stock_item_transaction : encounter_id
+  encounter_diagnosis ||--o{ diagnosis_attribute : diagnosis_id
   encounter_role ||--o{ encounter_provider : encounter_role_id
   encounter_type ||--o{ encounter : encounter_type
   encounter_type ||--o{ form : encounter_type
+  fhir_diagnostic_report ||--o{ fhir_diagnostic_report_performers : diagnostic_report_id
+  fhir_diagnostic_report ||--o{ fhir_diagnostic_report_results : diagnostic_report_id
+  fhir_diagnostic_report ||--o{ fhir_diagnostic_report_service_request : diagnostic_report_id
+  fhir_reference ||--o{ fhir_task : encounter_reference_id
+  fhir_reference ||--o{ fhir_task : focus_reference_id
+  fhir_reference ||--o{ fhir_task : for_reference_id
+  fhir_reference ||--o{ fhir_task : location_reference_id
+  fhir_reference ||--o{ fhir_task : owner_reference_id
+  fhir_reference ||--o{ fhir_task_based_on_reference : reference_id
+  fhir_reference ||--o{ fhir_task_input : value_reference_id
+  fhir_reference ||--o{ fhir_task_output : value_reference_id
+  fhir_reference ||--o{ fhir_task_part_of_reference : reference_id
+  fhir_task ||--o{ fhir_task_based_on_reference : task_id
+  fhir_task ||--o{ fhir_task_input : task_id
+  fhir_task ||--o{ fhir_task_output : task_id
+  fhir_task ||--o{ fhir_task_part_of_reference : task_id
+  field ||--o{ field_answer : field_id
+  field ||--o{ form_field : field_id
+  field_type ||--o{ field : field_type
   form ||--o{ encounter : form_id
+  form ||--o{ form_field : form_id
+  form ||--o{ form_resource : form_id
+  form_field ||--o{ form_field : parent_form_field
+  hl7_source ||--o{ hl7_in_queue : hl7_source
+  idgen_id_pool ||--o{ idgen_pooled_identifier : pool_id
+  idgen_identifier_source ||--o{ idgen_auto_generation_option : source
+  idgen_identifier_source ||--o{ idgen_id_pool : id
+  idgen_identifier_source ||--o{ idgen_id_pool : source
   idgen_identifier_source ||--o{ idgen_log_entry : source
+  idgen_identifier_source ||--o{ idgen_remote_source : id
+  idgen_identifier_source ||--o{ idgen_reserved_identifier : source
   idgen_identifier_source ||--o{ idgen_seq_id_gen : id
   location ||--o{ appointment_service : location_id
+  location ||--o{ bed_location_map : location_id
   location ||--o{ cashier_cash_point : location_id
+  location ||--o{ cohort : location_id
   location ||--o{ encounter : location_id
   location ||--o{ fhir_encounter_class_map : location_id
+  location ||--o{ idgen_auto_generation_option : location
   location ||--o{ location : parent_location
   location ||--o{ location_attribute : location_id
   location ||--o{ location_tag_map : location_id
@@ -739,63 +1704,114 @@ erDiagram
   location ||--o{ patient_program : location_id
   location ||--o{ queue : location_id
   location ||--o{ queue_entry : location_waiting_for
+  location ||--o{ stockmgmt_batch_job : location_scope
+  location ||--o{ stockmgmt_order_item : created_from
+  location ||--o{ stockmgmt_order_item : fulfilment_location_id
+  location ||--o{ stockmgmt_party : location_id
+  location ||--o{ stockmgmt_stock_operation : at_location_id
+  location ||--o{ stockmgmt_stock_rule : location_id
   location ||--o{ visit : location_id
   location_attribute_type ||--o{ location_attribute : attribute_type_id
   location_tag ||--o{ location_tag_map : location_tag_id
+  metadataexport_package ||--o{ metadataexport_build : package_id
+  metadataexport_package ||--o{ metadataexport_package_entry : package_id
+  metadataexport_package_entry ||--o{ metadataexport_package_entry_item : entry_id
+  metadatamapping_metadata_set ||--o{ metadatamapping_metadata_set_member : metadata_set_id
+  metadatamapping_metadata_source ||--o{ metadatamapping_metadata_term_mapping : metadata_source_id
+  note ||--o{ note : parent
+  notification_alert ||--o{ notification_alert_recipient : alert_id
+  obs ||--o{ agenticmrs_critical_result_ack : obs_id
+  obs ||--o{ concept_proposal : obs_id
+  obs ||--o{ fhir_diagnostic_report_results : obs_id
+  obs ||--o{ note : obs_id
   obs ||--o{ obs : obs_group_id
   obs ||--o{ obs : previous_version
   obs ||--o{ obs_reference_range : obs_id
+  openconceptlab_import ||--o{ openconceptlab_item : import_id
+  order_attribute_type ||--o{ order_attribute : attribute_type_id
   order_frequency ||--o{ drug_order : frequency
   order_frequency ||--o{ medication_dispense : frequency
   order_frequency ||--o{ referral_order : frequency
   order_frequency ||--o{ test_order : frequency
+  order_group ||--o{ order_group : parent_order_group
+  order_group ||--o{ order_group : previous_order_group
+  order_group ||--o{ order_group_attribute : order_group_id
   order_group ||--o{ orders : order_group_id
+  order_group_attribute_type ||--o{ order_group_attribute : attribute_type_id
+  order_set ||--o{ order_group : order_set_id
+  order_set ||--o{ order_set_attribute : order_set_id
   order_set ||--o{ order_set_member : order_set_id
+  order_set_attribute_type ||--o{ order_set_attribute : attribute_type_id
   order_type ||--o{ order_set_member : order_type
   order_type ||--o{ order_type : parent
+  order_type ||--o{ order_type_class_map : order_type_id
   order_type ||--o{ orders : order_type_id
+  orders ||--o{ agenticmrs_med_review_item : order_id
   orders ||--o{ cashier_bill_line_item : order_id
   orders ||--o{ drug_order : order_id
+  orders ||--o{ fhir_diagnostic_report_service_request : order_id
   orders ||--o{ obs : order_id
+  orders ||--o{ order_attribute : order_id
   orders ||--o{ orders : previous_order_id
   orders ||--o{ referral_order : order_id
+  orders ||--o{ stockmgmt_order_item : order_id
   orders ||--o{ test_order : order_id
+  patient ||--o{ agenticmrs_med_review : patient_id
   patient ||--o{ allergy : patient_id
+  patient ||--o{ bed_patient_assignment_map : patient_id
   patient ||--o{ cashier_bill : patient_id
+  patient ||--o{ cohort_member : patient_id
   patient ||--o{ conditions : patient_id
+  patient ||--o{ emrapi_procedure : patient_id
   patient ||--o{ encounter : patient_id
   patient ||--o{ encounter_diagnosis : patient_id
   patient ||--o{ fhir_diagnostic_report : subject_id
   patient ||--o{ medication_dispense : patient_id
+  patient ||--o{ note : patient_id
+  patient ||--o{ order_group : patient_id
   patient ||--o{ orders : patient_id
   patient ||--o{ patient_appointment : patient_id
   patient ||--o{ patient_identifier : patient_id
   patient ||--o{ patient_program : patient_id
   patient ||--o{ patientflags_patient_flag : patient_id
   patient ||--o{ queue_entry : patient_id
+  patient ||--o{ stockmgmt_reservation_transaction : patient_id
+  patient ||--o{ stockmgmt_stock_item_transaction : patient_id
   patient ||--o{ tasks_task : patient_id
   patient ||--o{ visit : patient_id
   patient_appointment ||--o{ patient_appointment : related_appointment_id
   patient_appointment ||--o{ patient_appointment_audit : appointment_id
+  patient_appointment ||--o{ patient_appointment_fulfilling_encounter_map : patient_appointment_id
   patient_appointment ||--o{ patient_appointment_occurrence : patient_appointment_id
   patient_appointment ||--o{ patient_appointment_provider : patient_appointment_id
+  patient_appointment ||--o{ patient_appointment_reason : patient_appointment_id
   patient_appointment_recurring_time ||--o{ patient_appointment_occurrence : patient_appointment_timings_id
   patient_identifier_type ||--o{ fhir_patient_identifier_system : patient_identifier_type_id
+  patient_identifier_type ||--o{ idgen_auto_generation_option : identifier_type
   patient_identifier_type ||--o{ idgen_identifier_source : identifier_type
   patient_identifier_type ||--o{ patient_identifier : identifier_type
   patient_program ||--o{ agenticmrs_episode_encounter : patient_program_id
   patient_program ||--o{ patient_identifier : patient_program_id
   patient_program ||--o{ patient_program_attribute : patient_program_id
+  patient_program ||--o{ patient_state : patient_program_id
+  patientflags_displaypoint ||--o{ patientflags_tag_displaypoint : displaypoint_id
+  patientflags_flag ||--o{ patientflags_flag_tag : flag_id
   patientflags_flag ||--o{ patientflags_patient_flag : flag_id
+  patientflags_tag ||--o{ patientflags_flag_tag : tag_id
+  patientflags_tag ||--o{ patientflags_tag_displaypoint : tag_id
+  patientflags_tag ||--o{ patientflags_tag_role : tag_id
   person ||--o{ obs : person_id
   person ||--o{ patient : patient_id
   person ||--o{ person_address : person_id
   person ||--o{ person_attribute : person_id
+  person ||--o{ person_merge_log : loser_person_id
+  person ||--o{ person_merge_log : winner_person_id
   person ||--o{ person_name : person_id
   person ||--o{ provider : person_id
   person ||--o{ relationship : person_a
   person ||--o{ relationship : person_b
   person ||--o{ users : person_id
+  person_address ||--o{ address_hierarchy_address_to_entry_map : address_id
   person_attribute_type ||--o{ person_attribute : person_attribute_type_id
   privilege ||--o{ encounter_type : edit_privilege
   privilege ||--o{ encounter_type : view_privilege
@@ -805,32 +1821,113 @@ erDiagram
   privilege ||--o{ person_attribute_type : edit_privilege
   privilege ||--o{ role_privilege : privilege
   program ||--o{ patient_program : program_id
+  program ||--o{ program_workflow : program_id
   program_attribute_type ||--o{ patient_program_attribute : attribute_type_id
+  program_workflow ||--o{ concept_state_conversion : program_workflow_id
+  program_workflow ||--o{ program_workflow_state : program_workflow_id
+  program_workflow_state ||--o{ concept_state_conversion : program_workflow_state_id
+  program_workflow_state ||--o{ patient_state : state
   provider ||--o{ cashier_bill : provider_id
   provider ||--o{ cashier_bill_payment : provider_id
+  provider ||--o{ cashier_timesheet : provider_id
   provider ||--o{ encounter_provider : provider_id
+  provider ||--o{ fhir_diagnostic_report_performers : provider_id
   provider ||--o{ medication_dispense : dispenser
   provider ||--o{ orders : orderer
   provider ||--o{ patient_appointment : provider_id
   provider ||--o{ patient_appointment_provider : provider_id
   provider ||--o{ provider_attribute : provider_id
   provider ||--o{ queue_entry : provider_waiting_for
+  provider ||--o{ room_provider_map : provider_id
   provider ||--o{ tasks_task : assignee_provider_id
   provider_attribute_type ||--o{ provider_attribute : attribute_type_id
   provider_role ||--o{ provider : provider_role_id
+  provider_role ||--o{ tasks_systemtask : default_assignee_provider_role_id
   provider_role ||--o{ tasks_task : assignee_provider_role_id
   queue ||--o{ queue_entry : queue_coming_from
   queue ||--o{ queue_entry : queue_id
   queue ||--o{ queue_room : queue_id
+  queue_room ||--o{ room_provider_map : queue_room_id
   relationship_type ||--o{ relationship : relationship
+  reporting_report_design ||--o{ reporting_report_design_resource : report_design_id
+  reporting_report_design ||--o{ reporting_report_processor : report_design_id
+  role ||--o{ patientflags_tag_role : role
   role ||--o{ role_privilege : role
+  role ||--o{ role_role : child_role
+  role ||--o{ role_role : parent_role
+  role ||--o{ stockmgmt_user_role_scope : role
   role ||--o{ user_role : role
+  scheduler_task_config ||--o{ scheduler_task_config_property : task_config_id
+  stockmgmt_batch_job ||--o{ stockmgmt_batch_job_owner : batch_job_id
+  stockmgmt_party ||--o{ stockmgmt_reservation_transaction : party_id
+  stockmgmt_party ||--o{ stockmgmt_stock_item_transaction : party_id
+  stockmgmt_party ||--o{ stockmgmt_stock_operation : destination_id
+  stockmgmt_party ||--o{ stockmgmt_stock_operation : source_id
+  stockmgmt_stock_batch ||--o{ stockmgmt_reservation_transaction : stock_batch_id
+  stockmgmt_stock_batch ||--o{ stockmgmt_stock_item_transaction : stock_batch_id
+  stockmgmt_stock_batch ||--o{ stockmgmt_stock_operation_item : stock_batch_id
   stockmgmt_stock_item ||--o{ cashier_bill_line_item : item_id
   stockmgmt_stock_item ||--o{ cashier_item_price : item_id
+  stockmgmt_stock_item ||--o{ stockmgmt_order_item : stock_item_id
+  stockmgmt_stock_item ||--o{ stockmgmt_reservation_transaction : stock_item_id
+  stockmgmt_stock_item ||--o{ stockmgmt_stock_batch : stock_item_id
+  stockmgmt_stock_item ||--o{ stockmgmt_stock_item_packaging_uom : stock_item_id
+  stockmgmt_stock_item ||--o{ stockmgmt_stock_item_reference : stock_item_id
+  stockmgmt_stock_item ||--o{ stockmgmt_stock_item_transaction : stock_item_id
+  stockmgmt_stock_item ||--o{ stockmgmt_stock_operation_item : stock_item_id
+  stockmgmt_stock_item ||--o{ stockmgmt_stock_rule : stock_item_id
+  stockmgmt_stock_item_packaging_uom ||--o{ stockmgmt_order_item : stock_item_packaging_uom_id
+  stockmgmt_stock_item_packaging_uom ||--o{ stockmgmt_reservation_transaction : stock_item_packaging_uom_id
+  stockmgmt_stock_item_packaging_uom ||--o{ stockmgmt_stock_item : default_stock_operations_uom_id
+  stockmgmt_stock_item_packaging_uom ||--o{ stockmgmt_stock_item : dispensing_unit_packaging_uom_id
+  stockmgmt_stock_item_packaging_uom ||--o{ stockmgmt_stock_item : purchase_price_uom_id
+  stockmgmt_stock_item_packaging_uom ||--o{ stockmgmt_stock_item : reorder_level_uom_id
+  stockmgmt_stock_item_packaging_uom ||--o{ stockmgmt_stock_item_packaging_uom_reference : stock_item_packaging_uom_id
+  stockmgmt_stock_item_packaging_uom ||--o{ stockmgmt_stock_item_transaction : stock_item_packaging_uom_id
+  stockmgmt_stock_item_packaging_uom ||--o{ stockmgmt_stock_operation_item : qty_rcvd_packaging_uom_id
+  stockmgmt_stock_item_packaging_uom ||--o{ stockmgmt_stock_operation_item : qty_req_packaging_uom_id
+  stockmgmt_stock_item_packaging_uom ||--o{ stockmgmt_stock_operation_item : stock_item_packaging_uom_id
+  stockmgmt_stock_item_packaging_uom ||--o{ stockmgmt_stock_rule : stock_item_packaging_uom_id
+  stockmgmt_stock_operation ||--o{ stockmgmt_reservation_transaction : stock_operation_id
+  stockmgmt_stock_operation ||--o{ stockmgmt_stock_item_transaction : stock_operation_id
+  stockmgmt_stock_operation ||--o{ stockmgmt_stock_operation_item : stock_operation_id
+  stockmgmt_stock_operation ||--o{ stockmgmt_stock_operation_link : child_stock_operation_id
+  stockmgmt_stock_operation ||--o{ stockmgmt_stock_operation_link : parent_stock_operation_id
+  stockmgmt_stock_operation_item ||--o{ stockmgmt_reservation_transaction : stock_operation_item_id
+  stockmgmt_stock_operation_item ||--o{ stockmgmt_stock_item_transaction : stock_operation_item_id
+  stockmgmt_stock_operation_type ||--o{ stockmgmt_operation_type_location_scope : stock_operation_type_id
+  stockmgmt_stock_source ||--o{ stockmgmt_party : stock_source_id
+  stockmgmt_stock_source ||--o{ stockmgmt_stock_item : preferred_vendor_id
+  stockmgmt_stock_source ||--o{ stockmgmt_stock_item_packaging_uom_reference : stock_source_id
+  stockmgmt_stock_source ||--o{ stockmgmt_stock_item_reference : stock_source_id
+  stockmgmt_user_role_scope ||--o{ stockmgmt_user_role_scope_location : user_role_scope_id
+  stockmgmt_user_role_scope ||--o{ stockmgmt_user_role_scope_operation_type : user_role_scope_id
   tasks_systemtask ||--o{ tasks_task : system_task_id
+  users ||--o{ agenticmrs_critical_result_ack : acknowledged_by
+  users ||--o{ agenticmrs_med_review : reviewed_by
+  users ||--o{ bill_discount : approver_id
+  users ||--o{ bill_discount : initiator_id
+  users ||--o{ bill_refund : approver_id
+  users ||--o{ bill_refund : completer_id
+  users ||--o{ bill_refund : initiator_id
   users ||--o{ idgen_log_entry : generated_by
+  users ||--o{ notification_alert_recipient : user_id
+  users ||--o{ reporting_report_request : requested_by
+  users ||--o{ scheduler_task_config : created_by
+  users ||--o{ stockmgmt_batch_job : cancelled_by
+  users ||--o{ stockmgmt_batch_job_owner : owner
+  users ||--o{ stockmgmt_stock_operation : cancelled_by
+  users ||--o{ stockmgmt_stock_operation : completed_by
+  users ||--o{ stockmgmt_stock_operation : dispatched_by
+  users ||--o{ stockmgmt_stock_operation : rejected_by
+  users ||--o{ stockmgmt_stock_operation : responsible_person
+  users ||--o{ stockmgmt_stock_operation : returned_by
+  users ||--o{ stockmgmt_stock_operation : submitted_by
+  users ||--o{ stockmgmt_user_role_scope : user_id
   users ||--o{ user_property : user_id
   users ||--o{ user_role : user_id
+  users ||--o{ user_security_state : user_id
+  visit ||--o{ agenticmrs_med_review : visit_id
   visit ||--o{ cashier_bill : visit_id
   visit ||--o{ encounter : visit_id
   visit ||--o{ queue_entry : visit_id

@@ -5,52 +5,104 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
+import React, { Suspense } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useHref, useLocation, useParams } from 'react-router-dom';
+import { ScreenBoundary, ScreenLoading, lazyScreen, registerChartPrefetch, registerSummaryPrefetch } from './shell/screen-loading.component';
 import TodayScreen from './screens/today.component';
+import { ScreenFallbackShell } from './shell/screen-frame.component';
+import { useColdStartBackStack, useHistoryTrail } from './hooks/useLeaveGuard';
+import { assistantPart } from './shell/app-shell.component';
 
-const PatientsScreen = lazy(() => import('./screens/patients.component'));
-const TasksScreen = lazy(() => import('./screens/tasks.component'));
-const MoreScreen = lazy(() => import('./screens/more.component'));
-const SettingsScreen = lazy(() => import('./screens/settings.component'));
-const LoginScreen = lazy(() => import('./screens/login.component'));
-const PatientSummary = lazy(() => import('./patient-summary/patient-summary.component'));
-const VitalsScreen = lazy(() => import('./screens/vitals.component'));
-const VitalsHistoryScreen = lazy(() => import('./chart/vitals-history.component'));
-const NotesScreen = lazy(() => import('./screens/notes.component'));
-const NoteComposeScreen = lazy(() =>
+const PatientsScreen = lazyScreen(() => import('./screens/patients.component'));
+const TasksScreen = lazyScreen(() => import('./screens/tasks.component'));
+const MoreScreen = lazyScreen(() => import('./screens/more.component'));
+const SettingsScreen = lazyScreen(() => import('./screens/settings.component'));
+const LoginScreen = lazyScreen(() => import('./screens/login.component'));
+const loadSummary = () => import('./patient-summary/patient-summary.component');
+const PatientSummary = lazyScreen(loadSummary);
+// BUG-0076: patient rows fetch the summary chunk in idle time (prefetchSummaryChunk), before the tap
+registerSummaryPrefetch(loadSummary);
+const VitalsScreen = lazyScreen(() => import('./screens/vitals.component'));
+const VitalsHistoryScreen = lazyScreen(() => import('./chart/vitals-history.component'));
+const NotesScreen = lazyScreen(() => import('./screens/notes.component'));
+const NoteComposeScreen = lazyScreen(() =>
   import('./screens/notes.component').then((m) => ({ default: m.NoteComposeScreen })),
 );
-const QueueScreen = lazy(() => import('./queue/queue.component'));
-const PatientAppointments = lazy(() => import('./appointments/appointments.component'));
-const OrdersScreen = lazy(() => import('./chart/chart-lists.component').then((m) => ({ default: m.OrdersScreen })));
-const ResultsScreen = lazy(() => import('./chart/chart-lists.component').then((m) => ({ default: m.ResultsScreen })));
+const QueueScreen = lazyScreen(() => import('./queue/queue.component'));
+const PatientAppointments = lazyScreen(() => import('./appointments/appointments.component'));
+const OrdersScreen = lazyScreen(() => import('./chart/chart-lists.component').then((m) => ({ default: m.OrdersScreen })));
+const ResultsScreen = lazyScreen(() => import('./chart/chart-lists.component').then((m) => ({ default: m.ResultsScreen })));
 import AccessGate from './shell/access-gate.component';
-const EditPatientScreen = lazy(() =>
+import ReauthSheet from './components/reauth-sheet.component';
+const EditPatientScreen = lazyScreen(() =>
   import('./screens/register.component').then((m) => ({ default: m.EditPatientScreen })),
 );
-const RegisterScreen = lazy(() => import('./screens/register.component'));
-const VisitsScreen = lazy(() => import('./chart/visits.component'));
-const ProgramsScreen = lazy(() => import('./chart/programs.component'));
-const FormsScreen = lazy(() => import('./chart/forms.component'));
-const FormFillScreen = lazy(() => import('./chart/forms.component').then((m) => ({ default: m.FormFillScreen })));
-const LabScreen = lazy(() => import('./screens/lab.component'));
-const DispensingScreen = lazy(() => import('./screens/dispensing.component'));
-const WardsScreen = lazy(() => import('./screens/ward.component').then((m) => ({ default: m.WardsScreen })));
-const WardScreen = lazy(() => import('./screens/ward.component').then((m) => ({ default: m.WardScreen })));
-const AllergiesScreen = lazy(() =>
+const RegisterScreen = lazyScreen(() => import('./screens/register.component'));
+const VisitsScreen = lazyScreen(() => import('./chart/visits.component'));
+const ImmunizationsScreen = lazyScreen(() => import('./chart/immunizations.component'));
+const ProgramsScreen = lazyScreen(() => import('./chart/programs.component'));
+const RecordsScreen = lazyScreen(() => import('./chart/records.component'));
+const FormsScreen = lazyScreen(() => import('./chart/forms.component'));
+const FormFillScreen = lazyScreen(() => import('./chart/forms.component').then((m) => ({ default: m.FormFillScreen })));
+const LabScreen = lazyScreen(() => import('./screens/lab.component'));
+const DispensingScreen = lazyScreen(() => import('./screens/dispensing.component'));
+const WardsScreen = lazyScreen(() => import('./screens/ward.component').then((m) => ({ default: m.WardsScreen })));
+const WardScreen = lazyScreen(() => import('./screens/ward.component').then((m) => ({ default: m.WardScreen })));
+const AllergiesScreen = lazyScreen(() =>
   import('./chart/allergies-problems.component').then((m) => ({ default: m.AllergiesScreen })),
 );
-const ProblemsScreen = lazy(() =>
+const ProblemsScreen = lazyScreen(() =>
   import('./chart/allergies-problems.component').then((m) => ({ default: m.ProblemsScreen })),
 );
-const MedicinesScreen = lazy(() => import('./chart/medicines.component'));
-const NewOrderScreen = lazy(() => import('./chart/order-new.component'));
-const Checkout = lazy(() => import('./checkout/checkout.component'));
-const MessagesScreen = lazy(() => import('./messages/messages.component'));
-const ThreadScreen = lazy(() => import('./messages/messages.component').then((m) => ({ default: m.ThreadScreen })));
-const AlertsGallery = lazy(() => import('./design-gallery/alerts-gallery.component'));
-const DesignScreens = lazy(() => import('./design-gallery/screens-gallery.component'));
+const MedicinesScreen = lazyScreen(() => import('./chart/medicines.component'));
+const NewOrderScreen = lazyScreen(() => import('./chart/order-new.component'));
+const Checkout = lazyScreen(() => import('./checkout/checkout.component'));
+const MessagesScreen = lazyScreen(() => import('./messages/messages.component'));
+const ThreadScreen = lazyScreen(() => import('./messages/messages.component').then((m) => ({ default: m.ThreadScreen })));
+const AlertsGallery = lazyScreen(() => import('./design-gallery/alerts-gallery.component'));
+const DesignScreens = lazyScreen(() => import('./design-gallery/screens-gallery.component'));
+
+// TASK-0044 #1: the chart screens' code, fetched in idle time once a chart opens online (prefetchChartScreens), so a
+// connection lost mid-visit doesn't strand the clinician on the summary. Same import() calls as the routes (same chunks).
+registerChartPrefetch(
+  () => import('./screens/vitals.component'),
+  () => import('./chart/vitals-history.component'),
+  () => import('./screens/notes.component'),
+  () => import('./chart/chart-lists.component'),
+  () => import('./chart/medicines.component'),
+  () => import('./chart/order-new.component'),
+  () => import('./chart/visits.component'),
+  () => import('./chart/allergies-problems.component'),
+  () => import('./chart/immunizations.component'),
+  () => import('./appointments/appointments.component'),
+  // TASK-0056: the assistant sheet's code is no longer in the shell chunk; fetch it with the chart screens
+  () => assistantPart.preload(),
+);
+
+/** TASK-0044 #1: one error boundary per screen (reset on route change) + a visible loading state. */
+function ScreenFrame({ children }: { children: React.ReactNode }) {
+  const { pathname, search, hash } = useLocation();
+  // TASK-0051: opened straight onto a chart screen or sheet (deep link, cold start): put its parents under it, so the
+  // phone's Back goes up (sheet -> summary -> patient list) instead of out of the app. Before the trail is recorded.
+  useColdStartBackStack(pathname, search, hash, useHref('/'));
+  // BUG-0083: remember which path each history entry showed, for the app-bar "Back to <parent>" chevrons
+  // (TASK-0051: with the query, so a link-opened sheet knows whether the plain summary is under it)
+  useHistoryTrail(pathname, search);
+  return (
+    // BUG-0069: loading and "not on this phone yet" show inside the app shell (title, back, patient banner, tab bar)
+    <ScreenBoundary resetKey={pathname} frame={(content) => <ScreenFallbackShell earlyReads={false}>{content}</ScreenFallbackShell>}>
+      <Suspense
+        fallback={
+          <ScreenFallbackShell>
+            <ScreenLoading />
+          </ScreenFallbackShell>
+        }
+      >
+        {children}
+      </Suspense>
+    </ScreenBoundary>
+  );
+}
 
 function WithPatient({ render }: { render: (uuid: string) => React.ReactElement }) {
   const { patientUuid } = useParams();
@@ -71,6 +123,7 @@ export default function Root() {
     <BrowserRouter basename={`${window.getOpenmrsSpaBase()}agenticmrs`}>
       <Suspense fallback={null}>
         <AccessGate>
+          <ScreenFrame>
           <Routes>
             <Route path="today" element={<TodayScreen />} />
             <Route path="patients" element={<PatientsScreen />} />
@@ -123,9 +176,14 @@ export default function Root() {
             <Route path="ward" element={<WardsScreen />} />
             <Route path="ward/:wardUuid" element={<WardScreen />} />
             <Route
+              path="patient/:patientUuid/immunizations"
+              element={<WithPatient render={(u) => <ImmunizationsScreen patientUuid={u} />} />}
+            />
+            <Route
               path="patient/:patientUuid/visits"
               element={<WithPatient render={(u) => <VisitsScreen patientUuid={u} />} />}
             />
+            <Route path="patient/:patientUuid/records" element={<WithPatient render={(u) => <RecordsScreen patientUuid={u} />} />} />
             <Route
               path="patient/:patientUuid/programs"
               element={<WithPatient render={(u) => <ProgramsScreen patientUuid={u} />} />}
@@ -159,6 +217,9 @@ export default function Root() {
             <Route path="design/:screen" element={<DesignScreens />} />
             <Route path="*" element={<Navigate to="/today" replace />} />
           </Routes>
+          </ScreenFrame>
+          {/* TASK-0052: "Sign in again" over any screen when a save's check got 401 (the form stays) */}
+          <ReauthSheet />
         </AccessGate>
       </Suspense>
     </BrowserRouter>

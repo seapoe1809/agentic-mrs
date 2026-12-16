@@ -5,13 +5,16 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import useSWR from 'swr';
-import { restBaseUrl } from '@openmrs/esm-framework';
+import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
+import type { AgenticConfig, LabSetConfig } from '../config-schema';
 import { openmrsFetch } from '../utils/server-text';
 import { type TrackedResult, useTrackedSWR } from './use-tracked-swr';
 import { type OrderItem, mapOrder } from './chart-lists.resource';
 import { PAGE_SIZE, type PagedResult, usePagedSWR } from './paging';
+import { saveOnceAndRenew } from '../utils/client-uuid';
+import { ownedBy, verifyEncounter } from './verify.resource';
 
 // Placing and stopping orders on the phone (TASK-0020, W-21; owner go-ahead 2026-12-04). Same REST shape as the O3
 // order basket: ONE POST /encounter (encounter type "Order") carrying the order(s), in the active visit, with the
@@ -42,7 +45,12 @@ export interface OrdersConfig {
   testOrderTypeUuid: string;
 }
 
-type Raw = Partial<Record<'drugDosingUnits' | 'drugRoutes' | 'orderFrequencies' | 'durationUnits' | 'drugDispensingUnits', Array<{ uuid: string; display: string }>>>;
+type Raw = Partial<
+  Record<
+    'drugDosingUnits' | 'drugRoutes' | 'orderFrequencies' | 'durationUnits' | 'drugDispensingUnits',
+    Array<{ uuid: string; display: string }>
+  >
+>;
 
 const opts = (l: Raw[keyof Raw]) => (l ?? []).map((o) => ({ uuid: o.uuid, display: o.display }));
 
@@ -76,10 +84,32 @@ export function mapLabOrderables(raw: RawSet | undefined): Array<LabTest> {
     .sort((a, b) => a.display.localeCompare(b.display));
 }
 
+/**
+ * TASK-0040: drop unit-duplicate concepts (config labAliases, hidden uuid -> kept uuid, from the knowledgebase lab
+ * catalog) from the orderable list, so "Serum creatinine" is offered once (the kept unit). Results on hidden concepts
+ * still show in Results; only ordering / search hides them.
+ */
+export function withoutLabAliases(tests: Array<LabTest>, aliases: Record<string, string> | undefined): Array<LabTest> {
+  if (!aliases || !Object.keys(aliases).length) {
+    return tests;
+  }
+  return tests.filter((x) => !aliases[x.uuid]);
+}
+
+/** The orderable tests minus the unit duplicates (config labAliases). */
+export function useVisibleLabOrderables(setUuid: string | undefined) {
+  const aliases = useConfig<AgenticConfig>()?.labAliases;
+  const res = useLabOrderables(setUuid);
+  const data = useMemo(() => (res.data ? withoutLabAliases(res.data, aliases) : undefined), [res.data, aliases]);
+  return useMemo(() => ({ ...res, data }), [res, data]);
+}
+
 /** The orderable tests: members of one concept set (config). Filtering by the search text happens on the phone. */
 export function useLabOrderables(setUuid: string | undefined) {
   return useTrackedSWR<RawSet, Array<LabTest>>(
-    setUuid ? `${restBaseUrl}/concept/${setUuid}?v=custom:(uuid,setMembers:(uuid,display,retired,conceptClass:(display)))` : null,
+    setUuid
+      ? `${restBaseUrl}/concept/${setUuid}?v=custom:(uuid,setMembers:(uuid,display,retired,conceptClass:(display)))`
+      : null,
     mapLabOrderables,
   );
 }
@@ -89,7 +119,11 @@ export interface DrugItem {
   display: string;
   strength?: string;
   form?: string;
+  /** BUG-0078: the dosage form's concept uuid (CIEL "Tablet" is also a dose and dispensing unit on the server). */
+  formUuid?: string;
   conceptUuid?: string;
+  /** TASK-0039 #1/#11: the drug's concept name = the generic name ("Amoxicillin"), when the server sends it. */
+  generic?: string;
 }
 
 interface RawDrug {
@@ -97,16 +131,24 @@ interface RawDrug {
   display: string;
   strength?: string | null;
   retired?: boolean;
-  dosageForm?: { display?: string } | null;
-  concept?: { uuid?: string } | null;
+  dosageForm?: { uuid?: string; display?: string } | null;
+  concept?: { uuid?: string; display?: string } | null;
 }
 
-export const DRUG_REP = 'custom:(uuid,display,strength,retired,dosageForm:(display),concept:(uuid))';
+export const DRUG_REP = 'custom:(uuid,display,strength,retired,dosageForm:(uuid,display),concept:(uuid,display))';
 
 export function mapDrugs(raw: { results?: Array<RawDrug> } | undefined): Array<DrugItem> {
   return (raw?.results ?? [])
     .filter((d) => !d.retired)
-    .map((d) => ({ uuid: d.uuid, display: d.display, strength: d.strength ?? undefined, form: d.dosageForm?.display, conceptUuid: d.concept?.uuid }));
+    .map((d) => ({
+      uuid: d.uuid,
+      display: d.display,
+      strength: d.strength ?? undefined,
+      form: d.dosageForm?.display,
+      ...(d.dosageForm?.uuid ? { formUuid: d.dosageForm.uuid } : {}),
+      conceptUuid: d.concept?.uuid,
+      ...(d.concept?.display ? { generic: d.concept.display } : {}),
+    }));
 }
 
 /** Medicines from the server's drug list (formulary). Only searched with 2+ characters. */
@@ -158,6 +200,11 @@ export interface DrugOrderDraft {
   quantityUnits: CodedOption;
   asNeeded: boolean;
   instructions?: string;
+  /**
+   * TASK-0039 #1: the clinician's reason for signing despite an allergy alert ("Allergy alert overridden (Penicillins):
+   * …"). Sent as commentToFulfiller so the pharmacist sees it with the order.
+   */
+  allergyOverride?: string;
 }
 
 export type OrderDraft = LabOrderDraft | DrugOrderDraft;
@@ -167,12 +214,20 @@ export function orderDraftLine(d: OrderDraft): string {
   if (d.kind === 'lab') {
     return d.urgency === 'STAT' ? 'STAT' : 'Routine';
   }
-  return [`${d.dose} ${d.doseUnits.display}`, d.route.display, d.frequency.display, `${d.duration} ${d.durationUnits.display}`, d.asNeeded ? 'as needed' : '']
+  return [
+    `${d.dose} ${d.doseUnits.display}`,
+    d.route.display,
+    d.frequency.display,
+    `${d.duration} ${d.durationUnits.display}`,
+    d.asNeeded ? 'as needed' : '',
+  ]
     .filter(Boolean)
     .join(' · ');
 }
 
 export interface OrderEncounterPayload {
+  /** TASK-0052: client uuid (ADR 0014). */
+  uuid?: string;
   patient: string;
   encounterType: string;
   visit: string;
@@ -188,17 +243,26 @@ interface Ctx {
   providerUuid: string;
   locationUuid?: string;
   cfg: OrdersConfig;
+  /**
+   * TASK-0052 (ADR 0014): client uuids, minted when the form opens and kept across retries: the encounter, and one per
+   * order line in basket order. Core has no duplicate guard for test orders, so only these protect a retry.
+   */
+  uuid?: string;
+  orderUuids?: Array<string>;
 }
+
+const orderUuid = (ctx: Ctx, i: number) => (ctx.orderUuids?.[i] ? { uuid: ctx.orderUuids[i] } : {});
 
 function encounter(ctx: Ctx, order: Record<string, unknown>): OrderEncounterPayload {
   return {
+    ...(ctx.uuid ? { uuid: ctx.uuid } : {}),
     patient: ctx.patientUuid,
     encounterType: ctx.cfg.encounterTypeUuid,
     visit: ctx.visitUuid,
     ...(ctx.locationUuid ? { location: ctx.locationUuid } : {}),
     encounterProviders: [{ provider: ctx.providerUuid, encounterRole: ctx.cfg.encounterRoleUuid }],
     obs: [],
-    orders: [{ patient: ctx.patientUuid, careSetting: ctx.cfg.careSettingUuid, orderer: ctx.providerUuid, ...order }],
+    orders: [{ ...orderUuid(ctx, 0), patient: ctx.patientUuid, careSetting: ctx.cfg.careSettingUuid, orderer: ctx.providerUuid, ...order }],
   };
 }
 
@@ -206,7 +270,13 @@ function encounter(ctx: Ctx, order: Record<string, unknown>): OrderEncounterPayl
 export function buildNewOrderPayload(ctx: Ctx, d: OrderDraft): OrderEncounterPayload {
   const instructions = d.instructions?.trim() ? { instructions: d.instructions.trim() } : {};
   if (d.kind === 'lab') {
-    return encounter(ctx, { action: 'NEW', type: 'testorder', concept: d.test.uuid, urgency: d.urgency, ...instructions });
+    return encounter(ctx, {
+      action: 'NEW',
+      type: 'testorder',
+      concept: d.test.uuid,
+      urgency: d.urgency,
+      ...instructions,
+    });
   }
   return encounter(ctx, {
     ...(d.replaces ? { action: 'REVISE', previousOrder: d.replaces.previousOrder } : { action: 'NEW' }),
@@ -224,6 +294,7 @@ export function buildNewOrderPayload(ctx: Ctx, d: OrderDraft): OrderEncounterPay
     quantityUnits: d.quantityUnits.uuid,
     numRefills: 0,
     ...instructions,
+    ...(d.allergyOverride ? { commentToFulfiller: d.allergyOverride.slice(0, 255) } : {}),
   });
 }
 
@@ -249,7 +320,12 @@ export function buildDiscontinuePayload(ctx: Ctx, o: OrderToStop, reason?: strin
 
 async function postEncounter(payload: OrderEncounterPayload, signal?: AbortSignal) {
   // BUG-0001: callers revalidate with useRevalidatePatient after this resolves (the global swr mutate missed O3's cache).
-  return openmrsFetch(`${restBaseUrl}/encounter`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, signal });
+  return openmrsFetch(`${restBaseUrl}/encounter`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: payload,
+    signal,
+  });
 }
 
 /**
@@ -263,12 +339,42 @@ export function signOrder(payload: OrderEncounterPayload, signal?: AbortSignal) 
 
 /** Reads the order (GET) then posts ONE discontinue encounter. Called ONLY from the "Stop order" confirm tap. */
 export async function discontinueOrder(ctx: Ctx, orderUuid: string, reason?: string, signal?: AbortSignal) {
-  const { data } = await openmrsFetch<{ uuid: string; type?: string; concept?: { uuid?: string }; drug?: { uuid?: string } | null }>(
-    `${restBaseUrl}/order/${orderUuid}?v=full`,
-    { signal },
-  );
+  const { data } = await openmrsFetch<{
+    uuid: string;
+    type?: string;
+    concept?: { uuid?: string };
+    drug?: { uuid?: string } | null;
+  }>(`${restBaseUrl}/order/${orderUuid}?v=full`, { signal });
   const type = data.type === 'drugorder' ? 'drugorder' : 'testorder';
-  return postEncounter(buildDiscontinuePayload(ctx, { uuid: data.uuid, type, conceptUuid: data.concept?.uuid ?? '', drugUuid: data.drug?.uuid }, reason), signal);
+  return postEncounter(
+    buildDiscontinuePayload(
+      ctx,
+      { uuid: data.uuid, type, conceptUuid: data.concept?.uuid ?? '', drugUuid: data.drug?.uuid },
+      reason,
+    ),
+    signal,
+  );
+}
+
+/**
+ * TASK-0052 (ADR 0014): "Stop order" with client uuids (the discontinue encounter and its DISCONTINUE order), the same
+ * on every retry of this stop. A lost reply is read back by the encounter uuid: found for this patient = stopped.
+ * Never resends by itself. `renew` runs after a confirmed stop or a conflict.
+ */
+export async function discontinueOrderOnce(
+  ctx: Omit<Ctx, 'uuid' | 'orderUuids'>,
+  orderUuid: string,
+  reason: string | undefined,
+  ids: { encounterUuid: string; orderUuid: string; renew: () => void },
+  signal?: AbortSignal,
+) {
+  return saveOnceAndRenew(ids.renew, {
+    uuid: ids.encounterUuid,
+    post: () => discontinueOrder({ ...ctx, uuid: ids.encounterUuid, orderUuids: [ids.orderUuid] }, orderUuid, reason, signal),
+    verify: verifyEncounter,
+    sameRecord: ownedBy(ctx.patientUuid),
+    signal,
+  });
 }
 
 // ---------------- matching words to the server's own options (assistant drafts) ----------------
@@ -319,7 +425,9 @@ export function useLabTestsByAnyName(word: string, tests: Array<LabTest> | undef
     q.length >= 2 && tests ? `${restBaseUrl}/concept?q=${encodeURIComponent(q)}&limit=50&v=custom:(uuid)` : null,
     (raw) => new Set((raw?.results ?? []).map((r) => r.uuid)),
   );
-  return { ...res, data: res.data && tests ? tests.filter((t) => res.data!.has(t.uuid)) : undefined } as TrackedResult<Array<LabTest>>;
+  return { ...res, data: res.data && tests ? tests.filter((t) => res.data!.has(t.uuid)) : undefined } as TrackedResult<
+    Array<LabTest>
+  >;
 }
 
 /** Unique match of a test name in the orderable list (exact name first, then the only one containing it). */
@@ -382,8 +490,12 @@ export function orderBody(ctx: Ctx, d: BasketDraft, other: OtherOrderConfig): Re
 }
 
 /** ONE encounter carrying every basket order (one Sign tap, one POST; verified live 2026-12-06). */
-export function buildBasketPayload(ctx: Ctx, drafts: Array<BasketDraft>, other: OtherOrderConfig): OrderEncounterPayload {
-  return { ...encounter(ctx, {}), orders: drafts.map((d) => orderBody(ctx, d, other)) };
+export function buildBasketPayload(
+  ctx: Ctx,
+  drafts: Array<BasketDraft>,
+  other: OtherOrderConfig,
+): OrderEncounterPayload {
+  return { ...encounter(ctx, {}), orders: drafts.map((d, i) => ({ ...orderUuid(ctx, i), ...orderBody({ ...ctx, orderUuids: undefined }, d, other) })) };
 }
 
 /** One line for a basket row. */
@@ -410,6 +522,76 @@ export interface OrderSetItem {
   name: string;
   description?: string;
   members: Array<OrderSetMember>;
+  /** TASK-0040: knowledgebase lab sets carry their sign-off status ("draft" shows a Draft tag). */
+  status?: string;
+  /** TASK-0040: calculated from a member, not ordered (e.g. eGFR from serum creatinine). */
+  derived?: Array<{ label: string; from?: string }>;
+  /** TASK-0040: part of the set clinically but not orderable on this server (shown greyed, never invented). */
+  missing?: Array<string>;
+}
+
+/** TASK-0040: knowledgebase lab sets (config labSets) as order sets: every test a lab member, labels as names. */
+export function labSetsToOrderSets(sets: Array<LabSetConfig> | undefined): Array<OrderSetItem> {
+  return (sets ?? [])
+    .filter((x) => x && x.uuid && x.name && Array.isArray(x.tests) && x.tests.length)
+    .map((x) => ({
+      uuid: x.uuid,
+      name: x.name,
+      ...(x.status ? { status: x.status } : {}),
+      members: x.tests.map((m) => ({ uuid: `${x.uuid}:${m.uuid}`, kind: 'lab' as const, conceptUuid: m.uuid, name: m.label })),
+      derived: (x.derived ?? []).map((d) => ({
+        label: d.label,
+        from: x.tests.find((m) => m.uuid === d.fromUuid)?.label,
+      })),
+      missing: (x.missing ?? []).map((m) => m.label).filter(Boolean),
+    }));
+}
+
+/**
+ * TASK-0040: a server order set member on a unit-duplicate concept is ordered on the kept concept (config labAliases),
+ * once; names from the knowledgebase short names when known.
+ */
+export function aliasSetMembers(
+  sets: Array<OrderSetItem>,
+  aliases: Record<string, string> | undefined,
+  names?: Record<string, string>,
+): Array<OrderSetItem> {
+  if (!aliases || !Object.keys(aliases).length) {
+    return sets;
+  }
+  return sets.map((x) => {
+    const seen = new Set<string>();
+    const members: Array<OrderSetMember> = [];
+    for (const m of x.members) {
+      const kept = m.kind === 'lab' ? aliases[m.conceptUuid] : undefined;
+      const conceptUuid = kept ?? m.conceptUuid;
+      const key = `${m.kind}:${conceptUuid}`;
+      if (m.kind === 'lab' && seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      members.push(kept ? { ...m, conceptUuid, name: names?.[kept] ?? m.name.replace(/\s*\([^)]*\)\s*$/, '') } : m);
+    }
+    return { ...x, members };
+  });
+}
+
+/** Server order sets + knowledgebase lab sets, unit duplicates folded, sorted by name. */
+export function useAllOrderSets(types: { testOrderTypeUuid?: string; drugOrderTypeUuid?: string }) {
+  const config = useConfig<AgenticConfig>();
+  const res = useOrderSets(types);
+  const aliases = config?.labAliases;
+  const names = config?.labDisplayNames;
+  const catalog = config?.labSets;
+  const data = useMemo(() => {
+    if (!res.data) {
+      return undefined;
+    }
+    const kb = labSetsToOrderSets(catalog);
+    const server = aliasSetMembers(res.data, aliases, names).filter((x) => !kb.some((k) => k.uuid === x.uuid));
+    return [...server, ...kb].sort((a, b) => a.name.localeCompare(b.name));
+  }, [res.data, aliases, names, catalog]);
+  return useMemo(() => ({ ...res, data }), [res, data]);
 }
 
 interface RawOrderSet {
@@ -457,7 +639,11 @@ export function mapOrderSets(
         .filter((m) => !m.retired && m.concept?.uuid)
         .map((m) => ({
           uuid: m.uuid,
-          kind: (m.orderType?.uuid === types.drugOrderTypeUuid ? 'drug' : m.orderType?.uuid === types.testOrderTypeUuid ? 'lab' : 'other') as OrderSetMemberKind,
+          kind: (m.orderType?.uuid === types.drugOrderTypeUuid
+            ? 'drug'
+            : m.orderType?.uuid === types.testOrderTypeUuid
+              ? 'lab'
+              : 'other') as OrderSetMemberKind,
           conceptUuid: m.concept!.uuid!,
           name: m.concept!.display ?? '',
           drugUuid: templateDrug(m.orderTemplate),
@@ -477,17 +663,46 @@ export function useOrderSets(types: { testOrderTypeUuid?: string; drugOrderTypeU
 let seq = 0;
 const nextId = () => `b${Date.now().toString(36)}${(seq++).toString(36)}`;
 
+/** TASK-0042 #9: the newest result per concept from a list already loaded (newest first or not), for "Last: …". */
+export function latestByConcept<R extends { conceptUuid?: string; effective?: string }>(
+  results: Array<R> | undefined,
+  conceptUuids: Array<string>,
+): Record<string, R> {
+  const want = new Set(conceptUuids);
+  const out: Record<string, R> = {};
+  for (const r of results ?? []) {
+    const c = r.conceptUuid;
+    if (c && want.has(c) && (!out[c] || (r.effective ?? '') > (out[c].effective ?? ''))) {
+      out[c] = r;
+    }
+  }
+  return out;
+}
+
 /**
  * Order set -> basket lines. Lab members become routine lab drafts; other members become "Other" drafts with the
  * concept's name; medicines stay incomplete until the clinician enters the dose (nothing is suggested or computed).
  */
-export function basketFromSet(set: OrderSetItem): Array<BasketItem> {
-  return set.members.map((m) => {
+export function basketFromSet(set: OrderSetItem, picked?: ReadonlySet<string>): Array<BasketItem> {
+  // TASK-0042 #9: only the members the clinician left ticked (absent = all, as before)
+  return set.members.filter((m) => !picked || picked.has(m.uuid)).map((m) => {
     if (m.kind === 'lab') {
-      return { id: nextId(), fromSet: set.name, draft: { kind: 'lab', test: { uuid: m.conceptUuid, display: m.name }, urgency: 'ROUTINE' } };
+      return {
+        id: nextId(),
+        fromSet: set.name,
+        draft: { kind: 'lab', test: { uuid: m.conceptUuid, display: m.name }, urgency: 'ROUTINE' },
+      };
     }
     if (m.kind === 'drug') {
-      return { id: nextId(), fromSet: set.name, incomplete: { name: m.name, conceptUuid: m.conceptUuid, ...(m.drugUuid ? { drug: { uuid: m.drugUuid, display: m.name } } : {}) } };
+      return {
+        id: nextId(),
+        fromSet: set.name,
+        incomplete: {
+          name: m.name,
+          conceptUuid: m.conceptUuid,
+          ...(m.drugUuid ? { drug: { uuid: m.drugUuid, display: m.name } } : {}),
+        },
+      };
     }
     // neither lab nor medicine: an "Other" order named after the member (no general order type in this distro)
     return { id: nextId(), fromSet: set.name, draft: { kind: 'other', text: m.name, urgency: 'ROUTINE' } };
@@ -530,10 +745,15 @@ export interface DrugDosing {
 
 /** The concept's English short name ("mg" for Milligram), else undefined. */
 export function shortName(c: RawCoded | null | undefined, locale = 'en'): string | undefined {
-  return (c?.names ?? []).find((n) => !n.voided && n.conceptNameType === 'SHORT' && (n.locale ?? '').startsWith(locale))?.name?.trim() || undefined;
+  return (
+    (c?.names ?? [])
+      .find((n) => !n.voided && n.conceptNameType === 'SHORT' && (n.locale ?? '').startsWith(locale))
+      ?.name?.trim() || undefined
+  );
 }
 
-const coded = (c: RawCoded | null | undefined): CodedOption | undefined => (c?.uuid ? { uuid: c.uuid, display: c.display ?? '' } : undefined);
+const coded = (c: RawCoded | null | undefined): CodedOption | undefined =>
+  c?.uuid ? { uuid: c.uuid, display: c.display ?? '' } : undefined;
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
 export interface RawDosing {
@@ -562,7 +782,9 @@ export function mapDosing(o: RawDosing): DrugDosing {
     ...(num(o.duration) !== undefined ? { duration: num(o.duration) } : {}),
     ...(coded(o.durationUnits) ? { durationUnits: coded(o.durationUnits) } : {}),
     ...(num(o.quantity) !== undefined ? { quantity: num(o.quantity) } : {}),
-    ...(qu ? { quantityUnits: { ...qu, ...(shortName(o.quantityUnits) ? { short: shortName(o.quantityUnits) } : {}) } } : {}),
+    ...(qu
+      ? { quantityUnits: { ...qu, ...(shortName(o.quantityUnits) ? { short: shortName(o.quantityUnits) } : {}) } }
+      : {}),
     asNeeded: Boolean(o.asNeeded),
     ...(instructions ? { instructions } : {}),
   };
@@ -654,7 +876,14 @@ export function mapExistingOrder(o: RawFullOrder, now = new Date()): ExistingOrd
     conceptUuid: o.concept?.uuid ?? '',
     conceptName: o.concept?.display ?? '',
     ...(type === 'drugorder' && o.drug?.uuid
-      ? { drug: { uuid: o.drug.uuid, display: o.drug.display ?? o.concept?.display ?? '', strength: o.drug.strength ?? undefined, conceptUuid: o.concept?.uuid } }
+      ? {
+          drug: {
+            uuid: o.drug.uuid,
+            display: o.drug.display ?? o.concept?.display ?? '',
+            strength: o.drug.strength ?? undefined,
+            conceptUuid: o.concept?.uuid,
+          },
+        }
       : {}),
     ...(type === 'drugorder' ? { dosing: mapDosing(o) } : {}),
     urgency: o.urgency,
@@ -669,18 +898,28 @@ export function mapExistingOrder(o: RawFullOrder, now = new Date()): ExistingOrd
 /** Read one order for prefill (only while the New order screen was opened from Renew / Change dose / Order again). */
 export function useExistingOrder(orderUuid: string | undefined): TrackedResult<ExistingOrder> {
   const url = orderUuid ? `${restBaseUrl}/order/${orderUuid}?v=full` : null;
-  const { data, error, isLoading, mutate } = useSWR<{ data: RawFullOrder }, Error>(url ? ['amrs-existing-order', url] : null, () => fetchExistingOrder(url!), {
-    shouldRetryOnError: false,
-    revalidateOnFocus: false,
-  });
+  const { data, error, isLoading, mutate } = useSWR<{ data: RawFullOrder }, Error>(
+    url ? ['amrs-existing-order', url] : null,
+    () => fetchExistingOrder(url!),
+    {
+      shouldRetryOnError: false,
+      revalidateOnFocus: false,
+    },
+  );
   const retry = useCallback(() => {
     mutate();
   }, [mutate]);
-  return { data: data ? mapExistingOrder(data.data) : undefined, error, isLoading: Boolean(url) && isLoading, retry } as TrackedResult<ExistingOrder>;
+  return {
+    data: data ? mapExistingOrder(data.data) : undefined,
+    error,
+    isLoading: Boolean(url) && isLoading,
+    retry,
+  } as TrackedResult<ExistingOrder>;
 }
 
 /** Unit names with their types (v=full gives display only): "mg" for the readable line. Drug orders only. */
-export const UNIT_NAMES_REP = 'custom:(doseUnits:(uuid,display,names:(name,conceptNameType,locale,voided)),quantityUnits:(uuid,display,names:(name,conceptNameType,locale,voided)))';
+export const UNIT_NAMES_REP =
+  'custom:(doseUnits:(uuid,display,names:(name,conceptNameType,locale,voided)),quantityUnits:(uuid,display,names:(name,conceptNameType,locale,voided)))';
 
 /** GET the order in full; for a drug order also its unit names (a second GET; a drug-only rep fails on test orders). */
 export async function fetchExistingOrder(url: string): Promise<{ data: RawFullOrder }> {
@@ -689,8 +928,16 @@ export async function fetchExistingOrder(url: string): Promise<{ data: RawFullOr
     return { data };
   }
   try {
-    const units = await openmrsFetch<Pick<RawFullOrder, 'doseUnits' | 'quantityUnits'>>(url.replace(/\?v=full$/, `?v=${UNIT_NAMES_REP}`));
-    return { data: { ...data, ...(units.data?.doseUnits ? { doseUnits: units.data.doseUnits } : {}), ...(units.data?.quantityUnits ? { quantityUnits: units.data.quantityUnits } : {}) } };
+    const units = await openmrsFetch<Pick<RawFullOrder, 'doseUnits' | 'quantityUnits'>>(
+      url.replace(/\?v=full$/, `?v=${UNIT_NAMES_REP}`),
+    );
+    return {
+      data: {
+        ...data,
+        ...(units.data?.doseUnits ? { doseUnits: units.data.doseUnits } : {}),
+        ...(units.data?.quantityUnits ? { quantityUnits: units.data.quantityUnits } : {}),
+      },
+    };
   } catch {
     return { data }; // the long unit name is fine
   }
@@ -704,24 +951,55 @@ export type PrefillMode = 'renew' | 'change' | 'again';
  * again", or the order ended in the meantime) -> a NEW order with the same values. Returns undefined when a value the
  * server needs is missing (then the clinician fills the form). `otherConceptUuid`: free-text "Other" orders.
  */
-export function draftFromExisting(o: ExistingOrder, mode: PrefillMode, otherConceptUuid?: string): BasketDraft | undefined {
+export function draftFromExisting(
+  o: ExistingOrder,
+  mode: PrefillMode,
+  otherConceptUuid?: string,
+): BasketDraft | undefined {
   if (o.type === 'testorder') {
     if (otherConceptUuid && o.conceptUuid === otherConceptUuid) {
-      return o.instructions ? { kind: 'other', text: o.instructions, urgency: o.urgency === 'STAT' ? 'STAT' : 'ROUTINE' } : undefined;
+      return o.instructions
+        ? { kind: 'other', text: o.instructions, urgency: o.urgency === 'STAT' ? 'STAT' : 'ROUTINE' }
+        : undefined;
     }
     return o.conceptUuid
-      ? { kind: 'lab', test: { uuid: o.conceptUuid, display: o.conceptName }, urgency: o.urgency === 'STAT' ? 'STAT' : 'ROUTINE', ...(o.instructions ? { instructions: o.instructions } : {}) }
+      ? {
+          kind: 'lab',
+          test: { uuid: o.conceptUuid, display: o.conceptName },
+          urgency: o.urgency === 'STAT' ? 'STAT' : 'ROUTINE',
+          ...(o.instructions ? { instructions: o.instructions } : {}),
+        }
       : undefined;
   }
   const d = o.dosing;
-  if (!o.drug || !d || d.dose === undefined || !d.doseUnits || !d.route || !d.frequency || d.duration === undefined || !d.durationUnits || d.quantity === undefined || !d.quantityUnits) {
+  if (
+    !o.drug ||
+    !d ||
+    d.dose === undefined ||
+    !d.doseUnits ||
+    !d.route ||
+    !d.frequency ||
+    d.duration === undefined ||
+    !d.durationUnits ||
+    d.quantity === undefined ||
+    !d.quantityUnits
+  ) {
     return undefined;
   }
   // keep the short unit name ("mg") for the readable line; only the uuid is sent
   const plain = <C extends CodedOption>(c: C): C => ({ ...c });
   return {
     kind: 'drug',
-    ...(mode !== 'again' && o.active ? { replaces: { mode: mode === 'change' ? 'change' : 'renew', previousOrder: o.uuid, was: dosingLine(d), ...(o.expires ? { ends: o.expires } : {}) } } : {}),
+    ...(mode !== 'again' && o.active
+      ? {
+          replaces: {
+            mode: mode === 'change' ? 'change' : 'renew',
+            previousOrder: o.uuid,
+            was: dosingLine(d),
+            ...(o.expires ? { ends: o.expires } : {}),
+          },
+        }
+      : {}),
     drug: o.drug,
     dose: d.dose,
     doseUnits: plain(d.doseUnits),
@@ -750,11 +1028,9 @@ export const PAST_ORDER_REP =
   'custom:(uuid,orderNumber,display,dateActivated,autoExpireDate,dateStopped,urgency,action,fulfillerStatus,instructions,voided,orderType:(uuid,display),concept:(uuid,display),orderer:(display),encounter:(uuid),previousOrder:(uuid))';
 
 /** Ended (stopped or expired) within `days` before now, newest end first; DISCONTINUE records and voided rows dropped. */
-export function pastWithin<T extends { action?: string; voided?: boolean; dateStopped?: string | null; autoExpireDate?: string | null }>(
-  rows: Array<T>,
-  days: number,
-  now = new Date(),
-): Array<T & { ended: string }> {
+export function pastWithin<
+  T extends { action?: string; voided?: boolean; dateStopped?: string | null; autoExpireDate?: string | null },
+>(rows: Array<T>, days: number, now = new Date()): Array<T & { ended: string }> {
   const t = now.getTime();
   const from = t - days * 86_400_000;
   return rows
@@ -780,15 +1056,30 @@ export interface PastOrderItem extends OrderItem {
 type RawPast = Parameters<typeof mapOrder>[0] & { voided?: boolean; previousOrder?: { uuid?: string } | null };
 
 export function mapPastOrders(rows: Array<RawPast>, days: number, now = new Date()): Array<PastOrderItem> {
-  const replacedIds = new Set(rows.filter((o) => !o.voided && o.previousOrder?.uuid && o.action !== 'DISCONTINUE').map((o) => o.previousOrder!.uuid!));
-  return pastWithin(rows, days, now).map((o) => ({ ...mapOrder(o), ended: o.ended, stopped: Boolean(o.dateStopped), replaced: replacedIds.has(o.uuid) }));
+  const replacedIds = new Set(
+    rows
+      .filter((o) => !o.voided && o.previousOrder?.uuid && o.action !== 'DISCONTINUE')
+      .map((o) => o.previousOrder!.uuid!),
+  );
+  return pastWithin(rows, days, now).map((o) => ({
+    ...mapOrder(o),
+    ended: o.ended,
+    stopped: Boolean(o.dateStopped),
+    replaced: replacedIds.has(o.uuid),
+  }));
 }
 
 /**
  * Orders that ended in the last `days` days, every type, one care setting (same query shape as the O3 orders app's
  * "status=any"). Loaded only while the Past segment is open (enabled).
  */
-export function usePastOrders(patientUuid: string, careSettingUuid: string | undefined, days = 30, enabled = true, maxPages = 5): PagedResult<Array<PastOrderItem>> {
+export function usePastOrders(
+  patientUuid: string,
+  careSettingUuid: string | undefined,
+  days = 30,
+  enabled = true,
+  maxPages = 5,
+): PagedResult<Array<PastOrderItem>> {
   return usePagedSWR<RawPast, Array<PastOrderItem>>(
     enabled && patientUuid && careSettingUuid
       ? `${restBaseUrl}/order?patient=${patientUuid}&careSetting=${careSettingUuid}&status=any&limit=${PAGE_SIZE}&totalCount=true&v=${PAST_ORDER_REP}`
@@ -797,4 +1088,65 @@ export function usePastOrders(patientUuid: string, careSettingUuid: string | und
     maxPages,
     (rows) => mapPastOrders(rows, days),
   );
+}
+
+// ---------------- TASK-0039 #12: lab search ranking + knowledgebase display names ----------------
+
+/** The test with the knowledgebase short name as `display` and the server's name kept in `fullName`. */
+export function withLabDisplayName<T extends { uuid: string; display: string }>(
+  x: T,
+  names: Record<string, string> | undefined,
+): T & { fullName?: string } {
+  const short = names?.[x.uuid];
+  if (!short) {
+    return x;
+  }
+  // `common`: the knowledgebase lists it (the clinic's own lab list): ranked first among equal matches
+  return short.toLowerCase() !== x.display.toLowerCase()
+    ? { ...x, display: short, fullName: x.display, common: true }
+    : { ...x, common: true };
+}
+
+/**
+ * Tests whose short or full name contains the words, best first: exact name, then a name that STARTS with the words,
+ * then a word in the name that starts with them ("creat" -> "Serum creatinine" before "Creatine kinase"? both start a
+ * word: then shorter names first), then anything containing them. Display ranking only.
+ */
+export function rankLabMatches<T extends { display: string; fullName?: string; common?: boolean }>(
+  tests: Array<T>,
+  query: string,
+  max = 30,
+): Array<T> {
+  const q = query.trim().toLowerCase();
+  if (q.length < 2) {
+    return [];
+  }
+  const score = (name: string): number => {
+    const n = name.toLowerCase();
+    if (n === q) {
+      return 0;
+    }
+    if (n.startsWith(q)) {
+      return 1;
+    }
+    if (new RegExp(`(^|[^a-z0-9])${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(n)) {
+      return 2;
+    }
+    return n.includes(q) ? 3 : 9;
+  };
+  // exact name; then any word starting with the words (the knowledgebase's common tests first); then the rest
+  const tier = (sc: number) => (sc === 0 ? 0 : sc < 3 ? 1 : 2);
+  return tests
+    .map((x) => ({ x, s: Math.min(score(x.display), x.fullName ? score(x.fullName) + 0.5 : 9) }))
+    .filter((r) => r.s < 9)
+    .sort(
+      (a, b) =>
+        tier(a.s) - tier(b.s) ||
+        Number(Boolean(b.x.common)) - Number(Boolean(a.x.common)) ||
+        a.s - b.s ||
+        a.x.display.length - b.x.display.length ||
+        a.x.display.localeCompare(b.x.display),
+    )
+    .slice(0, max)
+    .map((r) => r.x);
 }

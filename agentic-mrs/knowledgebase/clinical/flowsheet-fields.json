@@ -100,6 +100,21 @@
           "min": 20,
           "max": 250,
           "unit": "cm"
+        },
+        {
+          "id": "headCircumference",
+          "label": "Head circumference",
+          "type": "number",
+          "concept": "5314AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "unit": "cm",
+          "min": 10,
+          "max": 100,
+          "decimals": 1,
+          "maxAgeMonths": 24,
+          "enabled": true,
+          "order": 3,
+          "status": "draft",
+          "note": "TASK-0038 #5 (2026-12-09): CIEL 5314 Head circumference (cm), LOINC 9843-4; entry limits = the concept's absolute range 10-100 cm (docker/initializer/concepts/agenticmrs-growth.csv). Shown only for children under 2 years (maxAgeMonths 24, WHO head circumference-for-age is routinely plotted to 24 months). DRAFT: needs clinical sign-off (age limit, entry limits) before clinical use."
         }
       ]
     },

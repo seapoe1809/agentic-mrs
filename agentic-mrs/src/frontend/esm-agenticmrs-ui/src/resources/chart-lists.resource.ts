@@ -157,12 +157,20 @@ export interface ResultsPages {
   isLoading: boolean;
   /** Loading the next page after "Show more". */
   loadingMore: boolean;
+  /**
+   * BUG-0077: the list on screen came from the cache and the server is being asked again (screen opened, app back in
+   * focus, reconnect). An empty cached list must not be read as "no results" while this is true.
+   */
+  refreshing?: boolean;
   /** Another page exists on the server. */
   hasMore: boolean;
   loadMore: () => void;
   retry: () => void;
   savedAt?: Date;
 }
+
+/** BUG-0077: lab results are asked again when the app comes back into focus, at most this often. */
+export const RESULTS_FOCUS_THROTTLE_MS = 10_000;
 
 /**
  * A patient's lab results, newest first, one FHIR page (50) at a time through link[next]: "Show more" fetches the
@@ -183,7 +191,20 @@ export function usePatientLabResults(patientUuid: string, pageSize = 50): Result
       return next ? wsPath(next) : null;
     },
     (url: string) => openmrsFetch<Bundle>(url).then((r) => r.data),
-    { onSuccess: () => setSavedAt(new Date()), shouldRetryOnError: false, revalidateFirstPage: false },
+    // BUG-0077: `revalidateFirstPage: false` made every revalidation (mount, focus, reconnect) reuse the cached first
+    // page, so a result saved on another phone (lab tech) never showed until a reload. The first page (newest
+    // results) is always asked again; only "Show more" pages stay cached. O3's SWR provider turns focus/reconnect
+    // revalidation off (openmrsComponentDecorator); results are a safety read, so back in the app = ask again
+    // (at most every RESULTS_FOCUS_THROTTLE_MS).
+    {
+      onSuccess: () => setSavedAt(new Date()),
+      shouldRetryOnError: false,
+      revalidateFirstPage: true,
+      revalidateIfStale: true,
+      revalidateOnFocus: true,
+      revalidateOnReconnect: true,
+      focusThrottleInterval: RESULTS_FOCUS_THROTTLE_MS,
+    },
   );
   const items = data?.flatMap((b) => (b.entry ?? []).map((e) => e.resource).filter(Boolean) as Array<FhirLab>).map(mapResult);
   const last = data?.[data.length - 1];
@@ -200,6 +221,7 @@ export function usePatientLabResults(patientUuid: string, pageSize = 50): Result
     error,
     isLoading: Boolean(patientUuid) && isLoading,
     loadingMore: isValidating && Boolean(data) && size > (data?.length ?? 0),
+    refreshing: isValidating && Boolean(data) && size <= (data?.length ?? 0),
     hasMore,
     loadMore,
     retry,

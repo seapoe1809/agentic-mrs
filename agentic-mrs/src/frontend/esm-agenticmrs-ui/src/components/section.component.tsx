@@ -9,6 +9,7 @@ import React from 'react';
 import { useTranslation } from '../utils/i18n';
 import dayjs from 'dayjs';
 import { Alert } from './alert.component';
+import { useOnline } from '../hooks/useOnline';
 import { Button } from '../kit/primitives.component';
 import { SectionHead, Skeleton } from '../kit/collections.component';
 import styles from './section.scss';
@@ -67,11 +68,14 @@ export function SectionSkeleton({ lines = 3, label }: { lines?: number; label: s
 /** Copy guide 3.1: what happened, then what to do. Retry is a real 44 px pill. Uses the one alert design. */
 export function SectionError({ message, onRetry, blocking = false }: { message: string; onRetry: () => void; blocking?: boolean }) {
   const { t } = useTranslation();
+  // TASK-0044 #3: offline, "Try again" cannot work yet; say why and that it reloads by itself (SWR revalidates every
+  // mounted key on reconnect). Try again stays for the moment the connection is back.
+  const online = useOnline();
   return (
     <Alert
       level={blocking ? 'critical' : 'warning'}
       role={blocking ? 'alert' : 'status'}
-      title={message}
+      title={online ? message : t('sectionOfflineNotLoaded', "Not loaded before the connection dropped. It loads again when you're back online.")}
       actions={
         <Button variant="moss" onClick={onRetry}>
           {t('tryAgain', 'Try again')}

@@ -1,0 +1,53 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+
+// TASK-0048: guardian line (header) and the "Parent or guardian" block in Family. 48 px targets; the call link is
+// its own target beside the name, never nested in it.
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--hairline);
+}
+.row > button {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-top: 0 !important;
+}
+.call {
+  flex: none;
+  min-height: 48px;
+  white-space: nowrap;
+}
+.noPhone {
+  flex: none;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+.block {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.blockHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

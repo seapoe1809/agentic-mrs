@@ -41,6 +41,8 @@ import {
 } from '../resources/dispensing.resource';
 import { OfflineNote, type SaveError, SaveErrorAlert, toSaveError } from '../patient-summary/edit-common';
 import { formatClinicalDateTime } from '../utils/format';
+import { isForbidden } from '../utils/errors';
+import { useAppAccess } from '../shell/app-access';
 import editStyles from '../patient-summary/summary-edit.scss';
 
 type Loaded<T> = { data?: T; error?: Error; isLoading: boolean; retry: () => void };
@@ -77,6 +79,16 @@ export function useDispenseStatusWord() {
 
 function AllergyLine({ allergies }: { allergies: Loaded<Array<AllergyItem>> }) {
   const { t } = useTranslation();
+  if (allergies.error && isForbidden(allergies.error)) {
+    // L-12: the server refused the allergy read; retrying cannot help, so no Try again. Safety: say what to do.
+    return (
+      <Alert
+        level="warning"
+        role="status"
+        title={t('dispAllergiesForbidden', "You can't see this patient's allergies. Check them before you dispense.")}
+      />
+    );
+  }
   if (allergies.error) {
     return (
       <Alert
@@ -118,8 +130,10 @@ function PrescriptionSheet({
   onDispense,
   onStatusChange,
   onRetryStatus,
+  canOpenPatient = true,
 }: {
   item: Prescription | null;
+  canOpenPatient?: boolean;
   onClose: () => void;
   online: boolean;
   can: { dispense: boolean; pause: boolean; close: boolean; substitute: boolean };
@@ -382,9 +396,11 @@ function PrescriptionSheet({
               ))}
             </List>
           ) : null}
-          <Button variant="ghost" size="sm" onClick={() => navigate(`/patient/${encodeURIComponent(p.patientUuid)}/summary`)}>
-            {t('dispOpenPatient', 'Open patient')}
-          </Button>
+          {canOpenPatient ? (
+            <Button variant="ghost" size="sm" onClick={() => navigate(`/patient/${encodeURIComponent(p.patientUuid)}/summary`)}>
+              {t('dispOpenPatient', 'Open patient')}
+            </Button>
+          ) : null}
         </>
       );
     }
@@ -395,7 +411,7 @@ function PrescriptionSheet({
       open={Boolean(p)}
       onClose={onClose}
       title={p?.drug ?? ''}
-      kicker={p ? [p.patientName, p.patientId].filter(Boolean).join(' · ') : undefined}
+      kicker={p ? [p.patientName, p.patientId].filter(Boolean).join(' · ') || t('dispPatientUnknown', 'Patient details not available') : undefined}
       footer={footer}
     >
       {p ? (
@@ -434,6 +450,8 @@ export interface DispensingViewProps {
   onDispense: (p: Prescription, d: DispenseDraft) => Promise<void>;
   onStatusChange: (p: Prescription, kind: 'pause' | 'close', reason: string) => Promise<void>;
   onRetryStatus: (p: Prescription, code: 'ON_HOLD' | 'DECLINED' | null) => Promise<void>;
+  /** L-12: false in limited mode (no patient screens), so the sheet has no "Open patient". */
+  canOpenPatient?: boolean;
   now?: Date;
 }
 
@@ -442,7 +460,7 @@ export interface DispensingViewProps {
  * To dispense → Dispense (quantity in the order's units, optional substitution) → Dispensed; Pause / Close with a
  * reason. Allergies are on every prescription sheet. One write per confirm tap.
  */
-export function DispensingView({ worklist, days, online, can, hooks, valueSets, onDispense, onStatusChange, onRetryStatus, now }: DispensingViewProps) {
+export function DispensingView({ worklist, days, online, can, hooks, valueSets, onDispense, onStatusChange, onRetryStatus, canOpenPatient = true, now }: DispensingViewProps) {
   const { t } = useTranslation();
   const statusWord = useDispenseStatusWord();
   const [tab, setTab] = useState<DispenseStatus>('toDispense');
@@ -454,7 +472,15 @@ export function DispensingView({ worklist, days, online, can, hooks, valueSets, 
   const open = openId ? rows.find((r) => r.uuid === openId) ?? null : null;
 
   let body: React.ReactNode;
-  if (worklist.error) {
+  const forbidden = Boolean(worklist.error && isForbidden(worklist.error));
+  if (forbidden) {
+    // L-12: the server refused the read (no privilege). A plain message, no red error, no retry loop.
+    body = (
+      <Alert level="warning" role="status" title={t('noPrescriptionsAccess', "You don't have access to prescriptions.")}>
+        {t('noPrescriptionsAccessNext', 'Ask your clinic admin if you need it.')}
+      </Alert>
+    );
+  } else if (worklist.error) {
     body = <SectionError blocking message={t('dispFailed', "Prescriptions didn't load. Try again.")} onRetry={worklist.retry} />;
   } else if (!worklist.data) {
     body = <SkeletonList rows={5} label={t('loadingDispensing', 'Loading prescriptions')} />;
@@ -478,12 +504,12 @@ export function DispensingView({ worklist, days, online, can, hooks, valueSets, 
             <ListRow
               key={r.uuid}
               title={r.drug}
-              subtitle={[r.patientName, r.patientId].filter(Boolean).join(' · ')}
+              subtitle={[r.patientName, r.patientId].filter(Boolean).join(' · ') || t('dispPatientUnknown', 'Patient details not available')}
               end={formatClinicalDateTime(r.authored, t, now)}
               endSub={qty(r.quantity) || undefined}
               extra={r.priority === 'stat' ? <AlertBadge level="warning">{t('stat', 'STAT')}</AlertBadge> : undefined}
               onClick={() => setOpenId(r.uuid)}
-              ariaLabel={t('openPrescription', 'Open {{drug}} for {{patient}}', { drug: r.drug, patient: r.patientName, interpolation: { escapeValue: false } })}
+              ariaLabel={t('openPrescription', 'Open {{drug}} for {{patient}}', { drug: r.drug, patient: r.patientName || t('dispPatientUnknown', 'Patient details not available'), interpolation: { escapeValue: false } })}
             />
           ))}
         </List>
@@ -494,6 +520,7 @@ export function DispensingView({ worklist, days, online, can, hooks, valueSets, 
 
   return (
     <AppShell title={t('dispensing', 'Dispensing')} crumb={t('dispCrumb', 'Last {{count}} days', { count: days })}>
+      {forbidden ? null : (
       <ChipFilter<DispenseStatus>
         label={t('dispFilter', 'Prescription status')}
         value={tab}
@@ -504,6 +531,7 @@ export function DispensingView({ worklist, days, online, can, hooks, valueSets, 
           count: worklist.data ? count(k) : undefined,
         }))}
       />
+      )}
       {body}
       <PrescriptionSheet
         item={open}
@@ -515,6 +543,7 @@ export function DispensingView({ worklist, days, online, can, hooks, valueSets, 
         onDispense={onDispense}
         onStatusChange={onStatusChange}
         onRetryStatus={onRetryStatus}
+        canOpenPatient={canOpenPatient}
       />
     </AppShell>
   );
@@ -534,6 +563,7 @@ export default function DispensingScreen() {
   const online = useOnline();
   const show = useShowButton();
   const revalidate = useRevalidate();
+  const access = useAppAccess();
   const days = config.dispensing?.days ?? 90;
   const worklist = useDispensingWorklist(days, config.paging?.listMaxPages);
   const who = { providerUuid: session?.currentProvider?.uuid, locationUuid: session?.sessionLocation?.uuid };
@@ -564,6 +594,7 @@ export default function DispensingScreen() {
       }}
       hooks={{ useAllergies, useValueSet, useSubstitutes }}
       valueSets={{ ...DEFAULT_VALUE_SETS, ...(config.dispensing?.valueSets ?? {}) }}
+      canOpenPatient={access.allowed('/patient/x/summary')}
       onDispense={async (p, d) => {
         try {
           await saveDispense(p, d, who);

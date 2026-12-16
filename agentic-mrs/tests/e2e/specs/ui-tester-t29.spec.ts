@@ -661,8 +661,8 @@ test.describe('ui-tester t29 care plan @uitester @t29', () => {
         if ([PCP_TYPE, PROXY_TYPE, SPECIALIST_TYPE].includes(r.relationshipType.uuid) && new Date(r.auditInfo?.dateCreated ?? 0).getTime() >= started - 5000) {
           await api.delete(`${REST}/relationship/${r.uuid}`);
         }
-        // a pre-existing PCP that the test ended: reopen it
-        if (r.relationshipType.uuid === PCP_TYPE && new Date(r.auditInfo?.dateCreated ?? 0).getTime() < started - 5000 && r.endDate && new Date(r.auditInfo?.dateChanged ?? 0).getTime() >= started - 5000) {
+        // a pre-existing PCP or proxy that the test ended (replace = end the old one): reopen it
+        if ([PCP_TYPE, PROXY_TYPE].includes(r.relationshipType.uuid) && new Date(r.auditInfo?.dateCreated ?? 0).getTime() < started - 5000 && r.endDate && new Date(r.auditInfo?.dateChanged ?? 0).getTime() >= started - 5000) {
           await api.post(`${REST}/relationship/${r.uuid}`, { data: { endDate: null } });
         }
       }
@@ -683,7 +683,11 @@ test.describe('ui-tester t29 care plan @uitester @t29', () => {
     await proxy.getByRole('button', { name: 'Save' }).dblclick();
     await expect(page.getByText('Saved.', { exact: true }).first()).toBeVisible();
     await page.waitForTimeout(800);
-    expect(ids(app.writes), 'double tap on Save (proxy)').toEqual(['POST /ws/rest/v1/relationship']);
+    // one new proxy; if the patient already had one, the app ends it first (one active proxy), never twice
+    expect(ids(app.writes).filter((w) => w === 'POST /ws/rest/v1/relationship'), 'double tap on Save (proxy)').toEqual(['POST /ws/rest/v1/relationship']);
+    expect(ids(app.writes).filter((w) => w !== 'POST /ws/rest/v1/relationship'), 'proxy: only an end of the previous one').toEqual(
+      ids(app.writes).filter((w) => w === 'POST /ws/rest/v1/relationship/:id').slice(0, 1),
+    );
     await expect(page.locator('#amrs-careteam').getByRole('group', { name: 'Health care proxy' }) /* TASK-0036 #9: Care team section */).toContainText(other.name);
 
     // specialist

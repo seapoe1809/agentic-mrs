@@ -107,7 +107,7 @@ describe('TASK-0034 item 2: move a note to another episode', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[0][0]).toBe('/ws/rest/v1/agenticmrs/episodeencounter');
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', body: { episode: 'ep-b', encounter: 'enc-1' } });
-    expect(fetchMock.mock.calls[1]).toEqual(['/ws/rest/v1/agenticmrs/episodeencounter/l1?reason=Moved%20to%20another%20episode', { method: 'DELETE' }]);
+    expect(fetchMock.mock.calls[1]).toEqual(['/ws/rest/v1/agenticmrs/episodeencounter/l1?reason=moved%20to%20Diabetes%20review', { method: 'DELETE' }]);
     expect(fetchMock.mock.calls[1][0]).not.toMatch(/purge/);
   });
 
@@ -122,7 +122,7 @@ describe('TASK-0034 item 2: move a note to another episode', () => {
     expect(fetchMock.mock.calls[0][0]).toContain('reason=Removed%20from%20episode');
     fetchMock.mockClear();
     await moveEncounterToEpisode(chartCfg, 'enc-1', 'ep-b', links, [EP_A, EP_B]);
-    expect(fetchMock.mock.calls.map((c) => [c[0], c[1].method])).toEqual([['/ws/rest/v1/agenticmrs/episodeencounter/l1?reason=Moved%20to%20another%20episode', 'DELETE']]);
+    expect(fetchMock.mock.calls.map((c) => [c[0], c[1].method])).toEqual([['/ws/rest/v1/agenticmrs/episodeencounter/l1?reason=moved%20to%20Diabetes%20review', 'DELETE']]);
   });
 
   it('the episode rule: an explicit link wins, else the most recent episode whose dates contain the note', () => {
@@ -180,6 +180,9 @@ describe('TASK-0034 item 2: move a note to another episode', () => {
     };
     const { unmount } = renderInApp(<NotesListView {...props} />, `/patient/${PATIENT_UUID}/notes`);
     expect(screen.queryByRole('button', { name: /^Move note from/ })).not.toBeInTheDocument();
+    // TASK-0038 follow-up: one note in an episode group reads "1 note", not "1 notes"
+    expect(screen.getAllByText(/\b1 note\b/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/\b1 notes\b/)).not.toBeInTheDocument();
     unmount();
     const onMoveNote = jest.fn(() => Promise.resolve());
     renderInApp(<NotesListView {...props} onMoveNote={onMoveNote} />, `/patient/${PATIENT_UUID}/notes`);
@@ -265,7 +268,9 @@ describe('TASK-0034 item 3: add a person who is not a patient here', () => {
     await userEvent.click(within(dlg).getByRole('button', { name: 'Add and link' }));
     await waitFor(() => expect(onLink).toHaveBeenCalledTimes(2));
     expect(onCreatePerson).toHaveBeenCalledTimes(1);
-    expect(onLink).toHaveBeenLastCalledWith(expect.objectContaining({ uuid: 'new-p', name: 'Ravi Test' }), expect.objectContaining({ typeUuid: 't-sib' }));
+    expect(onLink).toHaveBeenLastCalledWith(expect.objectContaining({ uuid: 'new-p', name: 'Ravi Test' }), expect.objectContaining({ typeUuid: 't-sib' }), expect.any(String));
+    // TASK-0052: the link retry carries the SAME link uuid (one intent)
+    expect(onLink.mock.calls[0][2]).toBe(onLink.mock.calls[1][2]);
     expect(onClose).toHaveBeenCalled();
   });
 });

@@ -110,6 +110,9 @@ describe('VitalsHistoryView', () => {
     const rows = within(screen.getByRole('list', { name: 'Blood pressure' })).getAllByRole('listitem');
     expect(rows[0]).toHaveAccessibleName(/^168\/102 mmHg, High, /);
     expect(screen.getByText('No normal range is set for this patient.')).toBeInTheDocument();
+    // TASK-0038 #14: vitals with no readings wait behind "Show all"
+    expect(screen.queryByRole('button', { name: /Temp/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Show all/ }));
     await userEvent.click(screen.getByRole('button', { name: /Temp/ }));
     expect(screen.getByText('No temperature readings recorded.')).toBeInTheDocument();
   });

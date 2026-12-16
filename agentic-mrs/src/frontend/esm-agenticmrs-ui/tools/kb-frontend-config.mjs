@@ -35,7 +35,44 @@ if (Number.isInteger(decimals)) {
   billing.currencyDecimals = decimals;
 }
 
+// TASK-0039 #1: the drug classes the chart assistant uses (ai-gateway chart_agent.py) feed the order form's allergy
+// check too: one list, two readers. Draft content is copied as well: a flag never blocks, and missing it is the worse
+// failure (clinical sign-off pending; the file's own status says so).
+const allergy = readJson(kb('clinical/allergy-cross-reactivity.json'));
+const allergyClasses = (allergy?.classes ?? [])
+  .filter((c) => c && c.active !== false && typeof c.name === 'string')
+  .map((c) => ({ name: c.name, aliases: c.aliases ?? [], members: c.members ?? [] }));
+
+// TASK-0039 #11: provider attribute types for the printed prescription (credentialed staff, knowledgebase).
+const att = readJson(kb('credentialing/attribute-types.json'));
+const attUuid = (key) => (att?.types ?? []).find((x) => x.key === key)?.uuid ?? '';
+const prescription = {
+  qualificationAttributeTypeUuid: attUuid('qualification'),
+  registrationAttributeTypeUuid: attUuid('license_number'),
+  registrationAuthorityAttributeTypeUuid: attUuid('license_authority'),
+};
+
+// TASK-0039 #12: lab display names from the approved reference-range list ("HbA1c" for CIEL 159644): shown in search,
+// basket and Results, with the full concept name as a sub-line. Concept uuid = CIEL number padded with "A" (kb_sync).
+const ranges = readJson(kb('labs/reference-ranges.json'));
+const labDisplayNames = {};
+for (const r of ranges?.status === 'approved' ? (ranges.ranges ?? []) : []) {
+  if (Number.isInteger(r?.ciel) && typeof r.test === 'string') {
+    const uuid = String(r.ciel) + 'A'.repeat(36 - String(r.ciel).length);
+    labDisplayNames[uuid] ??= r.test;
+  }
+}
+
 const out = resolve(here, '../dist/agenticmrs-ui-config.json');
 mkdirSync(dirname(out), { recursive: true });
-writeFileSync(out, JSON.stringify({ '@agenticmrs/esm-agenticmrs-ui': { billing } }, null, 2) + '\n');
-console.log(`kb-frontend-config: wrote ${out} (${Object.keys(keyValues).length} billing keys)`);
+writeFileSync(
+  out,
+  JSON.stringify(
+    { '@agenticmrs/esm-agenticmrs-ui': { billing, allergyClasses, prescription, labDisplayNames } },
+    null,
+    2,
+  ) + '\n',
+);
+console.log(
+  `kb-frontend-config: wrote ${out} (${Object.keys(keyValues).length} billing keys, ${allergyClasses.length} allergy classes)`,
+);

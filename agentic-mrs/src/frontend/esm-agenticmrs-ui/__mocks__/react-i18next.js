@@ -45,9 +45,18 @@ const useMock = [(k) => k, {}];
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '/': '&#x2F;' };
 const esc = (v, vars) => (vars && vars.interpolation && vars.interpolation.escapeValue === false ? String(v) : String(v).replace(/[&<>"'/]/g, (c) => ESC[c]));
 const interpolate = (str, vars) => (vars ? str.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, n) => (n in vars ? esc(vars[n], vars) : m)) : str);
+// BUG-0084: i18next plurals. With `count`, real i18next picks `<key>_one` / `<key>_other` from en.json and, for a
+// missing key, `defaultValue_one` / `defaultValue_other` from the options; the mock picks from the defaults the same way.
+const PLURAL = new Intl.PluralRules('en');
+const pluralDefault = (dflt, vars) => {
+  if (!vars || vars.count === undefined) return dflt;
+  const n = Number(vars.count);
+  const form = Number.isFinite(n) ? PLURAL.select(n) : 'other';
+  return vars[`defaultValue_${form}`] || dflt;
+};
 useMock.t = (k, o, v) => {
-  if (typeof o === 'string') return interpolate(o, v);
-  return interpolate((o && o.defaultValue) || k, o);
+  if (typeof o === 'string') return interpolate(pluralDefault(o, v), v);
+  return interpolate(pluralDefault((o && o.defaultValue) || k, o), o);
 };
 useMock.i18n = {};
 

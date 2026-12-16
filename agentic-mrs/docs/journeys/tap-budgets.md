@@ -64,10 +64,21 @@ Full journeys (flows, episode-of-care rules) are owned by the Patient Journey ag
 | J5.6 Receipt | **0 taps** (shown automatically) · +1 to share/print | |
 | **Total happy path (no modifiers, cash)** | **4 taps** | |
 
+## J6 Order a lab test + a medicine, sign once (spec: `orders-results.md` "New order"; TASK-0050 step 11, BUG-0078)
+
+| Step | Budget | Notes |
+|---|---|---|
+| J6.1 Chart → Orders → New order | **2 taps** | |
+| J6.2 Lab: focus search (1), pick the test (1) | **2 taps** + typing | |
+| J6.3 Medicine: Meds tab (1; the lab goes in the basket, search has the focus), pick the product (1) | **2 taps** + typing | Dose unit, dispensing unit (the product's form) and route (knowledgebase form -> route) are filled in; the dose field has the focus |
+| J6.4 Dose (typing) + how often (1 chip) + how long (1 chip) | **2 taps** | Quantity worked out (dose × times a day × days), editable. A knowledgebase order sentence chip fills dose + how often in 1 tap |
+| J6.5 Review (1) → Sign (1) | **2 taps [J]** | CPOE signature: human confirmation (CLAUDE.md rule 3) |
+| **Total** | **12 taps** (measured 10; 11 with the docked "Add another" instead of the tab switch) | Was 25 (BUG-0078). Test: `src/chart/bug-0078-order-taps.test.tsx` |
+
 ## J0 Full outpatient visit, nurse + doctor + front desk, one-handed
 
 Unlock (0 + B) → find (1–2) → summary (0) → vitals (2) → checkout (4) = **7–8 taps** plus typing, without notes and orders.
-Notes, orders and results will get budgets when the Patient Journey agent writes those journeys.
+Notes and results will get budgets when the Patient Journey agent writes those journeys; orders: J6.
 
 ## Change log
 

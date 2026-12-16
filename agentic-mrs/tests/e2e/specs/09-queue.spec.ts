@@ -72,8 +72,11 @@ test.describe('queue @queue', () => {
     await expect(call).toBeVisible();
     app.resetTaps();
     await app.tap(call);
-    await expect(page.getByText(`${own!.patient.name} called in.`)).toBeVisible();
+    // TASK-0041 #6: Call in opens the patient's chart (config queue.openChartOnCallIn, default true)
+    await expect(page).toHaveURL(new RegExp(`/patient/${own!.patient.uuid}/`), { timeout: 20_000 });
     expect(app.writesTo(/\/queue-entry\/transition$/)).toHaveLength(1);
+    await app.goto('/queue'); // Back (navigation, not counted as a queue action tap)
+    await page.getByRole('group', { name: 'Queue' }).getByRole('button', { name: new RegExp(`^${own!.queue.display}`) }).click();
     const done = page.getByRole('button', { name: `Done with ${own!.patient.name}` });
     await app.tap(done);
     await expect(page.getByText(`${own!.patient.name} is out of the queue.`)).toBeVisible();

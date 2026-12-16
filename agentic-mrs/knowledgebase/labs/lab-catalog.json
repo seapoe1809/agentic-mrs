@@ -1,0 +1,82 @@
+{
+  "version": "0.1.0",
+  "status": "draft",
+  "description": "TASK-0039 #12 / TASK-0040: how lab tests are offered on the phone. (1) 'aliases': groups of concepts in the live dictionary that measure the SAME analyte and differ only by unit (or by specimen wording); the phone shows 'keep' and hides every 'hide' concept from lab search, sets and the basket. Results recorded on a hidden concept still display (nothing is deleted or retired). 'keep' = the concept that carries the knowledgebase reference range and/or the existing results in this database. (2) 'not_duplicates': look-alike pairs checked and deliberately NOT hidden. (3) 'sets': quick-order lab sets; each test is an orderable concept (uuid), 'derived' items are calculated on the phone (never ordered), 'missing' items have no concept on this server yet (shown greyed, not orderable). Display only: nothing is ordered without the clinician's Sign. Found 2026-12-10 from the live 'Tests Orderability' set (1748a953-d12e-4be1-914c-f6b096c6cdef, 361 concepts walked over REST) and labs/reference-ranges.json; obs counts from the dev database. Needs clinical sign-off (status: approved, approved_by, approved_on) before production. Change -> make kb-check -> make kb-sync (served frontend config, no restart needed).",
+  "sources": [
+    "American Diabetes Association Professional Practice Committee. Standards of Care in Diabetes-2025. Diabetes Care 2025;48(Suppl 1). https://diabetesjournals.org/care/issue/48/Supplement_1",
+    "ADA SOC 2025 Section 4, Comprehensive Medical Evaluation and Assessment of Comorbidities (Table 4.2 laboratory evaluation: A1C, lipid profile, liver tests, UACR, serum creatinine and eGFR). doi:10.2337/dc25-S004",
+    "ADA SOC 2025 Section 6, Glycemic Goals and Hypoglycemia (A1C at least twice a year when at goal, quarterly when therapy changed or not at goal). doi:10.2337/dc25-S006",
+    "ADA SOC 2025 Section 10, Cardiovascular Disease and Risk Management (lipid profile at diagnosis / initial evaluation, 4-12 weeks after starting or changing statin, and annually thereafter). doi:10.2337/dc25-S010",
+    "ADA SOC 2025 Section 11, Chronic Kidney Disease and Risk Management (UACR on a spot urine sample and eGFR at least annually in all people with type 2 diabetes). doi:10.2337/dc25-S011",
+    "RSSDI-ESI Clinical Practice Recommendations for the Management of Type 2 Diabetes Mellitus 2022. Int J Diabetes Dev Ctries 2022;42(Suppl 1):1-143. doi:10.1007/s13410-022-01129-5 (India: fasting and post-prandial plasma glucose with HbA1c for monitoring; annual lipid profile, serum creatinine/eGFR and urine albumin)",
+    "KDIGO 2022 Clinical Practice Guideline for Diabetes Management in Chronic Kidney Disease. Kidney Int 2022;102(5S):S1-S127 (CKD staged by eGFR + albuminuria; screen both at least annually)",
+    "LOINC 9318-7 Albumin/Creatinine [Mass Ratio] in Urine (spot urine ACR). https://loinc.org/9318-7/"
+  ],
+  "aliases": [
+    {
+      "analyte": "Serum creatinine",
+      "keep": { "ciel": 790, "uuid": "790AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "units": "umol/L", "name": "Serum creatinine (umol/L)" },
+      "hide": [
+        { "ciel": 164364, "uuid": "164364AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "units": "mg/dL", "name": "Serum creatinine (mg/dL)" }
+      ],
+      "reason": "Same analyte, unit only. 790 carries the approved adult reference range, the eGFR calculation and all 88 creatinine results in the dev DB; 164364 has 0. Indian labs usually report mg/dL: unit display/conversion is a separate decision (DEFERRED)."
+    },
+    {
+      "analyte": "Serum glucose",
+      "keep": { "ciel": 887, "uuid": "887AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "units": "mg/dl", "name": "Serum glucose" },
+      "hide": [
+        { "ciel": 1458, "uuid": "1458AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "units": "mmol/L", "name": "Serum glucose (mmol)" }
+      ],
+      "reason": "Same analyte, unit only. 887 (mg/dL, the unit Indian and US labs report) carries the approved range and 386 results; 1458 has 0."
+    },
+    {
+      "analyte": "Serum iron",
+      "keep": { "ciel": 159828, "uuid": "159828AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "units": "ug/dL", "name": "Serum iron measurement (ug/dL)" },
+      "hide": [
+        { "ciel": 166396, "uuid": "166396AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "units": "umol/L", "name": "Serum iron measurement (umol/L)" }
+      ],
+      "reason": "Same analyte, unit only; neither has results. ug/dL is the unit Indian and US labs report."
+    },
+    {
+      "analyte": "Total PSA",
+      "keep": { "ciel": 160913, "uuid": "160913AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "units": "ng/mL", "name": "Prostate specific antigen (PSA) measurement (ng/mL)" },
+      "hide": [
+        { "ciel": 168209, "uuid": "ff75ee83-34ba-46f3-8076-153460291e20", "units": "ng/mL", "name": "Total prostate specific antigen (PSA) measurement, serum/plasma (ng/mL)" }
+      ],
+      "reason": "Same analyte and unit; the names differ only by specimen wording. Neither has results; keep the shorter, older CIEL concept."
+    },
+    {
+      "analyte": "Free PSA",
+      "keep": { "ciel": 167894, "uuid": "5d1ca28b-a870-4d37-8d4c-50f50fe17d90", "units": "ng/ml", "name": "Free prostate specific antigen (PSA) measurement (ng/mL)" },
+      "hide": [
+        { "ciel": 168210, "uuid": "7e72dd92-4cab-4b22-a82e-73641f652951", "units": "ng/mL", "name": "Free prostate specific antigen (PSA) measurement, serum/plasma (ng/mL)" }
+      ],
+      "reason": "Same analyte and unit, specimen wording only. Neither has results."
+    }
+  ],
+  "not_duplicates": [
+    { "uuids": ["887AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "160912AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "160914AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"], "reason": "Random vs fasting vs post-prandial glucose: different clinical tests (sampling state), keep all." },
+    { "uuids": ["857AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "163699AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"], "reason": "Blood urea nitrogen (mmol/L) vs urea (mg/dL, calculated): BUN and urea differ by a factor of 2.14, not a unit alias; owner/lab to choose one later." },
+    { "uuids": ["161132AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "161133AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"], "reason": "Measured GFR vs calculated GFR: different tests. The phone derives eGFR from creatinine itself (CKD-EPI 2021)." },
+    { "uuids": ["161481AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "161152AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"], "reason": "Prothrombin time (test) vs PT with INR (panel)." }
+  ],
+  "sets": [
+    {
+      "id": "diabetes-review",
+      "uuid": "750a814a-3ab8-4037-87d4-e2a07e4c1a44",
+      "name": "Diabetes review",
+      "description": "Periodic review of an adult with type 2 diabetes: glycaemic control, kidney (eGFR + albuminuria) and lipids. Typical interval: HbA1c every 3 months until at goal, then every 6 months; creatinine/eGFR, urine ACR and lipid profile at least yearly (ADA SOC 2025 Sections 6, 10, 11; RSSDI-ESI 2022). The clinician picks which tests to tick; all are ticked by default.",
+      "tests": [
+        { "label": "HbA1c", "ciel": 159644, "uuid": "159644AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "units": "%", "why": "Glycaemic control (ADA S6; RSSDI-ESI 2022)" },
+        { "label": "Fasting glucose", "ciel": 160912, "uuid": "160912AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "units": "mg/dL", "why": "Fasting plasma glucose at review (RSSDI-ESI 2022; ADA S4 Table 4.2)" },
+        { "label": "Serum creatinine", "ciel": 790, "uuid": "790AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "units": "umol/L", "why": "Kidney function; eGFR is calculated from it (ADA S11; KDIGO 2022)" },
+        { "label": "Lipid profile", "ciel": 1010, "uuid": "1010AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "units": "", "panel": true, "why": "Total, HDL, LDL, VLDL cholesterol, triglycerides (ADA S10)" },
+        { "label": "Urine ACR (spot)", "uuid": "8530eea9-f3c8-44d5-a560-b7314d878232", "loinc": "9318-7", "units": "mg/g", "why": "Albuminuria screening on a spot urine sample, at least yearly (ADA S11; KDIGO 2022). Local concept with LOINC 9318-7 (TASK-0043 Initializer); no CIEL concept for spot urine ACR in this dictionary." }
+      ],
+      "derived": [
+        { "label": "eGFR", "from_uuid": "790AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "method": "CKD-EPI 2021 (no race term), calculated on the phone (utils/egfr.ts)" }
+      ],
+      "missing": []
+    }
+  ]
+}

@@ -34,8 +34,13 @@ Desktop has a vitals and biometrics table with charts. The phone shows one vital
   - **Empty (one vital):** "No temperature readings recorded."
   - **Capped list:** "Showing the first N of M."
   - **Offline:** AppShell banner; cached readings stay visible.
+  - **Refreshing (BUG-0082):** the screen asks the server for the newest readings when it opens on a cached list, when
+    the app comes back into focus (at most every 10 s) and on **Check again**. Rows already shown stay, with
+    "Checking for new readings…" (role status) above them; a cached empty list shows the skeleton, never "No vitals
+    recorded"; one vital with no rows says "No temperature readings yet. Checking for new readings…".
+  - **Empty (patient)** also offers **Check again** (secondary) next to Record vitals.
 - **Components:** AppShell, PatientHeader, ChipFilter, Section, Card, Sparkline, List/ListRow, AlertBadge, SkeletonList, SectionError, EmptyLine, ListCapNotice.
 - **Code / tests:**
   - `chart/vitals-history.component.tsx`, `resources/vitals-history.resource.ts`.
-  - jest: `chart/vitals-history.test.tsx` (7 tests) plus a tile-tap test in `patient-summary/sections.test.tsx`.
+  - jest: `chart/vitals-history.test.tsx` (7 tests), `bug-0082.test.tsx` (stale first page, refresh, focus) plus a tile-tap test in `patient-summary/sections.test.tsx`.
   - e2e: `tests/e2e/specs/19-vitals-history.spec.ts`.

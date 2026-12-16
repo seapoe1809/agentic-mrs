@@ -20,6 +20,8 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./gateway/agenticmrs-default.conf.template:/etc/nginx/conf-templates/default.conf.template:ro
+      # Server body shared by port 80 and the optional HTTP/2 listener (docker/compose.h2.yml, ADR 0013); the entrypoint renders it to conf.d/agenticmrs-locations.inc
+      - ./gateway/agenticmrs-locations.inc.template:/etc/nginx/templates/agenticmrs-locations.inc.template:ro
   frontend:
     image: openmrs/openmrs-reference-application-3-frontend:nightly@sha256:93e57962d5753abf3b15c400b3d13fa64d17a58bf9caa3f1ab9603b144b3c111
     # Rebrand what config can't reach (page title, PWA manifest, theme-color), then run upstream startup.sh
@@ -40,6 +42,9 @@ services:
       - ./frontend/agenticmrs-startup.sh:/usr/local/bin/agenticmrs-startup.sh:ro
       # Phone landing (TASK-0011): phones go from the O3 home/login to the AgenticMRS app; linked by the startup script
       - ./frontend/agenticmrs-phone-redirect.js:/usr/share/nginx/html/agenticmrs-phone-redirect.js:ro
+      # TASK-0055: "Opening…" boot loader, inlined into index.html by the startup script (with the phone landing script)
+      - ./frontend/agenticmrs-boot.css:/usr/share/nginx/html/agenticmrs-boot.css:ro
+      - ./frontend/agenticmrs-boot.js:/usr/share/nginx/html/agenticmrs-boot.js:ro
       # AgenticMRS mobile screens (TASK-0009). Build first: make ui-build
       - ./frontend/agenticmrs-ui-register.sh:/usr/local/bin/agenticmrs-ui-register.sh:ro
       - ../src/frontend/esm-agenticmrs-ui:/opt/agenticmrs-ui:ro
@@ -62,12 +67,22 @@ services:
       - ./initializer/attributetypes:/openmrs/distribution/openmrs_config/attributetypes/zz-agenticmrs:ro
       # TASK-0024: Vitals+ flowsheet concepts (I/O, POC glucose, GCS, AVPU, orientation, CIWA-Ar); fields: knowledgebase/clinical/flowsheet-fields.json
       - ./initializer/concepts:/openmrs/distribution/openmrs_config/concepts/zz-agenticmrs:ro
+      # TASK-0040: vaccine list = answers of CIEL:984; adds Pentavalent (CIEL 1686) + JE (local) as answers (additive, q-and-a rows)
+      - ./initializer/conceptsets:/openmrs/distribution/openmrs_config/conceptsets/zz-agenticmrs:ro
       # TASK-0031 (ADR 0009): chart data model — episode/care-plan programs, relationship types (PCP, proxy, family)
       - ./initializer/programs:/openmrs/distribution/openmrs_config/programs/zz-agenticmrs:ro
+      # TASK-0043: NP-NCD program workflow + states (draft clinical reference data) and the "Hand-over (SBAR)" encounter type
+      - ./initializer/programworkflows:/openmrs/distribution/openmrs_config/programworkflows/zz-agenticmrs:ro
+      - ./initializer/programworkflowstates:/openmrs/distribution/openmrs_config/programworkflowstates/zz-agenticmrs:ro
+      - ./initializer/encountertypes:/openmrs/distribution/openmrs_config/encountertypes/zz-agenticmrs:ro
       - ./initializer/relationshiptypes:/openmrs/distribution/openmrs_config/relationshiptypes/zz-agenticmrs:ro
       # TASK-0031: agenticmrsepisodes module (table agenticmrs_episode_encounter, REST /agenticmrs/episodeencounter).
       # Built by src/backend-modules/agenticmrs-episodes/build.sh, which copies the .omod into docker/modules/.
-      - ./modules/agenticmrsepisodes-1.0.0.omod:/openmrs/distribution/openmrs_modules/agenticmrsepisodes-1.0.0.omod:ro
+      # 1.1.0 (TASK-0039 item 5): + table agenticmrs_critical_result_ack, REST /agenticmrs/criticalresult(ack); version bump so core runs the new changesets.
+      # 1.1.1 (TASK-0040): + cross-patient critical list, acknowledger person name; no schema change (file name bump only).
+      # 1.2.0 (TASK-0041): + tables agenticmrs_med_review(_item), REST /agenticmrs/medreview.
+      # 1.2.1 (TASK-0043): criticalresult ?category=laboratory; no schema change (file name bump only).
+      - ./modules/agenticmrsepisodes-1.2.1.omod:/openmrs/distribution/openmrs_modules/agenticmrsepisodes-1.2.1.omod:ro
   # SEC[P2|SECRETS|SEC-0007]: DB user/password and MySQL root password default to "openmrs" (upstream env defaults) — inject from a secret store, no defaults, separate root credential
   # SEC[P2|PHI-AT-REST|SEC-0009]: db-data volume unencrypted (no InnoDB/volume encryption), no encrypted backups, backend->db JDBC without TLS
   db:

@@ -13,7 +13,7 @@ import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import type { BannerPatient } from '../components/patient-banner-compact.component';
 import { displayName } from '../components/patient-banner-compact.component';
-import { EmptyLine, SectionError } from '../components/section.component';
+import { EmptyLine, EmptyNote, SectionError } from '../components/section.component';
 import { ListCapNotice } from '../components/paging-notes.component';
 import { List, ListRow, Section, SkeletonList } from '../kit/collections.component';
 import AppShell from '../shell/app-shell.component';
@@ -21,18 +21,24 @@ import PatientHeader from '../screens/patient-header.component';
 import { type ActiveVisit, useActiveVisit } from '../resources/patient-summary.resource';
 import type { PagedResult } from '../resources/paging';
 import { type MedicineRow, collapseRepeats, useMedicineHistory } from '../resources/medicines-history.resource';
-import { type PrefillMode, discontinueOrder, dosingLine, prefillPath, tidyOrderText } from '../resources/orders.resource';
+import { useKeyedClientUuids } from '../hooks/useClientUuid';
+import { type PrefillMode, discontinueOrderOnce, dosingLine, prefillPath, tidyOrderText } from '../resources/orders.resource';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { Button } from '../kit/primitives.component';
 import { PlusIcon } from '../shell/icons.component';
 import { useShowButton } from '../shell/buttons';
-import { OrderText, useOrderBlocker } from './chart-lists.component';
-import { StopMedicineSheet } from '../patient-summary/medications-section.component';
+import { OrderText } from './chart-lists.component';
+import { useOrderBlocker } from './order-blocker';
+import { MedicineActionsSheet, StopMedicineSheet } from '../patient-summary/medications-section.component';
+import { OverflowMenuVertical } from '@carbon/react/icons';
 import { useAssistantDraftEvent } from '../assistant/use-assistant-draft';
 import { useOnline } from '../hooks/useOnline';
 import { useRevalidatePatient } from '../resources/revalidate';
 import { showToast } from '../kit/overlays.component';
 import { formatDisplayDate } from '../utils/format';
+import styles from './chart.scss';
+import { ForThePatientButton, PatientInstructionsSheet } from './patient-instructions.component';
+import { MedReviewStrip } from './med-review-strip.component';
 
 export interface MedicinesViewProps {
   patientUuid: string;
@@ -96,6 +102,9 @@ export function MedicinesView({
   const { t } = useTranslation();
   const rows = medicines.data ?? [];
   const [stopping, setStopping] = useState<MedicineRow | null>(null);
+  // TASK-0038 #8: Change dose and Stop sit in the shared ⋮ sheet (as on the summary); Renew stays on the row
+  const [acting, setActing] = useState<MedicineRow | null>(null);
+  const [patientCopy, setPatientCopy] = useState(false);
   const [stopFromAssistant, setStopFromAssistant] = useState(false);
   // Stopped here: "Stopped" without a Stop button until the list reloads (no second discontinue, BUG-0001)
   const [stoppedIds, setStoppedIds] = useState<Array<string>>([]);
@@ -150,29 +159,20 @@ export function MedicinesView({
       <>
         {focused ? <AlertBadge level="info">{t('fromAssistant', 'From Assistant')}</AlertBadge> : null}
         {stopped ? <AlertBadge level="neutral">{t('orderStoppedWord', 'Stopped')}</AlertBadge> : null}
-        {m.times && m.times > 1 ? <AlertBadge level="neutral">{t('timesN', '×{{count}}', { count: m.times })}</AlertBadge> : null}
         {live && onRenew ? (
           <Button variant="ghost" size="sm" onClick={() => onRenew(m)} aria-label={t('renewNamed', 'Renew {{name}}', name)}>
             {t('renew', 'Renew')}
           </Button>
         ) : null}
-        {live && onChangeDose ? (
-          <Button variant="ghost" size="sm" onClick={() => onChangeDose(m)} aria-label={t('changeDoseNamed', 'Change dose of {{name}}', name)}>
-            {t('changeDose', 'Change dose')}
-          </Button>
-        ) : null}
-        {live && onStop ? (
+        {live && (onChangeDose || onStop) ? (
           <Button
             variant="ghost"
-            size="sm"
-            onClick={() => {
-              setStopFromAssistant(false);
-              setStopping(m);
-            }}
+            iconOnly
+            onClick={() => setActing(m)}
             aria-haspopup="dialog"
-            aria-label={t('stopMedicineNamed', 'Stop {{name}}', name)}
+            aria-label={t('medicineActionsNamed', 'Actions for {{name}}', name)}
           >
-            {t('stop', 'Stop')}
+            <OverflowMenuVertical size={20} aria-hidden="true" />
           </Button>
         ) : null}
         {m.past && onOrderAgain ? (
@@ -182,17 +182,20 @@ export function MedicinesView({
         ) : null}
       </>
     );
-    const hasActions = Boolean(focused || stopped || (m.times && m.times > 1) || (live && (onRenew || onChangeDose || onStop)) || (m.past && onOrderAgain));
+    const hasActions = Boolean(focused || stopped || (live && (onRenew || onChangeDose || onStop)) || (m.past && onOrderAgain));
+    // TASK-0038 #13: repeats are meta text, not a dashed badge
+    const ordered = m.times && m.times > 1 ? t('orderedNTimes', 'Ordered {{count}} times', { count: m.times }) : undefined;
+    const by = m.orderer ? t('orderedByName', 'Ordered by {{name}}', { name: m.orderer, interpolation: { escapeValue: false } }) : undefined;
     return (
       <ListRow
         key={m.uuid}
         id={m.past ? undefined : `amrs-med-${m.uuid}`}
         highlight={focused}
         title={m.name}
-        subtitle={<OrderText line={line} instructions={instructions} meta={m.orderer ? t('orderedByName', 'Ordered by {{name}}', { name: m.orderer, interpolation: { escapeValue: false } }) : undefined} />}
+        subtitle={<OrderText line={line} instructions={instructions} meta={[ordered, by].filter(Boolean).join(' · ') || undefined} />}
         end={endWord}
         extra={hasActions ? actions : undefined}
-        ariaLabel={[focused ? t('fromAssistant', 'From Assistant') : '', m.name, line, instructions, endWord, stopped ? t('orderStoppedWord', 'Stopped') : '', m.times && m.times > 1 ? t('timesSpoken', '{{count}} times', { count: m.times }) : '']
+        ariaLabel={[focused ? t('fromAssistant', 'From Assistant') : '', m.name, line, instructions, endWord, stopped ? t('orderStoppedWord', 'Stopped') : '', ordered ?? '']
           .filter(Boolean)
           .join(', ')}
       />
@@ -222,10 +225,10 @@ export function MedicinesView({
     body = (
       <>
         <Section title={t('activeMedicines', 'Active medicines')} meta={String(active.length)}>
-          {active.length ? <List label={t('activeMedicines', 'Active medicines')}>{active.map(row)}</List> : <EmptyLine>{t('noActiveMedicines', 'No active medicines.')}</EmptyLine>}
+          {active.length ? <List label={t('activeMedicines', 'Active medicines')}>{active.map(row)}</List> : <EmptyNote>{t('noActiveMedicines', 'No active medicines.')}</EmptyNote>}
         </Section>
         <Section title={t('pastMedicines', 'Past medicines')} meta={String(past.length)}>
-          {past.length ? <List label={t('pastMedicines', 'Past medicines')}>{past.map(row)}</List> : <EmptyLine>{t('noPastMedicines', 'No past medicines.')}</EmptyLine>}
+          {past.length ? <List label={t('pastMedicines', 'Past medicines')}>{past.map(row)}</List> : <EmptyNote>{t('noPastMedicines', 'No past medicines.')}</EmptyNote>}
         </Section>
         <ListCapNotice page={medicines.page} onRetry={medicines.retry} what={t('medicinesWord', 'medicines')} />
       </>
@@ -260,7 +263,44 @@ export function MedicinesView({
           }
         />
       ) : null}
+      {/* TASK-0041 #5: "Medicines reviewed by … today" + Review medicines (visit open) */}
+      <MedReviewStrip
+        patientUuid={patientUuid}
+        onChangeDose={
+          onChangeDose
+            ? (id) => {
+                const m = rows.find((r) => r.uuid === id);
+                if (m) {
+                  onChangeDose(m);
+                }
+              }
+            : undefined
+        }
+      />
+      {active.length ? (
+        <div className={styles.patientCopy}>
+          <ForThePatientButton onClick={() => setPatientCopy(true)} />
+        </div>
+      ) : null}
       {body}
+      <PatientInstructionsSheet open={patientCopy} onClose={() => setPatientCopy(false)} patientUuid={patientUuid} patient={patient} />
+      {onChangeDose || onStop ? (
+        <MedicineActionsSheet<MedicineRow>
+          med={acting}
+          line={acting ? lineOf(acting) : undefined}
+          onClose={() => setActing(null)}
+          onChange={onChangeDose}
+          onStop={
+            onStop
+              ? (m) => {
+                  setActing(null);
+                  setStopFromAssistant(false);
+                  setStopping(m);
+                }
+              : undefined
+          }
+        />
+      ) : null}
       {onStop ? (
         <StopMedicineSheet<MedicineRow & { line?: string }>
           med={stopping ? { ...stopping, line: lineOf(stopping) } : null}
@@ -290,6 +330,7 @@ export default function MedicinesScreen({ patientUuid }: { patientUuid: string }
   const visit = useActiveVisit(patientUuid);
   const providerUuid = session?.currentProvider?.uuid;
   const orderBlocked = useOrderBlocker(visit.data === undefined ? undefined : (visit.data?.uuid ?? null), providerUuid);
+  const stopIds = useKeyedClientUuids(patientUuid); // TASK-0052: per medicine being stopped
   const p = patient as { deceasedBoolean?: boolean; deceasedDateTime?: string } | undefined;
   const deceased = Boolean(p?.deceasedBoolean || p?.deceasedDateTime);
   const canOrder = show('order.new') && !deceased;
@@ -308,10 +349,12 @@ export default function MedicinesScreen({ patientUuid }: { patientUuid: string }
           ? undefined
           : async (m, reason) => {
               // same discontinue flow as the summary's Stop (TASK-0022): ONE encounter, from the confirm tap only
-              await discontinueOrder(
+              // TASK-0052: the stop's encounter + DISCONTINUE order uuids, the same on every retry of this stop
+              await discontinueOrderOnce(
                 { patientUuid, visitUuid: visit.data!.uuid, providerUuid: providerUuid!, locationUuid: session?.sessionLocation?.uuid, cfg: config.orders },
                 m.uuid,
                 reason,
+                { encounterUuid: stopIds.get(m.uuid, 'enc'), orderUuid: stopIds.get(m.uuid, 'order'), renew: () => stopIds.renew(m.uuid) },
               );
               await revalidate(patientUuid);
               showToast(t('medicineStopped', 'Medicine stopped.'));

@@ -285,7 +285,9 @@ describe('TASK-0036 Orders list: readable rows, Renew / Change dose, Past (30 da
     expect(screen.queryByText('To change a dose, stop the order and place a new one.')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Renew Acetaminophen 325 mg' }));
     expect(onRenew).toHaveBeenCalledWith(orders[0]);
-    await userEvent.click(screen.getByRole('button', { name: 'Change dose of Acetaminophen 325 mg' }));
+    // TASK-0038 #8: Change dose (and Stop) in the shared ⋮ sheet: one line of controls per row
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Acetaminophen 325 mg' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Change dose of Acetaminophen 325 mg' }));
     expect(onChangeDose).toHaveBeenCalledWith(orders[0]);
     // labs have no Renew / Change dose
     expect(screen.getAllByRole('button', { name: /^Renew / })).toHaveLength(1);
@@ -319,7 +321,7 @@ describe('TASK-0036 Orders list: readable rows, Renew / Change dose, Past (30 da
     ]);
     renderInApp(<OrdersView {...common} orders={ok(orders)} past={ok(past)} onSegmentChange={onSegmentChange} onOrderAgain={onOrderAgain} />, '/patient/p1/orders');
     expect(screen.queryByText('Replaced 1 Dec')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('radio', { name: 'Past (30 days)' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Past' }));
     expect(onSegmentChange).toHaveBeenCalledWith('past');
     expect(screen.getByText('Replaced 1 Dec')).toBeInTheDocument();
     expect(screen.getByText('Ended 6 Dec')).toBeInTheDocument();
@@ -330,7 +332,7 @@ describe('TASK-0036 Orders list: readable rows, Renew / Change dose, Past (30 da
 
   it('Past: empty says why', async () => {
     renderInApp(<OrdersView {...common} orders={ok(orders)} past={ok([])} />, '/patient/p1/orders');
-    await userEvent.click(screen.getByRole('radio', { name: 'Past (30 days)' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Past' }));
     expect(screen.getByText('No orders ended in the last 30 days.')).toBeInTheDocument();
   });
 });
@@ -359,7 +361,8 @@ describe('TASK-0036 Medicines screen: actions + identical past repeats collapse'
     renderInApp(<MedicinesView patientUuid="p1" medicines={ok(rows)} onRenew={onRenew} onChangeDose={jest.fn()} onOrderAgain={onOrderAgain} onAdd={onAdd} />, '/patient/p1/medicines');
     const past = screen.getByRole('list', { name: 'Past medicines' });
     expect(within(past).getAllByRole('listitem')).toHaveLength(1);
-    expect(within(past).getByText('×2')).toBeInTheDocument();
+    expect(within(past).getByText(/Ordered 2 times/)).toBeInTheDocument(); // TASK-0038 #13: meta text, not a badge
+    expect(within(past).queryByText('×2')).not.toBeInTheDocument();
     expect(within(past).getByText('1 Tablet · oral · thrice daily · 30 days')).toBeInTheDocument();
     await userEvent.click(within(past).getByRole('button', { name: 'Order Acetaminophen 325 mg again' }));
     expect(onOrderAgain).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'm-p1' }));

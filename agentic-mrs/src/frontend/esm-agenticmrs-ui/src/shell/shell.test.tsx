@@ -71,7 +71,7 @@ describe('AppShell', () => {
   it('shows the offline banner when offline', () => {
     setOnline(false);
     renderInApp(<AppShell title="Today">x</AppShell>);
-    expect(screen.getByText(/Offline\. You can keep working/)).toBeInTheDocument();
+    expect(screen.getByText(/Offline\. You can read what's already on screen/)).toBeInTheDocument();
   });
 
   it('activeTab matches tab roots and their children only', () => {

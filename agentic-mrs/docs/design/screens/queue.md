@@ -8,8 +8,13 @@ Run a service queue from the phone: see who is with staff and who is waiting, ca
 and add a patient to a queue from their summary. Same REST calls as `@openmrs/esm-service-queues-app`.
 
 ## Personas
-Nurse (triage queue), doctor (consultation queue), front desk (adds patients). Which queue opens first = config
-`queue.defaultQueueUuid` (persona matrix later), else the first queue at the session location.
+Nurse (triage queue), doctor (consultation queue), front desk (adds patients). Which queue opens first (BUG-0085):
+1. the queue this user last picked on this device (if it is at the session location);
+2. else config `queue.defaultQueueByRole`: `[{ roles: [O3 role names], queue: uuid or name }]`, first rule with one of
+   the user's roles and a queue at the location. Default: `Organizational: Doctor` → "Outpatient Consultation",
+   `Organizational: Nurse` → "Outpatient Triage" (O3 reference metadata names; a site renames or replaces them in config);
+3. else `queue.defaultQueueUuid`, else the first queue at the session location.
+The role default is not stored, so a config change applies until the user taps a chip. Chips stay for switching.
 
 ## Queue screen (`agenticmrs/queue`; menu → This app → Queue; Tasks → "Open queue: call in, done")
 1. Chips: one per queue at the session location, with the number waiting.

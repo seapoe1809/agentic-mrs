@@ -10,7 +10,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { openmrsFetch, useSession } from '@openmrs/esm-framework';
 import { AddToQueueSheet, QueueView } from './queue.component';
-import { addToQueue, backendOrder, buildAddToQueuePayload, endQueueEntry, isQueueKey, statusUuid, transitionQueueEntry } from '../resources/queue.resource';
+import { addToQueue, backendOrder, buildAddToQueuePayload, endQueueEntry, endTimeFor, isQueueKey, statusUuid, transitionQueueEntry } from '../resources/queue.resource';
 import { failed, ok } from '../design-gallery/fixtures';
 import { fixtureQueueEntries, fixtureQueues } from '../design-gallery/wire-gallery';
 import { renderInApp } from '../test-utils/render';
@@ -46,6 +46,50 @@ describe('queue resource (W-10)', () => {
   });
 });
 
+describe('BUG-0041: Done right after Call in', () => {
+  const at = new Date('2026-12-10T01:41:53.860Z');
+  const refusal = { response: { status: 400 }, responseBody: { error: { message: '[Invalid Submission]', globalErrors: [{ code: 'queueEntry.endedAt.invalid', message: 'Queue entry endedAt should be after the startedAt date' }] } } };
+
+  it('transition and end times are whole seconds (the DB rounds milliseconds up)', async () => {
+    fetchMock.mockResolvedValue({ data: {} });
+    await transitionQueueEntry('e1', 'st-in', at);
+    expect(fetchMock.mock.calls[0][1].body.transitionDate).toBe('2026-12-10T01:41:53.000Z');
+    expect(endTimeFor(at).toISOString()).toBe('2026-12-10T01:41:53.000Z');
+  });
+
+  it('end is at least 1 s after the listed start', () => {
+    expect(endTimeFor(at, '2026-12-10T01:41:54.000+0000').toISOString()).toBe('2026-12-10T01:41:55.000Z');
+    expect(endTimeFor(at, '2026-12-10T01:41:53.000Z').toISOString()).toBe('2026-12-10T01:41:54.000Z');
+    expect(endTimeFor(at, '2026-12-10T01:30:00.000Z').toISOString()).toBe('2026-12-10T01:41:53.000Z');
+    expect(endTimeFor(at, 'not a date').toISOString()).toBe('2026-12-10T01:41:53.000Z');
+  });
+
+  it('on the "endedAt before startedAt" 400 it reads the stored start and retries once', async () => {
+    fetchMock
+      .mockRejectedValueOnce(refusal)
+      .mockResolvedValueOnce({ data: { uuid: 'e1', startedAt: '2026-12-10T01:41:55.000+0000' } })
+      .mockResolvedValueOnce({ data: {} });
+    await endQueueEntry('e1', at, '2026-12-10T01:41:50.000Z');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[1][0]).toBe('/ws/rest/v1/queue-entry/e1?v=custom:(uuid,startedAt)');
+    expect(fetchMock.mock.calls[2][1].body.endedAt).toBe('2026-12-10T01:41:56.000Z');
+  });
+
+  it('other errors are not retried', async () => {
+    fetchMock.mockRejectedValueOnce({ response: { status: 500 } });
+    await expect(endQueueEntry('e1', at)).rejects.toEqual({ response: { status: 500 } });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a refused change says so in plain words, not "check your connection"', async () => {
+    renderInApp(
+      <QueueView queues={ok(fixtureQueues)} entries={ok(fixtureQueueEntries(now))} selected="q-consult" onSelect={jest.fn()} statusNames={statusNames} online onCallIn={jest.fn()} onDone={jest.fn().mockRejectedValue(refusal)} now={now} />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Done with Ravi Sample' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent("The queue didn't accept the change. Wait a few seconds and try again.");
+  });
+});
+
 describe('Queue screen (W-10)', () => {
   const view = (over: Partial<React.ComponentProps<typeof QueueView>> = {}) => {
     const props = {
@@ -63,6 +107,24 @@ describe('Queue screen (W-10)', () => {
     renderInApp(<QueueView {...props} />, '/queue');
     return props;
   };
+
+  it('TASK-0039 #4: with-staff rows offer "Send to…" (hand-off sheet, priority kept); one tap on Send calls onSend', async () => {
+    const onSend = jest.fn(() => Promise.resolve());
+    view({ sendTo: { handOff: {}, onSend } });
+    const staff = screen.getByRole('heading', { name: 'With staff' }).closest('section')!;
+    const btn = within(staff).getAllByRole('button', { name: /^Send .* to another queue$/ })[0];
+    await userEvent.click(btn);
+    const sheet = screen.getByRole('dialog', { name: 'Send to another queue' });
+    await userEvent.click(within(sheet).getByTestId('send-to-queue'));
+    expect(onSend).toHaveBeenCalledTimes(1);
+    const [entry, args] = (onSend.mock.calls[0] as unknown) as [{ queueUuid: string }, { queue: { uuid: string } }];
+    expect(args.queue.uuid).not.toBe(entry.queueUuid);
+  });
+
+  it('no sendTo prop: no "Send to…" button', () => {
+    view();
+    expect(screen.queryByRole('button', { name: /to another queue$/ })).toBeNull();
+  });
 
   it('one queue at a time: With staff then Waiting in backend order, priority as icon + word', () => {
     view();

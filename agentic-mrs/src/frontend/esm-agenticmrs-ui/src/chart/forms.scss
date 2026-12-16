@@ -143,6 +143,17 @@
   :global(.cds--text-area__wrapper) {
     max-width: 100%;
   }
+  // BUG-0039: the O3 date picker (react-aria segments) paints its "dd / mm / yyyy" placeholder and the separators next
+  // to it in Carbon's $text-disabled (= --ink-4, decorative only: 2.13:1). A format hint is text: --ink-3 (>= 4.5:1 on
+  // the field, light and dark). Real disabled fields keep the disabled colour.
+  [data-placeholder]:not([data-disabled]),
+  [data-readonly]:has(+ [data-placeholder]:not([data-disabled])),
+  [data-placeholder]:not([data-disabled]) + [data-readonly] {
+    color: var(--ink-3) !important;
+  }
+  [class*='__inputGroup___']:has([data-placeholder]:not([data-disabled])) [class*='__separator___'] > span {
+    color: var(--ink-3) !important;
+  }
   :global(.cds--date-picker-container) button {
     min-width: var(--touch);
     min-height: var(--touch);

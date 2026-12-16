@@ -18,11 +18,11 @@ Live gallery (synthetic fixtures, no backend): `${openmrsSpaBase}agenticmrs/desi
 | `.device` app frame, `.screen` padding/gap 14 | `AppShell` | `shell/app-shell.component.tsx` | Content scrolls the page; bars are fixed. 560 px centred column on tablet/desktop |
 | `.appbar.glass` (label + title + avatar `.me`) | `AppBar` (inside `AppShell`) | same | Crumb = location / context; back chevron on patient screens |
 | `.menu.glass` + `.menu-item` + `.switch` | `GlassMenu`, `MenuItem`, `SwitchRow` | `kit/overlays.component.tsx`, `kit/collections.component.tsx` | Avatar menu: Dark mode switch, Settings and account |
-| `.tabbar` > `.seg.glass` + `.seg-ind` + `.seg-btn` | `TabBar` | `shell/app-shell.component.tsx` | App: Today · Patients · **Assistant** · Tasks · More; patient routes: Summary · Vitals · **Assistant** · Notes · Bill (TASK-0013). Links with `aria-current="page"`; Assistant = terracotta pill button; indicator slides (spring, off with reduced motion) |
+| `.tabbar` > `.seg.glass` + `.seg-ind` + `.seg-btn` | `TabBar` | `shell/app-shell.component.tsx` | App: Today · Patients · Queue · **Ask** · Tasks · More (Queue with `queue.callIn`, BUG-0079); patient routes: Summary · Vitals · Results · **Ask** · Orders · Notes (TASK-0022). Links with `aria-current="page"`; Ask = terracotta pill button named "Ask the assistant"; indicator slides (spring, off with reduced motion). BUG-0097: labels are short single words, always visible at default text size (M3 navigation bar / HIG tab bars); six-item bars on <= 430 px: 8 px insets, 4 px track padding, 11 px labels, selected = pill (no bold): 56 px slots at 360. Icons only (names kept) only when a label no longer fits (enlarged text) |
 | `.menu.glass` on a `.sheet` frame (new) | `Drawer` + `NavDrawer` | `kit/overlays.component.tsx`, `shell/nav-drawer.component.tsx` | Top-left menu: left glass drawer, swipe-left/Escape/scrim close, inert page, focus in/out (`../screens/navigation.md`) |
 | `.sheet` full height (new) | `Sheet full` | `kit/overlays.component.tsx` | Scrolling body + docked footer; used by the Assistant (`../screens/assistant.md`) |
 | `.fab` (`.btn-primary.btn-lg`) | `AppShell fab=` + `Button variant="primary" size="lg"` | | One per screen: Today "Find patient" |
-| — (new) bottom dock | `AppShell dock=` | | Glass dock above the tab bar for the Patients search field (16 px, no iOS zoom) |
+| — (new) bottom dock | `AppShell dock=` | | Glass dock above the tab bar for the Patients search field (16 px, no iOS zoom) and, with `ActionDock`, the summary's visit actions (BUG-0079, `thumb-zone.md`) |
 | bottom action bar (sub-screens) | `BottomActionBar` | `components/bottom-action-bar.component.tsx` | Replaces the tab bar on summary / vitals / checkout; primary last and widest |
 | `.card` | `Card` | `kit/primitives.component.tsx` | |
 | `.card-glow` hero + `.bignum` + `.cols` + `.days` | `GlowCard` + `ColumnBars` | `kit/primitives…`, `kit/charts…` | Dark ember in both themes; colours are `--glow-*` tokens (contrast-checked) |
@@ -52,6 +52,19 @@ Live gallery (synthetic fixtures, no backend): `${openmrsSpaBase}agenticmrs/desi
   from the backend's patient-specific concept reference ranges; the kit never holds a clinical number.
 - Stock O3 chrome is hidden on phones while the shell is mounted (`html[data-amrs-shell]`): O3 top nav, help and
   implementer-tools buttons. Dark theme applies only while the shell is mounted (stock O3 stays light, tokens.md §6).
+- 200 % text never makes a screen wider than the phone (WCAG 1.4.4 / 1.4.10, BUG-0086). Form grids use
+  `grid-template-columns: minmax(0, 1fr)` (pairs: `minmax(0, 1fr) minmax(0, 1fr)`), fieldsets get `min-width: 0`, a
+  native `<select>` gets `width: 100%; min-width: 0; max-width: 100%` (its closed text ends in "…"; the open list is the
+  phone's own), chip rows `flex-wrap: wrap` and chip text `overflow-wrap: anywhere`. Rows of buttons stack with a
+  container query in `em` (the row's own text size), not only a `rem` media query.
+  `Segmented` (BUG-0088) is a wrapping flex row of equal segments: each option `flex: 1 1 0`, `min-width: auto` (its
+  longest word) capped by `max-width: 100%`, so it wraps instead of overflowing; inside a `.segBox` size container a
+  rule per `data-need` (em of option text, `segNeedEm`) puts 2 options per row when one row does not fit. Keys follow the
+  WAI-ARIA radio group (one tab stop, arrows / Home / End choose).
+  Never let a button break a word (BUG-0089): `overflow-wrap: anywhere` goes on the text span only, never on a row that
+  holds a button; kit `.btn` resets it to `break-word`; "name + Change" rows wrap (`flex-wrap: wrap`, name
+  `flex: 1 1 12em; min-width: 0`, button `flex: none; white-space: nowrap`). Pills that must wrap (dock, chips) keep
+  `min-width: auto` + `max-width: 100%` + `overflow-wrap: break-word`, not `min-width: 0` / `anywhere`.
 
 ## 3. Screens built on the kit (TASK-0011)
 
@@ -86,3 +99,27 @@ Phones (< 672 px) land on `today` from the O3 home and on `login` from the O3 lo
 New screens: `queue` (app), `patient/:uuid/appointments|orders|results`. Gallery: `appointments-*`, `patient-appointments*`,
 `queue*`, `orders*`, `results*`. Data hooks revalidate through the module's own SWR provider (`useSWRConfig().mutate`):
 O3's component decorator gives each module its own cache, so the global `mutate` from 'swr' does not reach it.
+
+## 5. TASK-0051 additions
+| Component | File | Notes |
+|---|---|---|
+| `SheetSkeleton` | `kit/overlays.component.tsx` | Stand-in for a sheet whose code or first read is on the way (a link such as `summary?open=visit-summary`). Same `Sheet` frame, title and patient line (an empty line keeps its height), the real sheet's footer buttons **disabled**, a `SkeletonList` body (hidden from screen readers), body `aria-busy`, and a polite `role=status` "Loading visit summary" outside the busy body (filled a moment after mount so it is announced). Close works. |
+| `Sheet placeholder` | same | The real sheet that replaces a placeholder appears **in place**: no second slide-in or scrim fade (`.still`), focus goes straight into it, and closing it returns focus to the element that had it before the placeholder. A placeholder closed with no replacement gives focus back itself. Sheets opened later slide in as usual. |
+| `SummarySheetSkeleton` | `patient-summary/summary-sheet-skeleton.component.tsx` | The three `?open=` sheets: visit / discharge summary (full sheet, Share + Print) and admit (content sheet, Request admission [+ Admit now]). Drawn by the loading shell while the summary code downloads, then by the summary while the sheet code or the active-visit read is pending. A sheet is `position: fixed`, so nothing on the page (safety strip included) moves. Reduced motion: no shimmer, no slide (duration tokens). |
+
+
+## 6. TASK-0051 part 2 additions
+| Component | File | Notes |
+|---|---|---|
+| `Sheet routed` / `useBackCloses` | `kit/overlays.component.tsx` | Every open `Sheet` and the `Drawer` take the system Back (gesture, Android back, browser Back): it runs their `onClose` and the screen under them stays. Top-most first. A sheet with typed text asks in its `onClose`. `routed` = the URL opens and closes the sheet (`summary?open=…`): it does not take the Back. Placeholders count as routed. |
+| `SheetSkeleton failed` | same | The read the sheet waits for failed: the same frame (title, patient line, disabled footer) shows a `SectionError` with Try again instead of the skeleton; not busy. Used for `?open=visit-summary` / `discharge-summary` when the active visit does not load ("The visit didn't load. Try again."); Try again shows the skeleton until the read answers. |
+| Discharge summary course guard | `chart/visit-summary.component.tsx` | Typed course not saved to the chart: X, scrim, drag-down, Escape and system Back ask "Discard the hospital course?" (Keep editing / Discard). The prompt is rendered beside the summary sheet, not inside it (a portal still bubbles Escape to its React parent). |
+
+## 7. TASK-0056 part 2 additions (code on first use)
+| Component | File | Notes |
+|---|---|---|
+| `lazyPart` / `prefetchPartWhenIdle` | `shell/lazy-part.tsx` | Code a screen needs only after a tap (or only for some patients) is fetched on first use. Never throws to an error boundary: a failed download shows the part's own failed frame with Try again; once the code is here it renders at once. Idle prefetch skips Data Saver and offline. |
+| `LazySheet` / `LazyOpenSheet` + frames | `patient-summary/summary-parts.tsx` | The summary's dock sheets (Start visit, Finish visit, Add to queue, Send to…) and Book appointment. A tap before the code is here shows a `SheetSkeleton` frame **at once** with the real sheet's title, patient line and footer labels (disabled), so the swap moves nothing; failed = same frame + "This didn't open. Check your connection and try again." + Try again. Dock sheets are prefetched in idle time once the summary's step 3 starts (BUG-0091/0093: a dock tap must not wait on a download); booking and medicine review 3 s later. Placeholders count as routed: system Back during the frame leaves the screen (same as the assistant and drawer frames). |
+| Growth frame | same | Children only (decided before the code loads, from birth date and sex). The frame is the section's own loading state (Growth head, Chart button, two skeleton lines); the code is fetched from step 2. Below medicines and vitals, so never above the fold. |
+| Med review sheet | `chart/med-review-strip.component.tsx` | The stamp / Review button in the Medicines head stays in the summary (0 taps, words not colour); the sheet loads on the first Review tap (full-sheet frame, Cancel + Save review disabled). |
+| Today "Appointments today" | `screens/today.component.tsx` | Fetched with Today's first render (not in the app's first chunk); its frame is the section's loading state; failed = "Appointments didn't load. Try again." with Try again. Not shown at all when the appointments module is missing (404), as before. |

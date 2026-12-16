@@ -153,7 +153,7 @@ export default function NotesTimelineSection({ result, shown = 5, savedAtStamp, 
         {onAll && notes.length > shown ? (
           <div className={styles.actions}>
             <Button variant="ghost" size="sm" onClick={onAll}>
-              {t('allNotesN', 'All {{count}} notes', { count: notes.length })}
+              {t('allNotesN', 'All {{count}} notes', { defaultValue_one: 'All {{count}} note', count: notes.length })}
             </Button>
           </div>
         ) : null}

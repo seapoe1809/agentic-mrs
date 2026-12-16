@@ -18,7 +18,7 @@ import { PATIENT_UUID, fakePatient } from '../test-utils/fixtures';
 describe('shared components', () => {
   it('OfflineBanner: words + icon, with and without cached data', () => {
     const { rerender } = render(<OfflineBanner />);
-    expect(screen.getByRole('status')).toHaveTextContent("Offline. You can keep working. We'll sync when you're back online.");
+    expect(screen.getByRole('status')).toHaveTextContent("Offline. You can read what's already on screen. Saving needs a connection.");
     rerender(<OfflineBanner savedAt={new Date('2026-12-03T09:42:00')} />);
     expect(screen.getByRole('status')).toHaveTextContent('Offline · showing data saved at 09:42. It may be out of date.');
   });

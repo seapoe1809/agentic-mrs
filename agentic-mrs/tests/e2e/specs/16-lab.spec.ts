@@ -9,7 +9,8 @@
 // patient; on the phone: menu → Laboratory → To do → Start test (one write) → In progress → Enter results → Save
 // (results + status, one tap) → Done; the other request is declined with a reason (one write). Checked over REST
 // (value stored against the order, interpretation set by the server, order COMPLETED / DECLINED). Encounter voided after.
-import { LOCATION, REST, expect, test } from '../fixtures';
+// TASK-0046: a critical value's "who was told" record is ONE obs group on the order (asserted below), not fulfillerComment.
+import { LOCATION, REST, expect, test, type APIRequestContext } from '../fixtures';
 import { patientsWithActiveVisit } from '../data';
 
 const ORDER_ENCOUNTER_TYPE = '39da3525-afe4-45ff-8977-c53b7b359158';
@@ -17,6 +18,18 @@ const CLINICIAN_ROLE = '240b26f9-dd88-4172-823d-4a8bfeb7841f';
 const OUTPATIENT = '6f0c9a92-6f24-11e3-af88-005056821db0';
 const WBC = '678AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'; // White blood cells (numeric; knowledgebase range)
 const GLUCOSE = '887AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'; // Serum glucose
+
+/** Any open visit (any start day) of a synthetic patient at the seed location with no active WBC order. */
+async function anyOpenSyntheticVisit(api: APIRequestContext) {
+  const r = await (await api.get(`${REST}/visit?includeInactive=false&location=${LOCATION}&limit=50&v=custom:(uuid,patient:(uuid,display))`)).json();
+  for (const v of r.results as Array<{ uuid: string; patient: { uuid: string; display: string } }>) {
+    const name = v.patient.display.replace(/^[^-]+ - /, '').trim();
+    if (!/\d/.test(name)) continue;
+    const orders = (await (await api.get(`${REST}/order?patient=${v.patient.uuid}&concept=${WBC}&v=custom:(uuid)`)).json()).results ?? [];
+    if (!orders.length) return { uuid: v.patient.uuid, name, visitUuid: v.uuid };
+  }
+  return undefined;
+}
 
 test.describe('laboratory @lab', () => {
   test('start → enter results → done; decline with a reason; one write per confirm tap', async ({ app, page, api, cleanup }, info) => {
@@ -93,6 +106,63 @@ test.describe('laboratory @lab', () => {
     expect(app.writes.slice(w1)).toHaveLength(1);
     const g = await (await api.get(`${REST}/order/${orderOf(GLUCOSE)}?v=custom:(fulfillerStatus,fulfillerComment)`)).json();
     expect(g).toMatchObject({ fulfillerStatus: 'DECLINED', fulfillerComment: 'Synthetic test: sample not received' });
+  });
+
+  // TASK-0046 (ADR 0010): a critical value -> "who was told" step -> ONE obs group on the lab order (not fulfillerComment,
+  // not /criticalresultack). Telephone without the read-back tick asks once ("Save without read-back"), then saves.
+  test('critical value: who was told = one POST /obs group on the order; no fulfillerComment, no ack', async ({ app, page, api, cleanup }, info) => {
+    test.skip(info.project.name !== 'phone-390x844-light', 'writes an order: runs once (390x844 light)');
+    // a visit started today, else any open visit of a synthetic (digits in the name) patient without an active WBC order
+    const p = (await patientsWithActiveVisit(api))[0] ?? (await anyOpenSyntheticVisit(api));
+    test.skip(!p, 'no open visit of a synthetic patient');
+    const session = await (await api.get(`${REST}/session?v=custom:(user:(uuid))`)).json();
+    const provider = (await (await api.get(`${REST}/provider?user=${session.user.uuid}&v=custom:(uuid)`)).json()).results[0].uuid;
+    const enc = await api.post(`${REST}/encounter`, {
+      data: {
+        patient: p.uuid,
+        encounterType: ORDER_ENCOUNTER_TYPE,
+        location: LOCATION,
+        visit: p.visitUuid,
+        encounterProviders: [{ provider, encounterRole: CLINICIAN_ROLE }],
+        orders: [{ type: 'testorder', patient: p.uuid, concept: WBC, careSetting: OUTPATIENT, orderer: provider, urgency: 'STAT' }],
+      },
+    });
+    expect(enc.ok(), `order encounter ${enc.status()} ${(await enc.text()).slice(0, 200)}`).toBeTruthy();
+    const e = await enc.json();
+    cleanup.push(() => api.delete(`${REST}/encounter/${e.uuid}`)); // voids the order, the result and the notification
+    const order = (await (await api.get(`${REST}/encounter/${e.uuid}?v=custom:(orders:(uuid))`)).json()).orders[0].uuid;
+
+    await app.goto('/lab');
+    await app.settle();
+    await app.tap(page.getByRole('button', { name: `Open White blood cells for ${p.name}` }).first());
+    await app.tap(page.getByRole('dialog', { name: 'White blood cells' }).getByRole('button', { name: 'Enter results' }));
+    const rs = page.getByRole('dialog', { name: 'Results: White blood cells' });
+    await rs.getByLabel('White blood cells', { exact: true }).fill('35');
+    await app.tap(rs.getByRole('button', { name: 'Save results' }));
+    const crit = page.getByRole('dialog', { name: /Critical result/ });
+    await expect(crit).toBeVisible();
+    await expect(crit.getByRole('radio', { name: 'Telephone' })).toBeChecked();
+    const w0 = app.writes.length;
+    const calls: Array<string> = [];
+    page.on('request', (r) => calls.push(r.url()));
+    await app.tap(crit.getByRole('button', { name: 'I told them', exact: true }));
+    await expect(crit.getByText('They have not read the value back.')).toBeVisible();
+    expect(app.writes.length, 'the first tap without read-back writes nothing').toBe(w0);
+    const posted = page.waitForRequest((r) => r.method() === 'POST' && /\/ws\/rest\/v1\/obs(\?|$)/.test(r.url()));
+    await app.tap(crit.getByRole('button', { name: 'Save without read-back', exact: true }));
+    const body = (await posted).postDataJSON();
+    await expect(crit).toBeHidden();
+    await page.waitForTimeout(1000);
+    expect(app.writes.slice(w0).map((w) => `${w.method} ${w.url.replace(/\?.*$/, '')}`)).toEqual(['POST /ws/rest/v1/obs']);
+    expect(calls.filter((u) => /criticalresultack|fulfillerdetails/.test(u)), 'telling is not acknowledging; no status call').toEqual([]);
+    expect(body).toMatchObject({ person: p.uuid, encounter: e.uuid, order, concept: 'c7e1a046-0000-4000-8000-000000000020' });
+    expect(body.groupMembers).toHaveLength(3); // person told, method, read back (no note typed)
+    for (const m of body.groupMembers) expect(m).toMatchObject({ person: p.uuid, encounter: e.uuid, order, obsDatetime: body.obsDatetime });
+    expect(body.groupMembers.find((m: { concept: string }) => m.concept === 'c7e1a046-0000-4000-8000-000000000011').value).toBe('c7e1a046-0000-4000-8000-000000000001');
+    expect(body.groupMembers.find((m: { concept: string }) => m.concept === 'c7e1a046-0000-4000-8000-000000000012').value).toBe(false);
+    const o = await (await api.get(`${REST}/order/${order}?v=custom:(fulfillerStatus,fulfillerComment)`)).json();
+    expect(o.fulfillerStatus).toBe('COMPLETED');
+    expect(o.fulfillerComment ?? null, 'the notification is no longer written into fulfillerComment').toBeNull();
   });
 
   // TASK-0027 items 1+2: flag while typing from the server's (knowledgebase) ranges, tap the flag for the trend.

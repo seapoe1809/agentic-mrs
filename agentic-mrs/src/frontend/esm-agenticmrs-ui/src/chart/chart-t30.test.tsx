@@ -6,7 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React from 'react';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { openmrsFetch, useSession } from '@openmrs/esm-framework';
 import * as fs from 'fs';
@@ -80,6 +80,12 @@ function vitals(over: Partial<React.ComponentProps<typeof VitalsView>> = {}) {
 describe('TASK-0030 Vitals: latest on top, collapsible sections with Add, GCS, Custom', () => {
   it('latest vitals card sits above the first section, with the server flag as a word', () => {
     vitals();
+    // TASK-0038 #10: one line above the form; flagged values stay on it; Show opens the full card
+    const line = screen.getByTestId('latest-vitals-line');
+    expect(line).toHaveTextContent(/25 bpm High/);
+    const firstSection0 = screen.getByRole('region', { name: 'Vital signs' });
+    expect(line.compareDocumentPosition(firstSection0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(within(line).getByRole('button', { name: 'Show latest vitals' }));
     const card = screen.getByTestId('latest-vitals');
     expect(within(card).getByText('120/80 mmHg')).toBeInTheDocument();
     expect(within(card).getByText('25 bpm')).toBeInTheDocument();
@@ -92,12 +98,12 @@ describe('TASK-0030 Vitals: latest on top, collapsible sections with Add, GCS, C
     vitals();
     for (const name of ['Vital signs', 'Glucose', 'Intake & output', 'Test score']) {
       expect(screen.getByRole('button', { name: new RegExp(`^${name}`) })).toHaveAttribute('aria-expanded');
-      expect(screen.getByRole('button', { name: `Add ${name}` })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: `Record ${name}` })).toBeInTheDocument();
     }
     expect(screen.getByTestId('last-glucose')).toHaveTextContent('Last: POC glucose 6 u1 · Sample: Fasting');
     expect(within(screen.getByTestId('last-score')).getByText('High band')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Glucose/ })).toHaveAttribute('aria-expanded', 'false');
-    await userEvent.click(screen.getByRole('button', { name: 'Add Glucose' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Record Glucose' }));
     expect(screen.getByRole('button', { name: /^Glucose/ })).toHaveAttribute('aria-expanded', 'true');
     await waitFor(() => expect(screen.getByLabelText('POC glucose, u1')).toHaveFocus());
   });
@@ -115,7 +121,7 @@ describe('TASK-0030 Vitals: latest on top, collapsible sections with Add, GCS, C
 
   it('custom metrics: one section from the configured set; High/Low from the concept range; saved as plain obs', async () => {
     const { onSave } = vitals({ custom: { metrics: ok([metric]) } });
-    await userEvent.click(screen.getByRole('button', { name: 'Add Custom' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Record Custom' }));
     const box = screen.getByLabelText('Peak flow, L/min');
     expect(screen.getByText('Normal 300–600 L/min')).toBeInTheDocument();
     await userEvent.type(box, '250');
@@ -283,7 +289,10 @@ describe('TASK-0030 Results: critical + latest first, groups from config, pendin
     const add = results();
     await userEvent.click(screen.getByRole('button', { name: 'Enter result for C-reactive protein' }));
     const dlg = await screen.findByRole('dialog', { name: 'Results: C-reactive protein' });
-    await userEvent.type(within(dlg).getByLabelText(/C-reactive protein/), '12');
+    await waitFor(() => expect(dlg).toHaveFocus()); // BUG-0043: the sheet takes focus on open (timer): type only after that
+    const field = within(dlg).getByLabelText(/C-reactive protein/);
+    await userEvent.type(field, '12');
+    expect(field).toHaveValue('12');
     await userEvent.click(within(dlg).getByRole('button', { name: 'Save results' }));
     expect(add.onSaveOrdered).toHaveBeenCalledTimes(1);
     expect(add.onSaveTyped).not.toHaveBeenCalled();
@@ -433,8 +442,9 @@ describe('TASK-0030 Orders: Labs / Meds / Other, basket signed together, Other f
     expect(screen.getAllByRole('radio').slice(0, 4).map((r) => r.textContent)).toEqual(['Labs', 'Sets', 'Meds', 'Other']);
     await userEvent.type(screen.getByLabelText('Search tests'), 'potass');
     await userEvent.click(screen.getByRole('radio', { name: /Serum potassium/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Add to basket' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add another' })); // BUG-0078: docked
     expect(screen.getByRole('heading', { name: 'Basket (1)' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Search tests')).toHaveFocus(); // ready for the next one, no tap
     await userEvent.type(screen.getByLabelText('Search tests'), 'sodium');
     await userEvent.click(screen.getByRole('radio', { name: /Serum sodium/ }));
     // Review adds what is in the form, then shows every order

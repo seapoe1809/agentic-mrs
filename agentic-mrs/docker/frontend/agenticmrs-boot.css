@@ -1,0 +1,180 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ *
+ * Boot loader look (TASK-0055), inlined into index.html <head> by agenticmrs-startup.sh. Smoother colours
+ * (ADR 0004, tokens.css --bg / --ink); system fonts only (the Smoother fonts load later, font-display: swap).
+ * Contrast: #2a1f17 on #f3ece1 = 13.7:1, #5b4a3c on #f3ece1 = 7.2:1; dark #f2e9dc on #17120e = 15.5:1,
+ * #cdb8a3 on #17120e = 9.7:1. Bar: #a8461f on #f3ece1 = 5.0:1, #e8a07a on #17120e = 8.6:1 (non-text >= 3:1).
+ * Motion: one sliding bar; prefers-reduced-motion = a still bar and no fade on removal.
+ * Failure state (BUG-0102): "Couldn't open." + "Try again" (48 px min, white on #a8461f = 5.9:1; dark: #17120e on
+ * #e8a07a = 8.6:1; focus ring in the text colour, 3 px). Sizes in em so 200 % text grows the button with its label;
+ * the overlay scrolls if large text no longer fits.
+ */
+#amrs-boot {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  background: #f3ece1;
+  color: #2a1f17;
+  font: 400 17px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+  text-align: center;
+  overflow-y: auto;
+}
+#amrs-boot > * {
+  flex-shrink: 0;
+}
+/* the Smoother theme sets Inter on "body *" once it loads; keep the loader's own font so its text does not move */
+#amrs-boot,
+#amrs-boot * {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+}
+/* BUG-0102 / TASK-0051 CLS (~0.07 at the moment the loader left, "#omrs-apps-container y 60->0"): on phone routes the
+   app shell hides the stock O3 top nav (shell.scss, data-amrs-shell) only once it has drawn, and until its 100dvh
+   content is in, the O3 body grid hands the spare height to the empty top-nav row. Both moved the app container up
+   when the chart appeared. From the start on the same routes and widths: no top nav, and the container already as
+   tall as the screen. agenticmrs-boot.js drops this class once the shell's own rule is on. */
+@media (max-width: 671px) {
+  .amrs-boot-phone #omrs-top-nav-app-container {
+    display: none !important;
+  }
+  .amrs-boot-phone #omrs-apps-container {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+}
+/* leaving: opacity only (never layout), clicks already go to the app underneath */
+#amrs-boot.amrs-boot-leave {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease-out;
+}
+#amrs-boot .amrs-boot-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #5b4a3c;
+}
+#amrs-boot .amrs-boot-msg {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+}
+#amrs-boot .amrs-boot-bar {
+  position: relative;
+  width: 168px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(42, 31, 23, 0.14);
+  overflow: hidden;
+}
+#amrs-boot .amrs-boot-bar span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 40%;
+  height: 100%;
+  border-radius: 2px;
+  background: #a8461f;
+  animation: amrs-boot-slide 1.4s ease-in-out infinite;
+}
+#amrs-boot .amrs-boot-slow {
+  margin: 0;
+  max-width: 22em;
+  font-size: 15px;
+  color: #5b4a3c;
+  visibility: hidden;
+  animation: amrs-boot-show 0s linear 12s forwards;
+}
+#amrs-boot .amrs-boot-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#amrs-boot .amrs-boot-hint {
+  margin: 0;
+  max-width: 22em;
+  font-size: 17px;
+  color: #5b4a3c;
+}
+#amrs-boot .amrs-boot-retry {
+  min-height: 48px;
+  min-width: 48px;
+  margin-top: 6px;
+  padding: 0.6em 1.6em;
+  border: 0;
+  border-radius: 999px;
+  background: #a8461f;
+  color: #fff;
+  font: 600 17px/1.2 system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#amrs-boot .amrs-boot-retry:focus-visible {
+  outline: 3px solid #2a1f17;
+  outline-offset: 3px;
+}
+#amrs-boot .amrs-boot-retry:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+.amrs-boot-dark #amrs-boot {
+  background: #17120e;
+  color: #f2e9dc;
+}
+.amrs-boot-dark #amrs-boot .amrs-boot-name,
+.amrs-boot-dark #amrs-boot .amrs-boot-slow,
+.amrs-boot-dark #amrs-boot .amrs-boot-hint {
+  color: #cdb8a3;
+}
+.amrs-boot-dark #amrs-boot .amrs-boot-bar {
+  background: rgba(242, 233, 220, 0.16);
+}
+.amrs-boot-dark #amrs-boot .amrs-boot-bar span {
+  background: #e8a07a;
+}
+.amrs-boot-dark #amrs-boot .amrs-boot-retry {
+  background: #e8a07a;
+  color: #17120e;
+}
+.amrs-boot-dark #amrs-boot .amrs-boot-retry:focus-visible {
+  outline-color: #f2e9dc;
+}
+@media (forced-colors: active) {
+  #amrs-boot .amrs-boot-retry {
+    border: 2px solid ButtonText;
+  }
+}
+@keyframes amrs-boot-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+@keyframes amrs-boot-show {
+  to {
+    visibility: visible;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #amrs-boot .amrs-boot-bar span {
+    animation: none;
+    width: 100%;
+    opacity: 0.55;
+  }
+  #amrs-boot.amrs-boot-leave {
+    transition: none;
+  }
+}

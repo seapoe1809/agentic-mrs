@@ -5,29 +5,55 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
-import { Alert } from './alert.component';
+import { Alert, AlertBadge } from './alert.component';
+import { useNavigate, useParams } from 'react-router-dom';
 import { SectionError } from './section.component';
 import { Button, Label, kitStyles } from '../kit/primitives.component';
 import { ChoiceList, SkeletonList } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { useConfig } from '@openmrs/esm-framework';
-import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { showToast } from '../kit/overlays.component';
-import { type VisitType, startVisit, useRefreshVisits, useVisitTypes } from '../resources/visit.resource';
+import { type VisitType, useVisitChecklist } from '../resources/visit.resource';
+import { endVisitQueueEntries, useRefreshQueue } from '../resources/queue.resource';
+import { usePatientAppointments } from '../resources/appointments.resource';
 import { httpStatus } from '../utils/errors';
+import { isSaveConflict } from '../utils/client-uuid';
 import { formatClinicalDateTime } from '../utils/format';
 import { useShowButton } from '../shell/buttons';
+import { useLatestMedReview } from '../resources/med-review.resource';
+import type { VisitStartProps } from './visit-start';
 
-type WriteError = 'forbidden' | 'failed' | null;
+// TASK-0041 #7/#8 handoff: "Print visit summary" in Finish visit. Lazy, so the summary chunk does not pull the Visits
+// screen and the print frame until the sheet is used.
+const VisitSummaryButton = lazy(() => import('../chart/visit-summary.component').then((m) => ({ default: m.VisitSummaryButton })));
+
+/** TASK-0041 #5/#7: medicines reviewed during this visit (the review names the visit, else it was saved after the start). */
+export function reviewedThisVisit(r: { visitUuid?: string; dateReviewed?: string } | null | undefined, visit: { uuid?: string; started?: string } | null | undefined): boolean {
+  if (!r || !visit) {
+    return false;
+  }
+  if (r.visitUuid && visit.uuid) {
+    return r.visitUuid === visit.uuid;
+  }
+  const at = (s?: string) => (s ? Date.parse(s.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) : NaN);
+  return at(r.dateReviewed) >= at(visit.started);
+}
+
+type WriteError = 'forbidden' | 'failed' | 'conflict' | null;
 
 function useWriteErrorText() {
   const { t } = useTranslation();
   return (e: WriteError, what: 'start' | 'end') =>
-    e === 'forbidden'
+    e === 'conflict'
+      ? t(
+          'visitStartConflict',
+          "The visit didn't start. The server could not confirm it, so it was not sent again. Check Visits, then tap Start visit to try once more.",
+        )
+      : e === 'forbidden'
       ? what === 'start'
         ? t('noStartVisitAccess', "You don't have access to start visits. Ask your clinic admin if you need it.")
         : t('noEndVisitAccess', "You don't have access to end visits. Ask your clinic admin if you need it.")
@@ -109,7 +135,7 @@ export function StartVisitSheet({
       await onStart(picked);
       onClose();
     } catch (e) {
-      setError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setError(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : 'failed');
     } finally {
       setBusy(false);
     }
@@ -155,7 +181,13 @@ export function StartVisitSheet({
   );
 }
 
-/** "End this visit?" confirm (W-08). Destructive-ish: the danger button is never bottom-right of the screen. */
+/**
+ * TASK-0041 #7 "Finish visit" (was "End this visit?", W-08). One sheet: a short checklist of what usually closes a
+ * visit (note, diagnoses, follow-up, prescription), each missing item a link, none blocking; then one confirm that
+ * ends the visit AND takes the patient out of the queue (the queue module leaves entries open when a visit stops).
+ * Props unchanged (mounted by the summary); the sheet reads its own checklist data. Destructive-ish: the danger
+ * button is never bottom-right of the screen.
+ */
 export function EndVisitSheet({
   open,
   onClose,
@@ -173,8 +205,22 @@ export function EndVisitSheet({
 }) {
   const { t } = useTranslation();
   const errText = useWriteErrorText();
+  const config = useConfig<AgenticConfig>();
+  const navigate = useNavigate();
+  const { patientUuid = '' } = useParams<{ patientUuid: string }>();
+  const visitUuid = (visit as { uuid?: string } | null | undefined)?.uuid;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<WriteError>(null);
+  const checklist = useVisitChecklist(
+    open ? visitUuid : undefined,
+    [config.visitNote?.encounterTypeUuid].filter(Boolean) as Array<string>,
+    config.orders?.drugOrderTypeUuid,
+  );
+  const appointments = usePatientAppointments(open ? patientUuid : '');
+  // same key as the summary's review control: no extra request; 404 = no review API on this server (line hidden)
+  const review = useLatestMedReview(open ? patientUuid : '');
+  const reviewMissing = Boolean(review.error && httpStatus(review.error) === 404);
+  const mutateQueue = useRefreshQueue();
   useEffect(() => {
     if (open) {
       setError(null);
@@ -185,23 +231,94 @@ export function EndVisitSheet({
     setError(null);
     try {
       await onEnd();
-      onClose();
     } catch (e) {
       setError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setBusy(false);
+      return;
+    }
+    // the visit has ended; now the queue (a failure here never undoes the visit end: it says what to do)
+    try {
+      const q = patientUuid ? await endVisitQueueEntries(patientUuid, visitUuid) : { ended: 0, failed: 0 };
+      if (q.failed) {
+        showToast(t('finishQueueLeft', 'Visit ended. The queue entry is still open: mark it Done on the Queue screen.'), 'warning', 6000);
+      }
+      if (q.ended) {
+        void mutateQueue();
+      }
+    } catch {
+      showToast(t('finishQueueLeft', 'Visit ended. The queue entry is still open: mark it Done on the Queue screen.'), 'warning', 6000);
     } finally {
       setBusy(false);
+      onClose();
     }
   };
+  const now = Date.now();
+  const followUp = (appointments.data ?? []).find(
+    (a) => Date.parse(a.start) > now && !['Cancelled', 'Missed', 'Completed'].includes(a.status),
+  );
+  const c = checklist.data;
+  const base = `/patient/${encodeURIComponent(patientUuid)}`;
+  const go = (path: string) => {
+    onClose();
+    navigate(path);
+  };
+  const items: Array<{ id: string; label: string; done?: boolean; doneText?: string; action: string; path: string }> = [
+    {
+      id: 'note',
+      label: t('finishNote', 'Note'),
+      done: c ? c.notes > 0 : undefined,
+      doneText: c && c.notes > 1 ? t('finishNotesN', '{{n}} saved', { n: c.notes }) : t('finishSaved', 'Saved'),
+      action: t('finishWriteNote', 'Write note'),
+      path: `${base}/notes/new`,
+    },
+    {
+      id: 'diagnoses',
+      label: t('finishDiagnoses', 'Diagnoses'),
+      done: c ? c.diagnoses > 0 : undefined,
+      doneText: t('finishRecordedN', '{{n}} recorded', { n: c?.diagnoses ?? 0 }),
+      action: t('finishAddDiagnoses', 'Add in note'),
+      path: `${base}/notes/new`,
+    },
+    {
+      id: 'followup',
+      label: t('finishFollowUp', 'Follow-up'),
+      done: appointments.data ? Boolean(followUp) : undefined,
+      doneText: followUp ? formatClinicalDateTime(followUp.start, t) : '',
+      action: t('finishBook', 'Book'),
+      path: `${base}/appointments`,
+    },
+    {
+      id: 'prescription',
+      label: t('finishPrescription', 'Prescription'),
+      done: c ? c.prescriptions > 0 : undefined,
+      doneText: t('finishMedsN', '{{n}} medicines', { n: c?.prescriptions ?? 0 }),
+      action: t('finishPrescribe', 'Prescribe'),
+      path: `${base}/orders/new`,
+    },
+    ...(reviewMissing || (review.error && httpStatus(review.error) !== 403)
+      ? []
+      : [
+          {
+            id: 'medreview',
+            label: t('finishMedReview', 'Medicines reviewed'),
+            done: review.data !== undefined ? reviewedThisVisit(review.data, visit as { uuid?: string; started?: string }) : undefined,
+            doneText: review.data?.reviewedBy ? t('finishReviewedBy', 'By {{name}}', { name: review.data.reviewedBy, interpolation: { escapeValue: false } }) : t('finishDone', 'Done'),
+            action: t('finishReview', 'Review'),
+            path: `${base}/medicines`,
+          },
+        ]),
+  ];
+  const missing = items.filter((i) => i.done === false).length;
   return (
     <Sheet
       open={open}
       onClose={onClose}
       kicker={patientName}
-      title={t('endVisitQ', 'End this visit?')}
+      title={t('finishVisitTitle', 'Finish visit')}
       footer={
         <>
-          <Button variant="danger" onClick={end} disabled={busy || !online}>
-            {busy ? t('ending', 'Ending…') : t('endVisit', 'End visit')}
+          <Button variant="danger" onClick={end} disabled={busy || !online} data-testid="finish-visit">
+            {busy ? t('ending', 'Ending…') : t('finishVisitAction', 'Finish visit')}
           </Button>
           <Button variant="primary" onClick={onClose} disabled={busy}>
             {t('keepVisitOpen', 'Keep visit open')}
@@ -211,10 +328,41 @@ export function EndVisitSheet({
     >
       {visit ? (
         <p className={kitStyles.small}>
-          {t('endVisitBody', '{{type}}, started {{when}}. After it ends, new vitals and notes need a new visit.', {
+          {t('finishVisitBody', '{{type}}, started {{when}}. Finishing ends the visit and takes the patient out of the queue.', {
             type: visit.type,
             when: formatClinicalDateTime(visit.started, t),
           })}
+        </p>
+      ) : null}
+      <ul className={kitStyles.stack} style={{ listStyle: 'none', margin: 0, padding: 0 }} aria-label={t('finishChecklist', 'Before you finish')} data-testid="finish-checklist">
+        {items.map((i) => (
+          <li key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minHeight: 48 }} data-testid={`finish-${i.id}`}>
+            <span style={{ flex: '1 1 8rem', minWidth: 0, fontWeight: 600 }}>{i.label}</span>
+            {i.done === undefined ? (
+              <span className={kitStyles.small}>{checklist.error || appointments.error ? t('finishNotChecked', 'Not checked') : t('finishChecking', 'Checking…')}</span>
+            ) : i.done ? (
+              <AlertBadge level="success">{i.doneText || t('finishSaved', 'Saved')}</AlertBadge>
+            ) : (
+              <>
+                <AlertBadge level="neutral">{t('finishNotYet', 'Not yet')}</AlertBadge>
+                <Button variant="ghost" size="sm" onClick={() => go(i.path)} aria-label={`${i.action}: ${i.label}`}>
+                  {i.action}
+                </Button>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      {visitUuid && patientUuid ? (
+        <Suspense fallback={null}>
+          <div data-testid="finish-visit-summary">
+            <VisitSummaryButton patientUuid={patientUuid} visitUuid={visitUuid} label={t('finishPrintSummary', 'Print visit summary')} />
+          </div>
+        </Suspense>
+      ) : null}
+      {missing ? (
+        <p className={kitStyles.small} data-testid="finish-skip">
+          {t('finishSkipOk', 'You can finish without these. They are reminders, not rules.')}
         </p>
       ) : null}
       {!online ? <Alert level="info" role="status" title={t('offlineEndVisit', 'Offline. Connect to end the visit.')} /> : null}
@@ -223,43 +371,9 @@ export function EndVisitSheet({
   );
 }
 
-export interface VisitStartProps {
-  visitTypes: TrackedResult<Array<VisitType>>;
-  defaultVisitTypeUuid?: string;
-  locationName?: string;
-  onStart: (visitTypeUuid: string) => Promise<void>;
-}
-
-/** TASK-0027 item 6: a patient recorded as deceased (FHIR deceasedBoolean / deceasedDateTime). */
-export function isDeceased(p: unknown): boolean {
-  const x = p as { deceasedBoolean?: boolean; deceasedDateTime?: string } | null | undefined;
-  return Boolean(x?.deceasedBoolean || x?.deceasedDateTime);
-}
-
-/** No "Start visit" for a deceased patient (research §7c; O3 does the same). Notes and Bill stay available. */
-export function unlessDeceased(p: unknown, visitStart: VisitStartProps): VisitStartProps | undefined {
-  return isDeceased(p) ? undefined : visitStart;
-}
-
-/** Container wiring for the sheet: visit types, config default, session location, the POST, a toast. */
-export function useVisitStart(patientUuid: string): VisitStartProps {
-  const { t } = useTranslation();
-  const config = useConfig<AgenticConfig>();
-  const session = useSession();
-  const visitTypes = useVisitTypes();
-  const location = session?.sessionLocation;
-  const refresh = useRefreshVisits();
-  return {
-    visitTypes,
-    defaultVisitTypeUuid: config.visit?.defaultVisitTypeUuid,
-    locationName: location?.display,
-    onStart: async (visitTypeUuid) => {
-      await startVisit({ patientUuid, visitTypeUuid, locationUuid: location!.uuid });
-      await refresh(patientUuid);
-      showToast(t('visitStartedToast', 'Visit started.'));
-    },
-  };
-}
+// TASK-0056 part 2: the visit-start wiring and the deceased checks are in ./visit-start (the summary needs them, not the
+// sheets); re-exported for the screens that import them from here.
+export { type VisitStartProps, isDeceased, unlessDeceased, useVisitStart } from './visit-start';
 
 /**
  * "No active visit" (W-08): says why, offers "Start visit". With autoOpen the sheet opens once on arrival, so

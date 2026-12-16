@@ -35,7 +35,7 @@ async function say(page: Page, text: string): Promise<Said> {
   await input.fill(text);
   const t0 = Date.now();
   const resP = page.waitForResponse((r) => r.url().startsWith(`${AI}/assist`) && r.request().method() === 'POST', { timeout: 90_000 });
-  await page.getByRole('button', { name: 'Send' }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
   const res = await resP;
   const ms = Date.now() - t0;
   await page.getByRole('status', { name: 'Thinking…' }).waitFor({ state: 'detached', timeout: 30_000 }).catch(() => undefined);

@@ -67,7 +67,7 @@ test.describe('Today @today', () => {
     await page.getByRole('button', { name: /bills to take payment for/ }).click();
     await expect(page).toHaveURL(/\/tasks#bills$/);
     await app.goto('/today');
-    await page.getByRole('button', { name: /critical results/ }).click();
+    await page.getByRole('button', { name: /critical result/ }).click(); // TASK-0040: '1 critical result …' / 'N critical results not acknowledged yet …'
     await expect(page).toHaveURL(/\/tasks#critical$/);
   });
 });
@@ -76,7 +76,7 @@ test.describe('Tasks @tasks', () => {
   test('critical results, waiting in queue, ready for payment sections', async ({ app, page }) => {
     await app.goto('/tasks');
     await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
-    for (const h of [/^Critical results · last \d+ h$/, 'Waiting in queue', 'Ready for payment']) {
+    for (const h of [/^(Critical results · last \d+ h|Critical results to acknowledge)$/, 'Waiting in queue', 'Ready for payment']) {
       await expect(page.getByRole('heading', { name: h })).toBeVisible();
     }
     // seed-workflow makes >=1 critical (HH/LL) result and PENDING bills today.

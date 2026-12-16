@@ -248,6 +248,8 @@ export function reportDateTime(date: string | undefined, now = new Date()): stri
  * carry it, and it is NOT put in today's visit (a visit cannot hold an encounter from before it started).
  */
 export function buildStandaloneResultEncounter(args: {
+  /** TASK-0052: client uuid (ADR 0014). */
+  uuid?: string;
   patientUuid: string;
   encounterTypeUuid: string;
   visitUuid?: string;
@@ -264,6 +266,7 @@ export function buildStandaloneResultEncounter(args: {
     ...(Array.isArray(o.groupMembers) ? { groupMembers: (o.groupMembers as Array<Record<string, unknown>>).map(stamp) } : {}),
   });
   return {
+    ...(args.uuid ? { uuid: args.uuid } : {}),
     patient: args.patientUuid,
     encounterType: args.encounterTypeUuid,
     ...(at ? { encounterDatetime: at } : {}),

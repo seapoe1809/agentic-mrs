@@ -98,10 +98,11 @@ test.describe("start / end visit @visit", () => {
     const v = await activeVisitOf(api, p.uuid);
     expect(v).not.toBeNull();
     cleanup.push(() => endVisitNow(api, v!));
-    await expect(page.getByRole("button", { name: "End visit" })).toBeVisible();
+    // TASK-0041 #7: header button "End visit" is being renamed "Finish visit" (both accepted)
+    await expect(page.getByRole("button", { name: /^(End|Finish) visit$/ })).toBeVisible();
   });
 
-  test('End visit: confirm sheet, "Keep visit open" writes nothing, "End visit" writes once', async ({
+  test('Finish visit: checklist sheet, "Keep visit open" writes nothing, "Finish visit" ends the visit once', async ({
     app,
     page,
     api,
@@ -123,15 +124,16 @@ test.describe("start / end visit @visit", () => {
         : undefined,
     );
     await app.goto(`/patient/${p.uuid}/summary`);
-    await page.getByRole("button", { name: "End visit" }).click();
-    const sheet = page
-      .getByRole("dialog")
-      .filter({ hasText: "End this visit?" });
+    const header = page.getByRole("button", { name: /^(End|Finish) visit$/ });
+    await header.click();
+    // TASK-0041 #7: the sheet is "Finish visit" with a checklist that never blocks
+    const sheet = page.getByRole("dialog", { name: /Finish visit/ });
+    await expect(sheet.getByTestId("finish-checklist")).toBeVisible();
     await sheet.getByRole("button", { name: "Keep visit open" }).click();
     expect(app.writes).toHaveLength(0);
-    await page.getByRole("button", { name: "End visit" }).click();
-    await sheet.getByRole("button", { name: "End visit" }).click();
-    await expect(page.getByText("Visit ended.")).toBeVisible();
+    await header.click();
+    await sheet.getByRole("button", { name: "Finish visit", exact: true }).click();
+    await expect(page.getByText(/^Visit ended/).first()).toBeVisible();
     expect(app.writesTo(/\/visit\/[0-9a-f-]{36}$/)).toHaveLength(1);
     await expect(
       page.getByRole("button", { name: "Start visit" }),

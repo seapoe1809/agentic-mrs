@@ -172,3 +172,73 @@ The whole name area is one link back to the summary (48 px).
 - Head action: "Add" (sm, aria "Add medicine"). Empty: one grey line ("Medicines not recorded." / "No active
   medicines.") with the Add in the head, no NOTE box.
 - Fold at 360×800 (patient A, 2 medicines): Latest vitals head at y 604–625, tab bar at 726.
+
+## BUG-0079 (2026-12-15): visit actions in the thumb zone
+- Start visit / Add to queue / Send to… / Finish visit (and Checkout with no visit, Record allergies while not recorded)
+  moved from the identity card to an **action dock** above the patient bar; primary last. Rules and states:
+  `../patterns/thumb-zone.md`. The safety strip keeps "Allergies not recorded · Record" at the top (0 taps to see).
+- Add allergy is a full sheet with Save docked in the footer.
+
+## BUG-0087 (2026-12-16): nothing above the safety strip moves; the dock never relabels in place
+- **Identity card** = avatar, name, "F · 28 y · DOB · ID", deceased badge only (all from the patient read; its skeleton
+  has the same padding). The lines that load later moved to a card **under the safety strip**: visit badge ("Facility
+  Visit · started …"), open episodes, queue badge, Inpatient line, Problems / Programs line, Parent/guardian line. The
+  card is not shown when it has nothing.
+- **Safety strip placeholder** = three 44 px rows (allergies, critical results, flags), the size of a typical strip; the
+  slow note ("Loading allergies and alerts…") replaces the first row's bar.
+- **Dock**: skeleton row until patient, allergies + status, visit, queue entries (and history for Checkout) have answered;
+  later changes ignore taps for 500 ms and fade in. Rules: `../patterns/thumb-zone.md` "Stable actions".
+
+### BUG-0087 round 2 (verify7): layout shift under the strip, 2-line names; BUG-0090
+- **Below the strip appears in one frame.** The strip's real height depends on the data (0-n allergy rows, the
+  "Checking patient flags…" row, critical rows, acknowledgements), so no placeholder can match it. Instead, nothing under
+  the strip is in the layout while it can still change: the context card and every section are mounted (their reads run)
+  but `display: none` until patient, allergies + status, critical results (+ acknowledgements when there are any),
+  flags, medicines, vitals, problems, visit, programs, episodes and a child's guardian read have answered. Then they
+  appear in one frame (`display: contents`). Appearing is not a layout shift; moving is. Meanwhile one short line under
+  the strip: "Loading medicines, vitals and problems…" (`role="status"`; small, so its own move costs < 0.03).
+  Latched per patient; shown at once for a deep link (`#section`, `?open=`); shown after 6 s whatever still loads.
+  Still possible after that: small single shifts from step-2 lines (queue badge, inpatient line, dosing lines).
+- **Identity card**: the text column always reserves 2 name lines + 1 meta line, loaded or skeleton: same height for
+  1- and 2-line names (about 88 px). BUG-0098 (supersedes the 2-line clamp): the name is never clamped or cut; a 3-line
+  name (rare at 100 %, common at 200 %) grows the card. Line heights and the reservation are `max(<px at 100 %>, <em>)`
+  (name 23 px / 1.21 em, meta 18 px / 1.38 em, column 64 px / 4.92 em at a 13 px column font), so the 100 % geometry is
+  unchanged and at 200 % name and meta grow together and never overlap. Same for the strip's row kicker (18 px / 1.5 em)
+  and the alert word (22 px / 1.83 em).
+- **Dock (BUG-0090)**: the reads the dock and strip depend on keep their last data for this patient while SWR has none
+  for a moment (`useLastAnswered`: data only, never an error, never across patients), and the dock's "answered" state is
+  latched per patient. A revalidation never shows the skeleton row again.
+
+### BUG-0087 round 3 (verify9): medicines first; BUG-0091 dock fallback; BUG-0092 deep links
+Orchestrator decision: medicines are safety information; the round-2 hold made them wait 2.1 s (adults) / 3.9 s
+(children) on slow 3G. Spec now:
+- **Slots, top to bottom.** Under the strip: `meds` (Medicines) → `vitals` (Latest vitals + flowsheet tiles) → `lists`
+  (Growth, Latest labs, Problems) → `rest` (context card, then everything below the fold). A slot appears when its own
+  reads have answered **and** every slot above it is shown. Medicines need only the strip to be decided (patient,
+  allergies, their status when the list is empty, critical results, acknowledgements when there are critical results)
+  and the medicines read. Not waited for: flags, vitals, problems, visit, programs, episodes, queue, inpatient, guardian.
+  Target: medicines ≤ ~0.3 s after their own read on slow 3G (verify9 timings: allergies 2.30 s / meds 2.27-2.35 s).
+- **Context card moved after the first sections** (after Problems). Its late lines (visit, queue, inpatient, guardian)
+  push only what is below it (below the fold for most patients). The `rest` slot waits for visit, programs, episodes,
+  guardian, queue entries and the inpatient read, at most 6 s.
+- **Flags row kept.** If a slot showed while flags were loading, "Checking patient flags…" becomes **"No patient
+  flags"** (same 44 px row) instead of disappearing, so the medicines under the strip do not jump up. Flags that answer
+  first: no row, as before.
+- **Held note**: one line under the last shown slot ("Loading medicines, vitals and problems…" → "Loading vitals and
+  problems…" → "Loading results and problems…" → "Loading visit details and the rest of the summary…"). Each is a new
+  element in place of the next slot, so it appears rather than moves.
+- **Deep links** (`#section`, `?open=`): every slot at once, when all four are ready (6 s at most), and the scroll to
+  `#section` starts only then (`useScrollToSectionHash(hash, settle, enabled)`); `?open=` sheets open at once (portals).
+- **Dock fallback (BUG-0091)**: after 6 s (`DOCK_MAX_MS`) the skeleton row goes; the buttons whose facts are known show
+  (Start / Finish visit need the visit read; Send to / Add to queue the queue entries; Record allergies the allergies and
+  status; Checkout the visit and history reads). Patient unknown: no row. A button added later re-arms the 500 ms guard.
+- **BUG-0093 (verify10)**: the dock's facts are all step-1 reads now: the queue entries are sent right after the 8
+  safety reads (they answered at ~6.3 s on slow 3G from step 2, just after the 6 s fallback, so the primary changed
+  "Finish visit" → "Send to…" 0.3 s after paint). The fallback is **10 s** (`DOCK_MAX_MS`), counted from when the
+  dock's last read started (= the first render, since all are step 1), so only a read that really hangs reaches it.
+- **BUG-0094 (`?open=` sheets)**: the sheet's code `import()` starts at route parse (the loading shell, or the summary's
+  first render), before any summary read; steps 2 and 3 wait until the sheet is on screen (≤ 6 s), then everything
+  loads at once. Goal on slow 3G: the sheet opens with the safety facts, not ~12.7 s after mount.
+- **Identity card, exact**: name 19 px / 23 px line, meta 18 px line, set with higher specificity than the shared
+  `.identityName` (20 px / 1.2 = 24 px lines won before, so 2-line names were 66.2 px against 63.8 px reserved). Column
+  reserves 2 × 23 + 18 = 64 px, skeleton and loaded card alike.

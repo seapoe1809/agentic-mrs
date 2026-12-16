@@ -42,6 +42,7 @@ test.describe('appointments @appointments', () => {
     const [p] = await patientsWithActiveVisit(api);
     test.skip(!p, 'no seeded visit today');
     test.skip(new Date().getHours() < 1, 'too early in the day to pick a past time');
+    test.skip(new Date().getHours() >= 17, 'after the last clinic slot (config appointments.lastSlotTime) Today is not offered (TASK-0039 #7)');
     await app.goto(`/patient/${p.uuid}/appointments`);
     await page.getByRole('button', { name: 'Book appointment' }).click();
     const sheet = page.getByRole('dialog').filter({ hasText: 'Book appointment' });

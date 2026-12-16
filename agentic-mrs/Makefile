@@ -1,5 +1,5 @@
 # Lean harness entry points. All gates run locally and in CI.
-.PHONY: gates gates-prod register phi license up down artifacts package repin-images status logs db-shell seed seed-patients seed-workflow seed-nostr seed-personas kb-check kb-sync kb-reload kb-watch kb-verify ui-build ui-test ui-reload ai-test ai-eval ai-eval-chart ai-eval-chart-agent ai-reload ai-up ai-down ai-status
+.PHONY: gates gates-prod register phi license up down artifacts package repin-images status logs db-shell seed seed-patients seed-long-history seed-workflow seed-scenarios seed-refresh seed-nostr seed-personas kb-check kb-sync kb-reload kb-watch kb-verify ui-build ui-test ui-reload ai-test ai-eval ai-eval-chart ai-eval-chart-agent ai-reload ai-up ai-down ai-status h2-cert h2-up
 
 gates:          ## run every gate (unimplemented gates report SKIP)
 	@harness/gates/run-all.sh
@@ -16,21 +16,37 @@ license:
 # Upstream reference distro: src/distro in the dev tree, or .. when this folder is packaged as agentic-mrs/ inside the
 # distro clone (make package, TASK-0032). Override: make up DISTRO_DIR=/path/to/openmrs-distro-referenceapplication
 DISTRO_DIR ?= $(if $(wildcard src/distro/docker-compose.yml),src/distro,..)
-COMPOSE = docker compose --project-directory docker -f $(DISTRO_DIR)/docker-compose.yml -f docker/compose.agenticmrs.yml
+# Optional HTTP/2 (TLS) gateway listener on AGENTICMRS_H2_PORT (default 8443), ADR 0013. On once a dev cert exists
+# (make h2-cert); AGENTICMRS_H2=0 turns it off, AGENTICMRS_H2=1 insists. Port 80 (plain HTTP/1.1) is the same either way.
+H2_CERT = docker/data/certs/h2/fullchain.pem
+AGENTICMRS_H2 ?= $(if $(wildcard $(H2_CERT)),1,0)
+H2_PORT = $(or $(AGENTICMRS_H2_PORT),8443)
+COMPOSE = docker compose --project-directory docker -f $(DISTRO_DIR)/docker-compose.yml -f docker/compose.agenticmrs.yml$(if $(filter 1 true yes,$(AGENTICMRS_H2)), -f docker/compose.h2.yml)
 PORT ?= 80
-EPISODES_OMOD = docker/modules/agenticmrsepisodes-1.0.0.omod
+# 1.1.1 (TASK-0040): file name bump so `make artifacts` rebuilds stale 1.1.0 builds (no schema change)
+EPISODES_OMOD = docker/modules/agenticmrsepisodes-1.2.1.omod
 
 up: kb-sync artifacts  ## start backend, frontend, gateway, MariaDB (first start 10-20 min) + ai-gateway host process
 	@test -f $(DISTRO_DIR)/docker-compose.yml || { echo "No upstream distro at $(DISTRO_DIR) (set DISTRO_DIR)"; exit 1; }
+	@$(if $(filter 1 true yes,$(AGENTICMRS_H2)),test -f $(H2_CERT) || docker/gateway/h2-cert.sh,true)
 	@$(COMPOSE) up -d
 	@docker/ai-gateway/host.sh start || echo "ai-gateway not started: the in-app assistant is unavailable (make ai-up)"
 	@echo "Starting. Open http://localhost:$(PORT)/openmrs/spa (admin / Admin123). Follow: make logs"
+	@$(if $(filter 1 true yes,$(AGENTICMRS_H2)),echo "HTTP/2: https://localhost:$(H2_PORT)/openmrs/spa (dev CA: docker/data/certs/h2/ca.pem)",true)
 down:
 	@docker/ai-gateway/host.sh stop
 	@$(COMPOSE) down
 artifacts:      ## build what is not in git: agenticmrsepisodes .omod (docker only) and the mobile UI bundle (Node 18+, else skipped)
 	@test -f $(EPISODES_OMOD) || src/backend-modules/agenticmrs-episodes/build.sh
 	@test -f $(UI_DIR)/dist/routes.json || { command -v npm >/dev/null && $(MAKE) --no-print-directory ui-build; } || echo "Mobile UI not built (needs Node 18+: make ui-build); desktop O3 still works"
+h2-cert:        ## dev CA + server cert for the HTTP/2 gateway listener (docker/data/certs/h2/, gitignored); H2_CERT_HOSTS=192.168.1.20,myhost.lan for phones
+	@docker/gateway/h2-cert.sh $(H2_CERT_HOSTS)
+h2-up:          ## add the HTTP/2 listener to a running stack: recreates only the gateway (port 80 back within seconds)
+	@test -f $(H2_CERT) || docker/gateway/h2-cert.sh $(H2_CERT_HOSTS)
+	@$(MAKE) --no-print-directory AGENTICMRS_H2=1 _gateway-recreate
+	@echo "HTTP/2: https://localhost:$(H2_PORT)/openmrs/spa"
+_gateway-recreate:
+	@$(COMPOSE) up -d --no-deps --force-recreate gateway
 package:        ## copy this project into <distro>/agentic-mrs/ for pushing with the upstream distro (no secrets/build outputs); DEST=... to override
 	@harness/scripts/package.sh $(DEST)
 repin-images:   ## pull upstream gateway/frontend/backend images (TAG=nightly) and pin their digests in docker/compose.agenticmrs.yml
@@ -45,19 +61,28 @@ db-shell:       ## MariaDB shell (dev credentials)
 seed: seed-patients  ## load knowledgebase providers (credentialed staff) + Synthea patients + today's workflow
 	@python3 -I knowledgebase/sync/load_providers.py
 	@python3 -I docker/seed/seed_workflow.py
+	@python3 -I docker/seed/seed_scenarios.py
 	@python3 -I docker/seed/seed_nostr.py
 seed-patients:  ## generate + load 200 Synthea patients (seed 42) via fhir2; idempotent, needs Java 17+
 	@docker/seed/seed-patients.sh
-seed-workflow:  ## today's synthetic clinic day on the Synthea patients (visits, queue, appointments, bills, meds, flags, notes, labs, phones); idempotent, re-run daily
+seed-long-history: ## TASK-0047: 7 Synthea patients with 20-year histories (DM+HTN, CKD, asthma, child with full immunizations) for chart performance; idempotent, needs Java 17+
+	@docker/seed/seed-long-history.sh
+seed-workflow:  ## today's synthetic clinic day on the Synthea patients (visits, queue, appointments, bills, meds, flags, notes, labs, phones) + the workflow scenario patients; idempotent, re-run daily
 	@python3 -I docker/seed/seed_workflow.py
+	@python3 -I docker/seed/seed_scenarios.py
+seed-scenarios: ## TASK-0039/0041 scenario patients "Test Scenario-*" (DM+HTN with program, signed notes + visit diagnoses, ended medicines, typed records; child <2 growth + partial vaccines; critical K + penicillin allergy; triage queue); idempotent
+	@python3 -I docker/seed/seed_scenarios.py
+seed-refresh:   ## TASK-0048: scenario run + add-only top-up (new unacknowledged critical K for CritK if none in 72 h, new Triage vitals if >1 h old); voids nothing
+	@python3 -I docker/seed/seed_scenarios.py --refresh
 seed-personas:  ## dev-only synthetic persona test users on EXISTING O3 roles (TASK-0017; PERSONAS=clinicianA,clinicianB for a subset); idempotent; password in untracked tests/e2e/.personas.local
 	@python3 -I tests/e2e/personas/seed_personas.py $(if $(PERSONAS),--only $(PERSONAS),)
 seed-nostr:     ## Nostr identity (npub provider attribute, dev-custody secret key) + synthetic email for every provider (TASK-0021); idempotent
 	@python3 -I docker/seed/seed_nostr.py
 
 # ── Knowledgebase ────────────────────────────────────────────────────────
-kb-check:       ## validate knowledgebase JSON
+kb-check:       ## validate knowledgebase JSON (+ validator unit tests, offline)
 	@python3 -I knowledgebase/sync/kb_sync.py --check
+	@python3 -I knowledgebase/sync/test_kb_sync.py
 kb-sync:        ## knowledgebase JSON -> Initializer files
 	@python3 -I knowledgebase/sync/kb_sync.py
 kb-reload: kb-sync  ## apply knowledgebase changes to the running system (backend restart)

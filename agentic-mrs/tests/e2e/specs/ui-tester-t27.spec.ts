@@ -28,9 +28,11 @@ const note = (kind: string, what: string) => console.log(`UT-NOTE ${kind} ${what
 const WRITE_PROJECTS = new Set(['phone-360x800-light', 'phone-360x800-dark', 'phone-390x844-light']);
 
 async function axe(page: Page, what: string) {
+  // let colour transitions (--dur 260 ms) finish: axe otherwise samples a mid-fade colour (4.14:1 instead of 4.95:1)
+  await page.waitForTimeout(400);
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
   const bad = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
-  expect(bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(' | ')}`), `axe on ${what}`).toEqual([]);
+  expect(bad.map((v) => `${v.id}: ${v.nodes.map((n) => `${n.target.join(' ')} ${n.any?.[0]?.message ?? ''}`).slice(0, 3).join(' | ')}`), `axe on ${what}`).toEqual([]);
 }
 
 async function patientFor(api: APIRequestContext, project: string) {
@@ -217,7 +219,8 @@ test.describe('ui-tester TASK-0027 Vitals+ from swapped knowledgebase @uitester 
     // I/O confirm above 2000 (knowledgebase confirmAbove)
     await page.getByRole('button', { name: /^Intake & output/ }).click();
     await page.getByLabel('Urine, mL').fill('2500');
-    await expect(page.getByText(/Are you sure\?/).first()).toBeVisible();
+    // TASK-0039 #3 replaced the per-field "Are you sure?" with an "Out of usual range" flag + one "Check N values" on Save
+    await expect(page.getByText(/Out of usual range/i).first()).toBeVisible();
     await page.getByLabel('Urine, mL').fill('5001');
     await expect(page.getByText(/can't be right/).first()).toBeVisible();
     await page.getByLabel('Urine, mL').fill('');

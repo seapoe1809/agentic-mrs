@@ -1,0 +1,45 @@
+{
+  "version": "0.1.0",
+  "status": "draft",
+  "description": "TASK-0048 / ADR 0012: who is a child's parent or lawful guardian, how to reach them, and what they consented to. Guardian = person A of a current relationship whose type is listed in 'relationship_types' while the patient is person B (core relationship table; no new table). Guardian phone = the guardian person's own 'Telephone Number' person attribute (core type, already searchable; FHIR RelatedPerson.telecom). Consent = ONE person-level obs group per decision on the child (no encounter): decision + scope + given-by (guardian person uuid) + verification method + note; the newest non-voided group per scope wins; withdrawal is a new group, never an edit. 'child_under_years' = age below which a patient is a child (DPDP Act 2023 s.2(f): under 18; US: state age of majority, 18 in most states). Nothing here decides care: an absent consent never blocks treatment or an emergency (DPDP s.7(d)); it only tells staff what to ask. Needs owner / privacy-counsel sign-off (status: approved, approved_by, approved_on) before production. Change -> make kb-check -> make kb-sync (served frontend config, no restart); concept changes need make kb-reload.",
+  "sources": [
+    "HL7 FHIR R4 RelatedPerson (relationship, telecom) and Consent (status active|inactive|rejected, performer, provision.type permit|deny, provision.purpose); fhir2 in this distro has neither Consent nor RelatedPerson write, so the record is core relationship + person attribute + obs.",
+    "HL7 v3 RoleCode (FHIR value set v3-RoleCode / relatedperson-relationshiptype): GUARD guardian, PRN parent, MTH mother, FTH father, HPOWATT health care power of attorney.",
+    "India, Digital Personal Data Protection Act 2023: s.2(f) child = under 18; s.2(j) data principal includes the parent / lawful guardian of a child; s.6(4) withdrawal as easy as giving; s.7(d) medical emergency; s.9(1) verifiable consent of the parent / lawful guardian before processing a child's personal data; s.9(3) no tracking, behavioural monitoring or targeted advertising directed at children.",
+    "India, DPDP Rules 2025: verifiable consent by reliable identity and age details already available, or by a virtual token from an authorised entity (e.g. DigiLocker); Fourth Schedule exempts clinical establishments and healthcare professionals from s.9(1)/(3) to the extent needed to provide health services to the child (best reading of the notified text; privacy counsel to confirm, DEFERRED).",
+    "US HIPAA Privacy Rule 45 CFR 164.502(g): a parent, guardian or person acting in loco parentis is the personal representative of an unemancipated minor (exceptions: minor may consent under state law, court-authorised care, parent agreed to confidentiality); 164.510(b) disclosures to family involved in care."
+  ],
+  "concepts_file": "docker/initializer/concepts/agenticmrs-guardian-consent.csv",
+  "child_under_years": 18,
+  "relationship_types": [
+    {"id": "guardian", "uuid": "2b8aaf80-1057-42a0-ac07-939d01f56837", "guardian_side": "A", "label": "Guardian", "v3_role": "GUARD", "note": "Initializer docker/initializer/relationshiptypes (TASK-0031, ADR 0009): A = lawful guardian, B = ward (a child or an adult with a lawful guardian, DPDP s.9)."},
+    {"id": "parent", "uuid": "8d91a210-c2cc-11de-8d13-0010c6dffd0f", "guardian_side": "A", "label": "Parent", "v3_role": "PRN", "note": "Core Parent/Child type: A = parent, B = child. The phone may show Mother (MTH) / Father (FTH) from person A's gender."}
+  ],
+  "phone_attribute_type": "14d4f066-15f5-102d-96e4-000c29c2a5d7",
+  "record": {
+    "group": "6a1d9e70-0000-4000-8000-000000000020",
+    "decision": "6a1d9e70-0000-4000-8000-000000000010",
+    "scope": "6a1d9e70-0000-4000-8000-000000000011",
+    "given_by": "6a1d9e70-0000-4000-8000-000000000012",
+    "verification": "6a1d9e70-0000-4000-8000-000000000013",
+    "note": "6a1d9e70-0000-4000-8000-000000000014"
+  },
+  "decisions": [
+    {"id": "given", "uuid": "6a1d9e70-0000-4000-8000-000000000001", "label": "Given", "fhir_status": "active"},
+    {"id": "withdrawn", "uuid": "6a1d9e70-0000-4000-8000-000000000002", "label": "Withdrawn", "fhir_status": "inactive"},
+    {"id": "refused", "uuid": "6a1d9e70-0000-4000-8000-000000000003", "label": "Refused", "fhir_status": "rejected"}
+  ],
+  "scopes": [
+    {"id": "care", "uuid": "6a1d9e70-0000-4000-8000-00000000000a", "label": "Care and health record", "dpdp_s9_exempt": true},
+    {"id": "messages", "uuid": "6a1d9e70-0000-4000-8000-00000000000b", "label": "Messages and reminders", "dpdp_s9_exempt": false},
+    {"id": "sharing", "uuid": "6a1d9e70-0000-4000-8000-00000000000c", "label": "Sharing with other providers", "dpdp_s9_exempt": false},
+    {"id": "research-ai", "uuid": "6a1d9e70-0000-4000-8000-00000000000d", "label": "Research and AI (de-identified)", "dpdp_s9_exempt": false}
+  ],
+  "verification_methods": [
+    {"id": "in-person", "uuid": "6a1d9e70-0000-4000-8000-000000000005", "label": "Checked in person"},
+    {"id": "existing-record", "uuid": "6a1d9e70-0000-4000-8000-000000000006", "label": "Existing verified record"},
+    {"id": "digital-token", "uuid": "6a1d9e70-0000-4000-8000-000000000007", "label": "Digital token"},
+    {"id": "other", "uuid": "6a1d9e70-0000-4000-8000-000000000008", "label": "Other"}
+  ],
+  "default_verification": "in-person"
+}

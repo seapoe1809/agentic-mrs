@@ -19,18 +19,34 @@ export function useCriticalWindowHours(): number {
   return config?.lab?.criticalWindowHours ?? 72;
 }
 
-/** "Checked 340 lab results from the last 72 h" (W-01). Undefined while unknown (fixtures, loading). */
-export function useCheckedLine() {
+/** Where the critical list came from: the module's unacknowledged worklist ('ack') or the FHIR lab scan ('scan'). */
+export type CriticalSource = 'ack' | 'scan';
+
+/**
+ * "Checked 340 lab results from the last 72 h" (W-01). Undefined while unknown (fixtures, loading).
+ * BUG-0062: the module worklist ('ack') counts unacknowledged critical values, not lab results, so it names those.
+ */
+export function useCheckedLine(source?: CriticalSource) {
   const { t } = useTranslation();
   const hours = useCriticalWindowHours();
   return (page: PageInfo | undefined): string | undefined => {
     if (!page) {
       return undefined;
     }
+    if (source === 'ack') {
+      if (page.complete) {
+        return page.fetched === 1
+          ? t('checkedOneCriticalValue', 'Checked 1 critical value')
+          : t('checkedNCriticalValues', 'Checked {{count}} critical values', { count: page.fetched });
+      }
+      return page.total !== undefined
+        ? t('checkedNofMCriticalValues', 'Checked {{checked}} of {{total}} critical values', { checked: page.fetched, total: page.total })
+        : t('checkedNCriticalValuesSoFar', 'Checked {{checked}} critical values so far', { checked: page.fetched });
+    }
     if (page.complete) {
       return page.fetched === 1
         ? t('checkedOneResultWindow', 'Checked 1 lab result from the last {{hours}} h', { hours })
-        : t('checkedNResultsWindow', 'Checked {{count}} lab results from the last {{hours}} h', { count: page.fetched, hours });
+        : t('checkedNResultsWindow', 'Checked {{count}} lab results from the last {{hours}} h', { defaultValue_one: 'Checked {{count}} lab result from the last {{hours}} h', count: page.fetched, hours });
     }
     return page.total !== undefined
       ? t('checkedNofMWindow', 'Checked {{checked}} of {{total}} lab results from the last {{hours}} h', { checked: page.fetched, total: page.total, hours })
@@ -42,9 +58,19 @@ export function useCheckedLine() {
  * Critical-level alert when today's lab results were not all checked (paging failed or hit the cap).
  * Safety: shown instead of any "no critical results" message; never dismissible (critical level).
  */
-export function CriticalCheckIncomplete({ page, onRetry, chartHref }: { page: PageInfo; onRetry: () => void; chartHref?: string }) {
+export function CriticalCheckIncomplete({
+  page,
+  onRetry,
+  chartHref,
+  source,
+}: {
+  page: PageInfo;
+  onRetry: () => void;
+  chartHref?: string;
+  source?: CriticalSource;
+}) {
   const { t } = useTranslation();
-  const checked = useCheckedLine()(page);
+  const checked = useCheckedLine(source)(page);
   const hours = useCriticalWindowHours();
   const why = page.pageError
     ? t('checkStoppedError', 'The connection stopped while checking.')
@@ -53,7 +79,11 @@ export function CriticalCheckIncomplete({ page, onRetry, chartHref }: { page: Pa
     <Alert
       level="critical"
       role="alert"
-      title={t('couldntCheckAllWindow', "Couldn't check all lab results from the last {{hours}} h", { hours })}
+      title={
+        source === 'ack'
+          ? t('couldntCheckAllCriticalWindow', "Couldn't check all critical values from the last {{hours}} h", { hours })
+          : t('couldntCheckAllWindow', "Couldn't check all lab results from the last {{hours}} h", { hours })
+      }
       actions={
         <>
           <Button variant="moss" onClick={onRetry}>

@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useCardUuid } from '../assistant/card-uuid';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { fhirBaseUrl, useConfig } from '@openmrs/esm-framework';
@@ -16,7 +17,7 @@ import type { BannerPatient } from '../components/patient-banner-compact.compone
 import { displayName } from '../components/patient-banner-compact.component';
 import { EmptyLine, SectionError } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
-import { Field, List, ListRow, Section, SkeletonList } from '../kit/collections.component';
+import { Field, List, ListRow, Section, Segmented, SkeletonList } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
 import { useOnline } from '../hooks/useOnline';
 import AppShell from '../shell/app-shell.component';
@@ -48,20 +49,26 @@ import {
   type ConditionRecord,
   addConditions,
   deleteCondition,
+  problemCode,
   setConditionStatus,
+  updateCondition,
   useConditionRecords,
   useDiagnosisSearch,
 } from '../resources/conditions.resource';
 import AllergySheet, { type AllergyPrefill, useAllergenTypeWord } from '../patient-summary/allergy-sheet.component';
+import { isSaveConflict, saveOnce } from '../utils/client-uuid';
+import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
+import { ownedBy, verifyAllergy } from '../resources/verify.resource';
 import { useAssistantDraftEvent } from '../assistant/use-assistant-draft';
 import { Alert, AlertBadge } from '../components/alert.component';
-import DiagnosesSheet from '../patient-summary/diagnoses-sheet.component';
+import DiagnosesSheet, { OnsetField } from '../patient-summary/diagnoses-sheet.component';
 import { OfflineNote, type SaveError, SaveErrorAlert, dateProblem, datePart, todayIso, toSaveError } from '../patient-summary/edit-common';
 import { formatDisplayDate } from '../utils/format';
+import { formatCalendarDate, formatOnset } from '../utils/calendar-date';
 import editStyles from '../patient-summary/summary-edit.scss';
 import allergyStyles from './chart.scss';
 
-const day = (iso: string | undefined) => formatDisplayDate(datePart(iso));
+const day = (iso: string | undefined) => formatCalendarDate(iso);
 const SEV_ORDER: Record<string, number> = { severe: 0, moderate: 1, mild: 2 };
 
 /** One confirm-tap write inside a sheet: busy flag, error kept, sheet closes on success. */
@@ -84,6 +91,14 @@ function useWrite(onDone: () => void) {
     }
   };
   return { busy, error, setError, run };
+}
+
+/** TASK-0041 #3: one detail row per code: the configured sources first, then SNOMED CT (clinicians search it). */
+function codeRows(c: ConditionRecord, sources: Array<string>): Array<[string, React.ReactNode | undefined]> {
+  const wanted = [...sources, 'SNOMED CT'].filter((s, i, a) => a.findIndex((x) => x.toLowerCase() === s.toLowerCase()) === i);
+  return wanted
+    .map((src) => [src, problemCode(c, [src])] as [string, string | undefined])
+    .filter(([, code]) => code);
 }
 
 const Detail = ({ rows }: { rows: Array<[string, React.ReactNode | undefined]> }) => (
@@ -361,6 +376,10 @@ export function AllergiesScreen({ patientUuid }: { patientUuid: string }) {
   });
   const ev = useAssistantDraftEvent();
   const a = ev?.draft.allergy;
+  const cardUuid = useCardUuid();
+  // TASK-0052 (ADR 0014): one allergy uuid per new allergy, the same on every retry; renewed after a confirmed save
+  const [allergyUuid, renewUuid, uuids] = useClientUuid(patientUuid, cardUuid); // a card's uuid when a card opened it
+  const outcome = useSaveOutcomeCopy();
   return (
     <AllergiesView
       assistantDraft={a && typeof a.allergen === 'string' && a.allergen.trim() ? { ...a, seq: ev.seq } : undefined}
@@ -374,9 +393,25 @@ export function AllergiesScreen({ patientUuid }: { patientUuid: string }) {
       can={{ add: show('allergy.add'), edit: show('allergy.edit'), delete: show('allergy.delete') }}
       useOptions={useOptions}
       onAdd={async (d) => {
-        await saveAllergy(patientUuid, buildAllergyPayload(d, editing));
+        const edited = uuids.editedSinceFirstTry(buildAllergyPayload(d, editing));
+        let result: Awaited<ReturnType<typeof saveOnce>>;
+        try {
+          result = await saveOnce({
+            uuid: allergyUuid,
+            post: () => saveAllergy(patientUuid, buildAllergyPayload(d, editing, allergyUuid)),
+            verify: verifyAllergy(patientUuid),
+            sameRecord: ownedBy(patientUuid),
+          });
+        } catch (e) {
+          if (isSaveConflict(e)) {
+            renewUuid();
+          }
+          throw e;
+        }
+        renewUuid();
         await revalidate(patientUuid);
-        showToast(t('allergySaved', 'Allergy saved.'));
+        // the list on this screen is the saved record: after "the first version was saved" it shows what is on the server
+        outcome.announce(result.outcome, edited, t('allergySaved', 'Allergy saved.'));
       }}
       onUpdate={async (r, d) => {
         await updateAllergy(patientUuid, r.uuid, buildAllergyPayload(d, editing));
@@ -469,6 +504,10 @@ export interface ProblemsViewProps extends ChartScreenBase {
   onResolve: (c: ConditionRecord, endDate: string) => Promise<void>;
   onReactivate: (c: ConditionRecord) => Promise<void>;
   onDelete: (c: ConditionRecord) => Promise<void>;
+  /** TASK-0041 #3: Edit = onset + status in ONE POST. Absent = no Edit button. */
+  onEdit?: (c: ConditionRecord, patch: { onsetDate: string | null; status: 'ACTIVE' | 'INACTIVE' }) => Promise<void>;
+  /** TASK-0041 #3: code sources for the row code (config problems.codeSources). */
+  codeSources?: Array<string>;
   /** Opens the Add diagnoses sheet (rendered by the screen in `children`). */
   onAddClick: () => void;
   children?: React.ReactNode;
@@ -481,20 +520,27 @@ export interface ProblemsViewProps extends ChartScreenBase {
  * Problems (TASK-0026 P5; desktop "Conditions"): active problems, then resolved ones. Tap one to mark it resolved
  * (with the date), active again, or delete it. One write per confirm tap.
  */
-export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit, online, records, can, onResolve, onReactivate, onDelete, onAddClick, children, now, procedures }: ProblemsViewProps) {
+export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit, online, records, can, onResolve, onReactivate, onDelete, onEdit, codeSources = ['ICD-10-WHO'], onAddClick, children, now, procedures }: ProblemsViewProps) {
   const { t } = useTranslation();
   const today = todayIso(now);
   const [open, setOpen] = useState<ConditionRecord | null>(null);
-  const [mode, setMode] = useState<'view' | 'resolve' | 'delete'>('view');
+  const [mode, setMode] = useState<'view' | 'resolve' | 'delete' | 'edit'>('view');
   const [date, setDate] = useState(today);
   const [touched, setTouched] = useState(false);
+  const [editOnset, setEditOnset] = useState<string | undefined>(undefined);
+  const [editStatus, setEditStatus] = useState<'ACTIVE' | 'INACTIVE'>('ACTIVE');
   const { busy, error, setError, run } = useWrite(() => setOpen(null));
   useEffect(() => {
     setMode('view');
     setDate(today);
     setTouched(false);
     setError(null);
+    setEditOnset(datePart(open?.onset) || undefined);
+    setEditStatus(open?.active === false ? 'INACTIVE' : 'ACTIVE');
   }, [open, today, setError]);
+  const editFuture = Boolean(editOnset && editOnset > today);
+  const editChanged =
+    Boolean(open) && ((editOnset ?? '') !== datePart(open?.onset) || (editStatus === 'ACTIVE') !== open?.active);
   const rows = records.data ?? [];
   const active = rows.filter((c) => c.active);
   const resolved = rows.filter((c) => !c.active);
@@ -508,13 +554,18 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
           key={c.uuid}
           title={c.name}
           subtitle={
-            c.active
-              ? c.onset
-                ? t('since', 'Since {{date}}', { date: day(c.onset) })
-                : undefined
-              : c.ended
-                ? t('resolvedOn', 'Resolved {{date}}', { date: day(c.ended) })
-                : t('inactive', 'Inactive')
+            [
+              problemCode(c, codeSources),
+              c.active
+                ? c.onset
+                  ? t('since', 'Since {{date}}', { date: formatOnset(c.onset) })
+                  : undefined
+                : c.ended
+                  ? t('resolvedOn', 'Resolved {{date}}', { date: day(c.ended) })
+                  : t('inactive', 'Inactive'),
+            ]
+              .filter(Boolean)
+              .join(' · ') || undefined
           }
           onClick={() => setOpen(c)}
           ariaLabel={t('openProblem', 'Open {{name}}', { name: c.name, interpolation: { escapeValue: false } })}
@@ -558,7 +609,27 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
   }
 
   let footer: React.ReactNode = null;
-  if (open && mode === 'delete') {
+  if (open && mode === 'edit' && onEdit) {
+    footer = (
+      <>
+        <Button onClick={() => setMode('view')} disabled={busy}>
+          {t('cancel', 'Cancel')}
+        </Button>
+        <Button
+          variant="primary"
+          disabled={busy || !online || !editChanged}
+          onClick={() => {
+            setTouched(true);
+            if (!editFuture) {
+              run(() => onEdit(open, { onsetDate: editOnset ?? null, status: editStatus }));
+            }
+          }}
+        >
+          {busy ? t('saving', 'Saving…') : t('saveChanges', 'Save changes')}
+        </Button>
+      </>
+    );
+  } else if (open && mode === 'delete') {
     footer = (
       <>
         <Button onClick={() => setMode('view')} disabled={busy}>
@@ -592,9 +663,14 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
   } else if (open && (can.edit || can.delete)) {
     footer = (
       <>
-        {can.delete ? (
+        {can.delete && !(can.edit && onEdit) ? (
           <Button variant="ghost" onClick={() => setMode('delete')}>
             {t('delete', 'Delete')}
+          </Button>
+        ) : null}
+        {can.edit && onEdit ? (
+          <Button onClick={() => setMode('edit')} aria-label={t('editProblemAria', 'Edit {{name}}', { name: open.name, interpolation: { escapeValue: false } })}>
+            {t('edit', 'Edit')}
           </Button>
         ) : null}
         {can.edit ? (
@@ -641,11 +717,44 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
           <div className={editStyles.form}>
             <Detail
               rows={[
-                [t('onset', 'Onset'), day(open.onset)],
+                [t('onset', 'Onset'), formatOnset(open.onset)],
                 [t('resolved', 'Resolved'), day(open.ended)],
                 [t('recordedAs', 'Recorded as'), open.nonCoded ? t('freeTextNotCoded', 'free text, not coded') : undefined],
+                ...codeRows(open, codeSources),
+                [
+                  t('recordedByOn', 'Recorded'),
+                  open.recordedBy || open.recordedOn
+                    ? [open.recordedBy, open.recordedOn ? formatDisplayDate(open.recordedOn) : ''].filter(Boolean).join(', ')
+                    : undefined,
+                ] as [string, React.ReactNode | undefined],
               ]}
             />
+            {/* TASK-0041 #3: with Edit in the footer, the rare destructive Delete moves into the sheet (2 footer buttons) */}
+            {mode === 'view' && can.delete && can.edit && onEdit ? (
+              <Button variant="ghost" size="sm" onClick={() => setMode('delete')} style={{ justifySelf: 'start' }}>
+                {t('deleteDots', 'Delete…')}
+              </Button>
+            ) : null}
+            {mode === 'edit' && onEdit ? (
+              <>
+                <OnsetField
+                  label={t('onset', 'Onset')}
+                  value={editOnset}
+                  onChange={setEditOnset}
+                  error={touched && editFuture ? t('dateFuture', "The date can't be in the future.") : undefined}
+                  disabled={busy}
+                />
+                <Segmented<'ACTIVE' | 'INACTIVE'>
+                  label={t('problemStatus', 'Status')}
+                  value={editStatus}
+                  onChange={setEditStatus}
+                  options={[
+                    { key: 'ACTIVE', label: t('active', 'Active') },
+                    { key: 'INACTIVE', label: t('inactive', 'Inactive') },
+                  ]}
+                />
+              </>
+            ) : null}
             {mode === 'resolve' ? (
               <Field
                 label={t('resolvedOnLabel', 'Resolved on')}
@@ -726,6 +835,11 @@ export function ProblemsScreen({ patientUuid }: { patientUuid: string }) {
         await deleteCondition(c.uuid);
         await done(t('problemDeletedToast', 'Problem deleted.'));
       }}
+      onEdit={async (c, patch) => {
+        await updateCondition(c.uuid, patch);
+        await done(t('problemEditedToast', 'Problem updated.'));
+      }}
+      codeSources={config.problems?.codeSources?.length ? config.problems.codeSources : ['ICD-10-WHO']}
       onAddClick={() => setAdding(true)}
     >
       <DiagnosesSheet
@@ -738,7 +852,7 @@ export function ProblemsScreen({ patientUuid }: { patientUuid: string }) {
           const res = await addConditions(patientUuid, items, { recorderProviderUuid: session?.currentProvider?.uuid });
           if (res.saved.length) {
             await done(
-              res.saved.length === 1 ? t('diagnosisSaved', 'Diagnosis saved.') : t('diagnosesSaved', '{{count}} diagnoses saved.', { count: res.saved.length }),
+              res.saved.length === 1 ? t('diagnosisSaved', 'Diagnosis saved.') : t('diagnosesSaved', '{{count}} diagnoses saved.', { defaultValue_one: '{{count}} diagnosis saved.', count: res.saved.length }),
             );
           }
           return res;

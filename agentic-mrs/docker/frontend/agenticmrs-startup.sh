@@ -28,31 +28,68 @@ fi
 # (single source of truth), the O3 overlay from docker/frontend. Linked after the shell CSS so it
 # is there before first paint; ?v= busts caches when either file changes. No third-party font hosts.
 # SEC[P3|DEPENDENCY|SEC-0074]: theme CSS + fonts are served via a symlink into the module source mount and injected into index.html with sed, without SRI or a CSP style-src/font-src allowlist; bake them into the image with integrity hashes before production
+# Non-blocking stylesheet attributes (TASK-0055, agenticmrs-boot.js): the boot loader hides the page until they have loaded.
+NB_CSS="media=\"print\" onload=\"this.media='all'\" onerror=\"this.media='all'\" data-amrs-css"
 SMOOTHER_SRC=/opt/agenticmrs-ui/src/styles/smoother
 if [ -f "$SMOOTHER_SRC/tokens.css" ] && [ -f "$HTML/agenticmrs-smoother-theme.css" ]; then
   ln -sfn "$SMOOTHER_SRC" "$HTML/agenticmrs-smoother"
   V=$(cat "$SMOOTHER_SRC/tokens.css" "$HTML/agenticmrs-smoother-theme.css" | md5sum | cut -c1-10)
   sed -i -e '/agenticmrs-smoother/d' "$HTML/index.html"  # idempotent on restart: drop old links first
-  LINKS="<link rel=\"preload\" href=\"/openmrs/spa/agenticmrs-smoother/fonts/Inter-VF.woff2\" as=\"font\" type=\"font/woff2\" crossorigin>"
-  LINKS="$LINKS<link rel=\"preload\" href=\"/openmrs/spa/agenticmrs-smoother/fonts/Fraunces-VF.woff2\" as=\"font\" type=\"font/woff2\" crossorigin>"
-  LINKS="$LINKS<link rel=\"stylesheet\" href=\"/openmrs/spa/agenticmrs-smoother/tokens.css?v=$V\">"
-  LINKS="$LINKS<link rel=\"stylesheet\" href=\"/openmrs/spa/agenticmrs-smoother-theme.css?v=$V\">"
+  # TASK-0055: no font preloads any more. The fonts (~250 KB) use font-display: swap, so nothing waits for them, but
+  # preloaded they took 2 of the 6 HTTP/1.1 connections and ~5 s of a slow-3G line before the app shell could start.
+  # media="print" + onload: not render-blocking, same cascade position (see the boot loader below).
+  LINKS="<link rel=\"stylesheet\" href=\"/openmrs/spa/agenticmrs-smoother/tokens.css?v=$V\" $NB_CSS>"
+  LINKS="$LINKS<link rel=\"stylesheet\" href=\"/openmrs/spa/agenticmrs-smoother-theme.css?v=$V\" $NB_CSS>"
   # one line per link group so the delete above can find it again
   sed -i -e "s|</head>|\n$LINKS\n</head>|" "$HTML/index.html"
 else
   echo "agenticmrs-startup: Smoother theme files missing; O3 keeps the Carbon look"
 fi
 
-# Phone landing (TASK-0011): a tiny script, first thing in <head>, sends phones (< 672 px) from the O3
-# home/login to the AgenticMRS phone app before the shell boots. Desktop/tablet keep stock O3.
-# SEC[P3|DEPENDENCY|SEC-0085]: phone-redirect boot script is injected into index.html by sed without SRI or a CSP script-src hash; bake it into the image with an integrity hash before production
-if [ -f "$HTML/agenticmrs-phone-redirect.js" ]; then
-  RV=$(md5sum "$HTML/agenticmrs-phone-redirect.js" | cut -c1-10)
-  sed -i -e '/agenticmrs-phone-redirect/d' "$HTML/index.html"  # idempotent on restart
-  # Own line on both sides (BUG-0029): the delete above removes the whole line, so nothing else may share it
-  # (the first version left <meta charset>, the importmap, etc. on the same line and a restart deleted them).
-  sed -i -e "s|<head>|<head>\n<script src=\"/openmrs/spa/agenticmrs-phone-redirect.js?v=$RV\"></script>\n|" "$HTML/index.html"
+# Boot loader + phone landing, inlined (TASK-0055). On a slow line a cold start used to be a blank page for 20+ s:
+# the head stylesheets (openmrs.css ~95 KB) blocked rendering, then nothing drew until the app shell and the modules
+# had loaded. Now, in <head>: agenticmrs-boot.css + the phone landing script (TASK-0011, was an external file = one
+# more round trip before anything could paint) + agenticmrs-boot.js; at the top of <body>: the "Opening…" loader.
+# The stylesheets become non-blocking (media="print" + onload); the loader covers the page until they and the
+# first app content are there. Everything between the amrs-boot-start/end markers is rebuilt on every start.
+# SEC[P3|INPUT|SEC-1260]: boot loader, phone landing and stylesheet onload handlers are inline <script>/attributes, allowed only because the gateway CSP has 'unsafe-inline' (SEC-0004) — before production serve them with CSP hashes (or a nonce) and drop 'unsafe-inline'
+sed -i -e '/<!--amrs-boot-start-->/,/<!--amrs-boot-end-->/d' "$HTML/index.html"
+sed -i -e '/agenticmrs-phone-redirect/d' "$HTML/index.html"  # the external <script src> line of earlier versions
+# <head> and <body> each end their line, so the blocks can be added after them (the image's head is one minified line)
+sed -i -e 's|<head>\(..*\)$|<head>\n\1|' -e 's|<body>\(..*\)$|<body>\n\1|' "$HTML/index.html"
+# <meta charset> must stay within the first 1024 bytes: it moves to the top of the block
+sed -i -e 's|<meta charset="utf-8">||' "$HTML/index.html"
+# Page stylesheets of the image: non-blocking, same position (href is still $SPA_PATH/... on the first start: the image's
+# startup.sh runs envsubst after us). Idempotent: only matches links without our attributes.
+sed -i -e "s|<link rel=\"stylesheet\" href=\"\([^\"]*/openmrs\.[0-9a-f]*\.css\)\">|<link rel=\"stylesheet\" href=\"\1\" $NB_CSS>|" "$HTML/index.html"
+BOOT_HEAD=$(mktemp)
+BOOT_BODY=$(mktemp)
+{
+  echo '<!--amrs-boot-start-->'
+  echo '<meta charset="utf-8">'
+  [ -f "$HTML/agenticmrs-boot.css" ] && { echo '<style>'; cat "$HTML/agenticmrs-boot.css"; echo '</style>'; }
+  # Phone landing first: it must run before the shell boots (TASK-0011, BUG-0029)
+  [ -f "$HTML/agenticmrs-phone-redirect.js" ] && { echo '<script>'; cat "$HTML/agenticmrs-phone-redirect.js"; echo '</script>'; }
+  [ -f "$HTML/agenticmrs-boot.js" ] && { echo '<script>'; cat "$HTML/agenticmrs-boot.js"; echo '</script>'; }
+  echo '<!--amrs-boot-end-->'
+} > "$BOOT_HEAD"
+if [ -f "$HTML/agenticmrs-boot.css" ]; then
+  # Brand name is text: escape &, < and > for HTML
+  BOOT_NAME=$(printf '%s' "$BRAND_NAME" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
+  {
+    echo '<!--amrs-boot-start-->'
+    echo "<div id=\"amrs-boot\" role=\"status\" aria-live=\"polite\"><p class=\"amrs-boot-name\">$BOOT_NAME</p><p class=\"amrs-boot-msg\">Opening&hellip;</p><div class=\"amrs-boot-bar\" aria-hidden=\"true\"><span></span></div><p class=\"amrs-boot-slow\">Slow connection. The first start can take up to a minute.</p></div>"
+    echo '<!--amrs-boot-end-->'
+  } > "$BOOT_BODY"
+else
+  : > "$BOOT_BODY"
 fi
+awk -v H="$BOOT_HEAD" -v B="$BOOT_BODY" '
+  { print }
+  /<head>$/ && !h { while ((getline l < H) > 0) print l; h = 1 }
+  /<body>$/ && !b { while ((getline l < B) > 0) print l; b = 1 }
+' "$HTML/index.html" > "$HTML/index.html.amrs" && cat "$HTML/index.html.amrs" > "$HTML/index.html"
+rm -f "$HTML/index.html.amrs" "$BOOT_HEAD" "$BOOT_BODY"
 
 # nginx prefers precompressed siblings; drop them so the edited files are served.
 rm -f "$HTML/index.html.gz" "$HTML/index.html.br"

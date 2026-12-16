@@ -91,7 +91,9 @@ describe('SafetyStrip', () => {
       }),
     });
     expect(screen.getByText('Critical high', { selector: 'strong' })).toBeInTheDocument();
-    expect(screen.getByText(/Potassium 6.9 mmol\/L/)).toBeInTheDocument();
+    expect(screen.getByText('6.9 mmol/L')).toHaveAttribute('aria-hidden', 'true');
+    // TASK-0038 #12: screen readers hear the unit in words
+    expect(screen.getByText('6.9 millimoles per litre')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('1 critical result: Potassium 6.9, Critical high');
   });
 

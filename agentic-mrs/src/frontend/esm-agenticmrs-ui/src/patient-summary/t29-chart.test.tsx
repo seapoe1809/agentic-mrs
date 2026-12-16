@@ -187,7 +187,7 @@ describe('Family (TASK-0029 item 5)', () => {
     expect(screen.getByText('Test Kid will be shown as Asha Example’s child, from today.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Link' }));
     expect(onLink).toHaveBeenCalledTimes(1);
-    expect(onLink).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'k1' }), expect.objectContaining({ typeUuid: 't-parent', otherIs: 'B', label: 'Child' }));
+    expect(onLink).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'k1' }), expect.objectContaining({ typeUuid: 't-parent', otherIs: 'B', label: 'Child' }), expect.stringMatching(/^[0-9a-f-]{36}$/));
   });
 });
 
@@ -273,7 +273,7 @@ describe('Care plan card (TASK-0029 items 3-4)', () => {
     await userEvent.type(screen.getByLabelText('Search by name'), 'Dr');
     await userEvent.click(await screen.findByRole('button', { name: 'Choose Dr Test' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(onSave).toHaveBeenCalledWith({ personUuid: 'pp', name: 'Dr Test', sub: 'P1' });
+    expect(onSave).toHaveBeenCalledWith({ personUuid: 'pp', name: 'Dr Test', sub: 'P1' }, expect.stringMatching(/^[0-9a-f-]{36}$/));
   });
 });
 

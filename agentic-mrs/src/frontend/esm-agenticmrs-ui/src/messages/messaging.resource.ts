@@ -114,6 +114,7 @@ export async function createMyIdentity(
         `${restBaseUrl}/provider/${providerUuid}?v=custom:(attributes:(uuid,voided,attributeType:(uuid)))`,
       );
       const cur = live(data?.attributes).find((a) => a.attributeType?.uuid === nostrAttrUuid) as (RawAttr & { uuid: string }) | undefined;
+      // SEC[P1|AUTHZ|SEC-1270]: this provider-attribute write succeeds for any user holding Manage Providers, and every reference-distro application role (e.g. the therapist persona's Uses Patient Summary + Writes Clinical Notes) inherits it through 'Privilege Level: High' (verified read-only 2026-12-16: 201 for persona-therapist) — so any clinical user can set or swap ANY provider's npub, silently re-routing a colleague's DMs (SEC-0400); same role breadth gives Get Users (SEC-0401) and Edit Users / Edit User Passwords / Manage Roles (SEC-1271). Publish the npub server-side (own provider only) or via a narrow privilege, and narrow the roles before production (owner: persona/setup; roles = human approval)
       await openmrsFetch(`${restBaseUrl}/provider/${providerUuid}/attribute${cur ? `/${cur.uuid}` : ''}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

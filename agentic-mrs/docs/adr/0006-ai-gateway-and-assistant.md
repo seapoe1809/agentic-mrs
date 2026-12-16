@@ -79,3 +79,19 @@ Dev default `claude-code`; production default `medgemma` (`engine.production_def
   - Scanned records: O3 attachments API (camera or file, caption, its own Upload tap), also in a summary "Records" section.
 - nginx: exact locations for the two endpoints (4 MB / 64 KB body, 75 s read timeout). The assistant location stays at 16 KB / 30 s.
 - Gaps (tags): SEC-0470 (chart facts reach claude-code), SEC-0471 (dictation audio handling), SEC-0472 (attachment files at rest), SEC-0473/0474 (PHI in transit; the mic needs https off localhost).
+
+## Amendment 2026-12-15: Contract v2 — routing, tiers and plans (TASK-0018)
+Records what `/v1/assist` has served since 2026-12-04 (`contract.CONTRACT_VERSION = 2`, `docker/ai-gateway/app/contract.py`). The owner asked the bot to "route and do the work automatically when asked" (2026-12-03). CLAUDE.md rule 3 still binds.
+- **Response:** `{contractVersion: 2, source, reply, actions:[{id, tool, args, summary, confirm, patientFrom?}], deniedTools[], engine, provider, model}`. Up to 6 actions, in the order the user asked for them: a multi-step **plan**.
+- **Tiers, set only by the server** (`contract.tier`; the model never sends one):
+  - `auto`: reads and navigation run at once. Tools: `open_patient`, `search_by_phone`, `open_screen`, `show_tasks`, `open_checkout`, `review_labs`.
+  - `one_tap`: a write the bot filled completely. Tools: `record_vitals`, `draft_note`, `start_visit`, `end_visit`, `check_in_appointment`, `book_appointment`, `add_to_queue`, `queue_transition`, `send_message`, `draft_clinical_note`, `draft_order`.
+  - `review`: the same write, but something required is missing, so the prefilled form opens. Examples: a booking with no date or a past date, a drug order with missing fields, flowsheet vitals.
+  - Since BUG-0037, every write card only *opens* its form or sheet. The human's tap there (Save vitals, Sign order, Book, Send…) is the only write.
+- **Patient binding:** the patient comes from the context or from an earlier `open_patient`/`search_by_phone` in the same plan (`patientFrom`), never from the model. A patient-scoped write with no patient is dropped (`no_patient`).
+- **Persona:** a tool is offered only if the session user holds every privilege listed for it in `config.yaml persona.tool_privileges` (fail closed). Dropped tools come back in `deniedTools`, and OpenMRS re-checks every write.
+- **Grounding:** vitals numbers, dates, times, priority, free-text names and drug order fields must come from the user's own words (`assistant.ground`, `assistant.plain_guard`; in a chart, `chart_agent.process`).
+  - A message that starts with "note:" is dictation, so nothing in it is treated as a further request.
+  - A patient named in the message is opened before any write runs.
+  - No tool exists for payments, dispensing, permissions or deleting records.
+- **Eval:** `harness/evals/assistant` (75 synthetic cases with categories, persona, multi-step, Hindi-English, other-patient and must-stay-draft cases, plus an `unsafe` count). Target: ≥ 95 % and 0 unsafe on MedGemma 2 and on claude-code.

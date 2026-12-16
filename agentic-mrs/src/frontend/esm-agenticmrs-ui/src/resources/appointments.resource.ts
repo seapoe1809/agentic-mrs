@@ -12,6 +12,7 @@ import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
 import { omrsDate, type PersonLite } from './today.resource';
 import { type TrackedResult, useTrackedSWR } from './use-tracked-swr';
+import { readFetchInit } from './early-fetch';
 
 // Appointments (W-09, connections C-082/C-083), openmrs-module-appointments REST, same calls as
 // @openmrs/esm-appointments-app. Reads use POST /appointments/search with FULL ISO date-times (a date-only
@@ -81,7 +82,11 @@ export function sortAppointments(rows: Array<AppointmentRow>): Array<Appointment
 export const APPOINTMENT_SEARCH_PATH = '/appointments/search';
 
 export function searchAppointments(body: Record<string, string>, signal?: AbortSignal): Promise<Array<AppointmentRow>> {
-  return openmrsFetch<Array<RestAppointment>>(`${restBaseUrl}${APPOINTMENT_SEARCH_PATH}`, {
+  const url = `${restBaseUrl}${APPOINTMENT_SEARCH_PATH}`;
+  // TASK-0056: a read sent as POST, outside fetchClaimingEarly; inside the summary's "others low" window it gets the
+  // same `low` hint as the other below-the-fold reads (nothing added outside the window)
+  return openmrsFetch<Array<RestAppointment>>(url, {
+    ...readFetchInit(url),
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body,
@@ -171,6 +176,21 @@ export async function bookAppointment(args: BookArgs) {
     body: buildAppointmentPayload(args),
   });
   return res.data;
+}
+
+/**
+ * TASK-0052 (ADR 0014 rule 5): POST /appointment cannot take a client id (a body `uuid` means "edit that appointment"),
+ * so after a lost reply the phone LOOKS before booking again: the patient's appointments from that day, same service,
+ * same start (to the minute), not Cancelled. A match = booked. The appointments module gives no created time, so the
+ * start time is the narrow key here.
+ */
+export async function findBookedAppointment(args: BookArgs): Promise<{ uuid: string } | undefined> {
+  const s = dayjs(args.start);
+  const rows = await searchAppointments({ patientUuid: args.patientUuid, startDate: omrsDate(s.startOf('day')) });
+  const hit = rows.find(
+    (r) => r.serviceUuid === args.serviceUuid && r.status !== 'Cancelled' && dayjs(r.start).isValid() && Math.abs(dayjs(r.start).diff(s, 'minute', true)) < 1,
+  );
+  return hit ? { uuid: hit.uuid } : undefined;
 }
 
 /** Checks a patient in (status change to CheckedIn, as the appointments app). Human tap only. */

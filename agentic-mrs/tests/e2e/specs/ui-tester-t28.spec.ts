@@ -318,7 +318,7 @@ test.describe('ui-tester t28 assistant scope @uitester @t28', () => {
     await app.openAssistant('patient');
     await axe(page, 'chart assistant');
     await page.getByLabel('Ask the assistant').fill('synthetic mixed request');
-    await app.tap(page.getByRole('button', { name: 'Send' }));
+    await app.tap(page.getByRole('button', { name: 'Send', exact: true }));
     await expect(page.getByText(/In this chart I only work on/)).toBeVisible();
     const kept = await page.locator('[data-tier]').evaluateAll((xs) => xs.map((x) => x.getAttribute('aria-label') ?? (x.textContent ?? '').slice(0, 50)));
     note('chart-kept', JSON.stringify(kept));
@@ -330,7 +330,7 @@ test.describe('ui-tester t28 assistant scope @uitester @t28', () => {
     await app.goto('/today');
     await app.openAssistant('main');
     await page.getByLabel('Ask the assistant').fill('synthetic mixed request');
-    await app.tap(page.getByRole('button', { name: 'Send' }));
+    await app.tap(page.getByRole('button', { name: 'Send', exact: true }));
     await expect(page.getByRole('group', { name: 'Show tasks' })).toBeVisible();
     await expect(page.getByText(/In this chart I only work on/)).toHaveCount(0);
     expect(external).toEqual([]);

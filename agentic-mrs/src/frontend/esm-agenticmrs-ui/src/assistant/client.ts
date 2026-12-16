@@ -45,7 +45,12 @@ export function gatewayClient(baseUrl: string, timeoutMs = 35000): AssistantClie
       try {
         const res = await openmrsFetch<AssistStatus>(`${base}/status`, { signal: t.signal });
         const d = res.data;
-        return { mode: String(d?.mode ?? 'unknown'), provider: d?.provider ?? null, model: d?.model ?? null, features: { assistant: Boolean(d?.features?.assistant) } };
+        return {
+          mode: String(d?.mode ?? 'unknown'),
+          provider: d?.provider ?? null,
+          model: d?.model ?? null,
+          features: { assistant: Boolean(d?.features?.assistant) },
+        };
       } finally {
         t.done();
       }

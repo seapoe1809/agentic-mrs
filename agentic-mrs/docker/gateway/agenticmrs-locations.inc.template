@@ -1,0 +1,166 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License,
+# v. 2.0. If a copy of the MPL was not distributed with this file, You can
+# obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+# under the terms of the Healthcare Disclaimer in the LICENSE file.
+# Copyright (C) AgenticMRS contributors.
+#
+# Shared server body (headers, gzip, every location) of the AgenticMRS gateway. Was the inside of the `server {}` in
+# agenticmrs-default.conf.template; moved here unchanged (HTTP2-GATEWAY, ADR 0013) so the plain HTTP server (port 80) and the
+# optional TLS + HTTP/2 server (agenticmrs-h2.conf.template, docker/compose.h2.yml) serve exactly the same routes.
+# Rendered by the nginx entrypoint (envsubst) to /etc/nginx/conf.d/agenticmrs-locations.inc: the .inc suffix keeps it out of
+# nginx.conf's `include conf.d/*.conf` (http level); the server blocks include it. Mounted by docker/compose.agenticmrs.yml.
+# When bumping the gateway image, re-diff this + the default template against upstream <distro>/gateway/default.conf.template.
+  add_header X-XSS-Protection "1; mode=block";
+  add_header Content-Security-Policy $csp_header;
+  add_header X-Content-Type-Options nosniff;
+
+  proxy_set_header      HOST $host;
+  proxy_set_header      X-Forwarded-Proto $forwarded_proto;
+  proxy_set_header      X-Real-IP $forwarded_ip;
+  proxy_set_header      X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_http_version    1.1;
+
+  gzip on;
+  gzip_vary on;
+  # AgenticMRS (TASK-0041 #17): level 5 instead of nginx's default 1 (~15 % smaller JSON/JS on 3G for little CPU).
+  # Precompressed .br/.gz files from the frontend container already carry Content-Encoding and are passed through as is.
+  gzip_comp_level 5;
+  # 1 KiB
+  gzip_min_length 1024;
+  gzip_proxied any;
+  gzip_http_version 1.0;
+  gzip_types  font/eot
+              font/otf
+              font/ttf
+              image/svg+xml
+              text/css
+              text/html
+              text/javascript
+              text/plain
+              text/xml
+              application/atom+xml
+              application/geo+json
+              application/importmap+json
+              application/javascript
+              application/x-javascript
+              application/json
+              application/ld+json
+              application/fhir+json
+              application/fhir+xml
+              application/manifest+json
+              application/rdf+xml
+              application/rss+xml
+              application/xhtml+xml
+              application/xml;
+
+  # all redirects are relative to the gateway
+  absolute_redirect off;
+
+  resolver ${NGINX_LOCAL_RESOLVERS} valid=30s ipv6=off;
+
+  location /openmrs/spa/ {
+    set $frontend http://frontend;
+    rewrite ^/openmrs/spa/(.*) /$1 break;
+    proxy_pass $frontend;
+  }
+
+  # ── AgenticMRS static caching (TASK-0041 #17) ──────────────────────────────────────────────────
+  # The frontend image sends "no-cache, must-revalidate" for every .css/.woff2 (only *.js and openmrs.*.css get 1 year), so a
+  # warm reload on 3G spends serial round trips revalidating chunk CSS (a module chunk only counts as loaded when its CSS
+  # has loaded). These URLs change whenever their content changes, so they can be cached for good:
+  #   <app>-<semver>/... (O3 apps), agenticmrs-esm-agenticmrs-ui-<12 hex>/... (ours, hash of the bundle), <16 hex>.css (shell),
+  #   openmrs.<16 hex>.js/.css (shell entry + global CSS; the frontend sends max-age 1 y without immutable, TASK-0055).
+  # importmap.json, routes.registry.json, the config JSONs and index.html keep revalidating: that is how new versions arrive.
+  # add_header in a location drops the server-level ones, so those are repeated here.
+  location ~ "^/openmrs/spa/(?:[a-z0-9-]+-(?:[0-9]+\.[0-9]+\.[0-9]+[^/]*|[0-9a-f]{12})/[^?]+|(?:openmrs\.)?[0-9a-f]{16}\.(?:js|css))$" {
+    set $frontend http://frontend;
+    rewrite ^/openmrs/spa/(.*) /$1 break;
+    proxy_pass $frontend;
+    proxy_hide_header Cache-Control;
+    proxy_hide_header Expires;
+    add_header Cache-Control "public, max-age=31536000, immutable";
+    add_header X-XSS-Protection "1; mode=block";
+    add_header Content-Security-Policy $csp_header;
+    add_header X-Content-Type-Options nosniff;
+  }
+  location ~ ^/openmrs/spa/(?:agenticmrs-smoother/tokens|agenticmrs-smoother-theme)\.css$ {
+    set $frontend http://frontend;
+    rewrite ^/openmrs/spa/(.*) /$1 break;
+    proxy_pass $frontend;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control $amrs_versioned_cc;
+    add_header X-XSS-Protection "1; mode=block";
+    add_header Content-Security-Policy $csp_header;
+    add_header X-Content-Type-Options nosniff;
+  }
+  # Smoother fonts (preloaded by index.html, ~245 KB): not content-hashed, so a week (then a 304), not forever.
+  location ^~ /openmrs/spa/agenticmrs-smoother/fonts/ {
+    set $frontend http://frontend;
+    rewrite ^/openmrs/spa/(.*) /$1 break;
+    proxy_pass $frontend;
+    proxy_hide_header Cache-Control;
+    proxy_hide_header Expires;
+    add_header Cache-Control "public, max-age=604800";
+    add_header X-XSS-Protection "1; mode=block";
+    add_header Content-Security-Policy $csp_header;
+    add_header X-Content-Type-Options nosniff;
+  }
+
+  # ── AgenticMRS ai-gateway (TASK-0012, ADR 0006) — same-origin, prefix stripped ──────────────
+  # ai-gateway runs with network_mode: host bound to the docker bridge IP; host.docker.internal = host-gateway.
+  # Static proxy_pass on purpose: resolved from /etc/hosts at start (the docker DNS resolver doesn't know host-gateway).
+  location /openmrs/agenticmrs-ai/ {
+    proxy_pass http://host.docker.internal:${AI_GATEWAY_PORT}/;
+    proxy_read_timeout 30s;
+    client_max_body_size 16k;
+  }
+  # TASK-0023 charting: dictation audio (16 kHz mono WAV, <= 120 s = 3.84 MB; ai-gateway features.transcribe.max_bytes)
+  # and chart-assist (chart facts, ai-gateway caps at 64 KB) need a bigger body and longer model time than the assistant.
+  location = /openmrs/agenticmrs-ai/v1/transcribe {
+    proxy_pass http://host.docker.internal:${AI_GATEWAY_PORT}/v1/transcribe;
+    proxy_read_timeout 75s;
+    client_max_body_size 4m;
+  }
+  location = /openmrs/agenticmrs-ai/v1/chart-assist {
+    proxy_pass http://host.docker.internal:${AI_GATEWAY_PORT}/v1/chart-assist;
+    proxy_read_timeout 75s;
+    client_max_body_size 64k;
+  }
+  # Dev Nostr relay (TASK-0021): websocket (and NIP-11 info document) at /relay -> relay:8080/.
+  # Resolved per request through the docker resolver, so the gateway still starts when the relay is down (502).
+  # SEC[P3|PHI-IN-TRANSIT|SEC-0212]: ws:// over plain HTTP like the rest of the gateway (SEC-0003) — wss:// via the TLS gateway before production
+  # SEC[P3|INPUT|SEC-0403]: this location sets its own proxy_set_header, so the server-level X-Real-IP is not inherited and the client's own X-Real-IP header reaches the relay (config.toml remote_ip_header) — per-IP rate limits and relay logs can be spoofed; set X-Real-IP here too
+  location = /relay {
+    set $relay http://relay:8080;
+    rewrite ^ / break;
+    proxy_pass $relay;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+  }
+  # ── end AgenticMRS ──────────────────────────────────────────────────────────────────────────────
+
+  location /openmrs {
+    set $backend http://backend:8080;
+    proxy_read_timeout 300s;
+    proxy_pass $backend;
+  }
+
+  location /grafana {
+    set $grafana http://grafana:3000;
+    proxy_read_timeout 300s;
+    proxy_pass $grafana;
+  }
+
+  location = /openmrs/spa/ {
+    return 301 /openmrs/spa/home;
+  }
+
+  location = /openmrs/spa {
+    return 301 /openmrs/spa/home;
+  }
+
+  location = / {
+    return 301 /openmrs/spa/home;
+  }

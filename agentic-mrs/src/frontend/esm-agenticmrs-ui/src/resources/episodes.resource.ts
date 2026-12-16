@@ -8,6 +8,9 @@
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
 import { useTrackedSWR } from './use-tracked-swr';
+import { ENROLMENT_REP, patientEnrolmentsUrl } from './programs.resource';
+import { saveOnce } from '../utils/client-uuid';
+import { ownedBy, verifyEnrolment } from './verify.resource';
 
 // Episodes of care and care plans (TASK-0029 on the TASK-0031 contracts, ADR 0009). Both are core program enrollments
 // (FHIR EpisodeOfCare / CarePlan header): the "Episode of care" program and the care plan programs, with program
@@ -59,10 +62,10 @@ interface RawEnrollment {
   attributes?: Array<RawAttr>;
 }
 
-export const ENROLLMENT_REP =
-  'custom:(uuid,voided,program:(uuid,name),dateEnrolled,dateCompleted,location:(uuid,display),attributes:(uuid,voided,attributeType:(uuid),value))';
+// TASK-0042: the same key as Programs (one read per chart open); the rep is the union, defined in programs.resource.ts
+export const ENROLLMENT_REP = ENROLMENT_REP;
 
-export const enrollmentsUrl = (patientUuid: string) => `${restBaseUrl}/programenrollment?patient=${patientUuid}&v=${ENROLLMENT_REP}`;
+export const enrollmentsUrl = patientEnrolmentsUrl;
 
 const day = (s?: string | null) => (s ? s.slice(0, 10) : undefined);
 const attrs = (e: RawEnrollment, type?: string) =>
@@ -129,9 +132,10 @@ export function useCarePlanTypes(cfg: PatientChartCfg, enabled: boolean) {
 const post = (url: string, body: unknown) => openmrsFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
 
 /** Start an episode (one POST /programenrollment). Called only from the sheet's Start tap. */
-export async function startEpisode(args: { patientUuid: string; cfg: PatientChartCfg; date: string; locationUuid?: string; title?: string }) {
+export async function startEpisode(args: { patientUuid: string; cfg: PatientChartCfg; date: string; locationUuid?: string; title?: string; uuid?: string }) {
   const title = args.title?.trim();
   const res = await post(`${restBaseUrl}/programenrollment`, {
+    ...(args.uuid ? { uuid: args.uuid } : {}), // TASK-0052: client uuid (ADR 0014)
     patient: args.patientUuid,
     program: args.cfg.episodeProgramUuid,
     dateEnrolled: args.date,
@@ -145,7 +149,7 @@ export const changeEpisodeStart = (uuid: string, date: string) => post(`${restBa
 export const endEnrollment = (uuid: string, date: string) => post(`${restBaseUrl}/programenrollment/${uuid}`, { dateCompleted: date });
 
 /** Add a care plan (one POST /programenrollment with description + goals). Called only from the Save tap. */
-export async function addCarePlan(args: { patientUuid: string; cfg: PatientChartCfg; programUuid: string; date: string; locationUuid?: string; description?: string; goals: Array<string> }) {
+export async function addCarePlan(args: { patientUuid: string; cfg: PatientChartCfg; programUuid: string; date: string; locationUuid?: string; description?: string; goals: Array<string>; uuid?: string }) {
   const attributes = [
     ...(args.description?.trim() && args.cfg.carePlanDescriptionAttributeTypeUuid
       ? [{ attributeType: args.cfg.carePlanDescriptionAttributeTypeUuid, value: args.description.trim() }]
@@ -159,6 +163,7 @@ export async function addCarePlan(args: { patientUuid: string; cfg: PatientChart
       : []),
   ];
   const res = await post(`${restBaseUrl}/programenrollment`, {
+    ...(args.uuid ? { uuid: args.uuid } : {}), // TASK-0052: client uuid (ADR 0014)
     patient: args.patientUuid,
     program: args.programUuid,
     dateEnrolled: args.date,
@@ -192,8 +197,12 @@ async function fetchEnrollments(patientUuid: string) {
  * Start an episode only if the open episodes on the server are exactly the ones the user saw: none, or the one being
  * replaced ("End current and start", which then ends it first). Otherwise throw EnrollmentConflictError, nothing written.
  */
-export async function startEpisodeChecked(args: { patientUuid: string; cfg: PatientChartCfg; date: string; locationUuid?: string; title?: string; replacing?: Episode }) {
+export async function startEpisodeChecked(args: { patientUuid: string; cfg: PatientChartCfg; date: string; locationUuid?: string; title?: string; replacing?: Episode; uuid?: string }) {
   const open = mapEpisodes(await fetchEnrollments(args.patientUuid), args.cfg).filter((e) => e.open);
+  if (args.uuid && open.some((e) => e.uuid === args.uuid)) {
+    // TASK-0052: this Start tap's own episode (an earlier try whose reply was lost) is already open: saved, not a conflict
+    return { uuid: args.uuid, outcome: 'already-saved' as const };
+  }
   const expected = args.replacing ? [args.replacing.uuid] : [];
   if (open.length !== expected.length || open.some((e) => !expected.includes(e.uuid))) {
     throw new EnrollmentConflictError('episode');
@@ -201,16 +210,28 @@ export async function startEpisodeChecked(args: { patientUuid: string; cfg: Pati
   if (args.replacing) {
     await endEnrollment(args.replacing.uuid, args.date);
   }
-  return startEpisode(args);
+  return enrolOnce(args.uuid, args.patientUuid, () => startEpisode(args));
+}
+
+/** TASK-0052 (ADR 0014): one enrolment POST with its client uuid; a lost reply is read back by uuid. */
+async function enrolOnce(uuid: string | undefined, patientUuid: string, post: () => Promise<{ uuid: string }>) {
+  if (!uuid) {
+    return { ...(await post()), outcome: 'saved' as const };
+  }
+  const res = await saveOnce({ uuid, post, verify: verifyEnrolment, sameRecord: ownedBy(patientUuid) });
+  return { uuid, outcome: res.outcome };
 }
 
 /** Add a care plan only if no active plan of that type exists on the server right now; else EnrollmentConflictError. */
 export async function addCarePlanChecked(args: Parameters<typeof addCarePlan>[0]) {
   const active = mapCarePlans(await fetchEnrollments(args.patientUuid), args.cfg).filter((p) => p.active && p.programUuid === args.programUuid);
+  if (args.uuid && active.some((p) => p.uuid === args.uuid)) {
+    return { uuid: args.uuid, outcome: 'already-saved' as const }; // TASK-0052: this Save's own plan, from a lost reply
+  }
   if (active.length) {
     throw new EnrollmentConflictError('carePlan');
   }
-  return addCarePlan(args);
+  return enrolOnce(args.uuid, args.patientUuid, () => addCarePlan(args));
 }
 
 // ---------------- encounter <-> episode links (H2) and grouping ----------------
@@ -312,8 +333,12 @@ export async function moveEncounterToEpisode(cfg: PatientChartCfg, encounterUuid
   if (target && !current.some((l) => l.episodeUuid === target)) {
     await linkEncounterToEpisode(cfg, target, encounterUuid);
   }
+  // TASK-0038 #16: the void reason is read back as the move history ("moved to Pregnancy"); it holds only the episode
+  // title (no patient details: voidReason is visible to everyone who can read links). Capped below the 255-char column.
+  const targetTitle = target ? episodes.find((e) => e.uuid === target)?.title?.trim() : undefined;
+  const reason = target ? (targetTitle ? `moved to ${targetTitle}`.slice(0, 200) : 'moved to another episode') : 'Removed from episode';
   for (const l of current.filter((x) => x.episodeUuid !== target)) {
-    await openmrsFetch(`${restBaseUrl}${cfg.episodeEncounterPath}/${l.uuid}?reason=${encodeURIComponent(target ? 'Moved to another episode' : 'Removed from episode')}`, { method: 'DELETE' });
+    await openmrsFetch(`${restBaseUrl}${cfg.episodeEncounterPath}/${l.uuid}?reason=${encodeURIComponent(reason)}`, { method: 'DELETE' });
   }
 }
 

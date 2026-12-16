@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useDiscardGuard } from '../components/discard-guard.component';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
 import { SectionError } from '../components/section.component';
@@ -51,7 +52,26 @@ export interface AllergyPrefill {
   allergen: string;
   reaction?: string;
   severity?: string;
+  /** TASK-0038 #17: the assistant draft's category (gateway handoff); read only, optional. */
+  category?: string;
 }
+
+/** TASK-0038 #17: a draft's category word -> allergen type; anything else -> none (the clinician chooses). */
+export function categoryFromWord(word: string | undefined): AllergenType | undefined {
+  const w = (word ?? '').trim().toLowerCase();
+  if (['drug', 'medicine', 'medication', 'medicines', 'drugs'].includes(w)) {
+    return 'DRUG';
+  }
+  if (w === 'food') {
+    return 'FOOD';
+  }
+  if (['environment', 'environmental'].includes(w)) {
+    return 'ENVIRONMENT';
+  }
+  return w === 'other' ? 'OTHER' : undefined;
+}
+
+const CATEGORIES: ReadonlyArray<AllergenType> = ['DRUG', 'FOOD', 'ENVIRONMENT', 'OTHER'];
 
 const EMPTY: AllergyDraft = { reactions: [] };
 const SEVERITIES: Array<AllergySeverity> = ['mild', 'moderate', 'severe'];
@@ -74,7 +94,8 @@ export function matchReaction(word: string | undefined, options: Array<ReactionO
 
 export function useAllergenTypeWord() {
   const { t } = useTranslation();
-  return (k: AllergenType) => ({ DRUG: t('allergenDrug', 'Medicine'), FOOD: t('allergenFood', 'Food'), ENVIRONMENT: t('allergenEnvironment', 'Environment') })[k];
+  return (k: AllergenType) =>
+    ({ DRUG: t('allergenDrug', 'Medicine'), FOOD: t('allergenFood', 'Food'), ENVIRONMENT: t('allergenEnvironment', 'Environment'), OTHER: t('allergenOther', 'Other') })[k];
 }
 
 export default function AllergySheet({ open, onClose, online, existing, allergens, reactions, onSave, initial, prefill: prefillProp }: AllergySheetProps) {
@@ -104,8 +125,13 @@ export default function AllergySheet({ open, onClose, online, existing, allergen
     if (open && prefill && !applied.current.allergen && (allergens.data || allergens.error)) {
       applied.current.allergen = true;
       const hit = matchAllergen(prefill.allergen, allergens.data ?? []);
+      const word = prefill.allergen.trim();
       if (hit) {
         setD((p) => ({ ...p, allergen: hit }));
+      } else if (allergens.data && prefill.category && word && !allergens.data.some((a) => a.display.toLowerCase().includes(word.toLowerCase()))) {
+        // TASK-0038 #17: no coded allergen comes close and the draft says which kind: open as written with that category
+        // (one tap less; "Change" undoes it). Any near coded match stays a choice, coded is preferred.
+        setD((p) => ({ ...p, freeText: word, freeTextType: categoryFromWord(prefill.category) }));
       }
     }
     if (open && prefill && !applied.current.reaction && (reactions.data || reactions.error)) {
@@ -119,8 +145,10 @@ export default function AllergySheet({ open, onClose, online, existing, allergen
   const matches = useMemo(() => (q.length >= 2 ? (allergens.data ?? []).filter((a) => a.display.toLowerCase().includes(q)).slice(0, 30) : []), [q, allergens.data]);
   const chosenName = d.allergen?.display ?? d.freeText?.trim() ?? '';
   const duplicate = chosenName ? existing.find((a) => a.allergen.trim().toLowerCase() === chosenName.toLowerCase()) : undefined;
+  // TASK-0038 #17: free text has no category until the clinician (or the draft) gives one: it drives drug-allergy checks
+  const categoryMissing = Boolean(d.freeText?.trim()) && !d.freeTextType;
   const errors = allergyDraftErrors(d);
-  const invalid = Object.keys(errors).length > 0;
+  const invalid = Object.keys(errors).length > 0 || categoryMissing;
 
   const save = async () => {
     if (saving || !online || duplicate) {
@@ -164,14 +192,26 @@ export default function AllergySheet({ open, onClose, online, existing, allergen
             {t('change', 'Change')}
           </Button>
         </div>
-        {d.freeText ? (
-          <Segmented<AllergenType>
-            label={t('allergenKind', 'Kind of allergen')}
-            value={d.freeTextType ?? 'DRUG'}
-            onChange={(k) => setD((p) => ({ ...p, freeTextType: k }))}
-            options={(['DRUG', 'FOOD', 'ENVIRONMENT'] as const).map((k) => ({ key: k, label: typeWord(k) }))}
-          />
-        ) : null}
+        <div className={styles.chipWrap} role="radiogroup" aria-label={t('allergenCategory', 'Category')} data-testid="allergen-category">
+          {CATEGORIES.map((k) => {
+            const on = (d.allergen ? d.allergen.type : d.freeTextType) === k;
+            return (
+              <button
+                key={k}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                className={kitStyles.chip}
+                disabled={saving}
+                onClick={() => setD((p) => (p.allergen ? { ...p, allergen: { ...p.allergen, type: k } } : { ...p, freeTextType: k }))}
+              >
+                {on ? <span aria-hidden="true">✓</span> : null}
+                {typeWord(k)}
+              </button>
+            );
+          })}
+        </div>
+        {showErrors && categoryMissing ? <span className={styles.error}>{t('pickCategory', 'Choose a category.')}</span> : null}
         {duplicate ? <Alert level="warning" role="status" title={t('allergyDuplicate', '{{name}} is already recorded for this patient.', { name: duplicate.allergen })} /> : null}
       </>
     );
@@ -207,7 +247,7 @@ export default function AllergySheet({ open, onClose, online, existing, allergen
             ) : (
               <p className={kitStyles.small}>{t('noAllergenMatch', 'No coded allergen matches "{{q}}".', { q: query.trim() })}</p>
             )}
-            <Button variant="secondary" size="sm" onClick={() => setD((p) => ({ ...p, freeText: query.trim(), freeTextType: 'DRUG' }))}>
+            <Button variant="secondary" size="sm" onClick={() => setD((p) => ({ ...p, freeText: query.trim(), freeTextType: categoryFromWord(prefill?.category) }))}>
               {t('useAsFreeText', 'Use "{{q}}" as written', { q: query.trim() })}
             </Button>
           </>
@@ -217,21 +257,30 @@ export default function AllergySheet({ open, onClose, online, existing, allergen
   }
 
   const severityLabel = (s: AllergySeverity) => ({ mild: t('mild', 'Mild'), moderate: t('moderate', 'Moderate'), severe: t('severe', 'Severe') })[s];
+  // TASK-0051 handoff: X / Back / Cancel with an allergen, reaction, severity or comment entered asks first (an edit:
+  // only when something changed)
+  const entered = initial
+    ? !allergyDraftUnchanged(d, initial)
+    : Boolean(d.allergen || d.freeText?.trim() || d.reactions.length || d.otherReaction?.trim() || d.severity || d.comment?.trim() || query.trim());
+  const guard = useDiscardGuard(open && !saving && entered, onClose);
 
   return (
+    <>
     <Sheet
       open={open}
-      onClose={onClose}
+      onClose={guard.requestClose}
       title={initial ? t('editAllergy', 'Edit allergy') : t('addAllergy', 'Add allergy')}
+      // BUG-0079: full sheet with a docked footer (as BUG-0067): Save is on screen, in the thumb zone, when it opens
+      full
       footer={
-        <>
-          <Button onClick={onClose} disabled={saving}>
+        <div className={kitStyles.grid2}>
+          <Button onClick={guard.requestClose} disabled={saving}>
             {t('cancel', 'Cancel')}
           </Button>
           <Button variant="primary" onClick={save} disabled={saving || !online || Boolean(duplicate)}>
             {saving ? t('saving', 'Saving…') : t('save', 'Save')}
           </Button>
-        </>
+        </div>
       }
     >
       <div className={styles.form}>
@@ -286,5 +335,7 @@ export default function AllergySheet({ open, onClose, online, existing, allergen
         />
       </div>
     </Sheet>
+    {guard.prompt}
+    </>
   );
 }

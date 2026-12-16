@@ -1,0 +1,122 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// BUG-0078: one-tap choice chips + a "More" picker (the full server list) in place of native drop-downs.
+.group {
+  display: grid;
+  // BUG-0086: one column that may shrink below its content (a long "More…" option must not widen the form);
+  // min-width 0 also undoes the fieldset's built-in min-inline-size: min-content
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.legend {
+  @include t.amrs-label;
+  padding: 0;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+// Chips here are full 48 px tall (they sit in a form, rows wrap: no overlapping hit areas)
+.chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  min-width: 48px;
+  max-width: 100%;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--ink);
+  font: 600 var(--fs-sm) / 1.25 var(--font-sans);
+  text-align: left;
+  // BUG-0086: at 200 % text a chip wraps between words and never runs past the screen edge (max-width: 100%);
+  // BUG-0089: break-word, not anywhere, so a word is split only when it alone is wider than the row
+  overflow-wrap: break-word;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+
+  &:focus-visible,
+  &:focus-within {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--focus);
+  }
+  &[aria-pressed='true'],
+  &.on {
+    background: var(--moss);
+    color: var(--on-moss);
+    box-shadow: none;
+  }
+}
+// the tick is the non-colour signal of the chosen chip (WCAG 1.4.1)
+.tick {
+  font-weight: 700;
+}
+// "More": a native picker dressed as a chip (the phone's own list: scrolls, works with screen readers)
+.more {
+  // BUG-0086: the picker is as wide as its longest option; the chip may shrink to the row and the closed picker
+  // shows its text cut with an ellipsis (the open list is the phone's own, full width). An explicit min-width (not
+  // auto) stops the flex item's content-based minimum; 48 px keeps the target size (ADR 0008).
+  min-width: 48px;
+  padding: 0;
+
+  select {
+    appearance: none;
+    width: 100%;
+    min-width: 0;
+    min-height: 48px;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    padding: 0 34px 0 16px;
+    border: 0;
+    border-radius: var(--r-pill);
+    background: transparent;
+    color: inherit;
+    font: 600 16px / 1.25 var(--font-sans); // 16 px: no iOS zoom
+    text-overflow: ellipsis;
+    cursor: pointer;
+
+    &:focus {
+      outline: none;
+    }
+  }
+  &::after {
+    content: '▾';
+    position: absolute;
+    right: 14px;
+    pointer-events: none;
+  }
+}
+.error {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--danger);
+}
+.hint {
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+.group[data-invalid] .chip:not([aria-pressed='true']):not(.on) {
+  box-shadow: inset 0 0 0 2px var(--danger);
+}

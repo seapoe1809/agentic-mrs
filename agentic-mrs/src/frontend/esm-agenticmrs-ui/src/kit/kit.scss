@@ -63,6 +63,9 @@
   letter-spacing: -0.014em;
   text-decoration: none;
   text-align: center;
+  // BUG-0089: a button never inherits `overflow-wrap: anywhere` from a text row (it let the button shrink below its
+  // word, "Chan / ge"); a word breaks only if it is wider than the whole row. .btnWrap opts back in on purpose.
+  overflow-wrap: break-word;
   cursor: pointer;
   user-select: none;
   touch-action: manipulation;
@@ -229,6 +232,21 @@
 .tileRow {
   flex-wrap: wrap;
   row-gap: 6px;
+  min-width: 0;
+}
+// BUG-0063: value + unit wrap inside their own tile at large text (200 %): the unit is its own flex item, so it moves
+// under the value instead of running into the next tile; a value wider than the tile breaks rather than overflows.
+.tile .bignum {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.tile .unit {
+  margin-left: 0;
 }
 .tileCritical {
   box-shadow: inset 0 0 0 1.5px var(--danger), var(--sh-xs);
@@ -266,6 +284,13 @@
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
+// BUG-0063: tile grid that keeps two columns at normal text and drops to one when the text is large (each track needs
+// at least 8em of the grid's own font size, so 200 % text = one tile per row). Never wider than the grid.
+.gridTiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(8em, calc(50% - 4px))), 1fr));
+  gap: 8px;
+}
 .grid3 {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -273,6 +298,8 @@
 }
 .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
+  min-width: 0;
   gap: 8px;
 }
 .unit {
@@ -388,6 +415,13 @@
     display: none;
   }
 }
+// TASK-0038 #14 (additive): chips on several rows, nothing off screen
+.chipWrapRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 0;
+}
 .chip {
   position: relative;
   flex: none;
@@ -428,7 +462,8 @@
     outline: none;
     box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--focus);
   }
-  &[aria-pressed='true'] {
+  &[aria-pressed='true'],
+  &[role='radio'][aria-checked='true'] {  // TASK-0038 #17 (additive): chips used as radios
     background: var(--moss);
     color: var(--on-moss);
   }
@@ -453,6 +488,8 @@
 
 // ======================= lists =======================
 .list {
+  // BUG-0040: the list is the query container for large-text row layout (see "large text" after .rowExtra)
+  container: amrs-list / inline-size;
   list-style: none;
   margin: 0;
   padding: 4px;
@@ -520,6 +557,41 @@
   grid-column: 1 / -1;
   min-width: 0;
 }
+// BUG-0040 (WCAG 1.4.4): at large text (the list is narrower than ~22 of its own em: 352 px at 16 px text, so phones
+// at 100 % never match; 200 % on a 390 px phone does) the end column ("Started 5 Dec 2026") took its max-content
+// width and squeezed the title to one letter a line. Then the end text moves onto its own line under the title,
+// left aligned, full width; actions (.rowExtra) already sit under it. Targets keep their 48 px (buttons unchanged).
+@container amrs-list (max-width: 22em) {
+  .row {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 4px;
+  }
+  .rowNoLead {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .row > .end {
+    grid-column: 2 / -1;
+    max-width: none;
+    text-align: left;
+    overflow-wrap: break-word;
+  }
+  .rowNoLead > .end {
+    grid-column: 1 / -1;
+  }
+  // the placeholder cell for rows without an end value would add an empty grid row
+  .row > span:empty {
+    display: none;
+  }
+  .rowExtra {
+    margin-top: 4px;
+  }
+  .list .rowWithTrailingSide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .list .rowTrailingSide {
+    padding: 0 12px 12px;
+  }
+}
 .meta {
   min-width: 0;
 
@@ -529,7 +601,9 @@
     font-size: var(--fs-md);
     line-height: 1.3;
     color: var(--ink);
-    overflow-wrap: anywhere;
+    // BUG-0038: break-word (not anywhere) so names wrap at spaces and the <wbr> after "/" first; a single word wider
+    // than the line still breaks. Safe from overflow: .meta has min-width: 0 in a minmax(0, 1fr) column.
+    overflow-wrap: break-word;
   }
   > span {
     display: block;
@@ -620,10 +694,15 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  flex: none;
+  // BUG-0057: two head actions (Medicines: Review + Add) wrap at 200 % text instead of running off the screen
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
   gap: 8px;
   min-width: 0;
 }
@@ -631,6 +710,7 @@
 // ======================= fields =======================
 .fieldWrap {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
   gap: 6px;
   min-width: 0;
 }
@@ -772,24 +852,42 @@
     transform: translateX(16px);
   }
 }
+// BUG-0088: the size container around a Segmented group. Its font size is the options' text size, so `em` in the
+// container rules below is "one character of an option" at whatever size the phone shows text.
+.segBox {
+  container: amrs-seg / inline-size;
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--fs-sm);
+}
+// Equal segments that wrap instead of overflowing (BUG-0088, 200 % text): each option grows from 0 (equal widths, like
+// `minmax(0, 1fr)` columns), never shrinks below its own longest word (flex min-width: auto = min-content, capped at the
+// row by max-width), and the row wraps when they do not fit. No column can make the group wider than its card.
 .segmented {
   position: relative;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 4px; // 8 px between rows: the 48 px hit areas (::after) of two rows touch, never overlap
+  min-width: 0;
+  max-width: 100%;
   padding: 4px;
-  border-radius: var(--r-pill);
+  // 24 px = a full pill for the one-row 48 px track; a soft rounded box when options wrap onto 2+ rows
+  border-radius: 24px;
   background: var(--surface-2);
 }
 .segOption {
   position: relative;
+  flex: 1 1 0;
+  max-width: 100%;
   min-height: 40px;
+  padding: 4px 0.6em;
   border: 0;
   border-radius: var(--r-pill);
   background: none;
   color: var(--ink-2);
-  font: 600 var(--fs-sm) / 1 var(--font-sans);
+  font: 600 1em / 1.2 var(--font-sans); // 1em = .segBox = var(--fs-sm)
+  white-space: normal; // a two-word label may wrap between its words inside the pill
+  overflow-wrap: break-word; // never mid-word unless one word is wider than the whole row (min-content stays a word)
   cursor: pointer;
   transition:
     background-color var(--dur) var(--ease),
@@ -809,6 +907,16 @@
   &:focus-visible {
     outline: none;
     box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--focus);
+  }
+}
+// BUG-0088: not enough room for one row (own width in em < the labels' need, segNeedEm in collections.component.tsx):
+// 2 options per row (40 % basis + gap); an option whose word is wider than half the row takes a row of its own.
+// One rule per need value, because a container query cannot read an attribute or a custom property.
+@for $need from 6 through 48 {
+  @container amrs-seg (max-width: #{$need}em) {
+    .segmented[data-need='#{$need}'] > .segOption {
+      flex-basis: 40%;
+    }
   }
 }
 
@@ -845,6 +953,11 @@
 }
 .sheetDragging {
   transition: none;
+}
+// TASK-0051: a sheet that replaces its loading placeholder in the same place does not slide or fade in again
+.scrim.still,
+.sheet.still {
+  animation: none;
 }
 .sheetSettling {
   transition: transform var(--dur) var(--ease-sheet);
@@ -892,6 +1005,11 @@
   margin: 0 calc(var(--gutter) * -1);
   padding: 2px var(--gutter) 12px;
   align-content: start;
+  outline: none;
+  // BUG-0052: the body is a focusable region; show where keyboard focus is
+  &:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--focus, var(--accent));
+  }
 }
 .sheetDock {
   margin: 0 calc(var(--gutter) * -1);
@@ -996,6 +1114,15 @@
     box-shadow: inset 0 0 0 3px var(--focus);
   }
 }
+// BUG-0044: a plain explanation line in a menu. width 0 + min-width 100% = wraps to the menu's width, never widens it.
+.menuNote {
+  width: 0;
+  min-width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--ink-2);
+  font: 400 var(--fs-sm) / 1.4 var(--font-sans);
+}
 .menuSep {
   height: 1px;
   margin: 4px 12px;
@@ -1027,6 +1154,32 @@
 
   svg {
     flex: none;
+  }
+}
+// BUG-0048: toast with one action (Undo). The button is a 48 px target; text stays left of it.
+.toastWithAction {
+  padding: 4px 4px 4px 16px;
+}
+.toastAction {
+  flex: none;
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--accent-ink, var(--accent));
+  font: 700 var(--fs-sm) / 1 var(--font-sans);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--hairline);
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--focus);
   }
 }
 .toastSuccess svg {
@@ -1113,6 +1266,13 @@
     color: var(--ink-2);
     font: 400 var(--fs-sm) / 1.3 var(--font-sans);
   }
+}
+/* TASK-0039 (additive): a badge line under a choice's label */
+.choiceBadge {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
 }
 .choiceMark {
   flex: none;
@@ -1254,4 +1414,39 @@
     color: var(--accent-ink, var(--accent));
     text-decoration: underline;
   }
+}
+
+// ======================= TASK-0041 Lane B (additive) =======================
+// #14: sheet content that must never run off the right edge at 200 % text (grid items default to min-width: auto).
+.sheetFit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+// #14: Segmented `wrap`: options flow onto a second line instead of overflowing (large text, long priority names).
+.segWrap {
+  display: flex;
+  flex-wrap: wrap;
+  border-radius: var(--r-lg, 18px);
+
+  > .segOption {
+    flex: 1 1 auto;
+    // BUG-0088/0089: min-width stays auto (a zero minimum let a pill shrink below its word and split it): the longest
+    // word, capped at the row by .segOption max-width: 100%
+    padding: 8px 14px;
+    line-height: 1.2;
+    white-space: normal;
+  }
+}
+// #14: a button whose label may be long (queue names) wraps inside its pill instead of running off the sheet edge.
+.btnWrap {
+  min-width: 0;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+  padding-top: 8px;
+  padding-bottom: 8px;
 }

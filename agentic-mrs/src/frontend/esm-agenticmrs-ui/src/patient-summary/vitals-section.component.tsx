@@ -20,6 +20,8 @@ import FlowsheetTiles from './flowsheet-tiles.component';
 import { ageInWords, isStale } from './stale';
 import styles from './summary-sections.scss';
 import type { HistoryKey } from '../resources/vitals-history.resource';
+import { VitalDate, olderAge, useBmiBand, vitalDates } from '../chart/vitals-latest.component';
+import { usePatient } from '../utils/server-text';
 
 interface Props {
   result: TrackedResult<VitalsSummary>;
@@ -52,6 +54,8 @@ const TONE: Partial<Record<VitalKey, string>> = {
 export default function VitalsSection({ result, criticalCodes, staleHours, unitLabels, onRecord, savedAtStamp, now, patientUuid, onOpenHistory }: Props) {
   const { t } = useTranslation();
   const flagWord = useFlagWord();
+  const { patient } = usePatient(patientUuid ?? '');
+  const bmiBandOf = useBmiBand((patient as { birthDate?: string } | undefined)?.birthDate);
   const { data, error, isLoading, retry } = result;
   const unit = (u?: string) => (u ? unitLabels[u] ?? u : undefined);
   const labels: Array<[VitalKey, string]> = [
@@ -86,11 +90,25 @@ export default function VitalsSection({ result, criticalCodes, staleHours, unitL
     // TASK-0036 #5: old vitals say how old, carry an "Old" badge, mute their trend lines and offer Record in the head
     const stale = isStale(data.lastRecorded, staleHours, now);
     // the head stays short at 360 px (title + age + Record); the full date and time are on the "Old" line below
-    meta = stale ? ageInWords(data.lastRecorded, t, now) : formatClinicalDateTime(data.lastRecorded, t, now);
+    // TASK-0039 #2: values from different days: one date in the head would be wrong, so the head says "Mixed dates"
+    // and every tile carries its own day
+    const dates = vitalDates(data, now);
+    meta = dates.mixed
+      ? t('mixedDates', 'Mixed dates')
+      : stale
+        ? ageInWords(data.lastRecorded, t, now)
+        : formatClinicalDateTime(data.lastRecorded, t, now);
     action = stale ? record : undefined;
-    const tile = (key: string, label: string, value: string, u: string | undefined, level: FlagLevel, trend?: Array<number>, tone?: string) => {
+    const tile = (key: string, label: string, value: string, u: string | undefined, flag: FlagLevel, trend?: Array<number>, tone?: string) => {
+      // TASK-0039 #14: BMI shows its category word (adults), never the server's "Critical"
+      const band = key === 'bmi' ? bmiBandOf(value) : undefined;
+      const level: FlagLevel = key === 'bmi' ? 'none' : flag;
       const alert = alertLevelForFlag(level);
-      const spoken = [label, formatValueUnit(value, u), flagWord(level)].filter(Boolean).join(', ');
+      const d = dates.mixed ? dates.byKey[key] : undefined;
+      const ago = olderAge(d, staleHours, t, now);
+      const spoken = [label, formatValueUnit(value, u), flagWord(level), band?.label ?? '', d ? (d.older ? t('olderOn', 'Older · {{date}}', { date: d.date }) : d.date) : '', ago ?? '']
+        .filter(Boolean)
+        .join(', ');
       return (
         <Tile
           key={key}
@@ -101,8 +119,9 @@ export default function VitalsSection({ result, criticalCodes, staleHours, unitL
           tone={alert === 'critical' ? 'var(--danger)' : alert === 'warning' ? 'var(--warning)' : tone}
           ariaLabel={onOpenHistory ? t('vitalTileHistory', '{{reading}}. Show history', { reading: spoken, interpolation: { escapeValue: false } }) : spoken}
           onClick={onOpenHistory ? () => onOpenHistory(key as HistoryKey) : undefined}
-          aside={alert ? <AlertBadge level={alert}>{flagWord(level)}</AlertBadge> : undefined}
+          aside={alert ? <AlertBadge level={alert}>{flagWord(level)}</AlertBadge> : band ? <AlertBadge level={band.level}>{band.label}</AlertBadge> : undefined}
         >
+          {d ? <VitalDate date={d.date} older={d.older} ago={ago} /> : null}
           {trend && trend.length > 1 ? <Sparkline values={trend} /> : <span style={{ height: 28 }} />}
         </Tile>
       );
@@ -111,6 +130,26 @@ export default function VitalsSection({ result, criticalCodes, staleHours, unitL
     const dia = latest.diastolicBloodPressure;
     const bpLevels = [flagLevel(sys?.interpretationCode, criticalCodes), flagLevel(dia?.interpretationCode, criticalCodes)];
     const worstBp: FlagLevel = bpLevels.find((l) => l.startsWith('critical')) ?? bpLevels.find((l) => l !== 'none' && l !== 'normal') ?? 'none';
+    // BUG-0072: a core vital sign with no reading is said out loud, never left out. "Not recorded" only when the
+    // per-vital read ($lastn) found none; after the 100-reading fallback it may exist further back, so it says that.
+    const missing = (key: string, label: string) => {
+      const word = data.partial ? t('notInRecentReadings', 'Not in recent readings') : t('notRecorded', 'Not recorded');
+      return (
+        <Tile
+          key={key}
+          label={label}
+          value="–"
+          tone="var(--stone)"
+          ariaLabel={onOpenHistory ? t('vitalTileHistory', '{{reading}}. Show history', { reading: `${label}, ${word}`, interpolation: { escapeValue: false } }) : `${label}, ${word}`}
+          onClick={onOpenHistory ? () => onOpenHistory(key as HistoryKey) : undefined}
+        >
+          <span className={styles.vitalMissing} data-testid={`vital-missing-${key}`}>
+            {word}
+          </span>
+        </Tile>
+      );
+    };
+    const CORE: Array<VitalKey> = ['pulse', 'temperature', 'respiratoryRate', 'oxygenSaturation'];
     content = (
       <>
       {stale ? (
@@ -121,13 +160,16 @@ export default function VitalsSection({ result, criticalCodes, staleHours, unitL
           </span>
         </p>
       ) : null}
-      <div className={stale ? `${kitStyles.grid2} ${styles.staleTiles}` : kitStyles.grid2}>
+      <div className={stale ? `${kitStyles.gridTiles} ${styles.staleTiles}` : kitStyles.gridTiles} data-testid="vitals-tiles">
         {sys || dia
           ? tile('bp', t('bp', 'BP'), `${sys?.value ?? '–'}/${dia?.value ?? '–'}`, unit(sys?.unit ?? dia?.unit), worstBp, history.systolicBloodPressure, 'var(--accent)')
-          : null}
+          : missing('bp', t('bp', 'BP'))}
         {labels.map(([key, label]) => {
           const o = latest[key];
-          return o ? tile(key, label, o.value, unit(o.unit), flagLevel(o.interpretationCode, criticalCodes), history[key], TONE[key]) : null;
+          if (!o) {
+            return CORE.includes(key) ? missing(key, label) : null;
+          }
+          return tile(key, label, o.value, unit(o.unit), flagLevel(o.interpretationCode, criticalCodes), history[key], TONE[key]);
         })}
       </div>
       {onOpenHistory ? (

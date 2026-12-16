@@ -494,7 +494,7 @@ test.describe('clinician charting @clinician-charting', () => {
       await d1.getByRole('searchbox', { name: 'Search diagnoses' }).fill('diabetes mellitus, type 2');
       await app.tap(d1.getByRole('radio', { name: 'Diabetes mellitus, type 2', exact: true }));
       // Bad input: onset in the future blocks Save.
-      const onset = d1.getByLabel('Onset date (optional)');
+      const onset = d1.getByLabel('Onset date (optional)', { exact: true });
       await onset.fill('2099-01-01');
       await app.tap(dlg.getByRole('button', { name: 'Add another' }));
       const d2 = dlg.getByRole('group', { name: 'Diagnosis 2' });
@@ -597,6 +597,9 @@ test.describe('clinician charting @clinician-charting', () => {
       await app.tap(page.getByRole('button', { name: 'Review order' }));
       await expect(page.getByRole('heading', { level: 1, name: 'Review and sign' })).toBeVisible();
       expect(orderWrites() - p0).toBe(0);
+      // TASK-0039 #1: step 2 recorded a penicillin allergy, so amoxicillin needs an override reason before Sign
+      const reasons = page.getByRole('radiogroup', { name: /Reason to order despite the allergy/ });
+      if (await reasons.isVisible().catch(() => false)) await app.tap(reasons.getByRole('radio', { name: /monitoring/ }));
       await doubleTap(app, page.getByRole('button', { name: 'Sign order' }));
       await expect(page.getByText('Order signed.')).toBeVisible();
       await page.waitForTimeout(800);
@@ -612,13 +615,15 @@ test.describe('clinician charting @clinician-charting', () => {
       row.notes.push(`REST: ${amox!.display}; landed on ${new URL(page.url()).pathname.replace(/.*\/patient\/[^/]+/, '…')}`);
       await app.tap(app.patientNav().getByRole('link', { name: 'Summary' }));
       await page.waitForURL(/\/summary$/);
-      await freshOrReload(app, row, () => expect(meds.getByRole('button', { name: /^Stop Amoxicillin/ })).toBeVisible({ timeout: 8_000 }), 'Active medicines after Sign order');
+      // TASK-0036 follow-up: a row's actions (Renew / Change dose / Stop) sit in the "Actions for …" (⋮) sheet
+      await freshOrReload(app, row, () => expect(meds.getByRole('button', { name: /^Actions for Amoxicillin/ })).toBeVisible({ timeout: 8_000 }), 'Active medicines after Sign order');
       await shot(page, '05a-med-on-summary', row);
     });
     await step(app, '5b stop medicine from summary', 'none set (measured)', async (row) => {
       const meds = page.getByRole('region', { name: 'Active medicines' });
       const p0 = orderWrites();
-      await app.tap(meds.getByRole('button', { name: /^Stop Amoxicillin/ }).first());
+      await app.tap(meds.getByRole('button', { name: /^Actions for Amoxicillin/ }).first());
+      await app.tap(page.getByRole('dialog').getByRole('button', { name: /^Stop Amoxicillin/ }));
       const dlg = page.getByRole('dialog').filter({ hasText: 'Stop this medicine?' });
       await expect(dlg).toBeVisible();
       await axe(page, 'stop medicine dialog');
@@ -629,7 +634,7 @@ test.describe('clinician charting @clinician-charting', () => {
       await expect(dlg).toBeHidden({ timeout: 15_000 });
       await page.waitForTimeout(800);
       expect(orderWrites() - p0, 'one POST to stop (double tap included)').toBe(1);
-      await freshOrReload(app, row, () => expect(meds.getByRole('button', { name: /^Stop Amoxicillin/ })).toHaveCount(0, { timeout: 8_000 }), 'Active medicines after Stop');
+      await freshOrReload(app, row, () => expect(meds.getByRole('button', { name: /^Actions for Amoxicillin/ })).toHaveCount(0, { timeout: 8_000 }), 'Active medicines after Stop');
       const active = await adminJson<{ results: Array<{ display: string }> }>(api, `${REST}/order?patient=${P.uuid}&status=ACTIVE&v=custom:(display)`);
       expect(active.results.some((x) => /amoxicillin/i.test(x.display)), 'no longer active via REST').toBeFalsy();
       row.notes.push(`after stop the section shows: "${((await meds.textContent()) ?? '').replace(/\s+/g, ' ').slice(0, 120)}"`);
@@ -824,7 +829,7 @@ test.describe('clinician charting @clinician-charting', () => {
       const mine = at.results.find((a) => (a.comment ?? '').includes(`Synthetic test PDF ${TAG}`));
       expect(mine, 'PDF attachment via REST').toBeTruthy();
       created({ kind: 'attachment', id: mine!.uuid });
-      await freshOrReload(app, row, () => expect(page.getByRole('list', { name: 'Records' }).getByRole('link', { name: /Synthetic test PDF/ })).toBeVisible({ timeout: 8_000 }), 'Records card in the note after upload');
+      await freshOrReload(app, row, () => expect(page.getByRole('list', { name: 'Records' }).getByRole('button', { name: /Synthetic test PDF/ }) /* TASK-0041 #9: in-app viewer, no link */).toBeVisible({ timeout: 8_000 }), 'Records card in the note after upload');
       await shot(page, '07c-note-record-pdf', row);
       // Leave without saving a note: Cancel (and Discard if asked). The upload stays; no encounter is written.
       const n = app.writes.length;
@@ -1000,13 +1005,12 @@ test.describe('clinician charting @clinician-charting', () => {
         await shot(page, '09b-vitals-range-block', row);
         await gBox.fill('6.1');
         await doubleTap(app, page.getByRole('button', { name: 'Save vitals' }));
-        const confirm = page.getByRole('button', { name: 'Value is correct' });
+        const confirm = page.getByRole('button', { name: 'Values checked, save' });
         if (await confirm.first().isVisible({ timeout: 1500 }).catch(() => false)) {
           row.notes.push('critical-value confirm shown (unexpected for these values)');
           await app.tap(confirm.first());
-          await app.tap(page.getByRole('button', { name: 'Save vitals' }));
         }
-        await expect(page.getByText('Vitals saved.')).toBeVisible({ timeout: 20_000 });
+        await expect(page.getByText(/^Vitals saved( at \d{1,2}:\d{2})?\.$/).first()).toBeVisible({ timeout: 20_000 });
         await page.waitForTimeout(800);
         const w = writesSince(app, w0);
         row.notes.push(`writes: ${w.join(', ')}`);
@@ -1047,7 +1051,9 @@ test.describe('clinician charting @clinician-charting', () => {
       await step(app, '9c summary tiles show the new values (no reload)', 'J3.1 = 0', async (row) => {
         if (!/\/summary$/.test(page.url())) {
           row.notes.push(`after Save the app is on ${new URL(page.url()).pathname.replace(/.*\/patient\/[^/]+/, '…')}; tapping Summary`);
-          await app.tap(app.patientNav().getByRole('link', { name: 'Summary' }));
+          // TASK-0041 #6: a queued patient stays on the "Vitals saved" screen (no patient tab bar); its Back opens the summary
+          if (/\/vitals$/.test(page.url())) await app.tap(page.getByRole('button', { name: 'Back to summary' }).or(page.getByRole('link', { name: 'Back to summary' })).first());
+          else await app.tap(app.patientNav().getByRole('link', { name: 'Summary' }));
         }
         const tiles = page.getByTestId('flowsheet-tiles');
         await freshOrReload(app, row, () => expect(tiles).toContainText('6.1', { timeout: 8_000 }), 'Summary flowsheet tiles after Save vitals');

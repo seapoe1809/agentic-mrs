@@ -25,6 +25,18 @@
   align-items: center;
   gap: 6px;
 }
+// BUG-0079 (docs/design/patterns/thumb-zone.md): search results anchored low, next to the docked search field. The
+// block is at least one screen tall (minus the app bar, the tab bar and the dock) and pushes its content to the bottom;
+// a long list grows upwards and scrolls as usual.
+.searchAnchor {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: calc(
+    100dvh - var(--amrs-sticky-top, 62px) - 18px - var(--safe-b, 0px) - var(--amrs-bottom-real, var(--tabbar-h, 64px)) -
+      var(--amrs-dock-space, 120px)
+  );
+}
 .searchField {
   flex: 1;
 
@@ -148,7 +160,7 @@
 // ---- vitals ----
 .bpRow {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); // BUG-0086
   gap: 8px;
 }
 .criticalCheck {
@@ -321,7 +333,9 @@ p.about:has(> [role='img']) {
   border: 0;
   margin: 0;
   padding: 0;
+  min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
   gap: 4px;
 
   legend {
@@ -374,4 +388,54 @@ p.about:has(> [role='img']) {
 // TASK-0036 follow-up: `notes?episode=` scrolls the episode group under the app bar + compact banner
 .episodeGroup {
   scroll-margin-top: calc(var(--amrs-sticky-top, 0px) + 8px);
+}
+
+// TASK-0039 #3: critical vitals flag (badge + value), full-row flags under the BP pair, one "Values checked" sheet
+.critFlag {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  max-width: 100%;
+}
+.critFlagValue {
+  color: var(--ink);
+  font: 600 var(--fs-sm) / 1.3 var(--font-sans);
+}
+.critFlags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  width: 100%;
+  margin-top: -8px;
+}
+.checkList {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.checkRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 48px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--hairline);
+
+  &:last-child {
+    border-bottom: 0;
+  }
+}
+.checkName {
+  flex: 1 1 8em;
+  color: var(--ink);
+  font: 600 var(--fs-md) / 1.3 var(--font-sans);
+}
+.checkValue {
+  color: var(--ink);
+  font: 600 var(--fs-md) / 1.3 var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }

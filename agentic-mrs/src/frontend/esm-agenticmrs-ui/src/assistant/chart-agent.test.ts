@@ -18,11 +18,17 @@ import { gatewayClient } from './client';
 const P = '0c4a7e11-2222-4333-8444-555566667777';
 const ORDER = '7d1e0001-aaaa-4bbb-8ccc-000000000001';
 const fetchMock = openmrsFetch as jest.Mock;
-const t = (_k: string, d: string, o?: Record<string, unknown>) => d.replace(/\{\{(\w+)\}\}/g, (_, k) => String(o?.[k] ?? ''));
+const t = (_k: string, d: string, o?: Record<string, unknown>) =>
+  d.replace(/\{\{(\w+)\}\}/g, (_, k) => String(o?.[k] ?? ''));
 
 function deps() {
   const navigate = jest.fn();
-  return { navigate, searchPatients: jest.fn(async () => []), context: { screen: 'summary' as const, patientUuid: P }, t };
+  return {
+    navigate,
+    searchPatients: jest.fn(async () => []),
+    context: { screen: 'summary' as const, patientUuid: P },
+    t,
+  };
 }
 
 beforeEach(() => {
@@ -44,23 +50,46 @@ describe('contract: chart tools', () => {
 
   it('drops a bad change / severity / order id, keeps the alert text', () => {
     expect(cleanAction({ tool: 'change_medication', args: { name: 'x', change: 'dispense' } }, 2)).toBeNull();
-    const a = cleanAction({ tool: 'change_medication', args: { name: 'Metformin', change: 'renew', orderUuid: 'nope', dose: 5 }, alert: 'allergic to X' }, 2);
+    const a = cleanAction(
+      {
+        tool: 'change_medication',
+        args: { name: 'Metformin', change: 'renew', orderUuid: 'nope', dose: 5 },
+        alert: 'allergic to X',
+      },
+      2,
+    );
     expect(a?.args).toEqual({ name: 'Metformin', change: 'renew' });
     expect(a?.alert).toBe('allergic to X');
-    expect(cleanAction({ tool: 'add_allergy', args: { allergen: 'latex', severity: 'deadly' } }, 2)?.args).toEqual({ allergen: 'latex' });
+    expect(cleanAction({ tool: 'add_allergy', args: { allergen: 'latex', severity: 'deadly' } }, 2)?.args).toEqual({
+      allergen: 'latex',
+    });
   });
 
   it('open_screen keeps a results filter only', () => {
-    expect(cleanAction({ tool: 'open_screen', args: { screen: 'results', filter: 'new' } }, 2)?.args).toEqual({ screen: 'results', filter: 'new' });
-    expect(cleanAction({ tool: 'open_screen', args: { screen: 'notes', filter: 'new' } }, 2)?.args).toEqual({ screen: 'notes' });
+    expect(cleanAction({ tool: 'open_screen', args: { screen: 'results', filter: 'new' } }, 2)?.args).toEqual({
+      screen: 'results',
+      filter: 'new',
+    });
+    expect(cleanAction({ tool: 'open_screen', args: { screen: 'notes', filter: 'new' } }, 2)?.args).toEqual({
+      screen: 'notes',
+    });
   });
 
   it('chart lists are patient screens (lock allows them; app-wide lists stay refused)', () => {
     expect(contextFromPath(`/patient/${P}/allergies`)).toEqual({ screen: 'allergies', patientUuid: P });
-    const open = (screen: string) => parseAssistResponse({ contractVersion: 2, source: 'llm', reply: '', actions: [{ tool: 'open_screen', args: { screen } }] }).actions[0];
+    const open = (screen: string) =>
+      parseAssistResponse({
+        contractVersion: 2,
+        source: 'llm',
+        reply: '',
+        actions: [{ tool: 'open_screen', args: { screen } }],
+      }).actions[0];
     expect(chartAllows(open('medicines'), P)).toBe(true);
     expect(chartAllows(open('queue'), P)).toBe(false);
-    const renew = cleanAction({ tool: 'change_medication', args: { name: 'Metformin', change: 'renew', patientUuid: P } }, 2)!;
+    const renew = cleanAction(
+      { tool: 'change_medication', args: { name: 'Metformin', change: 'renew', patientUuid: P } },
+      2,
+    )!;
     expect(chartAllows(renew, P)).toBe(true);
   });
 });
@@ -68,14 +97,28 @@ describe('contract: chart tools', () => {
 describe('executors: chart tools never write', () => {
   it('renew / change dose open the order form on THE active order; stop opens Medicines', async () => {
     const d = deps();
-    await executeAction(cleanAction({ tool: 'change_medication', args: { name: 'Metformin', change: 'renew', orderUuid: ORDER } }, 2)!, d);
+    await executeAction(
+      cleanAction({ tool: 'change_medication', args: { name: 'Metformin', change: 'renew', orderUuid: ORDER } }, 2)!,
+      d,
+    );
     expect(d.navigate).toHaveBeenLastCalledWith(`/patient/${P}/orders/new?renew=${ORDER}`, expect.anything());
-    await executeAction(cleanAction({ tool: 'change_medication', args: { name: 'Metformin', change: 'change_dose', dose: 1000, orderUuid: ORDER } }, 2)!, d);
+    await executeAction(
+      cleanAction(
+        { tool: 'change_medication', args: { name: 'Metformin', change: 'change_dose', dose: 1000, orderUuid: ORDER } },
+        2,
+      )!,
+      d,
+    );
     expect(d.navigate).toHaveBeenLastCalledWith(`/patient/${P}/orders/new?change=${ORDER}`, expect.anything());
-    await executeAction(cleanAction({ tool: 'change_medication', args: { name: 'Metformin', change: 'stop', orderUuid: ORDER } }, 2)!, d);
+    await executeAction(
+      cleanAction({ tool: 'change_medication', args: { name: 'Metformin', change: 'stop', orderUuid: ORDER } }, 2)!,
+      d,
+    );
     expect(d.navigate).toHaveBeenLastCalledWith(`/patient/${P}/medicines`, expect.anything());
     await executeAction(cleanAction({ tool: 'add_allergy', args: { allergen: 'sulfa' } }, 2)!, d);
-    expect(d.navigate).toHaveBeenLastCalledWith(`/patient/${P}/allergies`, { state: { assistantDraft: { allergy: { allergen: 'sulfa' } } } });
+    expect(d.navigate).toHaveBeenLastCalledWith(`/patient/${P}/allergies`, {
+      state: { assistantDraft: { allergy: { allergen: 'sulfa' } } },
+    });
     await executeAction(cleanAction({ tool: 'open_screen', args: { screen: 'results', filter: 'flagged' } }, 2)!, d);
     expect(d.navigate).toHaveBeenLastCalledWith(`/patient/${P}/results?flagged=1`, undefined);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -87,9 +130,20 @@ describe('chart summary', () => {
   it('maps the chart; a list that did not load is left out', () => {
     const c = buildAssistChart({
       name: 'Asha482 Example',
-      allergies: [{ id: 'a', allergen: 'Penicillin', reactions: ['anaphylaxis'], severity: 'severe', highCriticality: true }],
+      allergies: [
+        { id: 'a', allergen: 'Penicillin', reactions: ['anaphylaxis'], severity: 'severe', highCriticality: true },
+      ],
       medications: { active: [{ id: ORDER, name: 'Metformin', dose: '500 mg', highAlert: false }], everRecorded: true },
-      labs: [{ id: 'o', name: 'Potassium', value: '5.8', unit: 'mmol/L', interpretationCode: 'H', effective: '2026-12-01T08:00:00Z' }],
+      labs: [
+        {
+          id: 'o',
+          name: 'Potassium',
+          value: '5.8',
+          unit: 'mmol/L',
+          interpretationCode: 'H',
+          effective: '2026-12-01T08:00:00Z',
+        },
+      ],
       visit: null,
     });
     expect(c).toEqual({
@@ -104,8 +158,16 @@ describe('chart summary', () => {
   it('is sent with locked:true only inside a chart', async () => {
     fetchMock.mockResolvedValue({ data: { contractVersion: 2, source: 'llm', reply: 'ok', actions: [] } });
     const c = gatewayClient('/agenticmrs-ai/v1');
-    await c.assist({ message: 'any allergies?', context: { screen: 'summary', patientUuid: P, chart: { allergies: [] } } });
-    expect(fetchMock.mock.calls[0][1].body.context).toEqual({ screen: 'summary', patientUuid: P, chart: { allergies: [] }, locked: true });
+    await c.assist({
+      message: 'any allergies?',
+      context: { screen: 'summary', patientUuid: P, chart: { allergies: [] } },
+    });
+    expect(fetchMock.mock.calls[0][1].body.context).toEqual({
+      screen: 'summary',
+      patientUuid: P,
+      chart: { allergies: [] },
+      locked: true,
+    });
     await c.assist({ message: 'tasks', context: { screen: 'today', chart: { allergies: [] } } });
     expect(fetchMock.mock.calls[1][1].body.context).toEqual({ screen: 'today' });
   });

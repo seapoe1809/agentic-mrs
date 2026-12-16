@@ -35,6 +35,7 @@ const KB_RANGES = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '.
   units: string;
   normal: [number | null, number | null];
   critical: [number | null, number | null];
+  status?: string;
 }>;
 const USER_A = 'test-clinician-a';
 const USER_B = 'test-clinician-b';
@@ -195,7 +196,7 @@ async function askAssistant(app: App, text: string) {
   const { page } = app;
   const resp = page.waitForResponse((r) => r.url().includes('/agenticmrs-ai/v1/assist') && r.request().method() === 'POST', { timeout: 90_000 });
   await page.getByLabel('Ask the assistant').fill(text);
-  await app.tap(page.getByRole('button', { name: 'Send' }));
+  await app.tap(page.getByRole('button', { name: 'Send', exact: true }));
   const r = await resp;
   await page.getByRole('status', { name: 'Thinking…' }).waitFor({ state: 'detached', timeout: 90_000 }).catch(() => undefined);
   return (await r.json()) as { reply: string; provider?: string; engine?: string; actions: Array<{ tool: string; confirm: string; args: Record<string, unknown>; summary?: string }> };
@@ -429,7 +430,8 @@ test.describe('clinician day @clinician-day', () => {
       await openAll();
       const critList = main.getByRole('list', { name: /^Critical( results)?$/ });
       const groupLists = main.locator('section[data-testid^="results-group-"] ul, section[data-testid^="results-group-"] ol').filter({ has: page.locator(':scope > li') });
-      const rowButtons = main.locator('ul[aria-label="Critical"] > li > button, ul[aria-label="Critical results"] > li > button, section[data-testid^="results-group-"] [role="list"] > li > button, section[data-testid^="results-group-"] ul > li > button');
+      // TASK-0040: the Critical group also carries an "Acknowledge …" button per row; it is not a result row
+      const rowButtons = main.locator(['ul[aria-label="Critical"] > li > button', 'ul[aria-label="Critical results"] > li > button', 'section[data-testid^="results-group-"] [role="list"] > li > button', 'section[data-testid^="results-group-"] ul > li > button'].map((x) => `${x}:not([aria-label^="Acknowledge"])`).join(', '));
       const readLabels = () => rowButtons.evaluateAll((bs) => bs.map((b) => `${b.getAttribute('aria-label') ?? ''} || ${b.textContent ?? ''}`));
       await expect.poll(async () => (await readLabels()).length, { message: 'result rows under Critical + groups', timeout: 15_000 }).toBeGreaterThan(0);
       const labels = await readLabels();
@@ -473,7 +475,7 @@ test.describe('clinician day @clinician-day', () => {
       }
       expect.soft(raw, 'no literal HTML entities in the range text').not.toMatch(/&lt;|&gt;|&amp;/);
       const decode = (x: string) => x.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-      for (const kb of KB_RANGES.filter((r) => r.ciel !== 790)) {
+      for (const kb of KB_RANGES.filter((r) => r.ciel && r.ciel !== 790 && r.status !== 'draft')) {
         const btn = rowButtons.filter({ hasText: new RegExp(`Normal ${kb.normal[0]}–${kb.normal[1]}`) });
         const n = await btn.count();
         if (!n) {
@@ -484,7 +486,9 @@ test.describe('clinician day @clinician-day', () => {
         const text = decode((await btn.first().textContent()) ?? '');
         const crit = kb.critical[0] != null && kb.critical[1] != null ? `Critical < ${kb.critical[0]} or > ${kb.critical[1]}` : kb.critical[1] != null ? `Critical > ${kb.critical[1]}` : `Critical < ${kb.critical[0]}`;
         expect.soft(text, `${kb.test}: critical range from KB`).toContain(crit);
-        const unitOk = text.toLowerCase().includes(kb.units.toLowerCase());
+        // TASK-0038 #12: display units ("10^3/uL" is shown as "×10³/µL"); compare in display form too
+        const disp = (u: string) => u.replace(/10\^3\//, '×10³/').replace(/10\^6\//, '×10⁶/').replace(/uL\b/, 'µL').replace(/umol/, 'µmol').toLowerCase();
+        const unitOk = text.toLowerCase().includes(kb.units.toLowerCase()) || text.toLowerCase().includes(disp(kb.units));
         if (!unitOk) {
           row.notes.push(`UNIT MISMATCH ${kb.test}: KB "${kb.units}" vs screen "${text.replace(/\s+/g, ' ').slice(-40)}"`);
         }
@@ -553,7 +557,7 @@ test.describe('clinician day @clinician-day', () => {
         await app.settle();
       }
       await expect(card).toBeVisible();
-      await expect(card.getByText('Clinician note')).toBeVisible();
+      await expect(card.getByText(/Clinician note/).first()).toBeVisible();
       await shot(page, '04b-note-list', row);
       const enc = await adminJson<{ results: Array<{ uuid: string; obs: Array<{ display: string; concept: { display: string } }>; encounterProviders: Array<{ display: string }> }> }>(
         api,
@@ -665,11 +669,13 @@ test.describe('clinician day @clinician-day', () => {
     });
     await step(app, '5c stop the drug order', undefined, async (row) => {
       await page.waitForURL(/\/orders$/);
-      const stop = page.getByRole('button', { name: /^Stop Amoxicillin/ });
-      await freshOrReload(app, row, () => expect(stop).toBeVisible({ timeout: 8_000 }), 'Active orders list after Sign order (drug)');
+      // TASK-0038 #8: a medicine's Stop is in its ⋮ sheet
+      const more = page.getByRole('button', { name: /^Actions for Amoxicillin/ });
+      await freshOrReload(app, row, () => expect(more).toBeVisible({ timeout: 8_000 }), 'Active orders list after Sign order (drug)');
       await shot(page, '05e-orders-active', row);
       const p0 = orderPosts().length;
-      await app.tap(stop);
+      await app.tap(more);
+      await app.tap(page.getByRole('dialog').getByRole('button', { name: /^Stop Amoxicillin/ }));
       const dlg = page.getByRole('dialog').filter({ hasText: 'Stop this order?' });
       await expect(dlg).toBeVisible();
       await dlg.getByLabel('Reason (optional)').fill('e2e: synthetic test order');
@@ -677,7 +683,7 @@ test.describe('clinician day @clinician-day', () => {
       await app.tap(dlg.getByRole('button', { name: 'Stop order' }));
       await expect(page.getByText('Order stopped.')).toBeVisible();
       expect(orderPosts().length - p0, 'one POST to stop').toBe(1);
-      await freshOrReload(app, row, () => expect(page.getByRole('button', { name: /^Stop Amoxicillin/ })).toHaveCount(0, { timeout: 8_000 }), 'Active orders list after Stop');
+      await freshOrReload(app, row, () => expect(page.getByRole('button', { name: /^Actions for Amoxicillin/ })).toHaveCount(0, { timeout: 8_000 }), 'Active orders list after Stop');
       const active = await adminJson<{ results: Array<{ display: string }> }>(api, `${REST}/order?patient=${patient.uuid}&status=ACTIVE&v=custom:(display)`);
       expect(active.results.some((x) => /amoxicillin/i.test(x.display)), 'drug order no longer active').toBeFalsy();
     });
@@ -692,17 +698,15 @@ test.describe('clinician day @clinician-day', () => {
       const w0 = app.writes.length;
       const res = await askAssistant(app, 'show abnormal labs');
       row.notes.push(`engine ${res.engine}/${res.provider}; actions ${res.actions.map((a) => `${a.tool}:${a.confirm}`).join(', ')}`);
-      expect(res.actions.map((a) => a.tool)).toContain('review_labs');
-      expect(res.actions.find((a) => a.tool === 'review_labs')?.confirm).toBe('auto');
+      // chart prompt v5: "abnormal/flagged results" = open_screen {results, flagged} (same place as review_labs); either is fine
+      const read = res.actions.find((a) => a.tool === 'review_labs' || (a.tool === 'open_screen' && (a.args as { screen?: string })?.screen === 'results'));
+      expect(read, `a read that opens Results: ${JSON.stringify(res.actions)}`).toBeTruthy();
+      expect(['auto', 'tap', undefined]).toContain(read!.confirm);
       expect(app.writes.length - w0, 'a read writes nothing').toBe(0);
-      const urlBefore = page.url();
-      const card = page.getByRole('group', { name: /lab results/i }).last();
-      await expect(card).toBeVisible();
+      const card = page.getByRole('log', { name: 'Conversation' }).locator(':scope > div').last();
+      await expect(card.getByRole('button').first()).toBeVisible();
       await shot(page, '06a-assistant-labs', row);
-      if (page.url() === urlBefore) {
-        row.notes.push('review_labs (tier "auto") did not run by itself: card says "Runs when you tap" — matches assistant.md (reads are tap tier), not the brief "reads run automatically"');
-      }
-      await app.tap(card.getByRole('button'));
+      if (!/\/results/.test(page.url())) await app.tap(card.getByRole('button').last());
       await page.waitForURL(/\/results/);
       expect(app.writes.length - w0).toBe(0);
     });

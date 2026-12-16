@@ -15,6 +15,36 @@ Nurse or clinician on a phone, moving between patients during a shift. Secondary
 | App screens (Today, Patients, Tasks, More) | **Menu** (opens drawer) | crumb + title | Account avatar (dark mode, settings) |
 | Patient screens (`/patient/:uuid/*`) | **Back** | patient name + screen | **Menu** (in the avatar slot) |
 
+Back named for a parent ("Back to summary", "Back to messages", BUG-0083): when the parent is the previous history
+entry it is one step back (no new entry), so the next system Back goes where it went before; opened from somewhere
+else it opens the parent on top; on a cold start it replaces. Same result as the bottom "Back to summary" / "Done".
+Screens with unsaved work pass their own `onBack` (Discard sheet) instead.
+
+**System Back on a cold start (TASK-0051).** Opened straight onto a chart screen or a sheet (a link, a notification, a
+cold start), Back goes **up**, never out of the app: sheet -> summary -> patient list; form -> its list -> summary ->
+patient list; other chart screens -> summary -> patient list. Android's rule for deep links ("simulate manual
+navigation", Android Developers, Principles of navigation): the parent entries are built under the opened screen once
+per page load (`seedColdStartBackStack`, `hooks/useLeaveGuard.ts`). The leave guard still asks before typed work is lost.
+Closing a link-opened sheet steps back when the plain summary is under it, so the next Back leaves the summary. A root
+screen opened first (Today, Patients) has nothing under it: Back leaves, as on any Android root screen.
+Native app: the Capacitor `backButton` bridge (`shell/native-back.ts`) closes an open sheet or menu first (Escape =
+"Keep editing" on a Discard sheet), then steps back, and only sends the app to the background on a root screen.
+Web limit: the browser's own Back may skip the built entries until the page has been touched once (Chromium
+history-manipulation intervention); the native bridge is not affected.
+
+**System Back closes the sheet on top (TASK-0051 part 2).** A sheet or the menu opened by a tap (Add allergy, Start
+visit, Send to…, Discard?) changes no URL; while it is open, system Back closes it (runs its `onClose`, like its X,
+Escape or the native bridge) and the screen under it stays. Top-most first: Back on a "Discard …?" prompt = Keep
+editing. A sheet holding typed text asks in its `onClose` (discharge summary course: "Discard the hospital course?").
+Sheets opened by the URL (`summary?open=…`) are `routed`: Back drops the query, which closes them; the discharge summary
+adds a leave guard so a typed course still asks. Built as `registerBackClose` (`hooks/useLeaveGuard.ts`): single-spa
+`before-routing-event` + `cancelNavigation`, then the history is put back (the BUG-0068 way).
+Sheets inside sheets (BUG-0100/0101): the inner sheet is always the top one (stacking order is taken when a sheet
+renders open, parent before child, so a nested pair opening in the same commit still ranks right), Escape closes only the
+sheet that holds focus (never the sheet it was opened from), and a sheet's `onClose` runs only once the browser is back on
+the screen's entry, so an `onClose` that steps back (the summary's `?open=` sheets) never fights the undo. Admit
+(`?open=admit`) is `routed` like the other `?open=` sheets.
+
 Decision: on patient screens Back stays on the left, where "up" is expected, and the menu takes the avatar's place. Two buttons on the left would squeeze the patient name. The account items are also in the menu and on More. All buttons are 44 × 44 px.
 
 ## Top-left menu (glass drawer)
@@ -35,7 +65,7 @@ Where the links come from: `navigation.desktopLinks` (config). An entry is hidde
 
 | Context | Items |
 |---|---|
-| App | Today · Patients · **Assistant** · Tasks · More |
+| App | Today · Patients · Queue · **Assistant** · Tasks · More (Queue with button `queue.callIn`, BUG-0079; `../patterns/thumb-zone.md`) |
 | Patient (every `/patient/:uuid/*` screen without a form bar) | Summary · Vitals · Results · **Assistant** · Orders · Notes (TASK-0022) |
 
 - The Assistant is the centre item: a terracotta pill over its label. It is a `button` with `aria-haspopup="dialog"` and opens the assistant sheet. Every other item is a link with `aria-current="page"`.
@@ -88,4 +118,7 @@ Section labels are uppercase (kit label). "Opens the full chart (desktop layout)
   The one way to the desktop is the **top-right menu's "Full system"**: the account menu on app screens; on patient screens
   (where the top-right button is this menu) a last group "Desktop" with only "Full system". `navigation.desktopLinks` is no
   longer read by the phone (kept in the config schema).
+- **BUG-0044 (limited mode, session without a person):** the stock desktop sends such a session to its sign-in page, so
+  the account menu shows a plain line instead of "Full system": "Full system needs a staff profile on your account.
+  Ask your clinic admin." (kit `MenuNote`, not focusable, `role="note"`).
 - **This patient** gains **Add to queue** (button `queue.add`), the same sheet as the summary. See `phone-shell-t28.md`.

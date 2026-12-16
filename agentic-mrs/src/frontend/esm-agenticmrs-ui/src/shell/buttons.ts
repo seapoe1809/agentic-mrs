@@ -17,6 +17,7 @@ import type { AgenticConfig } from '../config-schema';
  * No config at all = every button shown. Display only: nothing is granted or removed, the server checks every request.
  */
 // SEC[P3|AUTHZ|SEC-0484]: button visibility per persona is UI-only (from the cached session's role names); hiding a button is not access control — the REST/FHIR privilege checks are. Review the 1/0 matrix against the persona matrix before production
+// SEC[P1|AUTHZ|SEC-1271]: the server roles behind every persona are far wider than the matrix: all reference-distro 'Application: …' roles (and Registration Clerk via Registers Patients) inherit 'Privilege Level: High' = 305 privileges, incl. Manage Providers, Get/Add/Edit/Delete Users, Edit User Passwords, Manage Roles, Manage Modules, Manage Global Properties, Manage RESTWS (verified read-only via GET /role 2026-12-16; BUG-0012) — any clinical or front-desk login can administer users, roles, modules and system settings; replace the inheritance with least-privilege roles per docs/design/persona-matrix-proposal.md before production (roles/privileges = human approval)
 export const BUTTON_IDS = [
   'patient.register',
   'patient.edit',
@@ -84,6 +85,8 @@ export const BUTTON_IDS = [
   'result.add',
   // TASK-0028: admin "Add location" in the location list (sign-in, More); queue.add is also on Patients rows + menu
   'location.add',
+  // TASK-0042 #12: Records Delete has its own id (was record.add)
+  'record.delete',
 ] as const;
 export type ButtonId = (typeof BUTTON_IDS)[number];
 

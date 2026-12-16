@@ -110,7 +110,7 @@ export function LabTrendView({ name, trend, all, onShowAll, months, now, widened
       </ol>
       <p className={kitStyles.small} style={{ margin: 0 }}>
         {all
-          ? t('trendAllCount', '{{count}} results, all recorded.', { count: d.points.length })
+          ? t('trendAllCount', '{{count}} results, all recorded.', { defaultValue_one: '{{count}} result, recorded.', count: d.points.length })
           : widenedFrom
             ? t('trendWidenedCount', 'Up to {{max}} newest since {{date}}.', { max: d.points.length, date: dayjs(widenedFrom).format('MMM YYYY'), ...noEscape })
             : t('trendWindowCount', 'Up to {{max}} newest from the last {{months}} months.', { max: d.points.length, months })}

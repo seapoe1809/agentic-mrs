@@ -15,6 +15,7 @@ import {
   DIAGNOSIS_CONCEPT_CLASS_UUID,
   addConditions,
   buildFhirCondition,
+  buildRestCodedCondition,
   buildRestNonCodedCondition,
   diagnosisSearchUrl,
   mapRestConditions,
@@ -73,6 +74,14 @@ describe('conditions.resource (shared with TASK-0023)', () => {
       subject: { reference: `Patient/${P}` },
     });
     expect(buildRestNonCodedCondition(P, { freeText: '  Test free text  ', status: 'active' })).toEqual({ patient: P, condition: { nonCoded: 'Test free text' }, clinicalStatus: 'ACTIVE' });
+    // TASK-0052: coded writes go to REST with the client uuid (FHIR ignored it)
+    expect(buildRestCodedCondition(P, { concept: { uuid: 'c1', display: 'Test-malaria' }, status: 'inactive', onsetDate: '2026-11-20', uuid: 'u-1' })).toEqual({
+      uuid: 'u-1',
+      patient: P,
+      condition: { coded: 'c1' },
+      clinicalStatus: 'INACTIVE',
+      onsetDate: '2026-11-20',
+    });
     expect(validateConditionInput({ status: 'active' })).toBe('missing');
     expect(validateConditionInput({ status: 'active', concept: { uuid: 'c', display: 'c' }, freeText: 'x' })).toBe('both');
     expect(validateConditionInput({ status: 'active', freeText: 'x', onsetDate: '2999-01-01' })).toBe('future');
@@ -80,7 +89,7 @@ describe('conditions.resource (shared with TASK-0023)', () => {
 
   it('addConditions: one POST per item, in order; a failure does not stop the rest; invalid items never post', async () => {
     fetchMock
-      .mockResolvedValueOnce({ data: { id: 'new-1' } })
+      .mockResolvedValueOnce({ data: { uuid: 'new-1' } })
       .mockRejectedValueOnce({ response: { status: 500 } })
       .mockResolvedValueOnce({ data: { uuid: 'new-3' } });
     const items = [
@@ -91,9 +100,10 @@ describe('conditions.resource (shared with TASK-0023)', () => {
     ];
     const res = await addConditions(P, items, { recorderProviderUuid: 'prov-1' });
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    // TASK-0052: coded and free text both REST POST /condition
     expect(fetchMock.mock.calls.map((c) => [c[0], c[1].method])).toEqual([
-      ['/ws/fhir2/R4/Condition', 'POST'],
-      ['/ws/fhir2/R4/Condition', 'POST'],
+      ['/ws/rest/v1/condition', 'POST'],
+      ['/ws/rest/v1/condition', 'POST'],
       ['/ws/rest/v1/condition', 'POST'],
     ]);
     expect(res.saved.map((s) => [s.input, s.uuid])).toEqual([
@@ -114,7 +124,7 @@ describe('conditions.resource (shared with TASK-0023)', () => {
     });
     expect(out.active).toEqual([
       { id: '2', name: 'Test words', since: '2026-01-01', nonCoded: true },
-      { id: '1', name: 'Test-asthma', since: '2025-01-01' },
+      { id: '1', name: 'Test-asthma', since: '2025-01-01', conceptUuid: 'c' },
     ]);
     expect(out.everRecorded).toBe(true);
     expect(mapRestConditions({ results: [] }).everRecorded).toBe(false);
@@ -300,7 +310,7 @@ describe('Immunizations section + sheet', () => {
   const vaccines = tracked({ data: [{ uuid: 'v1', display: 'Test-HepB' }, { uuid: 'v2', display: 'Test-Measles' }] });
   it('pick vaccine, date (today by default), dose, lot; nothing before Save; one onSave', async () => {
     const onSave = jest.fn(() => Promise.resolve());
-    render(<ImmunizationSheet open onClose={jest.fn()} online hasVisit vaccines={vaccines} history={[{ id: 'h', vaccine: 'Test-HepB', vaccineUuid: 'v1', dose: 1 }]} onSave={onSave} />);
+    render(<ImmunizationSheet open onClose={jest.fn()} online hasProvider hasVisit vaccines={vaccines} history={[{ id: 'h', vaccine: 'Test-HepB', vaccineUuid: 'v1', dose: 1 }]} onSave={onSave} />);
     await settled();
     const dialog = screen.getByRole('dialog', { name: 'Add immunization' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -317,18 +327,18 @@ describe('Immunizations section + sheet', () => {
   });
 
   it('no active visit / offline block Save with the reason; load error; save error kept', async () => {
-    const { unmount } = render(<ImmunizationSheet open onClose={jest.fn()} online hasVisit={false} vaccines={vaccines} history={[]} onSave={jest.fn()} />);
+    const { unmount } = render(<ImmunizationSheet open onClose={jest.fn()} online hasProvider hasVisit={false} vaccines={vaccines} history={[]} onSave={jest.fn()} />);
     await settled();
     expect(screen.getByText(/Immunizations are saved to the current visit/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     unmount();
-    const r2 = render(<ImmunizationSheet open onClose={jest.fn()} online={false} hasVisit vaccines={tracked({ error: new Error('x') })} history={[]} onSave={jest.fn()} />);
+    const r2 = render(<ImmunizationSheet open onClose={jest.fn()} online={false} hasProvider hasVisit vaccines={tracked({ error: new Error('x') })} history={[]} onSave={jest.fn()} />);
     await settled();
     expect(screen.getByText('Offline. Connect to save the immunization.')).toBeInTheDocument();
     expect(screen.getByText("The vaccine list didn't load. Try again.")).toBeInTheDocument();
     r2.unmount();
     const onSave = jest.fn().mockRejectedValue(forbidden);
-    render(<ImmunizationSheet open onClose={jest.fn()} online hasVisit vaccines={vaccines} history={[]} onSave={onSave} />);
+    render(<ImmunizationSheet open onClose={jest.fn()} online hasProvider hasVisit vaccines={vaccines} history={[]} onSave={onSave} />);
     await settled();
     await userEvent.click(screen.getByRole('radio', { name: 'Test-Measles' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -364,8 +374,9 @@ describe('Add diagnoses sheet (several in one)', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save 2 diagnoses' }));
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onSave.mock.calls[0][0]).toEqual([
-      { concept: { uuid: 'c1', display: 'Test-malaria' }, freeText: undefined, status: 'active', onsetDate: undefined },
-      { concept: undefined, freeText: 'Test words', status: 'inactive', onsetDate: '2026-11-20' },
+      // TASK-0052: each row carries its own client uuid (kept across retries)
+      { concept: { uuid: 'c1', display: 'Test-malaria' }, freeText: undefined, status: 'active', onsetDate: undefined, uuid: expect.stringMatching(/^[0-9a-f-]{36}$/) },
+      { concept: undefined, freeText: 'Test words', status: 'inactive', onsetDate: '2026-11-20', uuid: expect.stringMatching(/^[0-9a-f-]{36}$/) },
     ]);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });

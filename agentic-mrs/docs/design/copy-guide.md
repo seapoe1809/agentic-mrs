@@ -65,6 +65,12 @@ collapsed "Details" line for support. Never show stack traces, SQL, or patient d
 | Validation (inline, under field) | "Enter a value between 25 and 45 °C." (range from concept config) | "Enter a number." |
 | Value outside the absolute range (blocked) | "60 °C can't be right. Check the reading and enter it again." | — |
 | Save failed (server) | "Vitals not saved. The server did not respond. Your entries are kept. Try again." | — |
+| Retry found the first save (TASK-0052, toast) | "Saved. It reached the server the first time." | — |
+| Retry found the first save, form edited since (toast, warning; the saved record opens) | "The first version was saved. Your later changes were not saved. Check it and add the changes if needed." | — |
+| Save could not be confirmed (TASK-0052 conflict; nothing resent) | "Not saved. The server could not confirm this save, so it was not sent again. Check the chart, then tap Save to try once more." | — |
+| Registration retry found the first save (BUG-0099, toast; the ID stays in view) | "Saved. It reached the server the first time. ID 1000EUU" | — |
+| Save check needs a new sign-in (TASK-0052, read-back 401; sheet over the form, entries kept, same record id on the next Save) | Title "Sign in again to save". Body "Your sign-in ended, so the app could not check whether your last save reached the server. Sign in, then tap Save again. Your entries are kept." Buttons "Not now" / "Sign in". After: "Signed in. Tap Save again. It is sent once, so it will not be saved twice." | — |
+| Leaving a sheet with entries (TASK-0051 / TASK-0052; X, scrim, drag-down, Escape, system Back, Cancel) | Title "Discard what you entered?" Body "What you entered is not saved." Buttons "Keep editing" / "Discard" | — |
 | Session expired | "You were signed out for safety. Unlock to continue. Nothing you entered is lost." | "You were signed out. Sign in again to continue." |
 | Payment failed | "UPI payment not received. Ask the patient to check their UPI app, then tap Check again." | "We did not get your payment. Please check your UPI app." |
 | Permission | "You don't have access to billing. Ask your clinic admin if you need it." | — |
@@ -154,6 +160,12 @@ the reason) actions they could do in another state (e.g. "Sign" disabled until r
 
 ### 4.3 Work units
 - Staff voice: "2 units × {sym}{rate} = {sym}{amount}". Use "unit" / "units" with the correct plural. Never "u" on screen.
+
+### 4.4 Counts (BUG-0084)
+- Any string with a number and a noun uses i18next plural keys: `key_one` / `key_other` in `translations/en.json`, called
+  as `t('key', '<other text>', { defaultValue_one: '<one text>', count })`. Never "1 units", "1 results", "(s)".
+- `count` must be a number. When the number is not known yet (a dash on screen), pass the dash as `n` for the text and
+  `count: NaN`, which picks the plural form.
 - Patient voice: show the item and its amount. Units are shown as a secondary line ("2 units") if the clinic turns it on (open question, see checkout spec).
 
 ---

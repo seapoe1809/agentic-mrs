@@ -13,6 +13,8 @@ import { Button, kitStyles } from '../kit/primitives.component';
 import { ChoiceList, Field, List, ListRow, Skeleton, SkeletonList } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
 import type { AppointmentRow } from '../resources/appointments.resource';
+import { useParams } from 'react-router-dom';
+import { BookFrame, LazyOpenSheet, bookPart } from './summary-parts';
 import type { OrderItem } from '../resources/chart-lists.resource';
 import type { ClinicianSeen } from '../resources/care-team.resource';
 import { type CarePlan, type CarePlanType, isEnrollmentConflict } from '../resources/episodes.resource';
@@ -21,6 +23,9 @@ import { type CareTeam, type NewPersonInput, type PersonPick, newPersonName, new
 import { NewPersonFields, emptyPerson } from './new-person-fields.component';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { httpStatus, isOpenEnrollmentExists } from '../utils/errors';
+import { isSaveConflict } from '../utils/client-uuid';
+import { useClientUuid } from '../hooks/useClientUuid';
+import { useDiscardGuard } from '../components/discard-guard.component';
 import { formatClinicalDateTime, formatDisplayDate } from '../utils/format';
 import styles from './patient-chart.scss';
 
@@ -103,11 +108,21 @@ function Lines<T>({
   );
 }
 
+/** TASK-0039 #14: "Other" (the free-text order concept) is not a title: use the order's instructions or detail. */
+export function orderTitle(o: Pick<OrderItem, 'name' | 'instructions' | 'detail' | 'type'>): string {
+  return /^other$/i.test(o.name.trim()) ? o.instructions?.trim() || o.detail?.trim() || o.type : o.name;
+}
+
 export function CarePlanSectionView(p: CarePlanSectionViewProps) {
   const { t } = useTranslation();
+  // TASK-0039 #7: Book opens the booking sheet here (one tap), on the summary route; elsewhere the caller's handler
+  const { patientUuid: routePatient } = useParams<{ patientUuid?: string }>();
+  const [bookingHere, setBookingHere] = useState(false);
+  const onBook = p.onBookVisit ? (routePatient ? () => setBookingHere(true) : p.onBookVisit) : undefined;
+  // TASK-0038 #11: sub-head actions use the same pill as every section head (Section `action`: secondary sm)
   const add = (label: string, onClick?: () => void, aria?: string) =>
     onClick ? (
-      <Button size="sm" variant="ghost" onClick={onClick} disabled={!p.online} aria-label={aria}>
+      <Button size="sm" variant="secondary" onClick={onClick} disabled={!p.online} aria-label={aria}>
         {label}
       </Button>
     ) : undefined;
@@ -167,7 +182,8 @@ export function CarePlanSectionView(p: CarePlanSectionViewProps) {
           failed={t('ordersFailed', "Orders didn't load. Try again.")}
           render={(o) => (
             <li key={o.uuid} className={styles.line}>
-              {o.name}
+              {/* TASK-0039 #14: a free-text "Other" order is titled by its own words, never "Other" */}
+              {orderTitle(o)}
               {o.urgency === 'STAT' ? (
                 <>
                   {' '}
@@ -179,13 +195,13 @@ export function CarePlanSectionView(p: CarePlanSectionViewProps) {
           )}
           more={
             <Button size="sm" variant="ghost" onClick={p.onSeeOrders}>
-              {t('seeAllOrders', 'See all {{count}} orders', { count: p.orders.data?.length ?? 0 })}
+              {t('seeAllOrders', 'See all {{count}} orders', { defaultValue_one: 'See {{count}} order', count: p.orders.data?.length ?? 0 })}
             </Button>
           }
         />
       </Group>
 
-      <Group title={t('upcomingVisits', 'Upcoming visits')} action={add(t('book', 'Book'), p.onBookVisit, t('bookAppointment', 'Book appointment'))}>
+      <Group title={t('upcomingVisits', 'Upcoming visits')} action={add(t('book', 'Book'), onBook, t('bookAppointment', 'Book appointment'))}>
         <Lines
           result={p.appointments}
           shown={p.shown}
@@ -204,6 +220,14 @@ export function CarePlanSectionView(p: CarePlanSectionViewProps) {
           }
         />
       </Group>
+      {bookingHere && routePatient ? (
+        // TASK-0056 part 2: the booking sheet's code loads on first use (a frame meanwhile)
+        <LazyOpenSheet
+          part={bookPart}
+          frame={(failed) => <BookFrame onClose={() => setBookingHere(false)} failed={failed} />}
+          props={{ patientUuid: routePatient, onClose: () => setBookingHere(false) }}
+        />
+      ) : null}
     </>
   );
   const teamPart = (
@@ -506,14 +530,24 @@ export function CareRoleSheet({
   current?: string;
   online: boolean;
   useSearch: (q: string) => TrackedResult<Array<PersonPick>>;
-  onSave: (p: PersonPick) => Promise<void>;
+  /** `uuid` (TASK-0052): the link's client uuid, the same on every retry from this sheet. */
+  onSave: (p: PersonPick, uuid: string) => Promise<void>;
   /** TASK-0034: add someone who is not in the list (outside doctor, relative) as a person first. Absent = search only. */
-  onCreatePerson?: (input: NewPersonInput) => Promise<{ uuid: string; name: string }>;
+  onCreatePerson?: (input: NewPersonInput, uuid: string) => Promise<{ uuid: string; name: string }>;
 }) {
   const { t } = useTranslation();
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<PersonPick | null>(null);
-  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden'>('idle');
+  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden' | 'conflict'>('idle');
+  // TASK-0052 (ADR 0014): the new person and the link each keep one uuid across retries; new ones when the sheet opens again
+  // (the link's uuid is per chosen person: choosing someone else is a different link)
+  const [, renewIds, ids] = useClientUuid();
+  const failState = (e: unknown) => {
+    if (isSaveConflict(e)) {
+      renewIds();
+    }
+    setState(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : 'failed');
+  };
   const [creating, setCreating] = useState(false);
   const [person, setPerson] = useState<NewPersonInput>(emptyPerson());
   const [touched, setTouched] = useState(false);
@@ -530,7 +564,9 @@ export function CareRoleSheet({
       setPerson(emptyPerson());
       setTouched(false);
       setCreated(null);
+      renewIds();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset on open only
   }, [open]);
   const problems = newPersonProblems(person);
   const title = { pcp: t('setPcp', 'Primary care provider'), proxy: t('setProxy', 'Set health care proxy'), specialist: t('addSpecialist', 'Add specialist') }[role];
@@ -549,12 +585,22 @@ export function CareRoleSheet({
       }
       setState('saving');
       try {
-        const p = created ?? (await onCreatePerson(person));
+        let p = created;
+        if (!p) {
+          try {
+            p = await onCreatePerson(person, ids.child('person'));
+          } catch (e) {
+            if (isSaveConflict(e)) {
+              renewIds();
+            }
+            throw e;
+          }
+        }
         setCreated(p);
-        await onSave({ personUuid: p.uuid, name: p.name });
+        await onSave({ personUuid: p.uuid, name: p.name }, ids.child(`link:${p.uuid}`));
         onClose();
       } catch (e) {
-        setState(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+        failState(e);
       }
       return;
     }
@@ -563,21 +609,24 @@ export function CareRoleSheet({
     }
     setState('saving');
     try {
-      await onSave(picked);
+      await onSave(picked, ids.child(`link:${picked.personUuid}`));
       onClose();
     } catch (e) {
-      setState(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      failState(e);
     }
   };
+  // TASK-0051 handoff: a new person's typed details ask before X / Back / Cancel throws them away
+  const guard = useDiscardGuard(open && !saving && creating && !created && Boolean(person.givenName.trim() || person.familyName.trim() || person.phone?.trim()), onClose);
   const newName = created?.name ?? newPersonName(person);
   return (
+    <>
     <Sheet
       open={open}
-      onClose={onClose}
+      onClose={guard.requestClose}
       title={title}
       footer={
         <>
-          <Button onClick={creating && !created ? () => setCreating(false) : onClose} disabled={saving}>
+          <Button onClick={creating && !created ? () => setCreating(false) : guard.requestClose} disabled={saving}>
             {creating && !created ? t('back', 'Back') : t('cancel', 'Cancel')}
           </Button>
           <Button variant="primary" onClick={save} disabled={saving || (!creating && !picked) || !online}>
@@ -597,6 +646,7 @@ export function CareRoleSheet({
           {created ? <Alert level="warning" role="status" title={t('personAddedNotLinked', '{{name}} was added but not linked yet. Tap Add and save again.', { name: created.name })} /> : null}
           {!online ? <p className={kitStyles.small}>{t('offlineSave', 'Offline. Connect to save.')}</p> : null}
           {state === 'failed' ? <Alert level="critical" role="alert" title={t('notSavedTryAgain', 'Not saved. The server did not respond. Try again.')} /> : null}
+          {state === 'conflict' ? <Alert level="critical" role="alert" title={t('saveConflict', 'Not saved. The server could not confirm this save, so it was not sent again. Check the chart, then tap Save to try once more.')} /> : null}
           {state === 'forbidden' ? <Alert level="critical" role="alert" title={t('noAccessSave', "You don't have access to change this. Ask your clinic admin.")} /> : null}
         </div>
       ) : (
@@ -643,8 +693,11 @@ export function CareRoleSheet({
         {!online ? <p className={kitStyles.small}>{t('offlineSave', 'Offline. Connect to save.')}</p> : null}
         {state === 'failed' ? <Alert level="critical" role="alert" title={t('notSavedTryAgain', 'Not saved. The server did not respond. Try again.')} /> : null}
         {state === 'forbidden' ? <Alert level="critical" role="alert" title={t('noAccessSave', "You don't have access to change this. Ask your clinic admin.")} /> : null}
+        {state === 'conflict' ? <Alert level="critical" role="alert" title={t('saveConflict', 'Not saved. The server could not confirm this save, so it was not sent again. Check the chart, then tap Save to try once more.')} /> : null}
       </div>
       )}
     </Sheet>
+    {guard.prompt}
+    </>
   );
 }

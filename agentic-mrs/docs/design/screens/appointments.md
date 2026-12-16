@@ -17,7 +17,7 @@ Front desk (primary: check-in, booking), nurse (who is coming next). Default lis
 |---|---|---|
 | Patients tab, segment "Visits today / Appointments" | Today's appointments at the scope location, oldest first; row = patient (two identifiers), time, status, service; "Check in" under booked rows for today | Check in: 1 |
 | Today, "Appointments today" (config `appointments.showOnToday`) | Meta "n of m checked in"; the next 3 still to arrive with "Check in"; "All appointments today (m)" → Patients segment | Check in: 1 |
-| Patient: `patient/:uuid/appointments` (drawer → This patient → Appointments) | Upcoming appointments for this patient (title = service, sub = location · provider), "Check in" on today's booked one; FAB "Book appointment" | Book: FAB + service + Book = 3 (+ time if not the next quarter hour) |
+| Patient: `patient/:uuid/appointments` (drawer → This patient → Appointments) | Upcoming appointments for this patient (title = service, sub = location · provider); action dock (thumb zone, BUG-0096): [Book appointment] · **Check in** (today's first booked one), Book alone when nothing to check in | Book: dock "Book appointment" + service + Book = 3 (+ time if not the next quarter hour) · Check in: 1 |
 
 Row tap opens the patient summary (never checks in). "Check in" is a separate 44 px button under the row text, so the
 row stays one target and names/IDs keep the full width.

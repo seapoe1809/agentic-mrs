@@ -23,12 +23,15 @@ export function NewPersonFields({
   problems,
   showProblems,
   disabled,
+  phoneRequired,
 }: {
   value: NewPersonInput;
   onChange: (v: NewPersonInput) => void;
   problems: Partial<Record<NewPersonProblem, true>>;
   showProblems: boolean;
   disabled?: boolean;
+  /** TASK-0048: a new guardian needs a phone (who to call); the label and the error say so. */
+  phoneRequired?: boolean;
 }) {
   const { t } = useTranslation();
   const set = (patch: Partial<NewPersonInput>) => onChange({ ...value, ...patch });
@@ -88,7 +91,7 @@ export function NewPersonFields({
         error={show('ageOrYear') ? t('ageOrYearBad', 'Enter an age (0 to 120) or a year of birth (1900 to this year).') : undefined}
       />
       <Field
-        label={t('phoneOptional', 'Phone (optional)')}
+        label={phoneRequired ? t('phone', 'Phone') : t('phoneOptional', 'Phone (optional)')}
         value={value.phone ?? ''}
         onChange={(e) => set({ phone: e.target.value })}
         type="tel"
@@ -96,6 +99,7 @@ export function NewPersonFields({
         autoComplete="off"
         maxLength={30}
         disabled={disabled}
+        error={phoneRequired && showProblems && !(value.phone ?? '').trim() ? t('enterPhone', 'Enter a phone number.') : undefined}
       />
     </div>
   );

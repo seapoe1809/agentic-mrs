@@ -61,6 +61,8 @@ export interface FlowsheetField {
   offScale?: { low: string; high: string; help?: string };
   /** TASK-0030 custom metric: the concept's own normal range (server data), shown as High / Low while typing. */
   normal?: { low?: number; high?: number };
+  /** TASK-0038 #5: shown only for patients younger than this many whole months (head circumference: under 2 = 24). */
+  maxAgeMonths?: number;
 }
 
 export interface ScoreBand {
@@ -165,7 +167,13 @@ function normField(raw: unknown): FlowsheetField | null {
     return null;
   }
   const type = raw.type as FlowsheetFieldType;
-  const base = { id: raw.id, type, label: str(raw.label), summary: raw.summary === true };
+  const base = {
+    id: raw.id,
+    type,
+    label: str(raw.label),
+    summary: raw.summary === true,
+    ...(isNum(raw.maxAgeMonths) && raw.maxAgeMonths > 0 ? { maxAgeMonths: raw.maxAgeMonths } : {}),
+  };
   if (type === 'vital') {
     const limits = isNum(raw.min) && isNum(raw.max) && raw.min < raw.max ? { min: raw.min, max: raw.max } : {};
     return VITAL_KEYS.includes(raw.vitalsKey as VitalFieldKey)
@@ -343,6 +351,35 @@ export function ageYears(birthDate: string | undefined, now: Date = new Date()):
   return y;
 }
 
+/** Whole months from an ISO birth date (undefined when unknown). */
+export function ageMonths(birthDate: string | undefined, now: Date = new Date()): number | undefined {
+  if (!birthDate) {
+    return undefined;
+  }
+  const b = new Date(birthDate);
+  if (Number.isNaN(b.getTime())) {
+    return undefined;
+  }
+  let m = (now.getFullYear() - b.getFullYear()) * 12 + now.getMonth() - b.getMonth();
+  if (now.getDate() < b.getDate()) {
+    m -= 1;
+  }
+  return m;
+}
+
+/**
+ * TASK-0038 #5: drop fields with an age limit (`maxAgeMonths`) the patient is past. Unknown age = field hidden (the
+ * rule is "only for children under N months"); groups left with no field are dropped.
+ */
+export function fieldsForAge(groups: Array<FlowsheetGroup>, birthDate: string | undefined, now: Date = new Date()): Array<FlowsheetGroup> {
+  if (!groups.some((g) => g.fields.some((f) => f.maxAgeMonths !== undefined))) {
+    return groups;
+  }
+  const months = ageMonths(birthDate, now);
+  const keep = (f: FlowsheetField) => f.maxAgeMonths === undefined || (months !== undefined && months >= 0 && months < f.maxAgeMonths);
+  return groups.map((g) => (g.fields.every(keep) ? g : { ...g, fields: g.fields.filter(keep) })).filter((g) => g.fields.length > 0);
+}
+
 /** Per-location preset (optional): at a listed location only the preset's groups are shown. */
 export function applyPreset(
   config: FlowsheetConfig,
@@ -392,6 +429,7 @@ export interface ScoreResult {
   nt: Array<string>;
 }
 
+// SEC[P3|INPUT|SEC-1190]: GCS / CIWA-Ar totals are computed here and saved as their own obs, and min/max checks for the Vitals+ concepts (I/O, glucose, score items) run only on the phone: the Initializer CSV sets no absolute ranges and the server never recomputes a total, so any REST client with Add Observations can store an inconsistent total or out-of-range value; add concept absolute ranges and a server-side total check before production
 export function scoreResult(score: FlowsheetScore, values: FlowsheetValues): ScoreResult {
   const nums = score.items.map((i) => values[i]).filter(isNum);
   const nt = score.items.filter((i) => values[i] === NOT_TESTABLE);

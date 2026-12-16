@@ -150,6 +150,20 @@
 .picks {
   width: 100%;
 }
+// TASK-0038 #7: what the proposal will order (dose · route · frequency · duration), under the summary
+.actionDetail {
+  margin: 0;
+  font: 400 14px / 1.4 var(--font-sans);
+  color: var(--ink-2, var(--ink));
+  overflow-wrap: break-word;
+}
+// TASK-0038 #6: read-only links under an on-phone answer (wrap, never scroll sideways)
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
 
 // thinking dots (static under reduced motion: duration tokens collapse)
 .thinking {

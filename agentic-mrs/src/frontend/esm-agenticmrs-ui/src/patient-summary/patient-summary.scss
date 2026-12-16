@@ -15,3 +15,18 @@
 .link {
   @include t.amrs-link;
 }
+
+// BUG-0087 (layout shift): what is under the safety strip appears slot by slot (see useBelowStripSlots)
+.below {
+  display: contents;
+}
+.belowHeld {
+  display: none;
+}
+.heldNote {
+  @include t.amrs-small;
+  color: var(--ink-2);
+  min-height: 24px;
+  margin: 0;
+  padding: 0 4px;
+}

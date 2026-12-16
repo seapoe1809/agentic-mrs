@@ -1,0 +1,31 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License,
+# v. 2.0. If a copy of the MPL was not distributed with this file, You can
+# obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+# under the terms of the Healthcare Disclaimer in the LICENSE file.
+# Copyright (C) AgenticMRS contributors.
+#
+# Optional TLS + HTTP/2 listener (HTTP2-GATEWAY, ADR 0013). Browsers speak HTTP/2 only over TLS; over HTTP/1.1 a browser
+# opens at most 6 connections per host, so on slow 3G the chart's ~20 parallel FHIR/REST reads queue behind each other.
+# HTTP/2 multiplexes them on one connection. Same routes as port 80 (shared agenticmrs-locations.inc).
+# Mounted only by docker/compose.h2.yml (make up AGENTICMRS_H2=1); cert from `make h2-cert` (docker/data/certs/h2/, gitignored).
+# The port-80 server is unchanged and stays on HTTP/1.1.
+# SEC[P2|CRYPTO|SEC-1222]: dev certificate signed by a local self-made CA (make h2-cert), private key in docker/data on the host, no rotation, no OCSP — production needs a publicly trusted certificate (ACME, cf. upstream docker-compose.ssl.yml certbot), key in a secret store, automated renewal
+# SEC[P2|PHI-IN-TRANSIT|SEC-1223]: no HSTS and port 80 still serves the app in clear text next to this listener (no redirect) — production: TLS only, 301 from :80, Strict-Transport-Security, JSESSIONID Secure + SameSite
+server {
+  listen [::]:443 ssl;
+  listen      443 ssl;
+  http2 on;
+
+  ssl_certificate     /etc/nginx/agenticmrs-certs/fullchain.pem;
+  ssl_certificate_key /etc/nginx/agenticmrs-certs/privkey.pem;
+  # SEC[P3|CRYPTO|SEC-1224]: protocols limited to TLS 1.2/1.3 but ciphers are nginx/OpenSSL defaults — production: an explicit cipher policy (Mozilla "intermediate"), ssl_prefer_server_ciphers, session tickets off or rotated keys, OCSP stapling
+  ssl_protocols       TLSv1.2 TLSv1.3;
+  ssl_session_cache   shared:amrs_tls:10m;
+  ssl_session_timeout 1d;
+
+  # One connection carries the whole chart: let a burst of reads through (nginx default 128) and keep it open.
+  http2_max_concurrent_streams 128;
+  keepalive_timeout 75s;
+
+  include /etc/nginx/conf.d/agenticmrs-locations.inc;
+}

@@ -28,6 +28,8 @@ test.describe("orders and results @orders", () => {
       page
         .getByText("To change a dose, stop the order and place a new one.")
         .or(page.getByText("No active orders."))
+        // TASK-0036: with Change dose available the scope note is gone; active rows carry an actions button
+        .or(page.getByRole("button", { name: /^Actions for / }))
         .first(),
     ).toBeVisible();
     await expect(page.getByRole("link", { name: /full chart/ })).toHaveCount(0);

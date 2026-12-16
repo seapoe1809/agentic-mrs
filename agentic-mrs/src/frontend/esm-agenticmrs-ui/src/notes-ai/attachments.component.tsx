@@ -5,26 +5,58 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useDiscardGuard } from '../components/discard-guard.component';
+import { useLookBeforeResend } from '../hooks/useClientUuid';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useConfig } from '@openmrs/esm-framework';
 import type { AgenticConfig } from '../config-schema';
 import { Alert } from '../components/alert.component';
-import { Button, kitStyles } from '../kit/primitives.component';
-import { SkeletonList } from '../kit/collections.component';
+import { Button, buttonClass, kitStyles } from '../kit/primitives.component';
+import { ChipFilter, Field, SkeletonList } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
 import { SectionError } from '../components/section.component';
 import {
   type AttachmentItem,
   type AttachmentProblem,
+  type RecordType,
+  RECORD_TYPES,
   attachmentBytesUrl,
   checkAttachment,
   uploadAttachment,
+  findSavedAttachment,
 } from '../resources/attachments.resource';
+import { formatCalendarDate } from '../utils/calendar-date';
+import { todayIso } from '../patient-summary/edit-common';
+import chartStyles from '../chart/chart.scss';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { httpStatus } from '../utils/errors';
-import { formatClinicalDateTime } from '../utils/format';
+import { formatClinicalDateTime, formatDisplayDate } from '../utils/format';
 import styles from './notes-ai.scss';
+
+/** TASK-0041 #9: record type labels (translated; the caption stores the English word). */
+export function useRecordTypeLabel() {
+  const { t } = useTranslation();
+  const words: Record<RecordType, string> = {
+    lab: t('recordTypeLab', 'Lab report'),
+    referral: t('recordTypeReferral', 'Referral'),
+    discharge: t('recordTypeDischarge', 'Discharge summary'),
+    id: t('recordTypeId', 'ID or insurance'),
+    photo: t('recordTypePhoto', 'Photo'),
+    other: t('recordTypeOther', 'Other'),
+  };
+  return (k: RecordType) => words[k];
+}
+
+const LAST_TYPE_KEY = 'amrs.recordType';
+function lastRecordType(): RecordType {
+  try {
+    const v = window.localStorage.getItem(LAST_TYPE_KEY) as RecordType | null;
+    return v && (RECORD_TYPES as ReadonlyArray<string>).includes(v) ? v : 'lab';
+  } catch {
+    return 'lab';
+  }
+}
 
 export function useAttachmentRules() {
   const config = useConfig<AgenticConfig>();
@@ -60,9 +92,13 @@ export function AttachSheet({
   const [problem, setProblem] = useState<AttachmentProblem | null>(null);
   const [state, setState] = useState<'idle' | 'uploading' | 'failed' | 'forbidden'>('idle');
   const [preview, setPreview] = useState<string | null>(null);
+  const [recordType, setRecordType] = useState<RecordType>(lastRecordType);
+  const [docDate, setDocDate] = useState('');
+  const typeLabel = useRecordTypeLabel();
   const cameraRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const capId = useId();
+  const today = todayIso();
 
   useEffect(() => {
     if (!open) {
@@ -70,6 +106,9 @@ export function AttachSheet({
       setCaption('');
       setProblem(null);
       setState('idle');
+      setDocDate('');
+    } else {
+      setRecordType(lastRecordType());
     }
   }, [open]);
   useEffect(() => {
@@ -89,17 +128,25 @@ export function AttachSheet({
     setProblem(p);
     setFile(p ? null : f);
   };
+  const look = useLookBeforeResend();
   const upload = async () => {
     const p = checkAttachment(file, caption, rules);
     setProblem(p);
-    if (p || !file) {
+    if (p || !file || (docDate && docDate > today)) {
       return;
     }
     setState('uploading');
     try {
-      await uploadAttachment({ patientUuid, file, caption, visitUuid });
+      // TASK-0052 (ADR 0014 rule 5): an attachment cannot take a client id: after a lost reply, look before uploading again
+      const up = { patientUuid, file, caption, visitUuid, recordType, documentDate: docDate || undefined };
+      const res = await look.run({ post: () => uploadAttachment(up), lookup: (since) => findSavedAttachment(up, since) });
+      try {
+        window.localStorage.setItem(LAST_TYPE_KEY, recordType);
+      } catch {
+        // private mode: the default stays "Lab report"
+      }
       await onUploaded();
-      showToast(t('recordUploaded', 'Record added to the patient.'));
+      showToast(res.outcome === 'already-saved' ? t('savedFirstTry', 'Saved. It reached the server the first time.') : t('recordUploaded', 'Record added to the patient.'));
       onClose();
     } catch (e) {
       setState(httpStatus(e) === 403 ? 'forbidden' : 'failed');
@@ -112,14 +159,17 @@ export function AttachSheet({
     caption: t('attachCaption', 'Add a short description, e.g. "Referral letter from district hospital".'),
   };
   const accept = rules.mimeTypes.join(',');
+  // TASK-0051 handoff: a picked file or a typed description asks before X / Back / Cancel throws it away
+  const guard = useDiscardGuard(open && state !== 'uploading' && Boolean(file || caption.trim()), onClose);
   return (
+    <>
     <Sheet
       open={open}
-      onClose={onClose}
+      onClose={guard.requestClose}
       title={t('addRecord', 'Add scanned record or photo')}
       footer={
         <>
-          <Button onClick={onClose} disabled={state === 'uploading'}>
+          <Button onClick={guard.requestClose} disabled={state === 'uploading'}>
             {t('cancel', 'Cancel')}
           </Button>
           <Button variant="primary" onClick={upload} disabled={!online || state === 'uploading' || !file}>
@@ -144,6 +194,26 @@ export function AttachSheet({
           {file.name} · {(file.size / 1024).toFixed(0)} KB
         </p>
       ) : null}
+      {/* TASK-0041 #9: what kind of record, and the date on the paper (not the upload time) */}
+      <p className={styles.attachLabel} id={`${capId}-type`}>
+        {t('recordType', 'Type of record')}
+      </p>
+      <ChipFilter<RecordType>
+        wrap
+        label={t('recordType', 'Type of record')}
+        value={recordType}
+        onChange={setRecordType}
+        options={RECORD_TYPES.map((k) => ({ key: k, label: typeLabel(k) }))}
+      />
+      <Field
+        label={t('recordDocDate', 'Date on the document (optional)')}
+        type="date"
+        max={today}
+        value={docDate}
+        onChange={(e) => setDocDate(e.target.value)}
+        error={docDate && docDate > today ? t('dateFuture', "The date can't be in the future.") : undefined}
+        disabled={state === 'uploading'}
+      />
       <label htmlFor={capId} className={styles.attachLabel}>
         {t('recordCaption', 'Description')}
       </label>
@@ -161,12 +231,191 @@ export function AttachSheet({
       {state === 'failed' ? <Alert level="critical" role="alert" title={t('attachFailed', 'Not uploaded. The server did not accept the file. Try again.')} /> : null}
       {state === 'forbidden' ? <Alert level="critical" role="alert" title={t('attachForbidden', "You don't have access to add records. Ask your clinic admin.")} /> : null}
     </Sheet>
+    {guard.prompt}
+    </>
   );
 }
 
-/** Thumbnails (images) or PDF tiles, newest first; tap opens the full file in a new tab. */
-export function AttachmentList({ result, limit }: { result: TrackedResult<Array<AttachmentItem>>; limit?: number }) {
+/**
+ * TASK-0041 #9: the record opened INSIDE the app (no new browser tab: in the phone app there is no way back from one).
+ * Image: fits the width, pinch to zoom (the container allows it). PDF: the browser's own viewer in a frame. "Share"
+ * hands the file to the phone's share sheet; "Open in another app" downloads it so the phone offers its PDF / photo
+ * apps. Delete (when allowed) voids it after a confirm ("recorded in error" wording, as Problems).
+ */
+export function RecordViewerSheet({
+  record,
+  onClose,
+  onDelete,
+  online = true,
+}: {
+  record: AttachmentItem | null;
+  onClose: () => void;
+  /** Absent = no Delete. One DELETE per confirm tap. */
+  onDelete?: (a: AttachmentItem) => Promise<void>;
+  online?: boolean;
+}) {
   const { t } = useTranslation();
+  const typeLabel = useRecordTypeLabel();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<'failed' | 'forbidden' | null>(null);
+  useEffect(() => {
+    setConfirming(false);
+    setFailed(null);
+  }, [record]);
+  if (!record) {
+    return null;
+  }
+  const url = attachmentBytesUrl(record.uuid);
+  const image = record.family === 'IMAGE' || record.mimeType?.startsWith('image/');
+  const pdf = !image && (record.mimeType === 'application/pdf' || /\.pdf$/i.test(record.filename ?? ''));
+  // navigator.pdfViewerEnabled (HTML standard): false on Android Chrome / WebView and in headless browsers
+  const inlinePdf = (navigator as Navigator & { pdfViewerEnabled?: boolean }).pdfViewerEnabled === true;
+  const title = record.text || record.caption || record.filename || t('record', 'Record');
+  const nav = navigator as Navigator & {
+    share?: (d: { title?: string; files?: Array<File> }) => Promise<void>;
+    canShare?: (d: { files?: Array<File> }) => boolean;
+  };
+  const canShareFiles = typeof nav.share === 'function' && typeof nav.canShare === 'function';
+  // SEC[P2|PHI-IN-TRANSIT|SEC-1042]: "Share" hands a scanned record (PHI file) to the phone's share sheet, chosen by the user; no audit entry is written and the receiving app is outside our control. Same policy need as SEC-0960 (shared Rx) before real PHI
+  const share = async () => {
+    try {
+      const res = await fetch(url, { credentials: 'same-origin' });
+      const blob = await res.blob();
+      const file = new File([blob], record.filename || `record.${pdf ? 'pdf' : 'jpg'}`, { type: blob.type || record.mimeType });
+      if (nav.canShare?.({ files: [file] })) {
+        await nav.share!({ title, files: [file] });
+      } else {
+        showToast(t('recordShareUnsupported', "This phone can't share files from here. Use Open in another app."), 'warning');
+      }
+    } catch (e) {
+      if ((e as { name?: string })?.name !== 'AbortError') {
+        showToast(t('recordShareFailed', "Couldn't share. Try Open in another app."), 'warning');
+      }
+    }
+  };
+  const del = async () => {
+    if (!onDelete || busy) {
+      return;
+    }
+    setBusy(true);
+    setFailed(null);
+    try {
+      await onDelete(record);
+      onClose();
+    } catch (e) {
+      setFailed(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet
+      open
+      full
+      onClose={onClose}
+      kicker={[record.type ? typeLabel(record.type) : undefined, record.documentDate ? formatCalendarDate(record.documentDate) : undefined]
+        .filter(Boolean)
+        .join(' · ') || undefined}
+      title={title}
+      footer={
+        confirming ? (
+          <>
+            <Button onClick={() => setConfirming(false)} disabled={busy}>
+              {t('cancel', 'Cancel')}
+            </Button>
+            <Button variant="danger" onClick={del} disabled={busy || !online}>
+              {busy ? t('saving', 'Saving…') : t('recordDelete', 'Delete record')}
+            </Button>
+          </>
+        ) : (
+          <>
+            {canShareFiles ? <Button onClick={share}>{t('rxShare', 'Share')}</Button> : null}
+            <a className={buttonClass('primary')} href={url} download={record.filename || undefined} data-testid="record-open-other">
+              {t('recordOpenOther', 'Open in another app')}
+            </a>
+          </>
+        )
+      }
+    >
+      <div className={chartStyles.t41aViewer} data-testid="record-viewer">
+        {image ? (
+          <div className={chartStyles.t41aZoom}>
+            <img src={url} alt={title} />
+          </div>
+        ) : pdf && inlinePdf ? (
+          <iframe src={url} title={title} className={chartStyles.t41aPdf} />
+        ) : pdf ? (
+          // phones (Android Chrome / WebView) cannot show a PDF inside a page: say so, and offer the phone's viewer
+          <div className={chartStyles.t41aPdfCard} data-testid="record-pdf-card">
+            <span className={styles.pdfTile} aria-hidden="true">
+              PDF
+            </span>
+            <p className={kitStyles.small} style={{ margin: 0 }}>
+              {t('recordPdfPhone', 'This phone opens PDF files in its own viewer. Tap Open in another app.')}
+            </p>
+          </div>
+        ) : (
+          <p className={kitStyles.small}>{t('recordNoPreview', 'No preview for this file. Use Open in another app.')}</p>
+        )}
+        <p className={kitStyles.small} style={{ margin: 0 }}>
+          {[
+            record.dateTime ? t('recordUploadedOn', 'Added {{date}}', { date: formatDisplayDate(record.dateTime) }) : undefined,
+            record.filename,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+        {pdf && inlinePdf ? (
+          <p className={kitStyles.small} style={{ margin: 0 }}>
+            {t('recordPdfHint', "If the PDF stays blank, use Open in another app.")}
+          </p>
+        ) : null}
+        {onDelete && !confirming ? (
+          <Button variant="ghost" onClick={() => setConfirming(true)} disabled={!online}>
+            {t('recordDeleteDots', 'Delete record…')}
+          </Button>
+        ) : null}
+        {confirming ? (
+          <p className={kitStyles.small} style={{ margin: 0 }}>
+            {t(
+              'recordDeleteQ',
+              'Delete this record from the chart? Do this only if it was added in error (wrong patient, wrong file). It stays in the audit history.',
+            )}
+          </p>
+        ) : null}
+        {failed === 'forbidden' ? (
+          <Alert level="critical" role="alert" title={t('recordDeleteForbidden', "You don't have access to delete records. Ask your clinic admin.")} />
+        ) : failed ? (
+          <Alert level="critical" role="alert" title={t('recordDeleteFailed', 'Not deleted. Try again.')} />
+        ) : null}
+      </div>
+    </Sheet>
+  );
+}
+
+/**
+ * Thumbnails (images) or PDF tiles, newest first. TASK-0041 #9: tap opens the record in the in-app viewer (never a
+ * new tab); the caption shows on up to 2 lines with the type and the document date.
+ */
+export function AttachmentList({
+  result,
+  limit,
+  onDelete,
+  online,
+  items: given,
+}: {
+  result: TrackedResult<Array<AttachmentItem>>;
+  limit?: number;
+  /** TASK-0041 #9: Delete in the viewer (Records screen). */
+  onDelete?: (a: AttachmentItem) => Promise<void>;
+  online?: boolean;
+  /** TASK-0041 #9: an already filtered list (type chips); default = all of `result`. */
+  items?: Array<AttachmentItem>;
+}) {
+  const { t } = useTranslation();
+  const typeLabel = useRecordTypeLabel();
+  const [open, setOpen] = useState<AttachmentItem | null>(null);
   if (result.error && !result.data) {
     return <SectionError message={t('recordsFailed', "Records didn't load. Try again.")} onRetry={result.retry} />;
   }
@@ -176,22 +425,39 @@ export function AttachmentList({ result, limit }: { result: TrackedResult<Array<
   if (!result.data.length) {
     return <p className={kitStyles.small}>{t('noRecords', 'No scanned records or photos yet.')}</p>;
   }
-  const items = limit ? result.data.slice(0, limit) : result.data;
+  const all = given ?? result.data;
+  const items = limit ? all.slice(0, limit) : all;
   return (
-    <ul className={styles.thumbs} aria-label={t('records', 'Records')}>
-      {items.map((a) => {
-        const url = attachmentBytesUrl(a.uuid);
-        const image = a.family === 'IMAGE' || a.mimeType?.startsWith('image/');
-        return (
-          <li key={a.uuid}>
-            <a href={url} target="_blank" rel="noopener noreferrer" className={styles.thumb} aria-label={t('openRecord', 'Open {{name}}', { name: a.caption || a.filename || '' })}>
-              {image ? <img src={url} alt="" loading="lazy" /> : <span className={styles.pdfTile}>PDF</span>}
-              <span className={styles.thumbCap}>{a.caption || a.filename}</span>
-              {a.dateTime ? <span className={kitStyles.small}>{formatClinicalDateTime(a.dateTime, t)}</span> : null}
-            </a>
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      <ul className={styles.thumbs} aria-label={t('records', 'Records')}>
+        {items.map((a) => {
+          const url = attachmentBytesUrl(a.uuid);
+          const image = a.family === 'IMAGE' || a.mimeType?.startsWith('image/');
+          const name = a.text || a.caption || a.filename || '';
+          const meta = [
+            a.type ? typeLabel(a.type) : undefined,
+            a.documentDate ? formatCalendarDate(a.documentDate) : a.dateTime ? formatClinicalDateTime(a.dateTime, t) : undefined,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          return (
+            <li key={a.uuid}>
+              <button
+                type="button"
+                className={`${styles.thumb} ${chartStyles.t41aThumbBtn}`}
+                onClick={() => setOpen(a)}
+                aria-haspopup="dialog"
+                aria-label={t('openRecord', 'Open {{name}}', { name: [name, meta].filter(Boolean).join(', ') })}
+              >
+                {image ? <img src={url} alt="" loading="lazy" /> : <span className={styles.pdfTile}>PDF</span>}
+                <span className={chartStyles.t41aThumbCap}>{name}</span>
+                {meta ? <span className={kitStyles.small}>{meta}</span> : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <RecordViewerSheet record={open} onClose={() => setOpen(null)} onDelete={onDelete} online={online} />
+    </>
   );
 }

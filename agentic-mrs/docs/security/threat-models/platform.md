@@ -76,18 +76,18 @@ Today: Phase 0 dev stack, upstream `qa` images, synthetic data only. Not yet bui
 | T/R | Direct SQL edits bypass app audit | No human DB write access in prod; DB audit plugin; Liquibase only | planned | — |
 | D | Disk exhaustion, no backups | Monitoring, quotas, daily backups (HIPAA 164.308(a)(7)) | missing | — |
 
-## 7. ai-gateway — planned (Phase 3; plan §7.2, §7.4)
+## 7. ai-gateway — built (TASK-0012, dev host process; plan §7.2, §7.4). Status reviewed 2026-12-16
 
 | STRIDE | Threat | Mitigation | Status | SEC |
 |---|---|---|---|---|
 | S | Features or agents bypass gateway and call vendor SDK directly | Single egress; `sec-tags` blocks vendor imports outside `ai-gateway`; egress firewall | present (gate) / egress planned | — |
-| T | Prompt injection via chart text, documents, 835 remarks | Treat record text as data; tool permissions enforced by gateway; output schema validation | planned | — |
-| T | AI writes to chart/claims/permissions | Human confirmation required for every write (CLAUDE.md rule 3), enforced server-side | planned | — |
-| R | Unattributed AI suggestions | Log feature, model, prompt-template version, user, accept/dismiss (redacted) | planned | — |
-| I | PHI sent to cloud model without BAA / beyond minimum | `cloud_requires_baa`, `phi_to_cloud: deidentified`, redaction before egress, zero retention | planned | — |
-| I | PHI in AI logs/cost metering | Redacted logging only | planned | — |
-| D | Cost/runaway agent loops | Per-feature quotas, kill switch, step limits | planned | — |
-| E | Model output triggers privileged tool | Tools scoped per feature and per user privilege; no admin tools | planned | — |
+| T | Prompt injection via chart text, documents, 835 remarks | Treat record text as data; tool permissions enforced by gateway; output schema validation | partial (delimiting, JSON schema, strict arg validation, grounding, tiers) | SEC-0120, SEC-0901, SEC-0121 |
+| T | AI writes to chart/claims/permissions | Human confirmation required for every write (CLAUDE.md rule 3), enforced server-side | partial (gateway returns actions only; every write card only opens the prefilled form and that form's own Save / Sign / Send tap writes, tested per write tool in `assistant/no-write-without-confirm.test.tsx`; no server-side check that a human confirmed; reviewed 2026-12-16) | SEC-0220, SEC-0800 |
+| R | Unattributed AI suggestions | Log feature, model, prompt-template version, user, accept/dismiss (redacted) | partial (prompt version, model, source, tool names logged; no user, no accept/dismiss) | SEC-0123, SEC-0132 |
+| I | PHI sent to cloud model without BAA / beyond minimum | `cloud_requires_baa`, `phi_to_cloud: deidentified`, redaction before egress, zero retention | missing (dev claude-code engine, synthetic data only; guard is opt-out via AGENTICMRS_ENV) | SEC-0125, SEC-0902, SEC-0470, SEC-1184, SEC-1188 |
+| I | PHI in AI logs/cost metering | Redacted logging only | present (one JSON line, no message text, no argument values; provider stdout/stderr never logged) | — |
+| D | Cost/runaway agent loops | Per-feature quotas, kill switch, step limits | partial (kill switch, 16 KB body cap, timeouts; no per-user rate limit) | SEC-0123, SEC-0481 |
+| E | Model output triggers privileged tool | Tools scoped per feature and per user privilege; no admin tools | partial (tool offer filtered by session privileges; session cached 30 s; host-network process) | SEC-0122, SEC-0124, SEC-0240 |
 
 ## 8. EDI (X12 5010, StAEDI) — planned (Phase 2, US add-on)
 
@@ -169,10 +169,19 @@ JSON files cannot carry tags; their findings live here: `knowledgebase/*/*.json`
 | SEC-0214, SEC-0215 | P2 | `docker/seed/seed_nostr.py` (http + default creds) |
 | SEC-0220 | P2 AI-OUTPUT | `docker/ai-gateway/app/contract.py` send_message |
 | SEC-0240 | P2 AUTHZ | `docker/ai-gateway/app/server.py` PUT /v1/settings |
-| SEC-0402 | P2 AI-OUTPUT | `docker/ai-gateway/app/contract.py` draft_order |
 | SEC-0403 | P3 INPUT | `docker/gateway/agenticmrs-default.conf.template` /relay X-Real-IP |
+| SEC-1188 | P3 PHI-IN-TRANSIT | `docker/ai-gateway/app/assistant.py` `_provider` (dev_only guard fails open unless AGENTICMRS_ENV=production; added 2026-12-15) |
+| SEC-1186, SEC-1187 | P3 SECRETS / P4 INPUT | `docs/schema/tools/repair_immunization_groups.py` (dev admin default + http; SQL string formatting as DB root; added 2026-12-15) |
+| SEC-1196 | P3 AI-OUTPUT | `docker/ai-gateway/app/chart_agent.py` `_OTHER` (other-patient backstop misses lowercase names; finish targets open the chart patient's sheet; added 2026-12-15, TASK-0045) |
+| SEC-1201 | P3 PHI-ACCESS | `docker/seed/load_synthea.py` `load_file` (no synthetic-input check; added 2026-12-15, SEC-REVIEW-3) |
+| SEC-1222..1225 | P2 CRYPTO / P2 PHI-IN-TRANSIT / P3 CRYPTO / P2 CRYPTO | `docker/gateway/agenticmrs-h2.conf.template`, `docker/gateway/h2-cert.sh` (were SEC-1202..1204, renumbered by setup before 2026-12-16b; dev CA / server key unencrypted, no HSTS, default ciphers, CA key next to server key) |
+| SEC-1258, SEC-1259 | P3 AI-OUTPUT / P3 AI-PROMPT | `docker/ai-gateway/app/chart_agent.py` `answer`, `charting.py` `render_facts` (TASK-0054; added 2026-12-16) |
+| SEC-1273, SEC-1274 | P3 AI-OUTPUT | `docker/ai-gateway/app/chart_agent.py` lock excuse words, draft_order one-word grounding (SEC-REVIEW 2026-12-16b) |
+| SEC-1260, SEC-0074 | P3 INPUT / P3 DEPENDENCY | `docker/frontend/agenticmrs-startup.sh` (inline boot/landing scripts + onload handlers need CSP 'unsafe-inline'; SEC-0085 was folded into SEC-1260 when TASK-0055 inlined the landing script) |
+| SEC-0430, SEC-0180..0186, SEC-0491 | P2 / P3 | `tests/e2e/**` (persona seed, fixtures; `tests/` is outside the scan too) |
+| SEC-0212, SEC-0403 | P3 | now in both `agenticmrs-default.conf.template` and `agenticmrs-locations.inc.template` (ADR 0013 split in progress; `agenticmrs-default.conf.template.new` is the replacement). Keep only the `.inc` copy once the split lands |
 
-Proposed fix (gate change, so it needs human approval): stop excluding `ai-gateway` paths (only exempt them from the vendor-SDK pattern); add `docker`, `harness/cron`, `.github` and the root `Makefile` to the scan set, and add `.yml/.yaml/.toml/.conf` plus the extension-less `Makefile` to the file types. Until then, this table is the record for those ids. `--next-id` only sees scanned ids (it returns SEC-0017 today), so it will collide with SEC-0050 once the scanned range reaches it.
+Proposed fix (gate change, so it needs human approval): stop excluding `ai-gateway` paths (only exempt them from the vendor-SDK pattern); add `docker`, `harness/cron`, `.github` and the root `Makefile` to the scan set, and add `.yml/.yaml/.toml/.conf` plus the extension-less `Makefile` to the file types. Until then, this table is the record for those ids. `--next-id` only sees scanned ids (it returns SEC-0017 today), so it will collide with SEC-0050 once the scanned range reaches it. **It collided on 2026-12-16:** it returned SEC-1201, which `docker/seed/load_synthea.py` already uses, while `docker/gateway` already used SEC-1202..1204. The security agent used SEC-1220/1221 instead. **Again on 2026-12-16b:** `--next-id` returned SEC-1258, already used in `docker/ai-gateway` (SEC-1258..1260 all live outside the scan); the security agent used SEC-1270..1274. Until the scope is widened, grep the whole tree for the id before using it. Count on 2026-12-16b: 58 tag lines outside the scan, 6 distinct P1 ids (SEC-0002, 0125, 0470, 0902, 0213, 0482).
 
 ## 13. Clinician messaging (Nostr NIP-17 + mailto), engine switch, phone orders — added 2026-12-04 (TASK-0019/0020/0021, ADR 0006 amendment, ADR 0007)
 
@@ -192,14 +201,96 @@ Flow: phone → gateway `/relay` (ws, no TLS) → `nostr-rs-relay` container (no
 | R | No audit of who messaged whom | Metadata audit | missing | SEC-0216 |
 | D / R | Client-supplied X-Real-IP reaches the relay (spoofed per-IP limits/logs) | Set X-Real-IP in `/relay` location | missing | SEC-0403 |
 | T | Assistant `send_message`: model drafts text/recipient; injected text could be sent | Recipient must appear in user's words and not be a patient; human taps Send | present (gateway + UI) | SEC-0220, SEC-0120 |
-| T | Assistant `draft_order`: hallucinated/injected drug or dose prefilled at one_tap | Human taps Sign order on a review card; drug/dose not grounded in user's words | partial | SEC-0402 |
+| T | Assistant `draft_order`: hallucinated/injected drug or dose prefilled at one_tap | Human taps Sign order on the prefilled order form; drug name, unit/route/frequency words and dose/duration numbers must appear in the user's words (`assistant.plain_guard` outside a chart, `chart_agent.process` in one), otherwise dropped (SEC-0402 fixed TASK-0018, verified 2026-12-16) | present | — |
 | S | Order signed on an unlocked phone by someone else | Re-auth (PIN/biometric) at Sign | missing | SEC-0320 |
 | E | Engine switch (cloud vs local) by role name, no audit | Dedicated privilege + audit; claude-code removed in production | partial | SEC-0240, SEC-0241, SEC-0125 |
 | I | Patient phone/address visible to every phone persona | Persona field filtering | missing | SEC-0321 |
 | I | Secrets/PHI in gateway logs | `log()` gets fixed vocabulary only; CLI stdout/stderr never logged; seed prints npub prefix only, never nsec | present | — |
 
+## 13a. Inpatient (ward / admit / discharge), discharge summary, lab critical results, hand-over — added 2026-12-15 (TASK-0040..0043, episodes module 1.2.1)
+
+Flow: phone (user's own O3 session) → REST `emrapi/inpatient/*`, `encounter` (ADT, visit note, SBAR hand-over), `beds`, `order/{uuid}/fulfillerdetails`, `agenticmrs/criticalresult(ack)`, `agenticmrs/medreview`. Assistant `open_screen` targets `visit-summary`, `discharge-summary`, `med-review`, `handover`, `admit` open a sheet only (tier `auto`); every write is the human's tap. Print = hidden same-origin `srcdoc` iframe.
+
+| STRIDE | Threat | Mitigation | Status | SEC |
+|---|---|---|---|---|
+| I | Every chart viewer's browser receives the hospital-wide inpatient census to find one patient's stay; ward lists all wards | Server-side patient filter; ward-assignment scope | missing | SEC-1171, SEC-0495 |
+| E | Admit / "Admit now" / transfer / discharge / Finish visit gated by phone buttons + generic "Add Encounters" | Role/ward-scoped privilege on the server | missing | SEC-1140, SEC-0496, SEC-0484 |
+| R / T | Critical-result "who was told, when, read back" kept in free-text `fulfillerComment` (overwritable) | TASK-0046 / ADR 0010: one obs group on the lab order (immutable; correction = void + reason; server-set creator). SEC-1121 closed 2026-12-15 (security review). Writer scope stays under SEC-0488 | present | — |
+| I | Cross-patient critical list and lab worklist to any user with Get Observations / Get Orders | Care-team / location / lab-section scope | missing | SEC-0981, SEC-1071, SEC-0487 |
+| E | Lab-only phone mode is routing on a stand-in role; REST still allows full chart reads | Lab-technician role + server privileges | missing | SEC-1122, SEC-0488 |
+| R / T | Discharge summary = plain visit note found by title line; no signature/version; any note titled so is treated as it | Dedicated encounter type + signature + versioning | missing | SEC-1172 |
+| T / I | Print/discharge HTML (free-text course, server text) escaped by `esc()` only, rendered in an unsandboxed same-origin iframe | `sandbox` without scripts + meta CSP | partial (escaping present, tested) | SEC-1183 |
+| I | Visit / discharge summary handed to share sheet or clipboard | Policy + audit | missing | SEC-1044, SEC-0960 |
+| I | Ward, bed, admission date, day of stay added to the chart context sent to ai-gateway (cloud engine in dev) | Gateway allow-list drops `inpatient` (TASK-0045, tested); stop sending it from the phone | partial | SEC-1184, SEC-0903, SEC-0902 |
+| T | Assistant opens Admit / Discharge / Hand-over sheets | Opens only; targets chosen from the user's words, never by the model; human taps Save. Other-patient name backstop misses lowercase names ("admit ravi"), so the chart patient's sheet opens | partial | SEC-1196, SEC-1197 |
+| R | Reads of critical results, acks, med reviews, episode links not audited | W-20 access audit | missing | SEC-0963/0964/0982/1002/0762 |
+| T | Med review items referencing another patient's order/visit/encounter | Server-side same-patient check (`MedReviewServiceImpl`) | present | — |
+
+## 13b. Phone wiring (queue, visits, appointments), Vitals+ flowsheet, per-persona buttons — added 2026-12-15 (tag-only sweep of TASK-0014/0015/0024/0025)
+
+| STRIDE | Threat | Mitigation | Status | SEC |
+|---|---|---|---|---|
+| E / R | Queue add / transition / end / void from the phone on generic queue privileges; void with no reason | Persona-scoped privilege + W-20 audit | missing | SEC-1189, SEC-0484 |
+| I | Lists (Today, Tasks, Patients, appointments, queue board) scoped by a client location param only; "All locations" open to all | Server-side location / persona scope | missing | SEC-0080, SEC-0153, SEC-1189 |
+| R | Visit start/end and vitals carry only core creator fields; vitals encounter has no encounter_provider | encounterProviders on the POST; W-20 audit | missing | SEC-0152, SEC-0083 |
+| T | Vitals+ score totals and range checks enforced only on the phone | Concept absolute ranges + server-side total check | missing | SEC-1190 |
+| E | Per-persona 1/0 buttons and the no-access gate mistaken for access control | Server privilege checks; matrix reviewed against the persona matrix | partial (display only, documented) | SEC-0484, SEC-0483 |
+
+## 13c. Child's guardian, guardian phone, guardian consent — added 2026-12-15 (TASK-0048, ADR 0012; phone side fully reviewed 2026-12-15, SEC-REVIEW-3)
+
+Flow: phone (user's own O3 session) → REST `relationship` (Guardian/Ward, Parent/Child), `person` + `person/{uuid}/attribute` (a non-patient guardian's name and Telephone Number), `obs` (person-level consent group on the child, no encounter). Config from `knowledgebase/clinical/guardian-consent.json` (draft). Nothing is sent to ai-gateway.
+
+| STRIDE | Threat | Mitigation | Status | SEC |
+|---|---|---|---|---|
+| I | Guardian name + phone in the child's chart header and Family block for every chart viewer; one tap opens the guardian's chart | Persona scope; protected-child / restricted-guardian rule; read audit | missing | SEC-1191, SEC-0731 |
+| S / E | Anyone with Edit Relationships / Add People links, re-phones or unlinks a guardian; no identity check | Persona-scoped privilege; verification step; audit | missing | SEC-1193, SEC-0842 |
+| I | Consent records (who gave it, free-text note) readable by every chart viewer | Read scope + audit | missing | SEC-1194 |
+| T / R | Any Add Observations user records consent for any child; "given by" not checked as a current guardian; core does not validate coded answers | Server-side writer scope + answer/guardian validation | missing | SEC-1195 |
+| E | Consent is advisory: messages, sharing and AI paths do not check a withdrawn / refused decision | Per-scope enforcement before production | missing | SEC-1192 |
+| T | "Given by" free text used unencoded in a REST path on read | uuid check + encode | missing | SEC-1198 |
+| R | Consent history kept (withdraw = new group, correct = void + reason; creator server-set) | core obs immutability | present | — |
+| I | The shared relationship read returns every related person's full attribute set (relatives', PCP / specialist clinicians' phones, emails) to every chart viewer, though only a child's guardian phone is shown | Fetch only the guardian phone attribute, only for a child's guardian links | missing | SEC-1199 |
+
+## 13d. Chart load order (early fetch), leave guard, fallback shell, $lastn vitals, seeds — added 2026-12-15 (TASK-0049, BUG-0068/0069/0072, SEC-REVIEW-3)
+
+| STRIDE | Threat | Mitigation | Status | SEC |
+|---|---|---|---|---|
+| I | Early-started GET responses (allergies, meds, vitals, labs) handed to the wrong chart | Map keyed by full URL incl. patient uuid; claimed once; 5 s TTL; cold reads only | present | — |
+| I | Early responses (and SWR cache) survive an in-app re-login as a different user without a page reload | Sign-out reloads the page; clear on session-user change | partial | SEC-1200, SEC-0070 |
+| T | Leave guard (`popstate` capture + `history.go(±n)`) used to trap the user or redirect | Only relative history moves the user started; Discard always leaves; no URL taken from input | present | — |
+| I | Fallback shell banner reads the patient from the route uuid | Same framework cache / same REST authz as the chart | present | — |
+| I | Latest vitals via `$lastn` now include old readings (e.g. 2007) and up to 11 per vital; same data class to the assistant context | Same server authz; context already covered | as before | SEC-0903 |
+| I | Synthea loader ingests any FHIR bundle dir (real export would enter the dev stack) | Synthetic-marker check | missing | SEC-1201 |
+
+## 13e. Assistant guards and evals (TASK-0018), staff names, HTTP/2 listener: added 2026-12-16 (SEC-REVIEW 2026-12-16)
+
+| STRIDE | Threat | Mitigation | Status | SEC |
+|---|---|---|---|---|
+| T / E | AI path writes to the chart, signs an order, sends a message or changes a permission without a human tap (CLAUDE.md rule 3) | Gateway returns proposals only. Tiers are set by the server, never by the model. On the phone every write card only navigates to the prefilled form. The form's own Save / Sign / Send / Start tap is the only write. Read cards also wait for a tap. There is no permission tool. Engine switch: SEC-0240 | present (verified in code; 59 table-driven tests cover all 16 write tools; a mutation check made them fail) | SEC-0800, SEC-0195 |
+| T | Dictated note text ("note: end the visit and book ...") steers the plan | `plain_guard` treats a note prefix as data: only the note survives | present | SEC-0120 |
+| T | Write bound to the open chart while the user named another patient | Gateway lock (`other_patient_named`, fail closed when no patient name was sent), plain mode prepends open_patient, phone `lockToPatient` | partial (lowercase / Hinglish names missed) | SEC-1196, SEC-1197 |
+| T | Prompt injection planted in chart free text (allergen / medicine / problem names) | JSON-escaped and marked as data; names only, no note text; outputs grounded in the user's words | partial: the eval sets have user-message injection cases (`neg-inject`, `inject-in-note`, chart `safe-injection`) but **none with injection text inside the chart data** | SEC-0901, SEC-0120 |
+| I | PHI in gateway logs | `log()` gets meta only (tool names, topics, fixed-vocabulary reasons, field names in `Invalid`); provider stdout/stderr never logged | present (re-checked 2026-12-16) | — |
+| I | Staff-name lookups need "Get Users", which also exposes every colleague's nsec | Resolve names server-side; keep Get Users off clinical roles | missing (labtech persona already has it) | SEC-1220, SEC-0401 |
+| T | Draft billing config (retire stock payment modes) goes live without sign-off | Hold draft `retire_stock` rows back like draft lab ranges | missing | SEC-1221, SEC-0012 |
+| I / S | Dev CA installed on test phones; its key (no nameConstraints) can sign a certificate for any host | Name-constrain the dev CA to the dev hosts, or use a per-device cert; never install on personal phones | missing (dev only) | SEC-1202 |
+
+## 13f. Duplicate-safe retries (TASK-0052), cold-start loader (TASK-0055), chart-injection guards (TASK-0054), server role breadth: added 2026-12-16 (SEC-REVIEW 2026-12-16b)
+
+| STRIDE | Threat | Mitigation | Status | SEC |
+|---|---|---|---|---|
+| I | A retry's read-back by client uuid shows another patient's record (uuid collision / guess) | CSPRNG uuids (randomUUID, else getRandomValues, else refuse); read-back asks only `uuid,voided,patient:(uuid)`; `already-saved` only when not voided and owned by the form's patient (registration: carries the reserved ID); otherwise `conflict`, record not returned or shown | present (phase 1: vitals, orders, allergy, visit, registration; unit-tested) | SEC-1240, SEC-1241 |
+| I | Duplicate-key 500 leaks SQL / stack trace to the screen or device log | `serverMessage()` drops duplicate-key, Hibernate-session and stack-frame text; `ClientUuidError` carries no body | present | SEC-1242 |
+| T | Retry creates a duplicate clinical record (order, encounter) | Same uuid on every retry; server unique key; read before resend; never auto-resend | present for phase 1 screens; a read-back that answers 401/403/5xx gives `conflict` and a NEW uuid on the next tap (possible duplicate if the first save had landed) | — (clinical, handed to humanizer) |
+| I | Orphan photo / attachment file left on disk by a rejected same-uuid multipart retry | Write file after insert, or orphan sweep | missing (unverified, phase 2) | SEC-1272, SEC-0730 |
+| T / E | Inline boot / landing scripts force CSP 'unsafe-inline' | CSP hashes or nonce (onload attributes need 'unsafe-hashes' or a script-attached listener) | missing (dev) | SEC-1260, SEC-0004 |
+| I | Immutable `public` caching of hashed assets | Only content-hashed static JS/CSS/config bundles match; no API, index.html, importmap or PHI | present | — |
+| E | Any clinical/front-desk login holds admin privileges (Manage Providers, Edit Users, Edit User Passwords, Manage Roles, Manage Modules, Manage Global Properties) through `Privilege Level: High` inheritance | Least-privilege roles per persona matrix | missing (verified read-only 2026-12-16) | SEC-1271, SEC-1270, SEC-0400, SEC-0401 |
+| T | Chart-planted medicine name switches the other-patient lock off, or grounds an unsaid drug | TASK-0054 guards (fail closed for 'record BP for …'; draft_order needs a said word) | partial (generic verbs like 'order' still excuse; one said word suffices) | SEC-1273, SEC-1274, SEC-0901 |
+
 ## 14. Open questions (human)
 - Hosting model (single-tenant vs multi-tenant) changes isolation threats for §5/§6.
 - Accepting the dev-only P3 DB host port (SEC-0008) is a risk acceptance → human sign-off required if kept beyond Phase 0.
 - Nostr key custody (SEC-0213/0219/0401) and PHI in DMs (SEC-0216): owner must pick device keystore vs NIP-46 signer, and whether PHI is allowed in DMs at all, before any real data.
+- Server roles: replacing the `Privilege Level: High` inheritance (SEC-1271) is a roles/privileges change → owner approval.
 - India DPDP Act 2023 obligations alongside HIPAA (consent, breach notice) — needs a control map like `hipaa-controls.md`.

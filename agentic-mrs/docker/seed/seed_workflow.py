@@ -21,6 +21,8 @@ What it creates, all on Synthea patients (names with digits) and all with obviou
   - W-11: synthetic phone numbers 555-01xx (reserved fictional range) as the "Telephone Number" attribute
 
 "Today" is the local day of the machine running this script (the phone's day), computed at run time.
+Arrival / queue times are spread over the last 3 h before the run (never before midnight, never in the future);
+a same-day re-run moves still-open seeded queue entries older than that window into it (no "waiting 14 h").
 Idempotent: everything is looked up first; a re-run the same day creates nothing new. On a later day it
 closes the previous day's still-open seeded visits / queue entries and seeds a fresh day.
 Env: AGENTICMRS_URL (default http://localhost/openmrs), AGENTICMRS_USER / AGENTICMRS_PASSWORD (dev defaults),
@@ -64,7 +66,7 @@ NOTES = ["Synthetic demo note: fictitious follow-up for app testing. Feels well,
          "Synthetic demo note: fictitious visit for app testing. Reviewed today's test results. Plan: review again next week.",
          "Synthetic demo note: fictitious consultation for app testing. Discussed diet and exercise. Plan: routine follow-up."]
 
-stats = {k: 0 for k in ("visits", "visits_closed", "queue_entries", "queue_entries_ended", "appointments",
+stats = {k: 0 for k in ("visits", "visits_closed", "queue_entries", "queue_entries_ended", "queue_times_refreshed", "appointments",
                         "appointments_checked_in", "bills_pending", "bills_paid", "bill_line_items", "drug_orders",
                         "flags_defined", "visit_notes", "lab_encounters", "lab_obs", "phones", "skipped_existing", "errors")}
 
@@ -83,10 +85,13 @@ def api(method, path, body=None, fhir=False):
             raw = r.read()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
+        body_text = e.read().decode(errors="replace")[:500]
         # SEC[P4|LOGGING|SEC-0406]: opt-in SEED_DEBUG echoes server error bodies; synthetic data only, never enable against real records
         if os.environ.get("SEED_DEBUG"):
-            print(e.read().decode(errors="replace")[:500], file=sys.stderr)
-        raise ApiError(f"{method} {path.split('?')[0]} -> HTTP {e.code}") from None
+            print(body_text, file=sys.stderr)
+        err = ApiError(f"{method} {path.split('?')[0]} -> HTTP {e.code}")
+        err.body = body_text                      # kept in memory only, for known-error checks (e.g. queue duplicate)
+        raise err from None
 
 
 def q(**kw):
@@ -298,9 +303,19 @@ def ensure_note(m, p, i, visit, at):
     stats["visit_notes"] += 1
 
 
-def ensure_queue(m, p, visit, queue_name, status, priority, at, ended_at=None):
-    existing = api("GET", "/queue-entry" + q(patient=p["uuid"], v="custom:(uuid,visit:(uuid))"))["results"]
-    if any((e.get("visit") or {}).get("uuid") == visit["uuid"] for e in existing):
+def ensure_queue(m, p, visit, queue_name, status, priority, at, ended_at=None, window_start=None):
+    existing = api("GET", "/queue-entry" + q(patient=p["uuid"], v="custom:(uuid,startedAt,endedAt,queue:(uuid),visit:(uuid))"))["results"]
+    window_start = window_start or at
+    qu_uuid = m["queues"][queue_name]["uuid"]
+    # skip if this visit is queued, or the patient is still waiting in this queue (server rejects duplicates)
+    mine = [e for e in existing if (e.get("visit") or {}).get("uuid") == visit["uuid"]]
+    if mine or any((e.get("queue") or {}).get("uuid") == qu_uuid and not e.get("endedAt") for e in existing):
+        # same-day re-run later in the day: an entry of today's seeded visit still open and older than the window
+        # (e.g. seeded at 08:00, re-run at 22:00) moves to its slot in the current window; idempotent within the window
+        for e in mine:
+            if not e.get("endedAt") and e.get("startedAt") and parse(e["startedAt"]) < window_start:
+                api("POST", f"/queue-entry/{e['uuid']}", {"startedAt": iso(past(at))})
+                stats["queue_times_refreshed"] += 1
         stats["skipped_existing"] += 1
         return
     qu = m["queues"][queue_name]
@@ -308,7 +323,13 @@ def ensure_queue(m, p, visit, queue_name, status, priority, at, ended_at=None):
     pr = next(s["uuid"] for s in qu["allowedPriorities"] if s["display"] == priority)
     body = {"queue": {"uuid": qu["uuid"]}, "status": {"uuid": st}, "priority": {"uuid": pr}, "patient": {"uuid": p["uuid"]},
             "visit": {"uuid": visit["uuid"]}, "startedAt": iso(past(at)), "sortWeight": 0}
-    entry = api("POST", "/queue-entry", body)
+    try:
+        entry = api("POST", "/queue-entry", body)
+    except ApiError as e:
+        if "queue.entry.error.duplicate" in getattr(e, "body", ""):   # already waiting in this queue (e.g. from a test run)
+            stats["skipped_existing"] += 1
+            return
+        raise
     if ended_at:                                  # endedAt can't be set on create, only on update
         api("POST", f"/queue-entry/{entry['uuid']}", {"endedAt": iso(past(ended_at))})
     stats["queue_entries"] += 1
@@ -366,7 +387,7 @@ def ensure_cashier():
 
 def ensure_drug_orders(m, p, i, visit, at):
     active = api("GET", "/order" + q(patient=p["uuid"], careSetting=CARE_OUTPATIENT, status="ACTIVE",
-                                     v="custom:(uuid,drug:(uuid))"))["results"]
+                                     v="default"))["results"]   # custom:(drug) fails when test orders are active
     have = {(o.get("drug") or {}).get("uuid") for o in active}
     wanted = [m["drugs"][(i + k) % len(m["drugs"])] for k in range(2)] if m["drugs"] else []
     todo = [d for d in wanted if d[0]["uuid"] not in have]
@@ -432,12 +453,22 @@ def ensure_flag(m, flagged):
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 
+# TASK-0039 #18 follow-up: arrivals spread over the LAST few hours, not from clinic open (08:00), so a late run
+# doesn't show "waiting 14 h". Never before today's midnight, never in the future.
+WINDOW = timedelta(hours=3)          # earliest arrival = now - 3 h
+LAST_ARRIVAL = timedelta(minutes=40)  # latest arrival = now - 40 min (labs/notes/orders follow within minutes)
+
+
+def clinic_window(now, midnight):
+    """(first arrival, span) for today's seeded patients: [max(midnight + 1 min, now - 3 h), now - 40 min]."""
+    first = max(midnight + timedelta(minutes=1), now - WINDOW)
+    return first, max(now - LAST_ARRIVAL - first, timedelta(0))
+
+
 def seed(n):
     now = datetime.now().astimezone()
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    # Clinic times between 08:00 and now (or midnight..now when run early); never in the future.
-    first = midnight + timedelta(hours=8) if now - midnight > timedelta(hours=9) else midnight + timedelta(minutes=1)
-    span = max(now - timedelta(minutes=40) - first, timedelta(0))
+    first, span = clinic_window(now, midnight)
     m = load_meta()
     modes = payment_modes()
     pts = pick_patients(n + 4, midnight)            # n with a visit today, 4 more with an appointment tomorrow
@@ -460,13 +491,13 @@ def seed(n):
         if i % 3 == 0:
             step("orders", ensure_drug_orders, m, p, i, visit, at + timedelta(minutes=3))
         if i < 4:
-            step("queue", ensure_queue, m, p, visit, "Outpatient Consultation", "Waiting", "Urgent" if i == 2 else "Not Urgent", at)
+            step("queue", ensure_queue, m, p, visit, "Outpatient Consultation", "Waiting", "Urgent" if i == 2 else "Not Urgent", at, None, first)
         elif i < 7:
-            step("queue", ensure_queue, m, p, visit, "Outpatient Consultation", "In Service", "Not Urgent", at)
+            step("queue", ensure_queue, m, p, visit, "Outpatient Consultation", "In Service", "Not Urgent", at, None, first)
         elif i < 10:
-            step("queue", ensure_queue, m, p, visit, "Outpatient Triage", "Finished Service", "Not Urgent", at, at + timedelta(minutes=4))
+            step("queue", ensure_queue, m, p, visit, "Outpatient Triage", "Finished Service", "Not Urgent", at, at + timedelta(minutes=4), first)
         else:
-            step("queue", ensure_queue, m, p, visit, "Outpatient Triage", "Waiting", "Not Urgent", at)
+            step("queue", ensure_queue, m, p, visit, "Outpatient Triage", "Waiting", "Not Urgent", at, None, first)
         if i < 10:
             step("bill", ensure_bill, m, p, i, i >= 6, midnight, modes)
         if i < 6:

@@ -30,7 +30,13 @@ export const OPEN_ENROLLMENT_EXISTS = 'agenticmrsepisodes.error.openEnrollmentEx
 export const isOpenEnrollmentExists = (error: unknown) =>
   serverErrorCodes(error).includes(OPEN_ENROLLMENT_EXISTS) || (serverMessage(error) ?? '').includes(OPEN_ENROLLMENT_EXISTS);
 
-export function serverMessage(error: unknown): string | undefined {
+/**
+ * TASK-0052 (SEC-1242): server text that must never reach a screen: duplicate-key SQL, Hibernate session errors, Java
+ * stack frames. A save that gets one of these is decided by the client-uuid read-back (utils/client-uuid.ts) instead.
+ */
+const UNSAFE_SERVER_TEXT = /Duplicate entry|already associated with the session|for key '|SQLIntegrityConstraint|\n\s*at [\w.$]+\(/i;
+
+export function serverMessage(error: unknown, opts: { raw?: boolean } = {}): string | undefined {
   const body = restBody(error);
   // H12: a validator's own words are in globalErrors[0].message; error.message is the generic "[Invalid Submission …]"
   const text = body?.error?.globalErrors?.[0]?.message ?? body?.error?.message ?? body?.issue?.[0]?.diagnostics;
@@ -43,5 +49,22 @@ export function serverMessage(error: unknown): string | undefined {
   if (!clean || /^\[?\s*(null|undefined)?\s*\]?$/i.test(clean)) {
     return undefined;
   }
+  if (!opts.raw && UNSAFE_SERVER_TEXT.test(clean)) {
+    return undefined;
+  }
   return clean.slice(0, 300);
+}
+
+/**
+ * L-12: the server refused a read for lack of a privilege. REST answers 401/403; the FHIR module answers 500 with an
+ * OperationOutcome "Privileges required: …" (seen live 2026-12-09), so both are recognised. Display only: the screen
+ * shows a plain "You don't have access…" message instead of "didn't load, try again" (retrying cannot help).
+ */
+export function isForbidden(error: unknown): boolean {
+  const status = httpStatus(error);
+  if (status === 401 || status === 403) {
+    return true;
+  }
+  const text = serverMessage(error, { raw: true }) ?? '';
+  return /Privileges? required|doesn't have the relevant privilege|not authorized|insufficient privileges/i.test(text);
 }

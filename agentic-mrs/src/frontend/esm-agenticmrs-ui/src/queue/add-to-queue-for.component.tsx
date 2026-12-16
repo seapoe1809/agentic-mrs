@@ -20,6 +20,8 @@ import { useOnline } from '../hooks/useOnline';
 import { useActiveVisit } from '../resources/patient-summary.resource';
 import { usePatientQueueEntries, useQueues } from '../resources/queue.resource';
 import { AddToQueueSheet, useAddToQueue } from './queue.component';
+import { SendToQueueFor } from './send-to-queue.component';
+import { useShowButton } from '../shell/buttons';
 
 export interface AddToQueueForProps {
   patientUuid: string;
@@ -46,9 +48,19 @@ export default function AddToQueueFor({ patientUuid, patientName: givenName, onC
   const queues = useQueues(session?.sessionLocation?.uuid);
   const visitStart = useVisitStart(patientUuid);
   const add = useAddToQueue(patientUuid, visit.data?.uuid ?? undefined);
+  const showButton = useShowButton();
 
   const failed = visit.error || entries.error;
   const loading = !failed && (visit.data === undefined || entries.data === undefined);
+  // TASK-0039 #4: already queued -> the hand-off sheet (move to the next queue, priority kept) instead of a dead end
+  if (!failed && entries.data && entries.data.length > 0 && showButton('queue.callIn')) {
+    return (
+      <SendToQueueFor
+        entry={{ ...entries.data[0], patient: { ...entries.data[0].patient, name: patientName || entries.data[0].patient.name } }}
+        onClose={onClose}
+      />
+    );
+  }
   if (failed || (entries.data && entries.data.length > 0)) {
     const e = entries.data?.[0];
     return (

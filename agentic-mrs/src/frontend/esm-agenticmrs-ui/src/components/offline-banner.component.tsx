@@ -31,7 +31,8 @@ export default function OfflineBanner({ savedAt, detail }: OfflineBannerProps) {
             ? t('offlineShowingSaved', 'Offline · showing data saved at {{time}}. It may be out of date.', {
                 time: dayjs(savedAt).format('HH:mm'),
               })
-            : t('offlineKeepWorking', "Offline. You can keep working. We'll sync when you're back online.")
+            : // TASK-0044 #3: nothing is queued while offline (saves are disabled), so never promise a sync
+              t('offlineReadOnly', "Offline. You can read what's already on screen. Saving needs a connection.")
         }
       >
         {detail ? <p>{detail}</p> : null}

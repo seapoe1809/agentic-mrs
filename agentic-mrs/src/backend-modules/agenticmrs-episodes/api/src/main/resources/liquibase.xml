@@ -65,4 +65,174 @@
                              constraintName="agenticmrs_episode_encounter_voided_by_fk"
                              referencedTableName="users" referencedColumnNames="user_id"/>
   </changeSet>
+
+  <!-- TASK-0039 item 5 (ADR 0009 amendment 2026-12-09): critical-result acknowledgement. Additive, idempotent. -->
+  <changeSet id="agenticmrsepisodes-20261209-3-create-critical-result-ack" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_critical_result_ack"/></not>
+    </preConditions>
+    <comment>Who acknowledged which critical obs, when, with an optional action and note (close the loop). Classification: PHI.</comment>
+    <createTable tableName="agenticmrs_critical_result_ack">
+      <column name="critical_result_ack_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_critical_result_ack_uuid"/></column>
+      <column name="obs_id" type="int"><constraints nullable="false"/></column>
+      <column name="acknowledged_by" type="int"><constraints nullable="false"/></column>
+      <column name="date_acknowledged" type="datetime"><constraints nullable="false"/></column>
+      <column name="action" type="varchar(50)" defaultValue="REVIEWED"><constraints nullable="false"/></column>
+      <column name="note" type="varchar(1024)"/>
+      <column name="creator" type="int"><constraints nullable="false"/></column>
+      <column name="date_created" type="datetime"><constraints nullable="false"/></column>
+      <column name="changed_by" type="int"/>
+      <column name="date_changed" type="datetime"/>
+      <column name="voided" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <column name="voided_by" type="int"/>
+      <column name="date_voided" type="datetime"/>
+      <column name="void_reason" type="varchar(255)"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261209-4-critical-result-ack-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_critical_result_ack" indexName="agenticmrs_critical_result_ack_obs_user"/></not>
+    </preConditions>
+    <comment>One row per (obs, user): acknowledging again is idempotent; undo = void, re-acknowledge = un-void the same row.</comment>
+    <addUniqueConstraint tableName="agenticmrs_critical_result_ack" columnNames="obs_id, acknowledged_by"
+                         constraintName="agenticmrs_critical_result_ack_obs_user"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_critical_result_ack" baseColumnNames="obs_id"
+                             constraintName="agenticmrs_critical_result_ack_obs_fk"
+                             referencedTableName="obs" referencedColumnNames="obs_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_critical_result_ack" baseColumnNames="acknowledged_by"
+                             constraintName="agenticmrs_critical_result_ack_user_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_critical_result_ack" baseColumnNames="creator"
+                             constraintName="agenticmrs_critical_result_ack_creator_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_critical_result_ack" baseColumnNames="changed_by"
+                             constraintName="agenticmrs_critical_result_ack_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_critical_result_ack" baseColumnNames="voided_by"
+                             constraintName="agenticmrs_critical_result_ack_voided_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
+  <!-- TASK-0041 item 5 (ADR 0009 amendment 2026-12-10b): medicine reconciliation at a visit. Additive, idempotent. -->
+  <changeSet id="agenticmrsepisodes-20261210-5-create-med-review" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_med_review"/></not>
+    </preConditions>
+    <comment>"Medicines reviewed" stamp: who reviewed a patient's medicine list, when, at which visit (TJC NPSG.03.06.01, WHO High 5s). Classification: PHI.</comment>
+    <createTable tableName="agenticmrs_med_review">
+      <column name="med_review_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_med_review_uuid"/></column>
+      <column name="patient_id" type="int"><constraints nullable="false"/></column>
+      <column name="visit_id" type="int"/>
+      <column name="encounter_id" type="int"/>
+      <column name="reviewed_by" type="int"><constraints nullable="false"/></column>
+      <column name="date_reviewed" type="datetime"><constraints nullable="false"/></column>
+      <column name="note" type="varchar(1024)"/>
+      <column name="creator" type="int"><constraints nullable="false"/></column>
+      <column name="date_created" type="datetime"><constraints nullable="false"/></column>
+      <column name="changed_by" type="int"/>
+      <column name="date_changed" type="datetime"/>
+      <column name="voided" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <column name="voided_by" type="int"/>
+      <column name="date_voided" type="datetime"/>
+      <column name="void_reason" type="varchar(255)"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261210-6-create-med-review-item" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_med_review_item"/></not>
+    </preConditions>
+    <comment>One medicine line of a review (FHIR MedicationStatement semantics): an order placed here (order_id) or an outside medicine (drug_id / concept_id / medicine_name), status, source, dose as taken, note. Classification: PHI.</comment>
+    <createTable tableName="agenticmrs_med_review_item">
+      <column name="med_review_item_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_med_review_item_uuid"/></column>
+      <column name="med_review_id" type="int"><constraints nullable="false"/></column>
+      <column name="order_id" type="int"/>
+      <column name="drug_id" type="int"/>
+      <column name="concept_id" type="int"/>
+      <column name="medicine_name" type="varchar(255)"/>
+      <column name="dose_text" type="varchar(255)"/>
+      <column name="prescriber" type="varchar(255)"/>
+      <column name="status" type="varchar(30)"><constraints nullable="false"/></column>
+      <column name="source" type="varchar(30)"/>
+      <column name="note" type="varchar(1024)"/>
+      <column name="creator" type="int"><constraints nullable="false"/></column>
+      <column name="date_created" type="datetime"><constraints nullable="false"/></column>
+      <column name="changed_by" type="int"/>
+      <column name="date_changed" type="datetime"/>
+      <column name="voided" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <column name="voided_by" type="int"/>
+      <column name="date_voided" type="datetime"/>
+      <column name="void_reason" type="varchar(255)"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261210-7-med-review-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_med_review" indexName="agenticmrs_med_review_patient_date_idx"/></not>
+    </preConditions>
+    <comment>Lookup by patient (newest first) and visit; FKs to core tables (referenced only, not altered).</comment>
+    <createIndex tableName="agenticmrs_med_review" indexName="agenticmrs_med_review_patient_date_idx">
+      <column name="patient_id"/>
+      <column name="date_reviewed"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review" baseColumnNames="patient_id"
+                             constraintName="agenticmrs_med_review_patient_fk"
+                             referencedTableName="patient" referencedColumnNames="patient_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review" baseColumnNames="visit_id"
+                             constraintName="agenticmrs_med_review_visit_fk"
+                             referencedTableName="visit" referencedColumnNames="visit_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review" baseColumnNames="encounter_id"
+                             constraintName="agenticmrs_med_review_encounter_fk"
+                             referencedTableName="encounter" referencedColumnNames="encounter_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review" baseColumnNames="reviewed_by"
+                             constraintName="agenticmrs_med_review_reviewed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review" baseColumnNames="creator"
+                             constraintName="agenticmrs_med_review_creator_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review" baseColumnNames="changed_by"
+                             constraintName="agenticmrs_med_review_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review" baseColumnNames="voided_by"
+                             constraintName="agenticmrs_med_review_voided_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261210-8-med-review-item-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_med_review_item" indexName="agenticmrs_med_review_item_review_order"/></not>
+    </preConditions>
+    <comment>One line per order per review (outside lines have no order: NULLs do not collide); FKs to core tables.</comment>
+    <addUniqueConstraint tableName="agenticmrs_med_review_item" columnNames="med_review_id, order_id" constraintName="agenticmrs_med_review_item_review_order"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review_item" baseColumnNames="med_review_id"
+                             constraintName="agenticmrs_med_review_item_review_fk"
+                             referencedTableName="agenticmrs_med_review" referencedColumnNames="med_review_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review_item" baseColumnNames="order_id"
+                             constraintName="agenticmrs_med_review_item_order_fk"
+                             referencedTableName="orders" referencedColumnNames="order_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review_item" baseColumnNames="drug_id"
+                             constraintName="agenticmrs_med_review_item_drug_fk"
+                             referencedTableName="drug" referencedColumnNames="drug_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review_item" baseColumnNames="concept_id"
+                             constraintName="agenticmrs_med_review_item_concept_fk"
+                             referencedTableName="concept" referencedColumnNames="concept_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review_item" baseColumnNames="creator"
+                             constraintName="agenticmrs_med_review_item_creator_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review_item" baseColumnNames="changed_by"
+                             constraintName="agenticmrs_med_review_item_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_med_review_item" baseColumnNames="voided_by"
+                             constraintName="agenticmrs_med_review_item_voided_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
 </databaseChangeLog>

@@ -5,19 +5,23 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { fhirBaseUrl, restBaseUrl } from '@openmrs/esm-framework';
+import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
+import useSWR from 'swr';
 import { openmrsFetch } from '../utils/server-text';
 import type { ConditionItem, ConditionSummary } from './patient-summary.resource';
 import { useTrackedSWR } from './use-tracked-swr';
+import { ownedBy, verifyCondition } from './verify.resource';
+import { saveOnce } from '../utils/client-uuid';
 
 // Diagnoses / problem list (TASK-0022, W-21 "edit conditions"; owner go-ahead 2026-12-04). SHARED: TASK-0023 (AI
 // charting) imports searchDiagnoses + addConditions to save diagnoses the clinician accepted from a note. Keep the
 // exported signatures stable.
 //
-// Same API as @openmrs/esm-patient-conditions-app: coded diagnoses are a FHIR R4 Condition POST; search is the REST
-// concept search limited to the Diagnosis concept class. Free text ("non-coded") is NOT kept by fhir2 4.3.0 (it drops
-// code.text without a coding; verified live 2026-12-04), so a non-coded diagnosis goes to core REST POST /condition
-// {condition: {nonCoded}}, which stores the same condition table row. Reads use REST /condition for the same reason
+// Search is the REST concept search limited to the Diagnosis concept class (as @openmrs/esm-patient-conditions-app).
+// Writes go to core REST POST /condition for coded ({condition: {coded}}) and free text ({condition: {nonCoded}})
+// alike (TASK-0052, ADR 0014: fhir2 4.3.0 ignores a client id on POST /Condition, so a retry made a duplicate; REST
+// keeps the client uuid). Free text was never kept by fhir2 4.3.0 either (it drops code.text without a coding;
+// verified live 2026-12-04). Both land in the same condition table, so fhir2 reads still list them. Reads use REST /condition for the same reason
 // (FHIR returns code=null for non-coded rows). Nothing here decides a diagnosis: the caller passes what a human chose,
 // and nothing is written except from addConditions, which the UI calls only from an explicit Save tap.
 
@@ -28,6 +32,8 @@ export interface DiagnosisOption {
   /** Concept uuid. */
   uuid: string;
   display: string;
+  /** TASK-0041 #3: the code that found it ("E11.9"), when the query was a code. */
+  code?: string;
 }
 
 export type ConditionStatus = 'active' | 'inactive';
@@ -39,11 +45,13 @@ export interface ConditionInput {
   status: ConditionStatus;
   /** Onset as a calendar date, YYYY-MM-DD (optional). */
   onsetDate?: string;
+  /** TASK-0052: client uuid, minted when the item is picked and kept across retries (ADR 0014). */
+  uuid?: string;
 }
 
 export interface AddConditionsResult {
   /** In input order; `uuid` is the new condition's uuid. */
-  saved: Array<{ input: ConditionInput; uuid: string }>;
+  saved: Array<{ input: ConditionInput; uuid: string; /** TASK-0052: `already-saved` = a lost reply, found by uuid. */ outcome?: 'saved' | 'already-saved' }>;
   /** In input order; nothing is retried automatically (a retry must not duplicate the saved ones). */
   failed: Array<{ input: ConditionInput; error: unknown }>;
 }
@@ -75,13 +83,84 @@ export async function searchDiagnoses(q: string, opts: SearchDiagnosesOptions = 
   return mapDiagnosisOptions(data);
 }
 
-/** The same search as an SWR hook for pickers (cached per query). */
+// ---------------- TASK-0041 #3: code search (ICD-10 "E11.9" finds Diabetes mellitus, type 2) ----------------
+// The name search only finds a code when it is part of the name. A code-shaped query ALSO asks core REST for the
+// concept mapped to that code (`concept?code=&source=`, exact match, verified live 2026-12-10), in each configured
+// source; a 3-character ICD-10 category ("E11") also tries its ".9" (unspecified) code. Matches go first, de-duplicated.
+
+/** "E11", "e11.9", "I10", "J45.909": ICD-10 shaped (letter, 2 digits, optional decimals). */
+export const ICD_CODE_SHAPE = /^[A-Z]\d{2}(?:\.\d{1,4})?$/i;
+
+export function isCodeQuery(q: string): boolean {
+  return ICD_CODE_SHAPE.test(q.trim());
+}
+
+/** Codes to look up for a code-shaped query ("e11" -> ["E11", "E11.9"]). */
+export function codeCandidates(q: string): Array<string> {
+  const c = q.trim().toUpperCase();
+  if (!isCodeQuery(c)) {
+    return [];
+  }
+  return c.includes('.') ? [c] : [c, `${c}.9`];
+}
+
+export function codeSearchUrl(code: string, source: string): string {
+  return `${restBaseUrl}/concept?code=${encodeURIComponent(code)}&source=${encodeURIComponent(source)}&v=custom:(uuid,display,conceptClass:(uuid))`;
+}
+
+/** Code hits first (only Diagnosis-class concepts), then name hits, each concept once. */
+export function mergeDiagnosisOptions(
+  byCode: Array<DiagnosisOption>,
+  byName: Array<DiagnosisOption> | undefined,
+): Array<DiagnosisOption> {
+  const seen = new Set<string>();
+  return [...byCode, ...(byName ?? [])].filter((o) => (seen.has(o.uuid) ? false : (seen.add(o.uuid), true)));
+}
+
+/** The same search as an SWR hook for pickers (cached per query). Code-shaped queries also search by code. */
 export function useDiagnosisSearch(q: string, conceptClassUuid?: string) {
   const query = q.trim();
-  return useTrackedSWR<{ results: Array<{ uuid: string; display: string }> }, Array<DiagnosisOption>>(
-    query.length >= 2 ? diagnosisSearchUrl(query, conceptClassUuid || DIAGNOSIS_CONCEPT_CLASS_UUID) : null,
+  const config = useConfig<{ problems?: { codeSources?: Array<string> } }>();
+  const sources = config?.problems?.codeSources?.length ? config.problems.codeSources : ['ICD-10-WHO'];
+  const klass = conceptClassUuid || DIAGNOSIS_CONCEPT_CLASS_UUID;
+  const byName = useTrackedSWR<{ results: Array<{ uuid: string; display: string }> }, Array<DiagnosisOption>>(
+    query.length >= 2 ? diagnosisSearchUrl(query, klass) : null,
     mapDiagnosisOptions,
   );
+  const codes = codeCandidates(query);
+  const byCode = useSWR<Array<DiagnosisOption>>(
+    codes.length ? ['amrs-dx-code', klass, ...codes, '|', ...sources] : null,
+    async () => {
+      const hits = await Promise.all(
+        codes.flatMap((code) =>
+          sources.map((src) =>
+            openmrsFetch<{ results?: Array<{ uuid: string; display: string; conceptClass?: { uuid?: string } }> }>(
+              codeSearchUrl(code, src),
+            )
+              .then((r) =>
+                (r.data?.results ?? [])
+                  .filter((c) => !c.conceptClass?.uuid || c.conceptClass.uuid === klass)
+                  .map((c) => ({ uuid: c.uuid, display: c.display, code })),
+              )
+              .catch(() => [] as Array<DiagnosisOption>),
+          ),
+        ),
+      );
+      return hits.flat();
+    },
+    { shouldRetryOnError: false },
+  );
+  if (!codes.length) {
+    return byName;
+  }
+  const waiting = !byCode.data && !byCode.error;
+  return {
+    ...byName,
+    // Name search failed but a code matched: still offer the code match.
+    error: byCode.data?.length ? undefined : byName.error,
+    data: waiting || (!byName.data && !byName.error) ? undefined : mergeDiagnosisOptions(byCode.data ?? [], byName.data),
+    isLoading: byName.isLoading || waiting,
+  };
 }
 
 export function validateConditionInput(i: ConditionInput): 'missing' | 'both' | 'future' | null {
@@ -98,7 +177,10 @@ export function validateConditionInput(i: ConditionInput): 'missing' | 'both' | 
   return null;
 }
 
-/** FHIR Condition for a CODED diagnosis: the shape esm-patient-conditions-app posts (verified live). */
+/**
+ * FHIR Condition for a CODED diagnosis: the shape esm-patient-conditions-app posts. Not used for writes since TASK-0052
+ * (fhir2 4.3.0 ignores a client id; see buildRestCodedCondition). Kept for the FHIR export shape.
+ */
 export function buildFhirCondition(patientUuid: string, i: ConditionInput, recorderProviderUuid?: string) {
   return {
     resourceType: 'Condition',
@@ -111,9 +193,24 @@ export function buildFhirCondition(patientUuid: string, i: ConditionInput, recor
   };
 }
 
+/**
+ * TASK-0052: core REST condition for a CODED diagnosis (verified live 2026-12-16: the client uuid is kept; a retry gets
+ * a duplicate-key reply). The recorder and recorded date are the server's creator and date created, as with FHIR.
+ */
+export function buildRestCodedCondition(patientUuid: string, i: ConditionInput) {
+  return {
+    ...(i.uuid ? { uuid: i.uuid } : {}),
+    patient: patientUuid,
+    condition: { coded: i.concept!.uuid },
+    clinicalStatus: i.status === 'active' ? 'ACTIVE' : 'INACTIVE',
+    ...(i.onsetDate ? { onsetDate: i.onsetDate } : {}),
+  };
+}
+
 /** Core REST condition for a NON-CODED (free text) diagnosis (verified live). */
 export function buildRestNonCodedCondition(patientUuid: string, i: ConditionInput) {
   return {
+    ...(i.uuid ? { uuid: i.uuid } : {}),
     patient: patientUuid,
     condition: { nonCoded: i.freeText!.trim() },
     clinicalStatus: i.status === 'active' ? 'ACTIVE' : 'INACTIVE',
@@ -142,22 +239,21 @@ export async function addConditions(
       continue;
     }
     try {
-      if (input.concept) {
-        const { data } = await openmrsFetch<{ id: string }>(`${fhirBaseUrl}/Condition`, {
+      // TASK-0052: coded and free text both go to REST POST /condition (client uuid kept; FHIR ignored it)
+      const post = () =>
+        openmrsFetch<{ uuid: string }>(`${restBaseUrl}/condition`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: buildFhirCondition(patientUuid, input, opts.recorderProviderUuid),
+          body: input.concept ? buildRestCodedCondition(patientUuid, input) : buildRestNonCodedCondition(patientUuid, input),
           signal: opts.signal,
         });
-        result.saved.push({ input, uuid: data?.id });
+      if (input.uuid) {
+        // ADR 0014: a lost reply is read back by uuid; found for this patient = saved, so Try again cannot duplicate it
+        const res = await saveOnce({ uuid: input.uuid, post, verify: verifyCondition, sameRecord: ownedBy(patientUuid), signal: opts.signal });
+        result.saved.push({ input, uuid: input.uuid, outcome: res.outcome });
       } else {
-        const { data } = await openmrsFetch<{ uuid: string }>(`${restBaseUrl}/condition`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: buildRestNonCodedCondition(patientUuid, input),
-          signal: opts.signal,
-        });
-        result.saved.push({ input, uuid: data?.uuid });
+        const { data } = await post();
+        result.saved.push({ input, uuid: data?.uuid as string, outcome: 'saved' });
       }
     } catch (error) {
       if ((error as { name?: string })?.name === 'AbortError') {
@@ -196,6 +292,7 @@ export function mapRestConditions(raw: { results?: Array<RestCondition> } | unde
       name: c.condition?.coded?.display || c.condition?.nonCoded || c.display || '',
       since: c.onsetDate ?? undefined,
       ...(c.condition?.nonCoded && !c.condition?.coded ? { nonCoded: true } : {}),
+      ...(c.condition?.coded?.uuid ? { conceptUuid: c.condition.coded.uuid } : {}),
     }))
     .sort((a, b) => (b.since ?? '').localeCompare(a.since ?? ''));
   return { active, everRecorded: all.length > 0 };
@@ -215,14 +312,40 @@ export interface ConditionRecord {
   onset?: string;
   ended?: string;
   nonCoded?: boolean;
+  /** TASK-0041 #3: reference codes mapped on the concept ("ICD-10-WHO" -> "E11.9"), as on the server. */
+  codes?: Array<{ source: string; code: string }>;
+  /** TASK-0041 #3: who recorded it (person name, else user name) and when (ISO). */
+  recordedBy?: string;
+  recordedOn?: string;
 }
 
 interface RestConditionRecord extends RestCondition {
   endDate?: string | null;
+  dateCreated?: string | null;
+  creator?: { display?: string; person?: { display?: string } | null } | null;
+  condition?: {
+    coded?: {
+      uuid?: string;
+      display?: string;
+      mappings?: Array<{ conceptReferenceTerm?: { code?: string; conceptSource?: { name?: string } | null } | null }>;
+    } | null;
+    nonCoded?: string | null;
+  };
 }
 
 export const CONDITION_RECORD_REP =
-  'custom:(uuid,display,clinicalStatus,onsetDate,endDate,voided,condition:(coded:(uuid,display),nonCoded))';
+  'custom:(uuid,display,clinicalStatus,onsetDate,endDate,voided,dateCreated,creator:(display,person:(display)),condition:(coded:(uuid,display,mappings:(conceptReferenceTerm:(code,conceptSource:(name)))),nonCoded))';
+
+/** TASK-0041 #3: the first code from `sources` (in that order) on a problem, e.g. "E11.9". */
+export function problemCode(c: Pick<ConditionRecord, 'codes'>, sources: Array<string>): string | undefined {
+  for (const src of sources) {
+    const hit = c.codes?.find((x) => x.source.toLowerCase() === src.toLowerCase());
+    if (hit) {
+      return hit.code;
+    }
+  }
+  return undefined;
+}
 
 /** Active first (newest onset first), then resolved (most recently ended first). */
 export function mapConditionRecords(raw: { results?: Array<RestConditionRecord> } | undefined): Array<ConditionRecord> {
@@ -235,6 +358,16 @@ export function mapConditionRecords(raw: { results?: Array<RestConditionRecord> 
       onset: c.onsetDate ?? undefined,
       ended: c.endDate ?? undefined,
       ...(c.condition?.nonCoded && !c.condition?.coded ? { nonCoded: true } : {}),
+      ...(() => {
+        const codes = (c.condition?.coded?.mappings ?? [])
+          .map((m) => ({ source: m.conceptReferenceTerm?.conceptSource?.name ?? '', code: m.conceptReferenceTerm?.code ?? '' }))
+          .filter((m) => m.source && m.code);
+        return codes.length ? { codes } : {};
+      })(),
+      ...(c.creator?.person?.display || c.creator?.display
+        ? { recordedBy: (c.creator?.person?.display || c.creator?.display) as string }
+        : {}),
+      ...(c.dateCreated ? { recordedOn: c.dateCreated } : {}),
     }))
     .sort(
       (a, b) =>
@@ -258,6 +391,26 @@ export function setConditionStatus(conditionUuid: string, status: 'ACTIVE' | 'IN
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: status === 'INACTIVE' ? { clinicalStatus: 'INACTIVE', endDate } : { clinicalStatus: 'ACTIVE', endDate: null },
+  });
+}
+
+/**
+ * TASK-0041 #3: the ONE write of the Edit sheet: onset (calendar date or none) and status, in one POST. Core voids the
+ * old row and returns a new version (see above), so callers re-read the list. Ending a problem keeps the "Mark
+ * resolved" path (it asks the end date); Edit to inactive without a date sends no endDate.
+ */
+export function updateCondition(
+  conditionUuid: string,
+  patch: { onsetDate: string | null; status: 'ACTIVE' | 'INACTIVE' },
+) {
+  return openmrsFetch(`${restBaseUrl}/condition/${conditionUuid}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: {
+      onsetDate: patch.onsetDate,
+      clinicalStatus: patch.status,
+      ...(patch.status === 'ACTIVE' ? { endDate: null } : {}),
+    },
   });
 }
 

@@ -44,8 +44,8 @@ test.describe('vitals @vitals', () => {
     await page.getByLabel(/^Pulse/).fill(String(normalOf(pul, 72)));
     expect(app.writes).toHaveLength(0);
     await app.tap(page.getByRole('button', { name: 'Save vitals' }));
-    await expect(page.getByText('Vitals saved.')).toBeVisible();
-    await expect(page).toHaveURL(/\/summary$/);
+    await expect(page.getByText(/^Vitals saved( at \d{1,2}:\d{2})?\.$/).first()).toBeVisible();
+    await expect(page).toHaveURL(/\/summary$|\/vitals$/); // TASK-0041 #6: a queued patient gets the 'Vitals saved at HH:mm.' screen (hand-off), others the toast + summary
     expect(app.taps, 'J4 total budget').toBeLessThanOrEqual(2);
     expect(app.writesTo(/\/ws\/rest\/v1\/encounter$/)).toHaveLength(1);
     const enc = await newestEncounter(api, p.uuid, VITALS_ENCOUNTER_TYPE);
@@ -77,19 +77,22 @@ test.describe('vitals @vitals', () => {
     await expect(page.getByRole('button', { name: 'Save vitals' })).toBeEnabled();
   });
 
-  test('V-05/J4.4 critical value: save blocked until "Value is correct" (+1 tap)', async ({ app, page, api }) => {
+  test('V-05/J4.4 critical value: Save opens one "Values checked" sheet (+1 tap, TASK-0039 #3)', async ({ app, page, api }) => {
     const [p] = await patientsWithActiveVisit(api);
     test.skip(!p, 'no seeded visit today');
     const r = await range(api, p.uuid, SYSTOLIC);
     test.skip(r.hiCritical == null, 'no systolic critical range');
     await app.goto(`/patient/${p.uuid}/vitals`);
     await page.getByLabel(/^Systolic/).fill(String(r.hiCritical));
-    const alert = page.getByRole('alert').filter({ hasText: /Critical high: .* Is this correct\?/ });
-    await expect(alert).toBeVisible();
+    await expect(page.getByTestId('crit-systolicBloodPressure')).toContainText('Critical high');
+    await expect(page.getByRole('checkbox')).toHaveCount(0);
     await page.getByRole('button', { name: 'Save vitals' }).click();
-    await expect(page.getByText('Confirm the critical values above, or correct them.')).toBeVisible();
+    const sheet = page.getByRole('dialog', { name: 'Check this value' });
+    await expect(sheet).toBeVisible();
     expect(app.writes).toHaveLength(0);
-    await expect(alert.getByRole('checkbox', { name: 'Value is correct' })).not.toBeChecked();
+    await sheet.getByRole('button', { name: 'Check again' }).click();
+    await expect(sheet).toBeHidden();
+    expect(app.writes).toHaveLength(0);
   });
 
   test('V-06 outside absolute range: field error, save blocked', async ({ app, page, api }) => {
@@ -125,7 +128,7 @@ test.describe('vitals @vitals', () => {
     await expect(page.getByLabel(/^Pulse/)).toHaveValue('70');
     await page.getByRole('button', { name: 'Cancel' }).click();
     await sheet.getByRole('button', { name: 'Discard' }).click();
-    await expect(page).toHaveURL(/\/summary$/);
+    await expect(page).toHaveURL(/\/summary$|\/vitals$/); // TASK-0041 #6: a queued patient gets the 'Vitals saved at HH:mm.' screen (hand-off), others the toast + summary
     expect(app.writes).toHaveLength(0);
   });
 
@@ -141,7 +144,7 @@ test.describe('vitals @vitals', () => {
     await expect(page.getByLabel(/^Pulse/)).toHaveValue('71');
     fail = false;
     await page.getByRole('button', { name: 'Save vitals' }).click();
-    await expect(page.getByText('Vitals saved.')).toBeVisible();
+    await expect(page.getByText(/^Vitals saved( at \d{1,2}:\d{2})?\.$/).first()).toBeVisible();
     const enc = await newestEncounter(api, p.uuid, VITALS_ENCOUNTER_TYPE);
     if (enc) {
       cleanup.push(() => voidEncounter(api, enc));
@@ -187,7 +190,7 @@ test.describe('vitals @vitals', () => {
     await app.goto(`/patient/${p.uuid}/vitals`);
     await page.getByLabel(/^Pulse/).fill('73');
     await page.getByRole('button', { name: 'Save vitals' }).dblclick();
-    await expect(page.getByText('Vitals saved.')).toBeVisible();
+    await expect(page.getByText(/^Vitals saved( at \d{1,2}:\d{2})?\.$/).first()).toBeVisible();
     expect(app.writesTo(/\/ws\/rest\/v1\/encounter$/)).toHaveLength(1);
     const enc = await newestEncounter(api, p.uuid, VITALS_ENCOUNTER_TYPE);
     if (enc) {

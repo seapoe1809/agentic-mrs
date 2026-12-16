@@ -26,16 +26,73 @@
     <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
   </bean>
 
+  <!-- TASK-0039 item 5: critical-result acknowledgement (ADR 0009 amendment 2026-12-09) -->
+  <bean id="agenticmrsepisodes.CriticalResultAckDao" class="org.openmrs.module.agenticmrsepisodes.api.db.CriticalResultAckDao">
+    <property name="sessionFactory" ref="dbSessionFactory"/>
+  </bean>
+
+  <bean id="agenticmrsepisodes.CriticalResultAckService"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+    <property name="target">
+      <bean class="org.openmrs.module.agenticmrsepisodes.api.impl.CriticalResultAckServiceImpl">
+        <property name="dao" ref="agenticmrsepisodes.CriticalResultAckDao"/>
+      </bean>
+    </property>
+    <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
+    <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
+  </bean>
+
+  <!-- TASK-0041 item 5: medicine reconciliation (ADR 0009 amendment 2026-12-10b) -->
+  <bean id="agenticmrsepisodes.MedReviewDao" class="org.openmrs.module.agenticmrsepisodes.api.db.MedReviewDao">
+    <property name="sessionFactory" ref="dbSessionFactory"/>
+  </bean>
+
+  <bean id="agenticmrsepisodes.MedReviewService"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+    <property name="target">
+      <bean class="org.openmrs.module.agenticmrsepisodes.api.impl.MedReviewServiceImpl">
+        <property name="dao" ref="agenticmrsepisodes.MedReviewDao"/>
+      </bean>
+    </property>
+    <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
+    <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
+  </bean>
+
   <!-- BUG-0017/0018: one open enrollment per patient for the programs in GP agenticmrsepisodes.singleOpenProgramUuids.
        Picked up by core validation (HandlerUtil finds every Validator bean whose @Handler supports PatientProgram). -->
   <bean id="agenticmrsepisodes.SingleOpenEnrollmentValidator"
         class="org.openmrs.module.agenticmrsepisodes.api.validator.SingleOpenEnrollmentValidator"/>
+
+  <!-- BUG-0047: 422 before fhir2 half-writes an Immunization (no/unknown performer, or a visit whose Immunizations
+       encounter has no Clinician). Applied to fhir2's FhirImmunizationService by fhir2's auto-proxy creator. -->
+  <bean id="agenticmrsepisodes.ImmunizationPerformerGuard"
+        class="org.openmrs.module.agenticmrsepisodes.api.guard.ImmunizationPerformerGuard"/>
 
   <bean parent="serviceContext">
     <property name="moduleService">
       <list>
         <value>org.openmrs.module.agenticmrsepisodes.api.EpisodeEncounterService</value>
         <ref bean="agenticmrsepisodes.EpisodeEncounterService"/>
+      </list>
+    </property>
+  </bean>
+
+  <bean parent="serviceContext">
+    <property name="moduleService">
+      <list>
+        <value>org.openmrs.module.agenticmrsepisodes.api.CriticalResultAckService</value>
+        <ref bean="agenticmrsepisodes.CriticalResultAckService"/>
+      </list>
+    </property>
+  </bean>
+
+  <bean parent="serviceContext">
+    <property name="moduleService">
+      <list>
+        <value>org.openmrs.module.agenticmrsepisodes.api.MedReviewService</value>
+        <ref bean="agenticmrsepisodes.MedReviewService"/>
       </list>
     </property>
   </bean>

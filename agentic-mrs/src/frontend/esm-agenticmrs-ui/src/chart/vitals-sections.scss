@@ -102,3 +102,65 @@
 .latestStale dd b {
   color: var(--ink-2);
 }
+
+// TASK-0038 #5: Growth (WHO) on Vitals history and the summary
+.growthCard {
+  display: grid;
+  gap: 10px;
+}
+.growthHeading {
+  margin: 0;
+  font: 600 var(--fs-md) / 1.3 var(--font-sans);
+  color: var(--ink);
+}
+.growthChart {
+  display: grid;
+  gap: 6px;
+}
+.growthChartTitle {
+  margin: 0;
+  color: var(--ink-2);
+  font: 600 var(--fs-sm) / 1.3 var(--font-sans);
+}
+.growthSource {
+  margin: 0;
+  color: var(--ink-2);
+  font: 400 var(--fs-xs, 12px) / 1.35 var(--font-sans);
+}
+
+// TASK-0038 #10: Record vitals: the latest card as one line above the form (Show expands it)
+.latestLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: var(--touch, 48px);
+  padding: 0 4px;
+  color: var(--ink-2);
+  font: 400 var(--fs-sm) / 1.35 var(--font-sans);
+}
+.latestLineText {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.latestActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+// TASK-0039 #2: each vital carries its own date when the latest values come from different days
+.mixedLine {
+  margin: 0 0 8px;
+  color: var(--ink-2);
+  font: 400 var(--fs-sm) / 1.35 var(--font-sans);
+}
+.vitalDate {
+  display: block;
+  color: var(--ink-2);
+  font: 400 var(--fs-sm) / 1.3 var(--font-sans);
+}
+.vitalDateOlder {
+  display: block;
+  margin-top: 2px;
+}

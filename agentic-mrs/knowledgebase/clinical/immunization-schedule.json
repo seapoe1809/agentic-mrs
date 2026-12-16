@@ -1,0 +1,746 @@
+{
+  "version": "0.1.0",
+  "status": "draft",
+  "description": "TASK-0039 #6: childhood immunization schedules for the phone chart's Immunizations screen (due / overdue / upcoming per vaccine series). The app counts recorded doses (FHIR Immunization, concepts below) and compares the child's age with each next dose's window. Display only: it never records, orders or blocks anything; the clinician decides what to give. Ages: number + unit (d days, w weeks, m months, y years). Per dose: 'due' = start of the recommended age, 'due_until' = end of the recommended window (after it the dose shows as Overdue), 'latest' = the last age the programme gives it (after it: 'No longer given'). 'min_interval' = the shortest gap after the previous dose of the same series. 'ciel' = CIEL concept codes whose recorded doses count for the series (the first one is recorded by 'Give'); an empty list means no vaccine concept on this server (shown, not recordable). Needs clinical and licence sign-off before production (status: approved, approved_by, approved_on). Rebuild the phone UI after a change (make ui-reload): the app bundles this file as a lazy chunk. TASK-0040: 'uuids' = vaccine concepts without a CIEL code (local uuid), counted like 'ciel'. Per dose, 'record' = the CIEL code Give records for that dose and 'record_after' {age, record} switches it from an age on (UIP: pentavalent up to 1 year, then DPT).",
+  "sources": [
+    "India: Ministry of Health and Family Welfare, National Immunization Schedule (NIS) for infants, children and pregnant women, Universal Immunization Programme: https://nhm.gov.in/index1.php?lang=1&level=2&sublinkid=824&lid=220",
+    "India: MoHFW Immunization Handbook for Health Workers (2018) and UIP page https://main.mohfw.gov.in/Major-Programmes/universal-immunization-programme-uip (minimum 4 weeks between doses of OPV, Pentavalent and Rotavirus; ages 'can be given till')",
+    "India: fIPV third dose at 9 months with MR-1 (MoHFW, from January 2023); PCV 2 + 1 (6 w, 14 w, booster 9-12 months) as rolled out nationally in 2021",
+    "US: CDC Child and Adolescent Immunization Schedule by Age, United States, 2025: https://www.cdc.gov/vaccines/hcp/imz-schedules/child-adolescent-age.html",
+    "Recording model: HL7 FHIR R4 Immunization (vaccineCode, occurrenceDateTime, protocolApplied.doseNumber): https://hl7.org/fhir/R4/immunization.html; O3 @openmrs/esm-patient-immunizations-app (vaccines = answers of CIEL:984)"
+  ],
+  "licence": "MoHFW (Government of India) and CDC (US Government, public domain) public schedule content, restated as data. Licence review pending (reference-data licence = human approval).",
+  "default_schedule": "IN-UIP",
+  "show_under_years": 18,
+  "overdue_grace": "4w",
+  "schedules": {
+    "IN-UIP": {
+      "label": "India UIP (MoHFW National Immunization Schedule)",
+      "market": "IN",
+      "series": [
+        {
+          "id": "bcg",
+          "label": "BCG",
+          "ciel": [
+            "886"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "BCG",
+              "due": "0d",
+              "due_until": "6w",
+              "latest": "1y"
+            }
+          ]
+        },
+        {
+          "id": "hepb-birth",
+          "label": "Hepatitis B birth dose",
+          "ciel": [
+            "782"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "Hep B birth dose",
+              "due": "0d",
+              "due_until": "1d",
+              "latest": "1d"
+            }
+          ]
+        },
+        {
+          "id": "opv",
+          "label": "OPV (oral polio)",
+          "ciel": [
+            "783"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "OPV-0",
+              "due": "0d",
+              "due_until": "15d",
+              "latest": "15d",
+              "skippable": true
+            },
+            {
+              "dose": 2,
+              "label": "OPV-1",
+              "due": "6w",
+              "due_until": "10w",
+              "latest": "5y",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 3,
+              "label": "OPV-2",
+              "due": "10w",
+              "due_until": "14w",
+              "latest": "5y",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 4,
+              "label": "OPV-3",
+              "due": "14w",
+              "due_until": "18w",
+              "latest": "5y",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 5,
+              "label": "OPV booster",
+              "due": "16m",
+              "due_until": "24m",
+              "latest": "5y",
+              "min_interval": "6m"
+            }
+          ]
+        },
+        {
+          "id": "penta-dpt",
+          "label": "Pentavalent / DPT",
+          "ciel": [
+            "1686",
+            "781"
+          ],
+          "note": "Pentavalent (DPT + Hep B + Hib) is given up to 1 year; a child who missed it gets DPT for the remaining primary doses (up to 7 years, MoHFW NIS). Doses on either concept count: CIEL 1686 'DPT/HIB/HEPB vaccination' (pentavalent, CVX 102; recorded by Give) and CIEL 781 DTP (older records and the DPT catch-up/boosters). TASK-0040.",
+          "doses": [
+            {
+              "dose": 1,
+              "label": "Pentavalent-1 (DPT after 1 year)",
+              "due": "6w",
+              "due_until": "10w",
+              "latest": "7y",
+              "record": "1686",
+              "record_after": {
+                "age": "1y",
+                "record": "781"
+              }
+            },
+            {
+              "dose": 2,
+              "label": "Pentavalent-2 (DPT after 1 year)",
+              "due": "10w",
+              "due_until": "14w",
+              "latest": "7y",
+              "min_interval": "4w",
+              "record": "1686",
+              "record_after": {
+                "age": "1y",
+                "record": "781"
+              }
+            },
+            {
+              "dose": 3,
+              "label": "Pentavalent-3 (DPT after 1 year)",
+              "due": "14w",
+              "due_until": "18w",
+              "latest": "7y",
+              "min_interval": "4w",
+              "record": "1686",
+              "record_after": {
+                "age": "1y",
+                "record": "781"
+              }
+            },
+            {
+              "dose": 4,
+              "label": "DPT booster-1",
+              "due": "16m",
+              "due_until": "24m",
+              "latest": "7y",
+              "min_interval": "6m",
+              "record": "781"
+            },
+            {
+              "dose": 5,
+              "label": "DPT booster-2",
+              "due": "5y",
+              "due_until": "6y",
+              "latest": "7y",
+              "min_interval": "6m",
+              "record": "781"
+            }
+          ]
+        },
+        {
+          "id": "rota",
+          "label": "Rotavirus",
+          "ciel": [
+            "83531"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "Rotavirus-1",
+              "due": "6w",
+              "due_until": "10w",
+              "latest": "1y"
+            },
+            {
+              "dose": 2,
+              "label": "Rotavirus-2",
+              "due": "10w",
+              "due_until": "14w",
+              "latest": "1y",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 3,
+              "label": "Rotavirus-3",
+              "due": "14w",
+              "due_until": "18w",
+              "latest": "1y",
+              "min_interval": "4w"
+            }
+          ]
+        },
+        {
+          "id": "fipv",
+          "label": "fIPV (injectable polio)",
+          "ciel": [
+            "1422"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "fIPV-1",
+              "due": "6w",
+              "due_until": "10w",
+              "latest": "1y"
+            },
+            {
+              "dose": 2,
+              "label": "fIPV-2",
+              "due": "14w",
+              "due_until": "18w",
+              "latest": "1y",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 3,
+              "label": "fIPV-3",
+              "due": "9m",
+              "due_until": "12m",
+              "latest": "5y",
+              "min_interval": "4w"
+            }
+          ]
+        },
+        {
+          "id": "pcv",
+          "label": "PCV (pneumococcal)",
+          "ciel": [
+            "82215"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "PCV-1",
+              "due": "6w",
+              "due_until": "10w",
+              "latest": "1y"
+            },
+            {
+              "dose": 2,
+              "label": "PCV-2",
+              "due": "14w",
+              "due_until": "18w",
+              "latest": "1y",
+              "min_interval": "8w"
+            },
+            {
+              "dose": 3,
+              "label": "PCV booster",
+              "due": "9m",
+              "due_until": "12m",
+              "latest": "2y",
+              "min_interval": "8w"
+            }
+          ]
+        },
+        {
+          "id": "mr",
+          "label": "MR (measles-rubella)",
+          "ciel": [
+            "162586",
+            "36",
+            "159701"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "MR-1",
+              "due": "9m",
+              "due_until": "12m",
+              "latest": "5y"
+            },
+            {
+              "dose": 2,
+              "label": "MR-2",
+              "due": "16m",
+              "due_until": "24m",
+              "latest": "5y",
+              "min_interval": "4w"
+            }
+          ]
+        },
+        {
+          "id": "je",
+          "label": "JE (Japanese encephalitis, endemic districts)",
+          "ciel": [],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "JE-1",
+              "due": "9m",
+              "due_until": "12m",
+              "latest": "15y"
+            },
+            {
+              "dose": 2,
+              "label": "JE-2",
+              "due": "16m",
+              "due_until": "24m",
+              "latest": "15y",
+              "min_interval": "4w"
+            }
+          ],
+          "uuids": [
+            "496c0c4c-d7fb-448e-b3d6-f7fca89cf4f7"
+          ],
+          "note": "No CIEL concept in this dictionary: local concept 'Japanese encephalitis vaccination' (uuid in 'uuids'), mapped SAME-AS CVX 129 (TASK-0040)."
+        },
+        {
+          "id": "vita",
+          "label": "Vitamin A",
+          "ciel": [
+            "86339"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "Vitamin A-1",
+              "due": "9m",
+              "due_until": "12m",
+              "latest": "5y"
+            },
+            {
+              "dose": 2,
+              "label": "Vitamin A-2",
+              "due": "16m",
+              "due_until": "18m",
+              "latest": "5y",
+              "min_interval": "6m"
+            },
+            {
+              "dose": 3,
+              "label": "Vitamin A-3",
+              "due": "22m",
+              "due_until": "24m",
+              "latest": "5y",
+              "min_interval": "6m"
+            },
+            {
+              "dose": 4,
+              "label": "Vitamin A-4",
+              "due": "28m",
+              "due_until": "30m",
+              "latest": "5y",
+              "min_interval": "6m"
+            },
+            {
+              "dose": 5,
+              "label": "Vitamin A-5",
+              "due": "34m",
+              "due_until": "36m",
+              "latest": "5y",
+              "min_interval": "6m"
+            },
+            {
+              "dose": 6,
+              "label": "Vitamin A-6",
+              "due": "40m",
+              "due_until": "42m",
+              "latest": "5y",
+              "min_interval": "6m"
+            },
+            {
+              "dose": 7,
+              "label": "Vitamin A-7",
+              "due": "46m",
+              "due_until": "48m",
+              "latest": "5y",
+              "min_interval": "6m"
+            },
+            {
+              "dose": 8,
+              "label": "Vitamin A-8",
+              "due": "52m",
+              "due_until": "54m",
+              "latest": "5y",
+              "min_interval": "6m"
+            },
+            {
+              "dose": 9,
+              "label": "Vitamin A-9",
+              "due": "58m",
+              "due_until": "60m",
+              "latest": "5y",
+              "min_interval": "6m"
+            }
+          ]
+        },
+        {
+          "id": "td",
+          "label": "Td (tetanus-diphtheria)",
+          "ciel": [
+            "17",
+            "84879",
+            "54"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "Td at 10 years",
+              "due": "10y",
+              "due_until": "11y",
+              "latest": "18y"
+            },
+            {
+              "dose": 2,
+              "label": "Td at 16 years",
+              "due": "16y",
+              "due_until": "17y",
+              "latest": "18y",
+              "min_interval": "4y"
+            }
+          ]
+        }
+      ]
+    },
+    "US-CDC": {
+      "label": "US CDC child schedule (2025)",
+      "market": "US",
+      "series": [
+        {
+          "id": "hepb",
+          "label": "Hepatitis B",
+          "ciel": [
+            "782",
+            "1686"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "HepB-1",
+              "due": "0d",
+              "due_until": "1m",
+              "latest": "18y"
+            },
+            {
+              "dose": 2,
+              "label": "HepB-2",
+              "due": "1m",
+              "due_until": "2m",
+              "latest": "18y",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 3,
+              "label": "HepB-3",
+              "due": "6m",
+              "due_until": "18m",
+              "latest": "18y",
+              "min_interval": "8w"
+            }
+          ]
+        },
+        {
+          "id": "rv",
+          "label": "Rotavirus",
+          "ciel": [
+            "83531"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "RV-1",
+              "due": "2m",
+              "due_until": "15w",
+              "latest": "15w"
+            },
+            {
+              "dose": 2,
+              "label": "RV-2",
+              "due": "4m",
+              "due_until": "5m",
+              "latest": "8m",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 3,
+              "label": "RV-3 (RV5 only)",
+              "due": "6m",
+              "due_until": "7m",
+              "latest": "8m",
+              "min_interval": "4w",
+              "skippable": true
+            }
+          ]
+        },
+        {
+          "id": "dtap",
+          "label": "DTaP",
+          "ciel": [
+            "781",
+            "1686"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "DTaP-1",
+              "due": "2m",
+              "due_until": "3m",
+              "latest": "7y"
+            },
+            {
+              "dose": 2,
+              "label": "DTaP-2",
+              "due": "4m",
+              "due_until": "5m",
+              "latest": "7y",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 3,
+              "label": "DTaP-3",
+              "due": "6m",
+              "due_until": "7m",
+              "latest": "7y",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 4,
+              "label": "DTaP-4",
+              "due": "15m",
+              "due_until": "18m",
+              "latest": "7y",
+              "min_interval": "6m"
+            },
+            {
+              "dose": 5,
+              "label": "DTaP-5",
+              "due": "4y",
+              "due_until": "6y",
+              "latest": "7y",
+              "min_interval": "6m"
+            }
+          ]
+        },
+        {
+          "id": "hib",
+          "label": "Hib",
+          "ciel": [
+            "5261",
+            "1686"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "Hib-1",
+              "due": "2m",
+              "due_until": "3m",
+              "latest": "5y"
+            },
+            {
+              "dose": 2,
+              "label": "Hib-2",
+              "due": "4m",
+              "due_until": "5m",
+              "latest": "5y",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 3,
+              "label": "Hib booster",
+              "due": "12m",
+              "due_until": "15m",
+              "latest": "5y",
+              "min_interval": "8w"
+            }
+          ]
+        },
+        {
+          "id": "pcv",
+          "label": "PCV",
+          "ciel": [
+            "82215"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "PCV-1",
+              "due": "2m",
+              "due_until": "3m",
+              "latest": "5y"
+            },
+            {
+              "dose": 2,
+              "label": "PCV-2",
+              "due": "4m",
+              "due_until": "5m",
+              "latest": "5y",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 3,
+              "label": "PCV-3",
+              "due": "6m",
+              "due_until": "7m",
+              "latest": "5y",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 4,
+              "label": "PCV-4",
+              "due": "12m",
+              "due_until": "15m",
+              "latest": "5y",
+              "min_interval": "8w"
+            }
+          ]
+        },
+        {
+          "id": "ipv",
+          "label": "IPV (polio)",
+          "ciel": [
+            "1422"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "IPV-1",
+              "due": "2m",
+              "due_until": "3m",
+              "latest": "18y"
+            },
+            {
+              "dose": 2,
+              "label": "IPV-2",
+              "due": "4m",
+              "due_until": "5m",
+              "latest": "18y",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 3,
+              "label": "IPV-3",
+              "due": "6m",
+              "due_until": "18m",
+              "latest": "18y",
+              "min_interval": "4w"
+            },
+            {
+              "dose": 4,
+              "label": "IPV-4",
+              "due": "4y",
+              "due_until": "6y",
+              "latest": "18y",
+              "min_interval": "6m"
+            }
+          ]
+        },
+        {
+          "id": "mmr",
+          "label": "MMR",
+          "ciel": [
+            "159701",
+            "36",
+            "162586"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "MMR-1",
+              "due": "12m",
+              "due_until": "15m",
+              "latest": "18y"
+            },
+            {
+              "dose": 2,
+              "label": "MMR-2",
+              "due": "4y",
+              "due_until": "6y",
+              "latest": "18y",
+              "min_interval": "4w"
+            }
+          ]
+        },
+        {
+          "id": "var",
+          "label": "Varicella",
+          "ciel": [],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "VAR-1",
+              "due": "12m",
+              "due_until": "15m",
+              "latest": "18y"
+            },
+            {
+              "dose": 2,
+              "label": "VAR-2",
+              "due": "4y",
+              "due_until": "6y",
+              "latest": "18y",
+              "min_interval": "3m"
+            }
+          ]
+        },
+        {
+          "id": "hepa",
+          "label": "Hepatitis A",
+          "ciel": [],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "HepA-1",
+              "due": "12m",
+              "due_until": "23m",
+              "latest": "18y"
+            },
+            {
+              "dose": 2,
+              "label": "HepA-2",
+              "due": "18m",
+              "due_until": "41m",
+              "latest": "18y",
+              "min_interval": "6m"
+            }
+          ]
+        },
+        {
+          "id": "tdap",
+          "label": "Tdap",
+          "ciel": [
+            "17"
+          ],
+          "doses": [
+            {
+              "dose": 1,
+              "label": "Tdap",
+              "due": "11y",
+              "due_until": "13y",
+              "latest": "18y"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

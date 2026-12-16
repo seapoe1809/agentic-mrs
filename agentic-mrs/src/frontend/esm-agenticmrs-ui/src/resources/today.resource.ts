@@ -248,6 +248,8 @@ export function useCriticalResultsToday(
   now: Date = new Date(),
   maxPages = 50,
   windowHours = 72,
+  /** TASK-0040: false = no request (the module's unacknowledged list is used instead). */
+  enabled = true,
 ): PagedResult<Array<CriticalResultRow>> {
   // BUG-0005 / TASK-0027: a rolling window (lab.criticalWindowHours, 72 h), not the calendar day, so yesterday
   // evening's critical potassium still counts this morning. The start is rounded down to the hour so the request key
@@ -255,7 +257,7 @@ export function useCriticalResultsToday(
   const since = dayjs(now).subtract(windowHours, 'hour');
   const from = since.startOf('hour').toISOString().replace(/\.\d{3}Z$/, 'Z');
   return usePagedSWR<FhirObservation & { subject?: { reference?: string; display?: string } }, Array<CriticalResultRow>>(
-    `${fhirBaseUrl}/Observation?category=laboratory&date=ge${from}&_sort=-date&_count=${PAGE_SIZE}&_summary=data`,
+    enabled ? `${fhirBaseUrl}/Observation?category=laboratory&date=ge${from}&_sort=-date&_count=${PAGE_SIZE}&_summary=data` : null,
     'fhir',
     maxPages,
     (items) =>

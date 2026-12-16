@@ -196,7 +196,7 @@ describe('Fill a clinical form: the server form engine hosted on the phone (TASK
     expect(slot).toHaveBeenCalled();
     rerender(<FormFillView {...props} online={false} />);
     expect(screen.getByTestId('form-engine-host')).toBeInTheDocument();
-    expect(screen.getByText(/the form can't be saved until you're connected/)).toBeInTheDocument();
+    expect(screen.getByText('Offline. Your answers stay here. Saving needs a connection.')).toBeInTheDocument(); // BUG-0059 wording
   });
 
   it('no visit → Start visit; visit loading / failed; persona 0; no engine in any of these', async () => {

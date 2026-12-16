@@ -5,16 +5,27 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React from 'react';
+import React, { useState } from 'react';
 import { useTranslation } from '../utils/i18n';
-import { ConfigurableLink, navigate } from '@openmrs/esm-framework';
+import { ConfigurableLink, navigate, useConfig } from '@openmrs/esm-framework';
 import { Alert, AlertBadge, type AlertLevel } from '../components/alert.component';
 import { CheckmarkFilled, CircleDash, InformationFilled, WarningAltFilled, WarningFilled } from '@carbon/react/icons';
 import { Button } from '../kit/primitives.component';
-import { SectionError, SectionSkeleton } from '../components/section.component';
+import type { AgenticConfig } from '../config-schema';
+import {
+  type AckAction,
+  type AckMap,
+  type CriticalTestRow,
+  oneRowPerTest,
+  useCriticalAcks,
+} from '../resources/results.resource';
+import { AcknowledgeSheet, useAckWord } from '../components/critical-ack.component';
+import { SectionError } from '../components/section.component';
+import { Skeleton } from '../kit/collections.component';
 import { flagLevel, useFlagWord } from '../components/clinical-value.component';
 import { useSlowFlag } from '../hooks/useSlowFlag';
-import { formatClinicalDateTime, formatValueUnit } from '../utils/format';
+import { formatClinicalDateTime } from '../utils/format';
+import { formatValueDisplayUnit, spokenValueUnit } from '../utils/units';
 import { phonePatientPath } from '../utils/paths';
 import type { AllergyItem, FlagItem, ObservationItem, Severity } from '../resources/patient-summary.resource';
 import type { AllergyStatus } from '../resources/allergies.resource';
@@ -28,7 +39,12 @@ export interface SafetyStripProps {
   chartBasePath: string;
   criticalCodes: Array<string>;
   allergies: { data?: Array<AllergyItem>; error?: Error; isLoading: boolean; retry: () => void };
-  criticalResults: { data?: Array<ObservationItem & { later?: ObservationItem }>; error?: Error; isLoading: boolean; retry: () => void };
+  criticalResults: {
+    data?: Array<ObservationItem & { later?: ObservationItem }>;
+    error?: Error;
+    isLoading: boolean;
+    retry: () => void;
+  };
   /** BUG-0005: the rolling window the critical list covers (config lab.criticalWindowHours). */
   criticalWindowHours?: number;
   flags: { data?: Array<FlagItem>; error?: Error; isLoading: boolean; retry: () => void };
@@ -37,11 +53,37 @@ export interface SafetyStripProps {
   newPatient?: boolean;
   /** Recorded allergy status (REST): "No known allergies" is shown as such, never as "not recorded" (W-15). */
   allergyStatus?: AllergyStatus;
+  /**
+   * TASK-0049 (cold path): the allergy-status read has not answered yet. The allergy block waits for it, so an empty
+   * list is never shown as "No known allergies" or "Allergies not recorded" before the status is known.
+   */
+  allergyStatusLoading?: boolean;
   /** Opens the in-app Add allergy sheet (TASK-0022). Absent = "Record" goes to the full chart. */
   onAddAllergy?: () => void;
+  /**
+   * TASK-0039 #5: acknowledgements (tests / gallery). Absent = read from the server (agenticmrs/criticalresult); a
+   * failed read (module not deployed) = no Acknowledge button, the fold works as before.
+   */
+  acks?: { data?: AckMap; error?: Error; retry?: () => void };
+  /** TASK-0039 #5: the Acknowledge tap (tests). Absent = POST agenticmrs/criticalresultack. */
+  /** Test seam for the Undo DELETE (default: undoAcknowledgements). */
+  onUndoAcknowledge?: (ackUuids: Array<string>) => Promise<void>;
+  /**
+   * BUG-0087 round 3: the page showed content under the strip while the flags were still loading. Their reserved row
+   * then stays, as "No patient flags" when there are none, so that content does not move up when they answer.
+   */
+  keepFlagsRow?: boolean;
+  /** Returns the created ack uuids (BUG-0048 Undo); void = no Undo offered. */
+  onAcknowledge?: (row: CriticalTestRow, action: AckAction, note: string) => Promise<Array<string> | void>;
 }
 
-const ROW_ICONS = { critical: WarningFilled, warning: WarningAltFilled, info: InformationFilled, success: CheckmarkFilled, neutral: CircleDash } as const;
+const ROW_ICONS = {
+  critical: WarningFilled,
+  warning: WarningAltFilled,
+  info: InformationFilled,
+  success: CheckmarkFilled,
+  neutral: CircleDash,
+} as const;
 
 /**
  * TASK-0036 #1: one compact safety row (same level colours and icons as the one alert design, patterns/alerts.md):
@@ -81,19 +123,58 @@ function SafetyRow({
 export default function SafetyStrip(props: SafetyStripProps) {
   const { t } = useTranslation();
   const show = useShowButton();
-  const { allergies, criticalResults, flags, patientUuid, chartBasePath, criticalCodes, offlineSince, newPatient, allergyStatus, onAddAllergy } = props;
-  const loading = allergies.isLoading || criticalResults.isLoading || flags.isLoading;
+  const {
+    allergies,
+    criticalResults,
+    flags,
+    patientUuid,
+    chartBasePath,
+    criticalCodes,
+    offlineSince,
+    newPatient,
+    allergyStatus,
+    allergyStatusLoading,
+    onAddAllergy,
+  } = props;
+  // TASK-0049 (cold path): allergies (with their status) and critical results paint as soon as they answer; patient
+  // flags often come in a later round trip (7th request on HTTP/1.1) and fill their own reserved row at the end of the
+  // card, so nothing above them moves when they arrive.
+  // The status only decides how an EMPTY list reads ("No known allergies" vs "Allergies not recorded"): recorded
+  // allergies paint without it.
+  const statusPending = Boolean(allergyStatusLoading) && (allergies.data?.length ?? 0) === 0;
+  const loading = allergies.isLoading || statusPending || criticalResults.isLoading;
+  const flagsLoading = flags.isLoading;
   const failed = allergies.error || criticalResults.error || flags.error;
   const slow = useSlowFlag(loading && !failed);
   const flagWord = useFlagWord();
+  const config = useConfig<AgenticConfig>();
+  const ackPath = config?.criticalAck?.path;
+  const served = useCriticalAcks(props.acks ? '' : patientUuid, ackPath);
+  const acks = props.acks ?? served;
+  const ackReady = Boolean(acks.data) && !acks.error;
+  const [acking, setAcking] = useState<CriticalTestRow | null>(null);
+  const ackWord = useAckWord();
 
   // TASK-0036 #2: severity as word + icon (AlertBadge), never colour only. "Critical" stays a lab-result word.
   const severityBadge = (a: AllergyItem) => {
-    const level = a.severity === 'severe' ? 'critical' : a.severity === 'moderate' ? 'warning' : a.severity === 'mild' ? 'neutral' : undefined;
+    const level =
+      a.severity === 'severe'
+        ? 'critical'
+        : a.severity === 'moderate'
+          ? 'warning'
+          : a.severity === 'mild'
+            ? 'neutral'
+            : undefined;
     return level ? <AlertBadge level={level}>{severityWord(a.severity)}</AlertBadge> : null;
   };
   const severityWord = (s: Severity) =>
-    s === 'severe' ? t('severe', 'Severe') : s === 'moderate' ? t('moderate', 'Moderate') : s === 'mild' ? t('mild', 'Mild') : '';
+    s === 'severe'
+      ? t('severe', 'Severe')
+      : s === 'moderate'
+        ? t('moderate', 'Moderate')
+        : s === 'mild'
+          ? t('mild', 'Mild')
+          : '';
 
   const retryAll = () => {
     allergies.error && allergies.retry();
@@ -114,11 +195,29 @@ export default function SafetyStrip(props: SafetyStripProps) {
       />
     );
   } else if (loading) {
+    // BUG-0087: the placeholder has the geometry of a typical strip (allergy row, critical-results line, flags line:
+    // three 44 px rows), so the sections below do not jump when it paints. The slow note goes inside the first row.
     body = (
-      <>
-        <SectionSkeleton lines={2} label={t('loadingSafety', 'Loading allergies and alerts…')} />
-        {slow ? <Alert level="info" role="status" title={t('loadingSafety', 'Loading allergies and alerts…')} /> : null}
-      </>
+      <div
+        className={styles.skeletonRows}
+        aria-busy="true"
+        aria-label={t('loadingSafety', 'Loading allergies and alerts…')}
+        role="status"
+        data-testid="section-skeleton"
+      >
+        {[0, 1, 2].map((i) => (
+          <div key={i} className={styles.row} data-level="neutral">
+            <Skeleton width={20} height={20} radius="50%" />
+            <div className={styles.rowHead}>
+              {i === 0 && slow ? (
+                <p className={styles.okLine}>{t('loadingSafety', 'Loading allergies and alerts…')}</p>
+              ) : (
+                <Skeleton width={`${78 - i * 16}%`} height={14} />
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
     );
   } else {
     const list = allergies.data ?? [];
@@ -126,19 +225,37 @@ export default function SafetyStrip(props: SafetyStripProps) {
     const severe = list.filter((a) => a.severity === 'severe' || a.highCriticality);
     const rest = list.filter((a) => !severe.includes(a));
     const shown = [...severe, ...rest.slice(0, Math.max(0, MAX_ALLERGIES_SHOWN - severe.length))];
-    const crit = criticalResults.data ?? [];
+    // TASK-0039 #5: one row per test; acknowledged tests leave the fold (a quiet line says who and when)
+    // TASK-0039 #14: BMI is a category (Obese, Underweight), never a "critical result", even when the server flags it
+    const bmiConcept = config?.vitals?.bmi;
+    const rows = oneRowPerTest((criticalResults.data ?? []).filter((o) => !bmiConcept || o.conceptUuid !== bmiConcept));
+    const isAcked = (r: CriticalTestRow) => ackReady && r.obsIds.every((id) => (acks.data![id] ?? []).length > 0);
+    const crit = rows.filter((r) => !isAcked(r));
+    const acked = rows.filter(isAcked);
     const flagList = flags.data ?? [];
+    const firstWords = crit.length
+      ? `${crit[0].name} ${crit[0].value}, ${flagWord(flagLevel(crit[0].interpretationCode, criticalCodes))}`
+      : '';
     const announce = crit.length
-      ? t('criticalAnnounce', '{{count}} critical result: {{first}}', {
-          count: crit.length,
-          first: `${crit[0].name} ${crit[0].value}, ${flagWord(flagLevel(crit[0].interpretationCode, criticalCodes))}`,
-        })
+      ? crit.length === 1
+        ? t('criticalAnnounceOne', '1 critical result: {{first}}', { first: firstWords })
+        : t('criticalAnnounceN', '{{count}} critical results. First: {{first}}', {
+            count: crit.length,
+            first: firstWords,
+          })
       : '';
 
     body = (
       <>
         {newPatient ? (
-          <SafetyRow level="info" title={<p className={styles.okLine}>{t('newPatient', 'New patient. No history yet. Start by recording allergies and vitals.')}</p>} />
+          <SafetyRow
+            level="info"
+            title={
+              <p className={styles.okLine}>
+                {t('newPatient', 'New patient. No history yet. Start by recording allergies and vitals.')}
+              </p>
+            }
+          />
         ) : null}
 
         {list.length === 0 && allergyStatus === 'none' ? (
@@ -161,7 +278,11 @@ export default function SafetyStrip(props: SafetyStripProps) {
             title={<h3 className={styles.subheading}>{t('allergiesNotRecorded', 'Allergies not recorded')}</h3>}
             action={
               show('allergy.add') ? (
-                <Button variant="moss" size="sm" onClick={onAddAllergy ?? (() => navigate({ to: phonePatientPath(patientUuid, 'allergies') }))}>
+                <Button
+                  variant="moss"
+                  size="sm"
+                  onClick={onAddAllergy ?? (() => navigate({ to: phonePatientPath(patientUuid, 'allergies') }))}
+                >
                   {t('record', 'Record')}
                 </Button>
               ) : undefined
@@ -173,7 +294,12 @@ export default function SafetyStrip(props: SafetyStripProps) {
             word={t('allergyAlert', 'Allergy alert')}
             action={
               onAddAllergy ? (
-                <Button variant="secondary" size="sm" onClick={onAddAllergy} aria-label={t('addAllergy', 'Add allergy')}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={onAddAllergy}
+                  aria-label={t('addAllergy', 'Add allergy')}
+                >
                   {t('add', 'Add')}
                 </Button>
               ) : undefined
@@ -190,7 +316,13 @@ export default function SafetyStrip(props: SafetyStripProps) {
                 <li
                   key={a.id}
                   className={styles.item}
-                  aria-label={[t('allergyWord', 'Allergy'), a.allergen, severityWord(a.severity).toLowerCase(), a.highCriticality ? t('highRisk', 'High risk').toLowerCase() : '', a.reactions.join(', ').toLowerCase()]
+                  aria-label={[
+                    t('allergyWord', 'Allergy'),
+                    a.allergen,
+                    severityWord(a.severity).toLowerCase(),
+                    a.highCriticality ? t('highRisk', 'High risk').toLowerCase() : '',
+                    a.reactions.join(', ').toLowerCase(),
+                  ]
                     .filter(Boolean)
                     .join(', ')}
                 >
@@ -198,7 +330,9 @@ export default function SafetyStrip(props: SafetyStripProps) {
                   {severityBadge(a) || a.highCriticality ? (
                     <span className={styles.badges}>
                       {severityBadge(a)}
-                      {a.highCriticality ? <AlertBadge level="critical">{t('highRisk', 'High risk')}</AlertBadge> : null}
+                      {a.highCriticality ? (
+                        <AlertBadge level="critical">{t('highRisk', 'High risk')}</AlertBadge>
+                      ) : null}
                     </span>
                   ) : null}
                   {a.reactions.length ? (
@@ -212,7 +346,7 @@ export default function SafetyStrip(props: SafetyStripProps) {
             </ul>
             {list.length > shown.length ? (
               <ConfigurableLink className={styles.link} to={phonePatientPath(patientUuid, 'allergies')}>
-                {t('viewAllAllergies', 'View all {{count}} allergies', { count: list.length })}
+                {t('viewAllAllergies', 'View all {{count}} allergies', { defaultValue_one: 'View {{count}} allergy', count: list.length })}
               </ConfigurableLink>
             ) : null}
           </SafetyRow>
@@ -223,23 +357,32 @@ export default function SafetyStrip(props: SafetyStripProps) {
             {announce}
           </div>
         ) : null}
-        {crit.length === 0 ? (
+        {crit.length === 0 && acked.length === 0 ? (
           // TASK-0036 #1: reassurance costs one line, not an alert-sized box
           <SafetyRow
             level="success"
             title={
               <>
                 <h3 className={styles.visuallyHidden}>{t('criticalResults', 'Critical results')}</h3>
-                <span className={styles.okLine}>{t('noCriticalInWindow', 'No critical results in the last {{hours}} h.', { hours: props.criticalWindowHours ?? 72 })}</span>
+                <span className={styles.okLine}>
+                  {t('noCriticalInWindow', 'No critical results in the last {{hours}} h.', {
+                    hours: props.criticalWindowHours ?? 72,
+                  })}
+                </span>
               </>
             }
           />
-        ) : (
-          <Alert level="critical" title={<h3 className={styles.subheading}>{t('criticalResults', 'Critical results')}</h3>}>
+        ) : crit.length === 0 ? null : (
+          <Alert
+            level="critical"
+            title={<h3 className={styles.subheading}>{t('criticalResults', 'Critical results')}</h3>}
+          >
             <ul className={styles.list}>
               {crit.map((o) => (
                 <li key={o.id} className={styles.item}>
-                  {o.name} {formatValueUnit(o.value, o.unit)} ·{' '}
+                  {/* TASK-0038 #12: "×10³/µL" on screen, the unit in words for screen readers (display only) */}
+                  {o.name} <span aria-hidden="true">{formatValueDisplayUnit(o.value, o.unit)}</span>
+                  <span className={styles.visuallyHidden}>{spokenValueUnit(o.value, o.unit)}</span> ·{' '}
                   <strong>{flagWord(flagLevel(o.interpretationCode, criticalCodes))}</strong> ·{' '}
                   {formatClinicalDateTime(o.effective, t)}
                   {o.later ? (
@@ -247,11 +390,36 @@ export default function SafetyStrip(props: SafetyStripProps) {
                     <span className={styles.later}>
                       {' · '}
                       {t('criticalLater', 'later {{value}} ({{flag}}) at {{when}}', {
-                        value: formatValueUnit(o.later.value, o.later.unit),
+                        value: formatValueDisplayUnit(o.later.value, o.later.unit),
                         flag: flagWord(flagLevel(o.later.interpretationCode, criticalCodes)) || t('normal', 'Normal'),
                         when: formatClinicalDateTime(o.later.effective, t),
                         interpolation: { escapeValue: false },
                       })}
+                    </span>
+                  ) : null}
+                  {o.obsIds.length > 1 ? (
+                    <span className={styles.later}>
+                      {' · '}
+                      {t('criticalAlsoEarlier', '{{count}} more critical in the window', {
+                        count: o.obsIds.length - 1,
+                      })}
+                    </span>
+                  ) : null}
+                  {ackReady ? (
+                    <span className={styles.ackAction}>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setAcking(o)}
+                        aria-haspopup="dialog"
+                        aria-label={t('acknowledgeNamed', 'Acknowledge {{name}} {{value}}', {
+                          name: o.name,
+                          value: o.value,
+                          interpolation: { escapeValue: false },
+                        })}
+                      >
+                        {t('acknowledge', 'Acknowledge')}
+                      </Button>
                     </span>
                   ) : null}
                 </li>
@@ -259,6 +427,32 @@ export default function SafetyStrip(props: SafetyStripProps) {
             </ul>
           </Alert>
         )}
+        {acked.length ? (
+          <SafetyRow
+            level="success"
+            title={
+              <ul className={styles.ackedList} aria-label={t('acknowledgedCritical', 'Acknowledged critical results')}>
+                {acked.map((o) => {
+                  const a = (acks.data![o.id] ?? [])[0];
+                  return (
+                    <li key={o.id} className={styles.okLine}>
+                      {t('ackedLine', '{{name}} {{value}} acknowledged{{by}} · {{when}} · {{what}}', {
+                        name: o.name,
+                        value: formatValueDisplayUnit(o.value, o.unit),
+                        by: a?.by
+                          ? ` ${t('byName', 'by {{name}}', { name: a.by, interpolation: { escapeValue: false } })}`
+                          : '',
+                        when: a?.at ? formatClinicalDateTime(a.at, t) : '',
+                        what: ackWord(a?.action ?? 'REVIEWED'),
+                        interpolation: { escapeValue: false },
+                      })}
+                    </li>
+                  );
+                })}
+              </ul>
+            }
+          />
+        ) : null}
         {offlineSince ? (
           <Alert
             level="info"
@@ -268,7 +462,16 @@ export default function SafetyStrip(props: SafetyStripProps) {
           />
         ) : null}
 
-        {flagList.length ? (
+        {flagsLoading ? (
+          <SafetyRow
+            level="neutral"
+            title={
+              <span className={styles.okLine} aria-busy="true" data-testid="flags-loading">
+                {t('loadingFlags', 'Checking patient flags…')}
+              </span>
+            }
+          />
+        ) : flagList.length ? (
           <Alert level="warning" title={<h3 className={styles.subheading}>{t('patientFlags', 'Patient flags')}</h3>}>
             <ul className={styles.list}>
               {flagList.map((f) => (
@@ -278,6 +481,15 @@ export default function SafetyStrip(props: SafetyStripProps) {
               ))}
             </ul>
           </Alert>
+        ) : props.keepFlagsRow ? (
+          <SafetyRow
+            level="neutral"
+            title={
+              <span className={styles.okLine} data-testid="flags-none">
+                {t('noPatientFlags', 'No patient flags')}
+              </span>
+            }
+          />
         ) : null}
       </>
     );
@@ -290,6 +502,15 @@ export default function SafetyStrip(props: SafetyStripProps) {
         {t('safetyAlerts', 'Safety alerts')}
       </h2>
       <div className={styles.card}>{body}</div>
+      <AcknowledgeSheet
+        target={acking}
+        onClose={() => setAcking(null)}
+        criticalCodes={criticalCodes}
+        ackPath={ackPath}
+        onChanged={() => acks.retry?.()}
+        onAcknowledge={props.onAcknowledge && acking ? (_x, a, n) => props.onAcknowledge!(acking, a, n) : undefined}
+        onUndoAcknowledge={props.onUndoAcknowledge}
+      />
     </section>
   );
 }

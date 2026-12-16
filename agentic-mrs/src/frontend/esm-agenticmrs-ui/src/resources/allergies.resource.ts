@@ -20,8 +20,9 @@ import { useTrackedSWR } from './use-tracked-swr';
 // GET shows it, but webservices.rest 3.6.0 offers no way to SET it (allergyStatus is read-only; verified live), so
 // the phone shows the recorded status and does not offer the action (harness/board/DEFERRED.md, W-15).
 
-export type AllergenType = 'DRUG' | 'FOOD' | 'ENVIRONMENT';
-export const ALLERGEN_TYPES: ReadonlyArray<AllergenType> = ['DRUG', 'FOOD', 'ENVIRONMENT'];
+// TASK-0038 #17: OTHER is the fourth FHIR/O3 allergen type (latex, contrast, ...), chosen by the clinician for free text
+export type AllergenType = 'DRUG' | 'FOOD' | 'ENVIRONMENT' | 'OTHER';
+export const ALLERGEN_TYPES: ReadonlyArray<AllergenType> = ['DRUG', 'FOOD', 'ENVIRONMENT', 'OTHER'];
 export type AllergySeverity = 'mild' | 'moderate' | 'severe';
 
 export interface AllergenOption {
@@ -81,9 +82,12 @@ export function mapAllergyStatus(raw: { allergyStatus?: string } | undefined): A
 }
 
 /** The patient's recorded allergy status (REST; FHIR has no "no known allergies" marker). */
+/** TASK-0049: shared by the hook and the summary's early start. */
+export const allergyStatusUrl = (patientUuid: string) => `${restBaseUrl}/patient/${patientUuid}?v=custom:(uuid,allergyStatus)`;
+
 export function useAllergyStatus(patientUuid: string) {
   return useTrackedSWR<{ allergyStatus?: string }, AllergyStatus>(
-    patientUuid ? `${restBaseUrl}/patient/${patientUuid}?v=custom:(uuid,allergyStatus)` : null,
+    patientUuid ? allergyStatusUrl(patientUuid) : null,
     mapAllergyStatus,
   );
 }
@@ -122,8 +126,8 @@ export function allergyDraftUnchanged(a: AllergyDraft, b: AllergyDraft): boolean
   return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
 }
 
-/** REST body for POST /patient/{uuid}/allergy (verified live). */
-export function buildAllergyPayload(d: AllergyDraft, cfg: EditingConfig) {
+/** REST body for POST /patient/{uuid}/allergy (verified live). `uuid`: TASK-0052 client uuid, new allergies only. */
+export function buildAllergyPayload(d: AllergyDraft, cfg: EditingConfig, uuid?: string) {
   const other = cfg.otherNonCodedConceptUuid;
   const allergen = d.allergen
     ? { allergenType: d.allergen.type, codedAllergen: { uuid: d.allergen.uuid } }
@@ -133,6 +137,7 @@ export function buildAllergyPayload(d: AllergyDraft, cfg: EditingConfig) {
     reactions.push({ reaction: { uuid: other }, reactionNonCoded: d.otherReaction.trim() });
   }
   return {
+    ...(uuid ? { uuid } : {}),
     allergen,
     severity: { uuid: cfg.allergySeverityConceptUuids[d.severity!] },
     ...(d.comment?.trim() ? { comment: d.comment.trim() } : {}),

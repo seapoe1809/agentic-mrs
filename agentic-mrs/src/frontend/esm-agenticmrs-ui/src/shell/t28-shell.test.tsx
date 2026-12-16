@@ -322,11 +322,11 @@ describe('Add to queue from the patient', () => {
     expect(posts[0][1].body).toMatchObject({ visit: { uuid: 'v1' }, queueEntry: { queue: { uuid: 'q1' }, status: { uuid: 's-wait' }, priority: { uuid: 'p1' }, patient: { uuid: P1 } } });
   });
 
-  it('sheet: already queued -> says where, no add button', async () => {
+  it('sheet: already queued -> the hand-off sheet (TASK-0039 #4), no add button', async () => {
     queueFetch([{ uuid: 'e1', status: { uuid: 's-wait', display: 'Waiting' }, queue: { uuid: 'q1', display: 'Triage' }, patient: { uuid: P1, display: 'Asha Example' } }]);
     renderInApp(fresh(<AddToQueueFor patientUuid={P1} onClose={jest.fn()} />));
-    expect(await screen.findByText('Already in Triage: Waiting.')).toBeInTheDocument();
-    const sheet = screen.getByRole('dialog', { name: 'Add to queue' });
+    const sheet = await screen.findByRole('dialog', { name: 'Send to another queue' });
+    expect(within(sheet).getByText(/Now: Triage · Waiting/)).toBeInTheDocument();
     expect(within(sheet).getByText('Asha Example')).toBeInTheDocument(); // name from the cached patient record
     expect(within(sheet).queryByRole('button', { name: 'Add to queue' })).not.toBeInTheDocument();
   });

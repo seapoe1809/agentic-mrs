@@ -11,7 +11,9 @@ import { useTranslation } from '../utils/i18n';
 // BUG-0016 (stopgap): when the server refuses a form's encounter, the O3 form engine shows the server's message, and
 // openmrs-core sends untranslated message keys ("error.value.outOfRange.high"). These map the keys to plain words.
 // No limits are written here: the server (concept absolute range) still decides; this only explains its refusal.
-const KEYS = ['error.value.outOfRange.high', 'error.value.outOfRange.low'] as const;
+// BUG-0059: "Failed to fetch" is the browser's text when the request never reached the server (connection lost while
+// the phone still thought it was online). Shown in the engine's save-error toast; reworded to say what to do.
+const KEYS = ['error.value.outOfRange.high', 'error.value.outOfRange.low', 'Failed to fetch'] as const;
 
 export type FormErrorKey = (typeof KEYS)[number];
 
@@ -26,6 +28,7 @@ export function usePlainFormErrors(): Record<FormErrorKey, string> {
       'formErrOutOfRangeLow',
       'Not saved: a number is lower than this field allows. Check the numbers you typed and try again.',
     ),
+    'Failed to fetch': t('formErrNoConnection', "Not saved: saving needs a connection. Your answers stay here. Tap Save again when you're back online."),
   };
 }
 
@@ -48,16 +51,17 @@ export function usePlainFormErrorsInPage(active: boolean, root: () => Node | nul
   const words = usePlainFormErrors();
   const high = words['error.value.outOfRange.high'];
   const low = words['error.value.outOfRange.low'];
+  const net = words['Failed to fetch'];
   useEffect(() => {
     const node = root();
     if (!active || !node || typeof MutationObserver === 'undefined') {
       return undefined;
     }
-    const w = { 'error.value.outOfRange.high': high, 'error.value.outOfRange.low': low };
+    const w = { 'error.value.outOfRange.high': high, 'error.value.outOfRange.low': low, 'Failed to fetch': net };
     const fix = (n: Node) => {
       if (n.nodeType === Node.TEXT_NODE) {
         const v = n.nodeValue ?? '';
-        if (v.includes('error.value.')) {
+        if (v.includes('error.value.') || v.includes('Failed to fetch')) {
           const next = plainFormErrorText(v, w);
           if (next !== v) {
             n.nodeValue = next;
@@ -79,5 +83,5 @@ export function usePlainFormErrorsInPage(active: boolean, root: () => Node | nul
     obs.observe(node, { childList: true, subtree: true, characterData: true });
     return () => obs.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, high, low]);
+  }, [active, high, low, net]);
 }

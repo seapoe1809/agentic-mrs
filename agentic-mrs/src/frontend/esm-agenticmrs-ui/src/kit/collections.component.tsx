@@ -25,14 +25,20 @@ export function ChipFilter<K extends string>({
   value,
   onChange,
   label,
+  wrap,
+  after,
 }: {
   options: Array<ChipOption<K>>;
   value: K;
   onChange: (key: K) => void;
   label: string;
+  /** TASK-0038 #14 (additive): chips wrap onto more rows instead of scrolling sideways (every option visible). */
+  wrap?: boolean;
+  /** TASK-0038 #14 (additive): one extra control at the end of the row (e.g. "Show all"). */
+  after?: React.ReactNode;
 }) {
   return (
-    <div className={styles.chipScroller} role="group" aria-label={label}>
+    <div className={wrap ? styles.chipWrapRow : styles.chipScroller} role="group" aria-label={label}>
       {options.map((o) => (
         <button
           key={o.key}
@@ -48,6 +54,7 @@ export function ChipFilter<K extends string>({
           {o.count !== undefined ? <span className={styles.chipNum}>{o.count}</span> : null}
         </button>
       ))}
+      {after}
     </div>
   );
 }
@@ -126,12 +133,33 @@ interface ListRowProps {
 }
 
 /** Dense list row (Smoother .list-row): avatar square, two lines, right-aligned time/value. The whole row is one target. */
+/**
+ * BUG-0038: let long names wrap at "/" (combination drugs, "Oxycodone/Acetaminophen") instead of mid-word.
+ * Inserts a <wbr> after each slash; text content, copy/paste and screen-reader output are unchanged.
+ */
+export function breakAtSlash(text: React.ReactNode): React.ReactNode {
+  if (typeof text !== 'string' || !text.includes('/')) {
+    return text;
+  }
+  const parts = text.split('/');
+  return parts.map((part, i) => (
+    <React.Fragment key={i}>
+      {part}
+      {i < parts.length - 1 ? (
+        <>
+          /<wbr />
+        </>
+      ) : null}
+    </React.Fragment>
+  ));
+}
+
 export function ListRow({ lead, title, subtitle, end, endSub, extra, onClick, href, ariaLabel, trailing, trailingSide, id, highlight }: ListRowProps) {
   const inner = (
     <>
       {lead}
       <span className={styles.meta}>
-        <b>{title}</b>
+        <b>{breakAtSlash(title)}</b>
         {subtitle ? <span>{subtitle}</span> : null}
       </span>
       {end !== undefined || endSub !== undefined ? (
@@ -241,25 +269,104 @@ export function SwitchRow({ label, checked, onChange }: { label: React.ReactNode
   );
 }
 
-/** Segmented single choice (radio group semantics). */
+/**
+ * BUG-0088: rough width (in em of the option text) that `labels` need to sit on ONE row as equal segments: every
+ * segment as wide as the longest word of any label (x 0.55 em, Inter 600) + 0.9 em side padding, plus gaps and track
+ * padding. Deliberately lean: it only nudges the layout into tidy rows of 2 (kit.scss `@container amrs-seg`); whether a
+ * label really fits is decided by the browser (flex wrap on each option's own min-content), so a low guess never cuts
+ * a word, and at 100 % text the controls stay on one row. Clamped to the range kit.scss has rules for.
+ */
+export const SEG_NEED_MIN = 6;
+export const SEG_NEED_MAX = 48;
+export function segNeedEm(labels: string[]): number {
+  const n = labels.length;
+  const longestWord = Math.max(0, ...labels.flatMap((l) => l.split(/\s+/).map((w) => Array.from(w).length)));
+  const need = n * (longestWord * 0.55 + 0.9) + Math.max(0, n - 1) * 0.3 + 0.6;
+  return Math.min(SEG_NEED_MAX, Math.max(SEG_NEED_MIN, Math.ceil(need)));
+}
+
+/**
+ * Segmented single choice (radio group semantics, WAI-ARIA APG radio group keys: one tab stop on the chosen option,
+ * arrows / Home / End move and choose).
+ * BUG-0088: equal segments that wrap instead of overflowing. Each option grows from 0 (equal widths) but never shrinks
+ * below its own longest word, and the row wraps when they do not fit, so the group is never wider than its card and a
+ * word is never cut. The group also sits in a size container (`.segBox`): when its width in em (its own text size, so
+ * it reacts to 200 % text whichever way the phone enlarges it) is below `data-need` (segNeedEm), options go 2 per row
+ * (or one per row when 2 do not fit) instead of a ragged 3 + 1.
+ */
 export function Segmented<K extends string>({
   options,
   value,
   onChange,
   label,
+  wrap,
 }: {
-  options: Array<{ key: K; label: string }>;
+  /** `lang` (BUG-0074, additive): an option named in its own language, e.g. { label: 'हिन्दी', lang: 'hi' } (WCAG 3.1.2). */
+  options: Array<{ key: K; label: string; lang?: string }>;
   value: K;
   onChange: (key: K) => void;
   label: string;
+  /** TASK-0041 #14 (additive): options wrap onto more lines instead of overflowing (200 % text, long names). */
+  wrap?: boolean;
 }) {
+  const chosen = options.findIndex((o) => o.key === value);
+  const tabStop = chosen >= 0 ? chosen : 0;
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const n = options.length;
+    if (!n) {
+      return;
+    }
+    const at = Math.max(0, options.findIndex((o) => o.key === value));
+    let next: number;
+    switch (e.key) {
+      case 'ArrowRight':
+      case 'ArrowDown':
+        next = (at + 1) % n;
+        break;
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        next = (at - 1 + n) % n;
+        break;
+      case 'Home':
+        next = 0;
+        break;
+      case 'End':
+        next = n - 1;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    const radios = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    radios[next]?.focus();
+    if (options[next].key !== value) {
+      onChange(options[next].key);
+    }
+  };
   return (
-    <div className={styles.segmented} role="radiogroup" aria-label={label}>
-      {options.map((o) => (
-        <button key={o.key} type="button" role="radio" aria-checked={o.key === value} className={styles.segOption} onClick={() => onChange(o.key)}>
-          {o.label}
-        </button>
-      ))}
+    <div className={styles.segBox}>
+      <div
+        className={wrap ? `${styles.segmented} ${styles.segWrap}` : styles.segmented}
+        role="radiogroup"
+        aria-label={label}
+        data-need={segNeedEm(options.map((o) => o.label))}
+        onKeyDown={onKeyDown}
+      >
+        {options.map((o, i) => (
+          <button
+            key={o.key}
+            type="button"
+            role="radio"
+            aria-checked={o.key === value}
+            tabIndex={i === tabStop ? 0 : -1}
+            className={styles.segOption}
+            lang={o.lang}
+            onClick={() => onChange(o.key)}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -274,7 +381,8 @@ export function ChoiceList<K extends string>({
   onChange,
   label,
 }: {
-  options: Array<{ key: K; label: string; sub?: string }>;
+  /** `badge` (TASK-0039, additive): an AlertBadge (icon + words) under the label, e.g. "Allergy: Penicillins". */
+  options: Array<{ key: K; label: string; sub?: string; badge?: React.ReactNode }>;
   value: K | undefined;
   onChange: (key: K) => void;
   label: string;
@@ -288,6 +396,7 @@ export function ChoiceList<K extends string>({
             <span className={styles.choiceText}>
               <span>{o.label}</span>
               {o.sub ? <small>{o.sub}</small> : null}
+              {o.badge ? <span className={styles.choiceBadge}>{o.badge}</span> : null}
             </span>
             <span className={styles.choiceMark} aria-hidden="true">
               {on ? '✓' : ''}

@@ -6,7 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React from 'react';
-import { render } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 
 function LocationProbe() {
@@ -22,4 +22,15 @@ export function renderInApp(ui: React.ReactElement, route = '/today') {
       <LocationProbe />
     </MemoryRouter>,
   );
+}
+
+/**
+ * BUG-0087: the summary's action dock shows a skeleton until the visit / queue / allergy facts answer, and ignores taps
+ * for DOCK_SETTLE_MS after its buttons change. Returns the named dock button once a real user could tap it.
+ */
+export async function findDockButton(name: string | RegExp): Promise<HTMLElement> {
+  const dock = await screen.findByRole('group', { name: 'Visit actions' });
+  await within(dock).findByRole('button', { name });
+  await waitFor(() => expect(screen.getByTestId('action-dock')).not.toHaveAttribute('data-settling'), { timeout: 2000 });
+  return within(screen.getByRole('group', { name: 'Visit actions' })).getByRole('button', { name });
 }

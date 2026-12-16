@@ -49,16 +49,20 @@
 // ---------------- new order ----------------
 .form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
   gap: 14px;
+  min-width: 0;
 }
 .pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); // BUG-0086
   gap: 10px;
   align-items: end;
 }
 .selectWrap {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
+  min-width: 0;
   gap: 6px;
 
   label {
@@ -68,6 +72,9 @@
 }
 .select {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
   min-height: 48px; // touch target
   padding: 0 14px;
   border: 0;
@@ -85,13 +92,28 @@
     box-shadow: inset 0 0 0 2px var(--danger);
   }
 }
+// Picked test / medicine / order set + "Change" (BUG-0089, same as summary-edit.scss .picked): the name may break
+// anywhere, the button keeps its word whole and drops under the name when both do not fit (200 % text).
 .picked {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 4px 10px;
   font: 600 16px / 1.35 var(--font-sans);
   color: var(--ink);
+
+  > :first-child {
+    flex: 1 1 12em;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  > button {
+    flex: none;
+    margin-left: auto;
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
 }
 .review {
   margin: 0;
@@ -177,6 +199,18 @@
 .orderMeta {
   color: var(--ink-3);
 }
+// BUG-0053: "Ordered by …" as its own inline text after the status badge (same look as before)
+.orderBy {
+  color: inherit;
+}
+// TASK-0038 #8: status badges lead the meta line; the row's control line holds actions only
+.orderStatus {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
 // "Was → Now" on the review card for a changed dose
 .changeWas {
   color: var(--ink-3);
@@ -204,4 +238,498 @@
 .allergyReactions {
   color: var(--ink-2);
   font-weight: 500;
+}
+
+// ---------------- TASK-0038 #15: "For the patient" (plain take-home instructions) ----------------
+.rx {
+  display: grid;
+  gap: 12px;
+}
+.rxList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.rxCard {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.rxName {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: break-word;
+}
+.rxInstruction {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.patientCopy {
+  display: flex;
+  justify-content: flex-end;
+  margin: 4px 0;
+}
+
+/* ---- TASK-0039 Lane A (allergy check, order card at 200 %, referral, eGFR) ---- */
+.allergyHitList {
+  margin: 4px 0 0;
+  padding-left: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.allergyReason {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+/* TASK-0039 #15: the New order card never runs past the screen at 200 % text: the card may shrink, and its tab rows
+   (Labs / Sets / Meds / Other, Routine / STAT) wrap to two rows instead of pushing the card wider. */
+.form {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+.form > div[role='radiogroup'] {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.6em), 1fr));
+  border-radius: 24px;
+}
+
+// ---- Lane B, TASK-0039 #6: Immunizations screen (schedule rows, multi-select Give sheet) ----
+.immSummary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.immForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
+  gap: 14px;
+}
+.immGroup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+
+  > legend {
+    margin-bottom: 6px;
+    padding: 0;
+    color: var(--ink-2);
+    font: 600 var(--fs-sm) / 1.3 var(--font-sans);
+  }
+}
+.immPickList {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.immPickItem {
+  display: grid;
+  gap: 6px;
+}
+.immPick {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  background: var(--surface, transparent);
+  color: var(--ink);
+  font: 500 var(--fs-md) / 1.3 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+
+  &[aria-checked='true'] {
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow:
+      0 0 0 2px var(--bg),
+      0 0 0 5px var(--focus);
+  }
+}
+.immBox {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+  border: 2px solid var(--ink-2);
+  border-radius: 6px;
+  font-weight: 700;
+
+  [aria-checked='true'] > & {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent, #fff);
+  }
+}
+.immPickText {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  small {
+    color: var(--ink-2);
+    font: 400 var(--fs-sm) / 1.3 var(--font-sans);
+  }
+}
+.immVaccine {
+  margin-bottom: 12px;
+}
+.immVaccineName {
+  margin: 8px 4px 4px;
+  color: var(--ink);
+  font: 600 var(--fs-md) / 1.3 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.immCount {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+// ---- Lane B, TASK-0039 #10: visit card summary (diagnoses, note preview, orders, count links) and note sheet ----
+.lbLine {
+  margin: 0;
+  color: var(--ink);
+  font: 400 var(--fs-sm) / 1.4 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.lbLabel {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.lbLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.lbNote {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+
+  dt {
+    color: var(--ink);
+    font: 600 var(--fs-md) / 1.3 var(--font-sans);
+  }
+  dd {
+    margin: 2px 0 0;
+    color: var(--ink);
+    font: 400 var(--fs-md) / 1.45 var(--font-sans);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+.lbNoteText {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+// TASK-0040: under a critical test in Results: "Not acknowledged yet" + Acknowledge, or the acknowledged line.
+// A sibling row of the test's button (never inside it); the sm button keeps its 48 px hit area (kit.scss).
+.ackLine {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 48px;
+  padding: 0 16px 10px 16px;
+}
+
+// TASK-0040: order set lines that are not orders: calculated (eGFR) and not orderable here (greyed, words say why)
+.setItemInfo,
+.setItemMissing {
+  color: var(--ink-2) !important;
+}
+.setItemMissing span:first-child {
+  text-decoration: none;
+  font-style: italic;
+}
+
+// TASK-0041 Lane A #4/#10: "Problems: …" / "Programs: …" lines in the summary header card (full width, 48 px rows,
+// key in bold so colour is never the only signal; the value wraps, never cut).
+.t41aHeadLines {
+  flex-basis: 100%;
+  display: grid;
+  margin-top: 2px;
+}
+.t41aHeadLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  background: none;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.t41aHeadLine:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.t41aHeadKey {
+  flex: none;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.t41aHeadVal {
+  // at large text the value drops under the key instead of shrinking to one word per line
+  flex: 1 1 14em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.t41aHeadMore {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.t41aHeadChevron {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 20px;
+  line-height: 1;
+}
+
+// TASK-0041 Lane A #9: records as buttons (in-app viewer), caption on 2 lines, viewer with pinch zoom / PDF frame.
+.t41aThumbBtn {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  min-height: 48px;
+}
+.t41aThumbCap {
+  font: 500 var(--fs-sm) / 1.3 var(--font-sans);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.t41aViewer {
+  display: grid;
+  gap: 10px;
+}
+.t41aZoom {
+  overflow: auto;
+  touch-action: pinch-zoom pan-x pan-y;
+  max-height: 70vh;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+}
+.t41aPdf {
+  width: 100%;
+  height: 70vh;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.t41aRecordsHint {
+  margin: 0 0 8px;
+}
+
+// TASK-0041 #5 (built in Lane A): medicine review strip + sheet
+.t41aReviewStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 48px;
+  padding: 4px 12px;
+}
+// BUG-0057: the summary's review control sits in the Medicines head row (no extra block under the list)
+.t42ReviewHead {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.t41aReview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  > * {
+    min-width: 0;
+  }
+}
+.t41aReviewCard {
+  display: grid;
+  gap: 8px;
+}
+.t41aReviewName {
+  margin: 0;
+  font: 600 var(--fs-md) / 1.3 var(--font-sans);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.t41aReviewHead {
+  margin: 8px 0 0;
+  font: 600 var(--fs-md) / 1.3 var(--font-sans);
+  color: var(--ink);
+}
+
+// TASK-0041 Lane A #8: discharge summary "course" box
+.t41aCourse {
+  width: 100%;
+  min-height: 96px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--ink);
+  font: 400 16px / 1.45 var(--font-sans);
+  resize: vertical;
+}
+.t41aPdfCard {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 12px;
+  align-items: center;
+  padding: 12px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.t41aPdfCard > span {
+  aspect-ratio: 1;
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+}
+
+// TASK-0042 Lane B #9: order-set members as tick rows (48 px, the whole row is the target; name + "Last: …" wrap at
+// 200 %, the tick is a real checkbox so the state is said in words by screen readers, never colour only).
+.t42bSetPick {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--touch);
+  padding: 10px 0;
+  border-top: 1px solid var(--hairline);
+  cursor: pointer;
+
+  input {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    margin: 1px 0 0;
+    accent-color: var(--accent);
+  }
+}
+.t42bSetPickText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- TASK-0042 Lane A (prefix t42a): ward round, discharge checklist, discharge summary, inpatient line ---------- */
+.t42aRound {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.t42aActions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 8px;
+}
+.t42aActions > button {
+  min-height: 48px;
+}
+.t42aChecklist {
+  display: grid;
+  gap: 8px;
+}
+.t42aChecklist ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.t42aChecklist li {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 48px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+.t42aChecklist li > button {
+  min-height: 48px;
+}
+.t42aCheckMark {
+  font-weight: 700;
+  text-align: center;
+  color: var(--ink);
+}
+.t42aDischargeBox {
+  display: grid;
+  gap: 8px;
+}
+.t42aDischargeBox > button {
+  min-height: 48px;
+}
+.t42aStayBadges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: 6px;
+}
+.t42aAdmitForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
+  gap: 12px;
+}
+@media (max-width: 360px) {
+  .t42aChecklist li {
+    grid-template-columns: 20px 1fr;
+  }
+  .t42aChecklist li > button {
+    grid-column: 2;
+    justify-self: start;
+  }
 }

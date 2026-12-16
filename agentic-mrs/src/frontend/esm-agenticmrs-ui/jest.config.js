@@ -22,5 +22,9 @@ module.exports = {
     '^react-i18next$': '<rootDir>/__mocks__/react-i18next.js',
   },
   setupFilesAfterEnv: ['<rootDir>/tools/setup-tests.ts'],
+  // BUG-0087 (flaky suite): the longest user-event journeys (order taps, AI note draft, lab flags) take 2.5-3.2 s on an
+  // idle machine; with the e2e browser or a second suite on the same CPU they passed jest's 5 s default, and the timed-out
+  // test's still-running typing then broke the next test in the file. A budget, not a retry: a hung test still fails.
+  testTimeout: 15000,
   testPathIgnorePatterns: ['/node_modules/', '/dist/'],
 };

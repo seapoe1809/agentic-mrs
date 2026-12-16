@@ -80,6 +80,11 @@
       "where": "Summary, Notes"
     },
     {
+      "id": "record.delete",
+      "label": "Delete record (attachment)",
+      "where": "Records"
+    },
+    {
       "id": "vitals.record",
       "label": "Record vitals",
       "where": "Summary"
@@ -344,6 +349,7 @@
         "medicine.stop": 1,
         "contact.edit": 1,
         "record.add": 1,
+        "record.delete": 1,
         "vitals.record": 1,
         "vitals.save": 1,
         "note.write": 1,

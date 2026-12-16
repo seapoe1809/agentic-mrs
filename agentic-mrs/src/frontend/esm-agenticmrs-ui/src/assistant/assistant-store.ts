@@ -30,6 +30,8 @@ export interface ChatMessage {
   patientUuid?: string;
   /** Answered by the on-phone rules because the gateway failed. */
   fallback?: boolean;
+  /** TASK-0038 #6: read-only links under an app answer (open a list of this chart; no write). */
+  links?: Array<{ label: string; to: string }>;
 }
 
 interface UiState {

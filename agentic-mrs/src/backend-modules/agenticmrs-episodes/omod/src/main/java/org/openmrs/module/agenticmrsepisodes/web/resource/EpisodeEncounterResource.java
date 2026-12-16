@@ -42,7 +42,8 @@ import org.openmrs.module.webservices.rest.web.response.ResponseException;
         supportedOpenmrsVersions = { "2.0.* - 9.*" })
 public class EpisodeEncounterResource extends DataDelegatingCrudResource<EpisodeEncounter> {
 
-	private EpisodeEncounterService service() {
+	// protected (not private) so unit tests can supply a stub service and lookups without a running context
+	protected EpisodeEncounterService service() {
 		return Context.getService(EpisodeEncounterService.class);
 	}
 
@@ -131,24 +132,50 @@ public class EpisodeEncounterResource extends DataDelegatingCrudResource<Episode
 	}
 
 	// SEC[P2|AUDIT|SEC-0762]: reads of a patient's episode links (PHI) are not written to an access audit log; add with W-20 (audit log) before production
+	/**
+	 * Item 16 (TASK-0038): {@code includeAll=true} (standard OpenMRS REST convention) also returns voided links, so a
+	 * note moved between episodes shows its history (voided, voidedBy, dateVoided, voidReason, dateCreated in a
+	 * custom rep). Same privileges as the default search (service @Authorized). Default is unchanged.
+	 */
 	@Override
 	protected NeedsPaging<EpisodeEncounter> doSearch(RequestContext context) {
-		String patientUuid = context.getParameter("patient");
-		String episodeUuid = context.getParameter("episode");
-		String encounterUuid = context.getParameter("encounter");
-		List<EpisodeEncounter> result;
-		if (episodeUuid != null) {
-			PatientProgram pp = Context.getProgramWorkflowService().getPatientProgramByUuid(episodeUuid);
-			result = pp == null ? Collections.<EpisodeEncounter> emptyList() : service().getByEpisode(pp);
-		} else if (encounterUuid != null) {
-			Encounter enc = Context.getEncounterService().getEncounterByUuid(encounterUuid);
-			result = enc == null ? Collections.<EpisodeEncounter> emptyList() : service().getByEncounter(enc);
-		} else if (patientUuid != null) {
-			Patient p = Context.getPatientService().getPatientByUuid(patientUuid);
-			result = p == null ? Collections.<EpisodeEncounter> emptyList() : service().getByPatient(p);
-		} else {
-			throw new IllegalRequestException("one of patient, episode or encounter is required");
-		}
+		List<EpisodeEncounter> result = search(context.getParameter("patient"), context.getParameter("episode"),
+		    context.getParameter("encounter"), includeVoided(context.getIncludeAll()));
 		return new NeedsPaging<EpisodeEncounter>(result, context);
+	}
+
+	/** includeAll is a Boolean on RequestContext; only an explicit true includes voided links. */
+	static boolean includeVoided(Boolean includeAll) {
+		return Boolean.TRUE.equals(includeAll);
+	}
+
+	/** Search dispatch, separated from RequestContext so it is unit-testable without a running context. */
+	List<EpisodeEncounter> search(String patientUuid, String episodeUuid, String encounterUuid, boolean includeVoided) {
+		if (episodeUuid != null) {
+			PatientProgram pp = findEpisode(episodeUuid);
+			return pp == null ? Collections.<EpisodeEncounter> emptyList() : service().getByEpisode(pp, includeVoided);
+		}
+		if (encounterUuid != null) {
+			Encounter enc = findEncounter(encounterUuid);
+			return enc == null ? Collections.<EpisodeEncounter> emptyList()
+			        : service().getByEncounter(enc, includeVoided);
+		}
+		if (patientUuid != null) {
+			Patient p = findPatient(patientUuid);
+			return p == null ? Collections.<EpisodeEncounter> emptyList() : service().getByPatient(p, includeVoided);
+		}
+		throw new IllegalRequestException("one of patient, episode or encounter is required");
+	}
+
+	protected PatientProgram findEpisode(String uuid) {
+		return Context.getProgramWorkflowService().getPatientProgramByUuid(uuid);
+	}
+
+	protected Encounter findEncounter(String uuid) {
+		return Context.getEncounterService().getEncounterByUuid(uuid);
+	}
+
+	protected Patient findPatient(String uuid) {
+		return Context.getPatientService().getPatientByUuid(uuid);
 	}
 }

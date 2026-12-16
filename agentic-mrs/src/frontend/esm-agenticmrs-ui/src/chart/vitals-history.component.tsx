@@ -5,7 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React from 'react';
+import React, { useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
@@ -23,11 +23,12 @@ import { Button, Card, kitStyles } from '../kit/primitives.component';
 import AppShell from '../shell/app-shell.component';
 import { useShowButton } from '../shell/buttons';
 import PatientHeader from '../screens/patient-header.component';
+import { GrowthCard } from './growth.component';
 import { type ActiveVisit, useActiveVisit } from '../resources/patient-summary.resource';
 import type { PagedResult } from '../resources/paging';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { type ConceptRange, useVitalsRanges } from '../resources/vitals.resource';
-import { HISTORY_KEYS, type HistoryKey, type Reading, type VitalsHistory, useVitalsHistory } from '../resources/vitals-history.resource';
+import { HISTORY_KEYS, type HistoryKey, type Reading, type VitalsHistory, type VitalsHistoryResult, useVitalsHistory } from '../resources/vitals-history.resource';
 import { formatClinicalDateTime, formatValueUnit } from '../utils/format';
 
 export interface VitalsHistoryViewProps {
@@ -35,7 +36,12 @@ export interface VitalsHistoryViewProps {
   patient?: BannerPatient;
   patientLoading?: boolean;
   activeVisit?: ActiveVisit | null;
-  history: PagedResult<VitalsHistory>;
+  /**
+   * TASK-0049: older pages arrive after the first (loadingOlder); past the automatic pages, showOlder reads one more.
+   * BUG-0082: refreshing = cached rows while the newest page is asked again; refresh = "Check again".
+   */
+  history: PagedResult<VitalsHistory> &
+    Partial<Pick<VitalsHistoryResult, 'loadingOlder' | 'canShowOlder' | 'showOlder' | 'refreshing' | 'refresh'>>;
   /** Server reference ranges keyed by concept uuid (/conceptreferencerange, fed by the knowledgebase). */
   ranges: TrackedResult<Record<string, ConceptRange>>;
   concepts: VitalsConceptConfig;
@@ -96,6 +102,10 @@ export function VitalsHistoryView({
   const selected: HistoryKey =
     asked && keys.includes(asked) ? asked : (keys.find((k) => (data?.[k]?.length ?? 0) > 0) ?? keys[0] ?? 'bp');
   const rows: Array<Reading> = data?.[selected] ?? [];
+  // TASK-0038 #14: chips wrap (no sideways scroll); vitals with no readings wait behind "Show all"
+  const [showAll, setShowAll] = useState(false);
+  const empty = keys.filter((k) => k !== selected && !(data?.[k]?.length ?? 0));
+  const chipKeys = showAll ? keys : keys.filter((k) => !empty.includes(k));
 
   const worst = (codes: Array<string>): FlagLevel => {
     const levels = codes.map((c) => flagLevel(c, criticalCodes));
@@ -149,16 +159,26 @@ export function VitalsHistoryView({
     body = (
       <SectionError blocking message={t('vitalsHistoryFailed', "Vitals history didn't load. Try again.")} onRetry={history.retry} />
     );
-  } else if (history.isLoading || !data) {
+  } else if (history.isLoading || !data || (history.refreshing && !keys.some((k) => (data[k]?.length ?? 0) > 0))) {
+    // BUG-0082: never say "No vitals recorded" from a stale (cached) empty list; wait for the server's answer
     body = <SkeletonList rows={5} label={t('loadingVitalsHistory', 'Loading vitals history')} />;
   } else if (!keys.some((k) => (data[k]?.length ?? 0) > 0)) {
     body = (
       <EmptyLine
         action={
-          onRecord ? (
-            <Button variant="moss" onClick={onRecord}>
-              {t('recordVitals', 'Record vitals')}
-            </Button>
+          onRecord || history.refresh ? (
+            <>
+              {onRecord ? (
+                <Button variant="moss" onClick={onRecord}>
+                  {t('recordVitals', 'Record vitals')}
+                </Button>
+              ) : null}
+              {history.refresh ? (
+                <Button variant="secondary" onClick={history.refresh}>
+                  {t('checkAgain', 'Check again')}
+                </Button>
+              ) : null}
+            </>
           ) : undefined
         }
       >
@@ -174,13 +194,27 @@ export function VitalsHistoryView({
     const range = rangeText();
     body = (
       <>
+        {history.refreshing ? (
+          // BUG-0082: the rows below are from the last load; say that newer ones are being fetched
+          <p className={kitStyles.small} role="status" style={{ margin: 0 }} data-testid="vitals-checking">
+            {t('checkingNewReadings', 'Checking for new readings…')}
+          </p>
+        ) : null}
         <ChipFilter
           label={t('chooseVital', 'Choose a vital')}
           value={selected}
           onChange={choose}
-          options={keys.map((k) => ({ key: k, label: label[k], count: data[k]?.length ?? 0 }))}
+          options={chipKeys.map((k) => ({ key: k, label: label[k], count: data[k]?.length ?? 0 }))}
+          wrap
+          after={
+            empty.length ? (
+              <Button variant="ghost" size="sm" onClick={() => setShowAll((x) => !x)} aria-expanded={showAll}>
+                {showAll ? t('hideEmptyVitals', 'Hide empty') : t('showAllVitals', 'Show all ({{count}} more)', { count: empty.length })}
+              </Button>
+            ) : undefined
+          }
         />
-        <Section title={longLabel[selected]} meta={t('readingsCount', '{{count}} readings', { count: rows.length })}>
+        <Section title={longLabel[selected]} meta={t('readingsCount', '{{count}} readings', { defaultValue_one: '{{count}} reading', count: rows.length })}>
           {rows.length ? (
             <>
               <Card style={{ display: 'grid', gap: 6 }}>
@@ -212,13 +246,45 @@ export function VitalsHistoryView({
                 })}
               </List>
             </>
+          ) : history.refreshing ? (
+            <EmptyLine>
+              {t('noReadingsForChecking', 'No {{vital}} readings yet. Checking for new readings…', {
+                vital: longLabel[selected].toLowerCase(),
+                interpolation: { escapeValue: false },
+              })}
+            </EmptyLine>
+          ) : history.loadingOlder ? (
+            // TASK-0049: never "none recorded" while older readings are still to be read
+            <EmptyLine>
+              {t('noReadingsForYet', 'No {{vital}} readings found yet. Older readings are loading.', {
+                vital: longLabel[selected].toLowerCase(),
+                interpolation: { escapeValue: false },
+              })}
+            </EmptyLine>
+          ) : history.canShowOlder ? (
+            <EmptyLine>
+              {t('noReadingsForShowOlder', 'No {{vital}} readings in the newest ones. Tap Show older readings to look further back.', {
+                vital: longLabel[selected].toLowerCase(),
+                interpolation: { escapeValue: false },
+              })}
+            </EmptyLine>
           ) : (
             <EmptyLine>
               {t('noReadingsFor', 'No {{vital}} readings recorded.', { vital: longLabel[selected].toLowerCase(), interpolation: { escapeValue: false } })}
             </EmptyLine>
           )}
         </Section>
-        <ListCapNotice page={history.page} onRetry={history.retry} what={t('readingsWord', 'readings')} />
+        {history.loadingOlder ? (
+          <p className={kitStyles.small} role="status" data-testid="vitals-loading-older">
+            {t('loadingOlderReadings', 'Loading older readings…')}
+          </p>
+        ) : history.canShowOlder && history.showOlder ? (
+          <Button variant="secondary" onClick={history.showOlder} data-testid="vitals-show-older">
+            {t('showOlderReadings', 'Show older readings')}
+          </Button>
+        ) : (
+          <ListCapNotice page={history.page} onRetry={history.retry} what={t('readingsWord', 'readings')} />
+        )}
       </>
     );
   }
@@ -230,6 +296,14 @@ export function VitalsHistoryView({
       back={{ label: t('backToSummary', 'Back to summary'), to: `/patient/${encodeURIComponent(patientUuid)}/summary` }}
     >
       <PatientHeader patientUuid={patientUuid} patient={patient} isLoading={patientLoading} visit={activeVisit} />
+      {/* TASK-0038 #5: children only (WHO centiles + z-score charts); adults: nothing */}
+      <GrowthCard
+        patientUuid={patientUuid}
+        patient={patient}
+        history={data ? { weight: data.weight, height: data.height, bmi: data.bmi } : undefined}
+        unitLabels={unitLabels}
+        now={now}
+      />
       {body}
     </AppShell>
   );

@@ -90,7 +90,10 @@ class Contract(unittest.TestCase):
         tools = [o["properties"]["tool"]["enum"][0] for o in s["properties"]["actions"]["items"]["anyOf"]]
         # TASK-0037: chart-only tools (change_medication, add_allergy, episodes) are offered inside a chart only
         chart = [o["properties"]["tool"]["enum"][0] for o in contract.schema_items(contract.llm_schema(True))]
-        self.assertEqual(sorted(set(tools) | set(chart) - set(contract.PSEUDO_TOOLS)), sorted(contract.TOOLS))
+        # TASK-0039 #6: add_immunization is set by the gateway from the user's words only (never offered to a model)
+        self.assertEqual(sorted(set(tools) | set(chart) - set(contract.PSEUDO_TOOLS)),
+                         sorted(set(contract.TOOLS) - set(contract.GATEWAY_ONLY_TOOLS)))
+        self.assertFalse(set(tools + chart) & set(contract.GATEWAY_ONLY_TOOLS))
         self.assertFalse(set(chart) & {"open_patient", "search_by_phone", "show_tasks"})
         json.dumps(s)
 
@@ -152,7 +155,8 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(body["actions"][0]["confirm"], "one_tap")
         self.assertEqual(body["actions"][0]["args"]["patientUuid"], UUID)
         self.assertEqual(meta["dropped"], 1)
-        self.assertEqual(body["reply"], assistant.ONE_TAP_REPLY)  # model's "Opening." replaced for write tiers
+        # model's "Opening." replaced for write tiers; BUG-0037: names the note form's own button
+        self.assertEqual(body["reply"], "Ready. " + assistant.TAP_TEXT["draft_note"])
         self.assertEqual((body["provider"], body["model"]), ("claude-code", "fake-cloud"))
 
     def test_vitals_grounding(self):

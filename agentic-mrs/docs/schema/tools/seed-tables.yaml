@@ -6,20 +6,86 @@
 #
 # Table-level annotations used by gen_catalog.py (owner: schema). Seeded by TASK-0014 = every table that a phone
 # screen, assistant tool, knowledgebase sync or planned Phase-1 screen touches (docs/schema/connections.yaml).
+# TASK-0003 (2026-12-15) added the other 152 DB tables, so every table in the dev DB is listed here (257).
 # Columns are NOT listed here: they come from information_schema. Classification here is the table default;
-# gen_catalog.py marks audit/metadata columns OPERATIONAL by rule. Per-column human review = TASK-0003.
-# classification: PHI | PII | FINANCIAL | REFERENCE | OPERATIONAL
+# gen_catalog.py marks audit/metadata columns OPERATIONAL by rule.
+# classification: PHI | PII | FINANCIAL | REFERENCE | OPERATIONAL (OPERATIONAL = system/runtime data; the project's
+# name for what some schemes call SYSTEM). Strictest wins: a table that can hold patient data is PHI.
+#
+# TASK-0003 keys that gen_catalog.py does NOT read yet (it reads only module/class/source/migration/notes; the
+# generator patch that surfaces them in catalog.yaml is PROPOSED, see TASK-0003 Handoffs):
+#   retention: <code>   per-table override of retention_policy.class_default (codes below)
+#   columns: {col: {class, note}}   per-column review result (overrides the table default)
+# Family defaults use YAML merge keys (<<: *family) from `families:` so each table line stays short.
+families:
+  core_ref:     &core_ref     { module: openmrs-core, class: REFERENCE }
+  core_phi:     &core_phi     { module: openmrs-core, class: PHI }
+  core_ops:     &core_ops     { module: openmrs-core, class: OPERATIONAL }
+  jobrunr:      &jobrunr      { module: openmrs-core, class: OPERATIONAL, source: jobrunr, retention: R-TRANSIENT, migration: "JobRunr 6.3.5 library self-migration (jobrunr_migrations), not Liquibase; shipped with openmrs-core 2.9" }
+  fhir2_phi:    &fhir2_phi    { module: fhir2, class: PHI }
+  fhir2_ref:    &fhir2_ref    { module: fhir2, class: REFERENCE }
+  billing_fin:  &billing_fin  { module: billing, class: FINANCIAL }
+  billing_ref:  &billing_ref  { module: billing, class: REFERENCE }
+  appt_phi:     &appt_phi     { module: appointments, class: PHI }
+  bed_ref:      &bed_ref      { module: bedmanagement, class: REFERENCE }
+  addr_ref:     &addr_ref     { module: addresshierarchy, class: REFERENCE }
+  cohort_ref:   &cohort_ref   { module: openmrs-core, class: REFERENCE, notes: "cohort module 3.7.3 extends these core tables" }
+  idgen:        &idgen        { module: idgen, class: OPERATIONAL }
+  flags_ref:    &flags_ref    { module: patientflags, class: REFERENCE }
+  mdexport_ref: &mdexport_ref { module: metadataexport, class: REFERENCE }
+  mdmap_ref:    &mdmap_ref    { module: metadatamapping, class: REFERENCE }
+  ocl_ops:      &ocl_ops      { module: openconceptlab, class: OPERATIONAL, retention: R-OPLOG }
+  report_ref:   &report_ref   { module: reporting, class: REFERENCE }
+  stock_ref:    &stock_ref    { module: stockmanagement, class: REFERENCE }
+  stock_ops:    &stock_ops    { module: stockmanagement, class: OPERATIONAL, retention: R-FIN }
+  stock_phi:    &stock_phi    { module: stockmanagement, class: PHI }
+
+# DRAFT retention (TASK-0003, 2026-12-15; legal / owner sign-off pending, DEFERRED.md). Rationale and sources also in
+# docs/adr/0011-data-retention-draft.md. One default that satisfies BOTH markets (strictest of India + US); per-market or
+# per-state shortening is later config. Nothing is ever auto-deleted: destruction is a human-approved, logged job, and a
+# legal hold (litigation, medico-legal case, audit, investigation) suspends it.
+retention_policy:
+  status: draft
+  class_default: { PHI: R-CLIN, PII: R-STAFF, FINANCIAL: R-FIN, REFERENCE: R-REF, OPERATIONAL: R-CONF }
+  codes:
+    R-MPI:       "Permanent. Patient identity / master patient index and identity lineage (merges, issued identifiers). AHIMA: MPI permanently"
+    R-CLIN:      "10 years after the patient's last encounter; for a minor, until age 28 (majority 18 + 10) if that is later; medico-legal (MLC) records until the case is closed, then 10 years. Satisfies MCI 1.3.1 (3 y in-patient), CMS 42 CFR 482.24(b)(1) (5 y), most US state rules (7-10 y, minors to majority + n) and AHIMA (adults 10 y after last encounter)"
+    R-STAFF:     "Retire, never delete, while any clinical or financial record attributes work to the person (audit attribution); otherwise 6 years after the account / engagement ends (HIPAA 45 CFR 164.316(b)(2)(i) 6-year documentation rule)"
+    R-FIN:       "10 years after the end of the financial year of the transaction. Covers India Income-tax Rules 6F (6 y from end of assessment year), Companies Act 2013 s.128(5) (8 financial years), US Medicare Advantage 42 CFR 422.504(d)(2) (10 y) and the False Claims Act limit 31 USC 3731(b) (up to 10 y)"
+    R-REF:       "Life of the system: retire, never delete (clinical and financial rows point to it)"
+    R-CONF:      "Life of the system (configuration, migration history, sequences); old values follow the row's own audit"
+    R-SEC:       "6 years after the change or after the account ends: access authorisation and security state (HIPAA 45 CFR 164.316(b)(2)(i), 164.530(j)(2); DPDP Rules 2025 minimum 1 year for processing logs)"
+    R-OPLOG:     "1 year: import / run logs with no patient data (DPDP Rules 2025 minimum 1 year for logs)"
+    R-TRANSIENT: "Working copy: delete 30 days after it is processed / delivered / expires; the source record carries the real retention. JobRunr's own defaults are shorter (succeeded jobs deleted after 36 h)"
+  sources:
+    - "India: Indian Medical Council (Professional Conduct, Etiquette and Ethics) Regulations 2002, reg. 1.3.1 - in-patient records 3 years from start of treatment"
+    - "India: NABH Hospital Accreditation Standards (5th ed.), Information Management (IMS) chapter - the organisation must define retention in line with statutory requirements (no fixed number)"
+    - "India: DISHA (Digital Information Security in Healthcare Act) draft 2018 - consent and purpose-limited storage, no fixed period; Digital Personal Data Protection Act 2023 s.8(7) - erase when the purpose is served unless law requires retention; DPDP Rules 2025 - logs kept at least 1 year"
+    - "India: Income-tax Rules 1962 rule 6F (books of medical professionals, 6 years from end of assessment year); Companies Act 2013 s.128(5) (8 financial years)"
+    - "US: HIPAA 45 CFR 164.316(b)(2)(i) and 164.530(j)(2) - 6 years for required documentation (HIPAA sets no medical-record period; state law does)"
+    - "US: CMS Conditions of Participation 42 CFR 482.24(b)(1) - hospital records at least 5 years; Medicare Advantage 42 CFR 422.504(d)(2) - 10 years; state medical-record laws commonly 7-10 years for adults and age of majority plus several years for minors"
+    - "US: AHIMA practice brief 'Retention and Destruction of Health Information' (2013) - adults 10 years after last encounter, minors to majority plus statute of limitations, MPI permanently"
+    - "US: 31 USC 3731(b) False Claims Act limitation (up to 10 years); 21 CFR 1304.04 DEA records 2 years (inventory)"
+
+# Column review (TASK-0003 item 2). Scope: every column of every PHI / PII / FINANCIAL table, plus REFERENCE /
+# OPERATIONAL tables found to hold a more sensitive column. Result: table default confirmed for all columns except the
+# `columns:` overrides on the table lines below. Reviewer: schema agent (draft, best guess under the never-wait rule);
+# human sign-off pending (DEFERRED.md). gen_catalog.py still writes status: seeded until the generator patch lands.
+review:
+  by: "schema agent, TASK-0003, 2026-12-15 (draft; human sign-off pending)"
+  classes: [PHI, PII, FINANCIAL]
 tables:
   # ---------- openmrs-core: people and identity ----------
-  patient:                  { module: openmrs-core, class: PHI, notes: "1:1 with person; patient-level flags (voided, allergy status)" }
-  person:                   { module: openmrs-core, class: PHI, notes: "Shared by patients, providers and users: strictest class (PHI) applies to the whole table" }
-  person_name:              { module: openmrs-core, class: PHI }
+  patient:                  { module: openmrs-core, class: PHI, retention: R-MPI, notes: "1:1 with person; patient-level flags (voided, allergy status)" }
+  person:                   { module: openmrs-core, class: PHI, retention: R-MPI, notes: "Shared by patients, providers and users: strictest class (PHI) applies to the whole table" }
+  person_name:              { module: openmrs-core, class: PHI, retention: R-MPI }
   person_address:           { module: openmrs-core, class: PHI }
-  person_attribute:         { module: openmrs-core, class: PHI, notes: "Phone numbers and other contact attributes live here" }
-  patient_identifier:       { module: openmrs-core, class: PHI, notes: "MRN / national IDs" }
-  users:                    { module: openmrs-core, class: PII, notes: "Staff accounts; password/salt columns are secrets" }
-  user_property:            { module: openmrs-core, class: OPERATIONAL, notes: "Written on every login (lastLoginTimestamp, loginAttempts) - observed in trace. defaultLocation = phone location picker (TASK-0028/0031). Also holds agenticmrs.nostr.nsec (dev-custody secret key, TASK-0021, SEC-0210..0219) - a secret, not operational" }
-  user_role:                { module: openmrs-core, class: OPERATIONAL, notes: "Role assignment; changes need human approval (CLAUDE.md)" }
+  person_attribute:         { module: openmrs-core, class: PHI, columns: { value: { class: PHI, note: "Telephone Number (14d4f066...) is PII of the person it belongs to; on a guardian person it is the child's contact route (TASK-0048), so PHI-linked" } }, notes: "Phone numbers and other contact attributes live here. TASK-0048 / ADR 0012 (no column change): guardian phone = the guardian person's own Telephone Number attribute (FHIR RelatedPerson.telecom); no new attribute type, no copy on the child" }
+  patient_identifier:       { module: openmrs-core, class: PHI, retention: R-MPI, notes: "MRN / national IDs" }
+  users:                    { module: openmrs-core, class: PII, notes: "Staff accounts. Column review (TASK-0003): password, salt, secret_question, secret_answer, activation_key are SECRETS (never logged, never returned, never sent to AI); email PII",
+                              columns: { password: { class: PII, note: "SECRET: password hash" }, salt: { class: PII, note: "SECRET" }, secret_question: { class: PII, note: "SECRET" }, secret_answer: { class: PII, note: "SECRET" }, activation_key: { class: PII, note: "SECRET: reset / activation token" } } }
+  user_property:            { module: openmrs-core, class: OPERATIONAL, retention: R-SEC, columns: { property_value: { class: PII, note: "SECRET for agenticmrs.nostr.nsec (TASK-0021); other properties operational" } }, notes: "Written on every login (lastLoginTimestamp, loginAttempts) - observed in trace. defaultLocation = phone location picker (TASK-0028/0031). Also holds agenticmrs.nostr.nsec (dev-custody secret key, TASK-0021, SEC-0210..0219) - a secret, not operational" }
+  user_role:                { module: openmrs-core, class: OPERATIONAL, retention: R-SEC, notes: "Role assignment; changes need human approval (CLAUDE.md)" }
   role:                     { module: openmrs-core, class: REFERENCE }
   privilege:                { module: openmrs-core, class: REFERENCE }
   role_privilege:           { module: openmrs-core, class: REFERENCE }
@@ -38,12 +104,12 @@ tables:
   encounter_type:           { module: openmrs-core, class: REFERENCE }
   encounter_role:           { module: openmrs-core, class: REFERENCE }
   encounter_diagnosis:      { module: openmrs-core, class: PHI }
-  obs:                      { module: openmrs-core, class: PHI, notes: "Vitals, labs, note text (value_text). interpretation column populated but not indexed / not FHIR-searchable" }
+  obs:                      { module: openmrs-core, class: PHI, notes: "Vitals, labs, note text (value_text). interpretation column populated but not indexed / not FHIR-searchable. TASK-0046 / ADR 0010 (no column change): critical-result notification record = obs group concept c7e1a046-0000-4000-8000-000000000020 on the lab order encounter, order_id = the lab order, obs_datetime = time told, creator = who told; members person told (value_text, PHI: staff name), method (value_coded), read back (Boolean), note (value_text, PHI). Correction = void + new (audit). Replaces the order fulfiller_comment stop-gap (SEC-1121). TASK-0048 / ADR 0012 (no column change): guardian consent = person-level obs group concept 6a1d9e70-0000-4000-8000-000000000020 on the child, encounter_id NULL, obs_datetime = when given / withdrawn, creator = who recorded; members decision (value_coded given | withdrawn | refused), scope (value_coded care | messages | sharing | research-ai), given by (value_text = guardian person uuid, never a name), verification method (value_coded; ID numbers / tokens never stored), note (value_text, PHI). Newest per scope wins; withdrawal = new group; correction = void + new. Core does not check coded answers (live: a non-answer was accepted), the writer must. FHIR Consent stand-in (fhir2 has no Consent, 404)" }
   obs_reference_range:      { module: openmrs-core, class: PHI, notes: "Core 2.7+: range snapshot written with each numeric obs" }
   allergy:                  { module: openmrs-core, class: PHI }
   allergy_reaction:         { module: openmrs-core, class: PHI }
   conditions:               { module: openmrs-core, class: PHI }
-  orders:                   { module: openmrs-core, class: PHI, notes: "Empty in dev data: medication list / orders are untested against real rows" }
+  orders:                   { module: openmrs-core, class: PHI, notes: "Empty in dev data: medication list / orders are untested against real rows. fulfiller_comment carried the lab bench critical-notification stop-gap (SEC-1121) until the TASK-0046 obs-group record (see obs)" }
   drug_order:               { module: openmrs-core, class: PHI }
   test_order:               { module: openmrs-core, class: PHI }
   referral_order:           { module: openmrs-core, class: PHI }
@@ -84,13 +150,16 @@ tables:
   queue_room:               { module: queue, class: REFERENCE }
   queue_entry:              { module: queue, class: PHI, notes: "Who waits where and since when" }
   # ---------- patientflags ----------
-  patientflags_flag:          { module: patientflags, class: REFERENCE }
+  patientflags_flag:          { module: patientflags, class: REFERENCE, notes: "Column review (TASK-0003, from TASK-0016 schema review): criteria = PII; a SQL flag's criteria can hold literal identifiers (the seed puts fictional phone numbers there), so patientflags/flag reads can expose identifiers",
+                                columns: { criteria: { class: PII, note: "SQL / Groovy criteria may contain literal patient identifiers or phone numbers (TASK-0016)" } } }
   patientflags_patient_flag:  { module: patientflags, class: PHI }
   # ---------- billing (openmrs-module-billing / cashier) ----------
-  cashier_bill:                         { module: billing, class: FINANCIAL, notes: "Also PHI-linked (patient_id, visit_id). No index on status: pending-bill list full-scans" }
-  cashier_bill_line_item:               { module: billing, class: FINANCIAL }
+  cashier_bill:                         { module: billing, class: FINANCIAL, notes: "Also PHI-linked (patient_id, visit_id). No index on status: pending-bill list full-scans. Column review (TASK-0003): patient_id, visit_id, adjustment_reason = PHI",
+                                          columns: { patient_id: { class: PHI, note: "links the bill to the patient" }, visit_id: { class: PHI, note: "links the bill to a visit" }, adjustment_reason: { class: PHI, note: "free text, may describe the patient or care" } } }
+  cashier_bill_line_item:               { module: billing, class: FINANCIAL, notes: "Column review (TASK-0003): order_id = PHI (the clinical order billed)", columns: { order_id: { class: PHI, note: "links the charge to a clinical order" } } }
   cashier_bill_payment:                 { module: billing, class: FINANCIAL }
-  cashier_bill_payment_attribute:       { module: billing, class: FINANCIAL, notes: "Payment-mode attributes (e.g. transaction refs)" }
+  cashier_bill_payment_attribute:       { module: billing, class: FINANCIAL, notes: "Payment-mode attributes (e.g. transaction refs). Must never hold full card numbers, CVV or UPI PINs (PCI DSS v4.0 req. 3.3-3.4)",
+                                          columns: { value_reference: { class: FINANCIAL, note: "transaction reference only; no full PAN / CVV / PIN (PCI DSS)" } } }
   cashier_billable_service:             { module: billing, class: REFERENCE, notes: "Work units + modifiers; Initializer billableservices (knowledgebase, needs billing sign-off)" }
   cashier_item_price:                   { module: billing, class: REFERENCE, notes: "Prices = units x rate; Initializer cashieritemprices (knowledgebase)" }
   cashier_payment_mode:                 { module: billing, class: REFERENCE, notes: "Initializer paymentmodes (knowledgebase)" }
@@ -98,7 +167,7 @@ tables:
   cashier_cash_point:                   { module: billing, class: OPERATIONAL }
   cashier_seq_receipt_number_generator: { module: billing, class: OPERATIONAL }
   # ---------- appointments ----------
-  patient_appointment:                     { module: appointments, class: PHI, notes: "Empty in dev data" }
+  patient_appointment:                     { module: appointments, class: PHI, notes: "Empty in dev data. Column review (TASK-0003): tele_health_video_link is an access secret for the call", columns: { tele_health_video_link: { class: PHI, note: "meeting link = access secret; never log" } } }
   patient_appointment_occurrence:          { module: appointments, class: PHI }
   patient_appointment_provider:            { module: appointments, class: PHI }
   patient_appointment_audit:               { module: appointments, class: PHI }
@@ -110,15 +179,191 @@ tables:
   # ---------- idgen ----------
   idgen_identifier_source:  { module: idgen, class: REFERENCE }
   idgen_seq_id_gen:         { module: idgen, class: OPERATIONAL }
-  idgen_log_entry:          { module: idgen, class: PII, notes: "Each generated patient identifier + who generated it" }
+  idgen_log_entry:          { module: idgen, class: PII, retention: R-MPI, notes: "Each generated patient identifier + who generated it. Column review (TASK-0003): identifier = PHI (a patient identifier once assigned)", columns: { identifier: { class: PHI, note: "issued patient identifier" } } }
   # ---------- TASK-0031 (ADR 0009): chart data model — episodes, care plans, relationships, order sets ----------
   program:                  { module: openmrs-core, class: REFERENCE, notes: "Episode of care + care plan types (Initializer programs, docker/initializer/programs)" }
   program_attribute_type:   { module: openmrs-core, class: REFERENCE, notes: "Episode title, Care plan description, Care plan goal (Initializer attributetypes)" }
   patient_program:          { module: openmrs-core, class: PHI, notes: "Episode of care (FHIR EpisodeOfCare via fhir2) and care plan header (FHIR CarePlan) - ADR 0009" }
   patient_program_attribute: { module: openmrs-core, class: PHI, notes: "Free text: episode title, care plan description/goals - may contain clinical narrative" }
-  relationship_type:        { module: openmrs-core, class: REFERENCE, notes: "Family + PCP, health care proxy, specialist (Initializer relationshiptypes)" }
-  relationship:             { module: openmrs-core, class: PHI, notes: "Who is the patient's family, PCP, health care proxy - ADR 0009" }
+  relationship_type:        { module: openmrs-core, class: REFERENCE, notes: "Family + PCP, health care proxy, specialist (Initializer relationshiptypes). TASK-0048 / ADR 0012: guardian types = Guardian/Ward 2b8aaf80-1057-42a0-ac07-939d01f56837 (v3 GUARD) and core Parent/Child 8d91a210-c2cc-11de-8d13-0010c6dffd0f (v3 PRN), guardian = person A; list in knowledgebase clinical/guardian-consent.json (frontend config guardian.relationshipTypes)" }
+  relationship:             { module: openmrs-core, class: PHI, notes: "Who is the patient's family, PCP, health care proxy - ADR 0009. TASK-0048 / ADR 0012: a child's parent / lawful guardian = current row of a guardian type with the child as person_b (fhir2 RelatedPerson read maps patient + gender only: no relationship code, no telecom)" }
   order_set:                { module: openmrs-core, class: REFERENCE, notes: "Order sets for the phone basket (REST /orderset; no Initializer loader). Clinical content needs sign-off" }
   order_set_member:         { module: openmrs-core, class: REFERENCE }
-  agenticmrs_episode_encounter: { module: agenticmrsepisodes, class: PHI, migration: "agenticmrsepisodes liquibase.xml: agenticmrsepisodes-20261206-1-create-episode-encounter, -2-episode-encounter-constraints", source: agenticmrs, notes: "NEW (TASK-0031, ADR 0009): encounter -> episode of care (patient_program) link = FHIR Encounter.episodeOfCare. REST /ws/rest/v1/agenticmrs/episodeencounter" }
+  agenticmrs_episode_encounter: { module: agenticmrsepisodes, class: PHI, migration: "agenticmrsepisodes liquibase.xml: agenticmrsepisodes-20261206-1-create-episode-encounter, -2-episode-encounter-constraints", source: agenticmrs, notes: "NEW (TASK-0031, ADR 0009): encounter -> episode of care (patient_program) link = FHIR Encounter.episodeOfCare. REST /ws/rest/v1/agenticmrs/episodeencounter. API 2026-12-09 (TASK-0038 item 16, no column change): search ?patient=|episode=|encounter= with includeAll=true also returns voided rows (move history: voided, voided_by, date_voided, void_reason, date_created); default unchanged; same privileges (Get Encounters + Get Patient Programs)" }
+  agenticmrs_critical_result_ack: { module: agenticmrsepisodes, class: PHI, migration: "agenticmrsepisodes 1.1.0 liquibase.xml: agenticmrsepisodes-20261209-3-create-critical-result-ack, -4-critical-result-ack-constraints", source: agenticmrs, notes: "NEW (TASK-0039 item 5, ADR 0009 amendment 2026-12-09): close-the-loop acknowledgement of a critical obs (obs.interpretation CRITICALLY_HIGH/LOW/ABNORMAL) = who (acknowledged_by), when (date_acknowledged), action (REVIEWED | ACTION_TAKEN | PATIENT_INFORMED | NO_ACTION_NEEDED), optional note (clinical free text, PHI). Unique (obs_id, acknowledged_by): idempotent per obs + user; undo = void, re-ack un-voids the same row. REST /ws/rest/v1/agenticmrs/criticalresultack (write/search) and /agenticmrs/criticalresult (read-only list: unacknowledged in GP agenticmrsepisodes.criticalWindowHours = 72 h; a later normal result never closes a critical). 1.1.1 (TASK-0040, no table change): criticalresult without patient = cross-patient list (location, window, unacknowledged, DB paging) for the Today tile; acknowledgedBy rep adds person name. 1.2.1 (TASK-0043, no table change): criticalresult ?category=laboratory = lab results only (concept class Test/LabSet or obs of a Test Order; vitals/BMI excluded). TASK-0046 / ADR 0010 (no table change): the lab bench notification (who was told, when, method, read back) is NOT an ack row; it is an obs group on the lab order (see obs), so telling a clinician never removes the critical from the unacknowledged list. Privilege: Get Observations (SEC-0962, SEC-0981)" }
+  agenticmrs_med_review: { module: agenticmrsepisodes, class: PHI, migration: "agenticmrsepisodes 1.2.0 liquibase.xml: agenticmrsepisodes-20261210-5-create-med-review, -7-med-review-constraints", source: agenticmrs, notes: "NEW (TASK-0041 item 5, ADR 0009 amendment 2026-12-10b): medicine reconciliation stamp ('Medicines reviewed by X') per visit = patient, optional visit / encounter, reviewed_by (logged-in user), date_reviewed (server time), optional note (clinical free text). TJC NPSG.03.06.01, WHO High 5s medication accuracy at transitions. Lines in agenticmrs_med_review_item. Not edited: correction = new review or void (+ lines) and new. REST /ws/rest/v1/agenticmrs/medreview. Privileges: view Get Orders, record Get Orders + Add Observations, void Edit Observations (SEC-1001); reads not audited (SEC-1002)" }
+  agenticmrs_med_review_item: { module: agenticmrsepisodes, class: PHI, migration: "agenticmrsepisodes 1.2.0 liquibase.xml: agenticmrsepisodes-20261210-6-create-med-review-item, -8-med-review-item-constraints", source: agenticmrs, notes: "NEW (TASK-0041 item 5): one medicine line of a review, FHIR R4 MedicationStatement semantics (fhir2 4.3.0 here has no MedicationStatement). Either order_id (a drug order of this patient placed here) or an outside medicine (drug_id / concept_id / medicine_name free text, prescriber = from whom: other doctor, OTC, AYUSH; never an order, never dispensed). status TAKING | NOT_TAKING | TAKING_DIFFERENTLY | UNKNOWN (= MedicationStatement.status active / stopped|not-taken / active + dosage / unknown); source PATIENT | CARER | PHARMACY_RECORD | OTHER (= informationSource); dose_text = how the patient actually takes it; note free text. Unique (med_review_id, order_id). Voided with its review" }
   tasks_task:               { module: tasks, class: PHI, notes: "O3 task list; tasks module exposes each task as FHIR CarePlan (activity). Considered for care plans, not used as the header (ADR 0009)" }
+  # ======================= TASK-0003 (2026-12-15): the other 152 DB tables =======================
+  # ---------- openmrs-core: people, users, security ----------
+  person_merge_log:          { <<: *core_phi, retention: R-MPI, notes: "Patient merge history; merged_data = serialized copy of the merged record" }
+  user_security_state:       { <<: *core_ops, class: PII, retention: R-SEC, migration: "core 2.9 liquibase: 20261110-create-user-security-state, 20261110-migrate-login-attempts-to-user-security-state", notes: "Per-user security state not exposed as a user property (login attempts, lockout)", columns: { property_value: { class: PII, note: "security state; treat as SECRET" } } }
+  role_role:                 { <<: *core_ref, notes: "Role inheritance; changes need human approval (CLAUDE.md)" }
+  provider_role:             { <<: *core_ref, migration: "core 2.8 liquibase (also declared by tasks 2.1.0)", notes: "Provider role list (task assignment, providermanagement replacement)" }
+  # ---------- openmrs-core: clinical (patient-linked) ----------
+  note:                      { <<: *core_phi, notes: "Legacy core note (patient / encounter / obs free text); empty in dev" }
+  patient_state:             { <<: *core_phi, notes: "Patient's state in a program workflow (episode / care-plan state)" }
+  order_attribute:           { <<: *core_phi, notes: "Attribute values on a patient's order" }
+  order_group:               { <<: *core_phi, notes: "Orders placed together for a patient (from an order set)" }
+  order_group_attribute:     { <<: *core_phi }
+  diagnosis_attribute:       { <<: *core_phi, notes: "Attribute values on an encounter diagnosis" }
+  concept_proposal:          { <<: *core_phi, notes: "Clinician-proposed concept from a patient form (encounter_id, obs_id, original_text free text)" }
+  clob_datatype_storage:     { <<: *core_phi, notes: "Large values of any custom attribute (person, visit, form, provider...), so may hold PHI" }
+  notification_alert:        { <<: *core_phi, notes: "Alert text to users; free text may name patients" }
+  hl7_in_archive:            { <<: *core_phi, notes: "Processed inbound HL7 messages (raw patient data); empty in dev" }
+  hl7_in_queue:              { <<: *core_phi, retention: R-TRANSIENT, notes: "Inbound HL7 waiting to be processed (raw patient data); the archive holds the record" }
+  hl7_in_error:              { <<: *core_phi, retention: R-TRANSIENT, notes: "Failed inbound HL7 (raw patient data + error); keep until resolved, then 30 days" }
+  outbox_event:              { <<: *core_phi, retention: R-TRANSIENT, migration: "core 2.9 liquibase: 20260519-create-outbox-event-table", notes: "Transactional outbox for domain events; payload is a copy of the changed record, so PHI" }
+  cohort_member:             { <<: *core_phi, notes: "Patients in a cohort / patient list" }
+  cohort_member_attribute:   { <<: *core_phi }
+  # ---------- openmrs-core: dictionary, orders, forms, programs (reference) ----------
+  concept_attribute_type:    { <<: *core_ref }
+  concept_name_tag:          { <<: *core_ref }
+  concept_name_tag_map:      { <<: *core_ref }
+  concept_proposal_tag_map:  { <<: *core_ref }
+  concept_reference_term_map: { <<: *core_ref }
+  concept_state_conversion:  { <<: *core_ref, notes: "Concept -> program workflow state rules" }
+  concept_stop_word:         { <<: *core_ref, notes: "Search stop words per locale" }
+  diagnosis_attribute_type:  { <<: *core_ref }
+  drug:                      { <<: *core_ref, notes: "Drug formulary (CIEL drugs)" }
+  drug_ingredient:           { <<: *core_ref }
+  drug_reference_map:        { <<: *core_ref }
+  order_attribute_type:      { <<: *core_ref }
+  order_frequency:           { <<: *core_ref, notes: "Dosing frequencies (concept-backed)" }
+  order_group_attribute_type: { <<: *core_ref }
+  order_set_attribute:       { <<: *core_ref }
+  order_set_attribute_type:  { <<: *core_ref }
+  order_type_class_map:      { <<: *core_ref }
+  order_template:            { <<: *core_ref, module: ordertemplates, notes: "Drug order templates (ordertemplates module)" }
+  field:                     { <<: *core_ref, notes: "Legacy form schema" }
+  field_answer:              { <<: *core_ref }
+  field_type:                { <<: *core_ref }
+  form_field:                { <<: *core_ref }
+  form_resource:             { <<: *core_ref, notes: "Form JSON schemas / resources (O3 forms)" }
+  program_workflow:          { <<: *core_ref }
+  program_workflow_state:    { <<: *core_ref }
+  hl7_source:                { <<: *core_ref }
+  notification_template:     { <<: *core_ref }
+  report_object:             { <<: *core_ref, notes: "Legacy core report objects (XML)" }
+  report_schema_xml:         { <<: *core_ref, notes: "Legacy core report schemas" }
+  serialized_object:         { <<: *core_ref, notes: "Serialized reporting / cohort definitions", columns: { serialized_data: { class: PHI, note: "a static cohort definition can embed patient ids" } } }
+  # ---------- openmrs-core: cohorts (cohort module extends) ----------
+  cohort:                    { <<: *cohort_ref, notes: "Cohort header (name, query handler). cohort module 3.7.3", columns: { definition_handler_config: { class: PHI, note: "may list patient ids or patient-revealing criteria" } } }
+  cohort_attribute:          { <<: *cohort_ref }
+  cohort_attribute_type:     { <<: *cohort_ref }
+  cohort_member_attribute_type: { <<: *cohort_ref }
+  cohort_type:               { <<: *cohort_ref }
+  # ---------- openmrs-core: system ----------
+  liquibasechangelog:        { <<: *core_ops, source: liquibase, notes: "Applied changesets of core + all modules (migration history)" }
+  liquibasechangeloglock:    { <<: *core_ops, source: liquibase, retention: R-TRANSIENT, notes: "Liquibase lock row" }
+  scheduler_task_config:     { <<: *core_ops, notes: "Scheduled tasks" }
+  scheduler_task_config_property: { <<: *core_ops, notes: "Task properties", columns: { value: { class: OPERATIONAL, note: "may hold credentials for a task; treat as secret" } } }
+  shedlock:                  { <<: *core_ops, retention: R-TRANSIENT, migration: "core 2.9 liquibase: 20260212-create-shedlock-table", notes: "Cluster lock for scheduled jobs" }
+  notification_alert_recipient: { <<: *core_ops, retention: R-OPLOG, notes: "Who an alert went to, read flag" }
+  # ---------- openmrs-core 2.9: JobRunr background jobs ----------
+  jobrunr_jobs:              { <<: *jobrunr, notes: "Background job records", columns: { jobAsJson: { class: PHI, note: "job arguments may carry patient ids / data" } } }
+  jobrunr_recurring_jobs:    { <<: *jobrunr, retention: R-CONF }
+  jobrunr_backgroundjobservers: { <<: *jobrunr, notes: "Worker heartbeat" }
+  jobrunr_metadata:          { <<: *jobrunr }
+  jobrunr_migrations:        { <<: *jobrunr, retention: R-CONF, notes: "JobRunr schema migration history" }
+  # jobrunr_jobs_stats = a VIEW (job counts over jobrunr_jobs, no data of its own; OPERATIONAL). Not listed: gen_catalog.py
+  # fails on a view's NULL table_rows (proposed generator fix, TASK-0003 Handoffs). It is the only view in the schema.
+  # ---------- fhir2 ----------
+  fhir_task:                 { <<: *fhir2_phi, notes: "FHIR Task (for_reference = patient, owner, encounter)" }
+  fhir_task_input:           { <<: *fhir2_phi }
+  fhir_task_output:          { <<: *fhir2_phi }
+  fhir_task_based_on_reference: { <<: *fhir2_phi }
+  fhir_task_part_of_reference:  { <<: *fhir2_phi }
+  fhir_reference:            { <<: *fhir2_phi, notes: "FHIR references used by Task (target uuid + display name, may name a patient)" }
+  fhir_diagnostic_report_performers:      { <<: *fhir2_phi }
+  fhir_diagnostic_report_results:         { <<: *fhir2_phi }
+  fhir_diagnostic_report_service_request: { <<: *fhir2_phi }
+  fhir_contact_point_map:    { <<: *fhir2_ref, notes: "Attribute type -> FHIR ContactPoint system/use" }
+  # ---------- billing ----------
+  bill_discount:             { <<: *billing_fin, notes: "Discount on a bill or line (initiator, approver). Column review: justification = PHI", columns: { justification: { class: PHI, note: "free text, may describe the patient's situation" } } }
+  bill_refund:               { <<: *billing_fin, notes: "Refund with approval steps. Column review: reason = PHI", columns: { reason: { class: PHI, note: "free text, may describe care or the patient" } } }
+  cashier_timesheet:         { <<: *billing_fin, class: PII, retention: R-FIN, notes: "Cashier clock-in / clock-out per cash point (staff data, part of cash accounting)" }
+  bill_exemption:            { <<: *billing_ref, notes: "Exemption definitions (e.g. waiver categories)" }
+  bill_exemption_rule:       { <<: *billing_ref, notes: "Exemption rule scripts; script changes affect billing output (human approval)" }
+  cashier_department:        { <<: *billing_ref }
+  cashier_item:              { <<: *billing_ref, notes: "Billable items (stock-backed); prices from knowledgebase only" }
+  cashier_item_attribute:    { <<: *billing_ref }
+  cashier_item_attribute_type: { <<: *billing_ref }
+  cashier_item_code:         { <<: *billing_ref }
+  cashier_seq_group_sequence: { <<: *billing_ref, class: OPERATIONAL, notes: "Receipt number sequences" }
+  # ---------- appointments ----------
+  patient_appointment_fulfilling_encounter_map: { <<: *appt_phi }
+  patient_appointment_reason:  { <<: *appt_phi }
+  patient_appointment_recurring_time: { <<: *appt_phi, notes: "Recurrence pattern of a patient's appointment" }
+  appointment_service_attribute_type: { <<: *appt_phi, class: REFERENCE }
+  # ---------- bedmanagement ----------
+  bed_patient_assignment_map: { <<: *bed_ref, class: PHI, notes: "Which patient is in which bed, when (ward census)" }
+  bed:                       { <<: *bed_ref }
+  bed_location_map:          { <<: *bed_ref }
+  bed_tag:                   { <<: *bed_ref }
+  bed_tag_map:               { <<: *bed_ref }
+  bed_type:                  { <<: *bed_ref }
+  # ---------- addresshierarchy ----------
+  address_hierarchy_address_to_entry_map: { <<: *addr_ref, class: PHI, notes: "Links a person_address to its hierarchy entry (patient address)" }
+  address_hierarchy_entry:   { <<: *addr_ref, notes: "Places (state, district, village...)" }
+  address_hierarchy_level:   { <<: *addr_ref }
+  # ---------- emrapi ----------
+  emrapi_procedure:          { module: emrapi, class: PHI, notes: "Procedure history per patient (coded / non-coded, notes)" }
+  emrapi_procedure_type:     { module: emrapi, class: REFERENCE }
+  # ---------- idgen ----------
+  idgen_pooled_identifier:   { <<: *idgen, class: PII, retention: R-MPI, notes: "Pre-generated identifiers; become patient identifiers when used", columns: { identifier: { class: PHI, note: "patient identifier once used" } } }
+  idgen_auto_generation_option: { <<: *idgen, class: REFERENCE }
+  idgen_id_pool:             { <<: *idgen }
+  idgen_reserved_identifier: { <<: *idgen, notes: "Identifiers never to be issued" }
+  idgen_remote_source:       { <<: *idgen, notes: "Remote identifier source; holds a plaintext password column", columns: { password: { class: OPERATIONAL, note: "SECRET: plaintext credential for the remote id source" } } }
+  # ---------- patientflags ----------
+  patientflags_displaypoint: { <<: *flags_ref }
+  patientflags_flag_tag:     { <<: *flags_ref }
+  patientflags_priority:     { <<: *flags_ref }
+  patientflags_tag:          { <<: *flags_ref }
+  patientflags_tag_displaypoint: { <<: *flags_ref }
+  patientflags_tag_role:     { <<: *flags_ref }
+  # ---------- queue / tasks / calculation ----------
+  room_provider_map:         { module: queue, class: OPERATIONAL, notes: "Which provider works in which queue room" }
+  tasks_systemtask:          { module: tasks, class: REFERENCE, notes: "Task templates (title, rationale, default assignee role)" }
+  calculation_registration:  { module: calculation, class: OPERATIONAL, migration: "reporting module liquibase", notes: "Registered calculations (config)" }
+  # ---------- reporting ----------
+  reporting_report_design:   { <<: *report_ref }
+  reporting_report_design_resource: { <<: *report_ref, notes: "Report templates (binary contents)" }
+  reporting_report_processor: { <<: *report_ref, notes: "Report delivery config (e.g. email); may hold recipient addresses" }
+  reporting_report_request:  { <<: *report_ref, class: OPERATIONAL, retention: R-OPLOG, notes: "Report runs (who, when, parameters); output files on disk hold PHI (outside the DB)",
+                               columns: { base_cohort_parameters: { class: PHI, note: "may identify patients" }, report_definition_parameters: { class: PHI, note: "may identify patients" } } }
+  # ---------- metadataexport / metadatamapping / openconceptlab ----------
+  metadataexport_build:      { <<: *mdexport_ref, class: OPERATIONAL, retention: R-OPLOG, notes: "Metadata export runs (zip path, manifest)" }
+  metadataexport_package:    { <<: *mdexport_ref }
+  metadataexport_package_entry: { <<: *mdexport_ref }
+  metadataexport_package_entry_item: { <<: *mdexport_ref }
+  metadatamapping_metadata_set: { <<: *mdmap_ref }
+  metadatamapping_metadata_set_member: { <<: *mdmap_ref }
+  metadatamapping_metadata_source: { <<: *mdmap_ref }
+  metadatamapping_metadata_term_mapping: { <<: *mdmap_ref }
+  openconceptlab_import:     { <<: *ocl_ops, notes: "OCL dictionary import runs" }
+  openconceptlab_item:       { <<: *ocl_ops, notes: "Per-concept result of an OCL import (largest log table in dev)" }
+  # ---------- stockmanagement (4.0.0-SNAPSHOT) ----------
+  stockmgmt_stock_item_transaction: { <<: *stock_phi, retention: R-FIN, notes: "Stock movements; dispense rows carry patient_id, order_id, encounter_id" }
+  stockmgmt_reservation_transaction: { <<: *stock_phi, retention: R-FIN, notes: "Stock reservations; may carry patient_id" }
+  stockmgmt_order_item:      { <<: *stock_phi, notes: "Stock item for a patient's order" }
+  stockmgmt_stock_operation: { <<: *stock_ops, notes: "Receipts, issues, transfers, adjustments (approval workflow)", columns: { responsible_person_other: { class: PII, note: "free-text person name" } } }
+  stockmgmt_stock_operation_item: { <<: *stock_ops, notes: "Operation lines. Column review: purchase_price = FINANCIAL", columns: { purchase_price: { class: FINANCIAL, note: "purchase cost" } } }
+  stockmgmt_stock_operation_link: { <<: *stock_ops }
+  stockmgmt_stock_batch:     { <<: *stock_ops, notes: "Batch numbers and expiry" }
+  stockmgmt_batch_job:       { <<: *stock_ops, retention: R-OPLOG, notes: "Background report / import jobs" }
+  stockmgmt_batch_job_owner: { <<: *stock_ops, retention: R-OPLOG }
+  stockmgmt_user_role_scope: { <<: *stock_ops, retention: R-SEC, notes: "Per-user stock role scope (access); changes need human approval" }
+  stockmgmt_user_role_scope_location: { <<: *stock_ops, retention: R-SEC }
+  stockmgmt_user_role_scope_operation_type: { <<: *stock_ops, retention: R-SEC }
+  stockmgmt_stock_item:      { <<: *stock_ref, notes: "Stock catalogue (drug / concept). Column review: purchase_price = FINANCIAL", columns: { purchase_price: { class: FINANCIAL, note: "purchase cost" } } }
+  stockmgmt_stock_item_packaging_uom: { <<: *stock_ref }
+  stockmgmt_stock_item_packaging_uom_reference: { <<: *stock_ref }
+  stockmgmt_stock_item_reference: { <<: *stock_ref }
+  stockmgmt_stock_operation_type: { <<: *stock_ref }
+  stockmgmt_operation_type_location_scope: { <<: *stock_ref }
+  stockmgmt_stock_rule:      { <<: *stock_ref, notes: "Reorder / alert rules" }
+  stockmgmt_stock_source:    { <<: *stock_ref, notes: "Suppliers / sources" }
+  stockmgmt_party:           { <<: *stock_ref }
+  stockmgmt_location_tree:   { <<: *stock_ref }

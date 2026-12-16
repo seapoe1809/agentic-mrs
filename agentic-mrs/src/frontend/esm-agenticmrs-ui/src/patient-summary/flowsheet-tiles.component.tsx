@@ -28,7 +28,7 @@ export function FlowsheetTilesView({
     return null;
   }
   return (
-    <div className={kitStyles.grid2} style={{ marginTop: 10 }} data-testid="flowsheet-tiles">
+    <div className={kitStyles.gridTiles} style={{ marginTop: 10 }} data-testid="flowsheet-tiles">
       {tiles.map((x) => {
         const unit = x.unit ? (unitLabels[x.unit] ?? x.unit) : undefined;
         const label = x.windowHours ? t('ioTileLabel', 'I/O {{hours}} h', { hours: x.windowHours }) : x.label;

@@ -54,15 +54,27 @@ Design gallery: `design/orders|-loading|-empty|-error`, `design/results|-loading
   other order types are in the full chart."
 
 ### New order (`patient/:uuid/orders/new`)
-Persona: physician. Components: AppShell, PatientHeader (allergy badge), Segmented, Field, ChoiceList, native `<select>` (48 px,
-16 px text), SwitchRow, Card, Alert, BottomActionBar, NoActiveVisit (purpose "order").
-- Segmented **Lab test · Medicine**.
+Persona: physician. Components: AppShell, PatientHeader (allergy badge), Segmented, Field, ChoiceList, ChipPick / ChipChoices
+(`components/chip-pick.component.tsx`: 48 px chips + "More" = the phone's own picker with every server option), SwitchRow,
+Card, Alert, BottomActionBar, NoActiveVisit (purpose "order").
+- Segmented **Labs · Sets · Meds · Other · Refer**. A tab tap puts the search box in focus. Moving to another tab with a
+  finished order on the form puts it in the basket (toast "<name> added to the basket.", basket list below the form).
 - Lab test: "Search tests" (2+ letters) filters the members of config `orders.labOrderablesConceptSetUuid` (O3 "Tests
   Orderability", 332 on dev); panels say "panel". Then Urgency Routine · STAT, Instructions (optional).
-- Medicine: "Search medicines" = GET /drug?q (formulary); then Dose + Unit, Route, How often, For + Unit, Quantity to dispense +
-  Unit (the server requires outpatient quantity), As needed (PRN), Instructions. Options come only from GET /orderentryconfig.
-  Nothing is pre-filled from clinical rules and no quantity is computed.
-- [Cancel] [Review order] → missing values named under their field ("Enter the dose.", "Choose a route.").
+- Medicine (BUG-0078): "Search medicines" = GET /drug?q (formulary). Picking a product fills, only where empty: dose unit and
+  dispensing unit = the product's dosage form when the server lists it as a unit (CIEL "Tablet" is both), route = the
+  knowledgebase row form -> route (`knowledgebase/clinical/order-defaults.json`, draft; Tablet/Capsule -> Oral). A line says
+  "Filled in from the medicine (Tablet): dose unit, route, dispensing unit. Check them." The dose field gets the focus.
+  No dose, frequency or duration is ever chosen for the clinician.
+- Unit, Route, How often, Unit (duration), Unit (dispensing): chips for the knowledgebase shortlist of the server's options
+  (e.g. Once daily · Twice daily · Thrice daily · Every six hours) + "More…" with every option. "For how long": chips 3 / 5 / 7
+  days + "Other" (number + unit). Knowledgebase order sentences (none until clinical sign-off) show as "Common doses (tap to
+  fill in)" chips, never pre-selected. Quantity to dispense is worked out while the clinician has not typed one, only when the
+  dose is counted in the dispensing unit: dose × times a day (GET /orderfrequency frequencyPerDay) × days, rounded up; hint
+  "Worked out: 1 × 3 a day × 5 days. Check it."; a typed quantity is never replaced. Allergy alert, already-active note and
+  the paediatric weight line are unchanged.
+- Docked footer: nothing on the form → [Cancel] [Review order]; an order on the form → [Add another] [Review N orders]
+  (leaving = back chevron, asks first). Missing values are named under their field ("Enter the dose.", "Choose a route.").
 - **Review card** "Check before you sign": allergies alert (if any), Patient, Test/Medicine, every value, Visit; "Sign order places
   it now, under your name, in this visit." [Edit] [**Sign order**]. Sign order = ONE POST /encounter (type "Order", active visit,
   orderer = session provider, encounter role Clinician) with one `testorder`/`drugorder` (payload verified on the dev server).
@@ -78,7 +90,8 @@ Persona: physician. Components: AppShell, PatientHeader (allergy badge), Segment
 | Step | Taps |
 |---|---|
 | Orders → New order → pick test → Review order → Sign order | 4 (+ search typing) |
-| Medicine | 4 + 6 picks/typing (each value is a clinical choice) |
+| Lab + tablet, one Sign (J6, budget 12): Orders, New order, focus search, test, Meds, product, how often, how long, Review, Sign | **10** (+ typing; was 25) |
+| Same with "Add another" instead of the tab switch | 11 |
 | Stop an order | 2 (Stop, Stop order) |
 
 ### Lab review (Results)
@@ -96,3 +109,9 @@ Persona: physician. Components: AppShell, PatientHeader (allergy badge), Segment
 - **Mark reviewed: not built.** O3 has no result-acknowledgement mechanism (obs are immutable; a comment edit voids and recreates
   the result). Parked in `harness/board/DEFERRED.md` (with W-19).
 
+## BUG-0077 (2026-12-15): Results is always fresh
+- Opening Results asks the server for the newest page again (it was reused from the cache: a result saved on another
+  phone showed only after a reload). Coming back to the app (focus, at most every 10 s) or reconnecting asks again.
+- An empty list from the cache is never read as "No lab results recorded": the screen shows the loading skeleton until
+  the server answers. Rows already on screen stay, with "Checking for new results…" above them.
+- The empty state has "Check again" next to "Add a result".

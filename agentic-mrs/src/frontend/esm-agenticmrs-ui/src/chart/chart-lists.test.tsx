@@ -46,7 +46,7 @@ describe('orders (W-13 list + TASK-0020 stop)', () => {
   it('view only (no handlers): grouped Labs / Meds / Other by order type (config), status + STAT as words, allergies on top, no order controls, no desktop link', () => {
     renderInApp(<OrdersView {...common} dashboard="orders" orders={ok(fixtureOrders)} kinds={fxOrderKinds} />, '/patient/p1/orders');
     expect(screen.getByText('Allergies: Penicillin')).toBeInTheDocument();
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Labs', 'Meds', 'Other']);
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Labs', 'Meds', 'Other orders']);
     expect(screen.queryByRole('heading', { name: 'Drug Order' })).not.toBeInTheDocument();
     // TASK-0030: an "Other" free-text order shows the clinician's words as its name
     expect(screen.getByText('Test physiotherapy review')).toBeInTheDocument();
@@ -63,7 +63,9 @@ describe('orders (W-13 list + TASK-0020 stop)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'New order' }));
     expect(onNewOrder).toHaveBeenCalled();
     const first = fixtureOrders[0];
-    await userEvent.click(screen.getByRole('button', { name: `Stop ${first.name}` }));
+    // TASK-0038 #8: a medicine's Stop sits in its ⋮ sheet (2 taps)
+    await userEvent.click(screen.getByRole('button', { name: `Actions for ${first.name}` }));
+    await userEvent.click(await screen.findByRole('button', { name: `Stop ${first.name}` }));
     const dialog = await screen.findByRole('dialog', { name: 'Stop this order?' });
     expect(onStop).not.toHaveBeenCalled();
     await waitFor(() => expect(dialog).toHaveFocus()); // the sheet takes focus on open
@@ -78,12 +80,14 @@ describe('orders (W-13 list + TASK-0020 stop)', () => {
     const { unmount } = renderInApp(
       <OrdersView {...common} dashboard="orders" orders={ok(fixtureOrders)} kinds={fxOrderKinds} onStop={onStop} stopBlocked="Orders are placed in a visit. Start a visit first." />,
     );
-    await userEvent.click(screen.getByRole('button', { name: `Stop ${fixtureOrders[0].name}` }));
+    await userEvent.click(screen.getByRole('button', { name: `Actions for ${fixtureOrders[0].name}` }));
+    await userEvent.click(await screen.findByRole('button', { name: `Stop ${fixtureOrders[0].name}` }));
     expect(await screen.findByText('Orders are placed in a visit. Start a visit first.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Stop order' })).toBeDisabled();
     unmount();
     renderInApp(<OrdersView {...common} dashboard="orders" orders={ok(fixtureOrders)} kinds={fxOrderKinds} onStop={onStop} />);
-    await userEvent.click(screen.getByRole('button', { name: `Stop ${fixtureOrders[0].name}` }));
+    await userEvent.click(screen.getByRole('button', { name: `Actions for ${fixtureOrders[0].name}` }));
+    await userEvent.click(await screen.findByRole('button', { name: `Stop ${fixtureOrders[0].name}` }));
     await userEvent.click(await screen.findByRole('button', { name: 'Stop order' }));
     expect(await screen.findByText(/You don't have access to stop orders/)).toBeInTheDocument();
   });
@@ -99,7 +103,8 @@ describe('orders (W-13 list + TASK-0020 stop)', () => {
     expect(screen.getByText("Orders didn't load. Try again.")).toBeInTheDocument();
     r2.unmount();
     renderInApp(<OrdersView {...common} dashboard="orders" orders={ok(fixtureOrders)} kinds={fxOrderKinds} onStop={jest.fn()} online={false} />);
-    await userEvent.click(screen.getByRole('button', { name: `Stop ${fixtureOrders[0].name}` }));
+    await userEvent.click(screen.getByRole('button', { name: `Actions for ${fixtureOrders[0].name}` }));
+    await userEvent.click(await screen.findByRole('button', { name: `Stop ${fixtureOrders[0].name}` }));
     expect(await screen.findByText('Offline. Connect to stop an order.')).toBeInTheDocument();
   });
 });
@@ -156,7 +161,7 @@ describe('lab review (TASK-0020): grouped by test, trend, server ranges and flag
 
   it('screen: one row per test with value, flag word, ranges, count and trend; tap shows history', async () => {
     renderInApp(<ResultsView {...common} dashboard="results" criticalCodes={['HH', 'LL']} results={pages(series())} />);
-    const row = screen.getByRole('button', { name: /^Serum potassium, 6.9 mmol\/L, Critical high/ });
+    const row = screen.getByRole('button', { name: /^Serum potassium, 6.9 millimoles per litre, Critical high/ });
     // TASK-0030: the critical test is listed once, in the Critical section at the top
     expect(within(screen.getByRole('list', { name: 'Critical' })).getByRole('button', { name: /^Serum potassium/ })).toBe(row);
     expect(row).toHaveAccessibleName(expect.stringContaining('last 3: 4.4, 5.6, 6.9'));

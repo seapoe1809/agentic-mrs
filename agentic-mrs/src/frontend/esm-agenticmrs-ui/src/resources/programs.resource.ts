@@ -101,7 +101,16 @@ interface RestEnrolment {
 const WORKFLOWS_REP =
   'allWorkflows:(uuid,concept:(display),retired,states:(uuid,concept:(display),initial,terminal,retired))';
 export const PROGRAM_REP = `custom:(uuid,display,retired,${WORKFLOWS_REP})`;
-export const ENROLMENT_REP = `custom:(uuid,display,voided,dateEnrolled,dateCompleted,location:(display),outcome:(display),program:(uuid,display,${WORKFLOWS_REP}),states:(uuid,startDate,endDate,voided,state:(uuid,concept:(display),programWorkflow:(uuid))))`;
+/**
+ * TASK-0042 (perf, duplicate reads): ONE patient-enrolment read for the whole chart. Programs (this file), Episodes
+ * of care and Care plans (episodes.resource.ts) all read this key, so SWR fetches it once per chart open. It is the
+ * union of what each one maps: workflows + states + outcome (Programs), program name + attributes (episodes, care
+ * plans). Change it only here.
+ */
+export const ENROLMENT_REP = `custom:(uuid,display,voided,dateEnrolled,dateCompleted,location:(uuid,display),outcome:(display),program:(uuid,name,display,${WORKFLOWS_REP}),states:(uuid,startDate,endDate,voided,state:(uuid,concept:(display),programWorkflow:(uuid))),attributes:(uuid,voided,attributeType:(uuid),value))`;
+
+/** The shared SWR key (also used by episodes.resource.ts). */
+export const patientEnrolmentsUrl = (patientUuid: string) => `${restBaseUrl}/programenrollment?patient=${patientUuid}&v=${ENROLMENT_REP}`;
 
 export function mapWorkflows(raw: Array<RestWorkflow> | undefined): Array<ProgramWorkflow> {
   return (raw ?? [])
@@ -177,15 +186,34 @@ export function usePrograms(enabled = true) {
 
 export function usePatientEnrolments(patientUuid: string) {
   return useTrackedSWR<{ results?: Array<RestEnrolment> }, Array<EnrolmentRow>>(
-    patientUuid ? `${restBaseUrl}/programenrollment?patient=${patientUuid}&v=${ENROLMENT_REP}` : null,
+    patientUuid ? patientEnrolmentsUrl(patientUuid) : null,
     mapEnrolments,
   );
 }
 
-/** Programs the patient can be enrolled in now: not retired, and not already active (desktop rule). */
-export function availablePrograms(programs: Array<ProgramOption>, enrolments: Array<EnrolmentRow>): Array<ProgramOption> {
+/**
+ * Programs the patient can be enrolled in now: not retired, and not already active (desktop rule). TASK-0041 #10:
+ * never the internal programs (`hidden`: the episode-of-care and care-plan programs, which have their own screens;
+ * enrolling here would make a duplicate episode) nor any listed in config `programs.hidden`.
+ */
+export function availablePrograms(
+  programs: Array<ProgramOption>,
+  enrolments: Array<EnrolmentRow>,
+  hidden: Array<string> = [],
+): Array<ProgramOption> {
   const active = new Set(enrolments.filter((e) => !e.completed).map((e) => e.programUuid));
-  return programs.filter((p) => !active.has(p.uuid));
+  const skip = new Set(hidden.filter(Boolean));
+  return programs.filter((p) => !active.has(p.uuid) && !skip.has(p.uuid));
+}
+
+/** TASK-0041 #10: the internal + configured program uuids hidden from Enrol and from the summary's Programs line. */
+export function hiddenProgramUuids(cfg: {
+  patientChart?: { episodeProgramUuid?: string; carePlanProgramUuids?: Array<string> };
+  programs?: { hidden?: Array<string> };
+}): Array<string> {
+  return [cfg.patientChart?.episodeProgramUuid, ...(cfg.patientChart?.carePlanProgramUuids ?? []), ...(cfg.programs?.hidden ?? [])].filter(
+    Boolean,
+  ) as Array<string>;
 }
 
 /**
@@ -199,6 +227,8 @@ export function nextStates(e: EnrolmentRow, workflowUuid: string): Array<Program
 }
 
 export interface EnrolInput {
+  /** TASK-0052: client uuid (ADR 0014). */
+  uuid?: string;
   programUuid: string;
   dateEnrolled: string;
   locationUuid?: string;
@@ -208,6 +238,7 @@ export interface EnrolInput {
 
 export function buildEnrolPayload(patientUuid: string, i: EnrolInput) {
   return {
+    ...(i.uuid ? { uuid: i.uuid } : {}),
     patient: patientUuid,
     program: i.programUuid,
     dateEnrolled: i.dateEnrolled,

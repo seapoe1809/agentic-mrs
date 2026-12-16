@@ -11,10 +11,13 @@ import { Alert } from '../components/alert.component';
 import { SectionError } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { ChoiceList, Field, Segmented, SkeletonList } from '../kit/collections.component';
-import { Sheet } from '../kit/overlays.component';
+import { Sheet, showToast } from '../kit/overlays.component';
+import { fingerprint, newClientUuid } from '../utils/client-uuid';
+import { useDiscardGuard } from '../components/discard-guard.component';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { type AddConditionsResult, type ConditionInput, type ConditionStatus, type DiagnosisOption } from '../resources/conditions.resource';
 import { OfflineNote, SaveErrorAlert, type SaveError, toSaveError, todayIso } from './edit-common';
+import { calendarDay, isYearOnly, yearOnlyDate } from '../utils/calendar-date';
 import styles from './summary-edit.scss';
 
 // Add diagnoses (TASK-0022): several in one sheet. Each row: coded search (Diagnosis class) or the clinician's own
@@ -27,7 +30,10 @@ interface Row extends ConditionInput {
   query: string;
 }
 
-const blankRow = (key: number): Row => ({ key, query: '', status: 'active' });
+// TASK-0052 (ADR 0014): each row carries its own condition uuid from the moment it appears; a retry resends the same
+// uuid, so a diagnosis whose reply was lost is found by uuid instead of saved twice
+const blankRow = (key: number): Row => ({ key, query: '', status: 'active', uuid: newClientUuid() });
+const rowBody = ({ concept, freeText, status, onsetDate }: ConditionInput) => fingerprint({ concept: concept?.uuid, freeText, status, onsetDate });
 
 export interface DiagnosesSheetProps {
   open: boolean;
@@ -39,6 +45,84 @@ export interface DiagnosesSheetProps {
   useSearch: (q: string) => TrackedResult<Array<DiagnosisOption>>;
   /** ONE call per Save tap with every filled row. Resolves with which were saved and which failed. */
   onSave: (items: Array<ConditionInput>) => Promise<AddConditionsResult>;
+}
+
+/**
+ * TASK-0041 #3: onset as an exact date or "Year only" (stored YYYY-07-01, shown as the year; see utils/calendar-date).
+ * `value` is YYYY-MM-DD or undefined; `onChange` gets the same. Used by Add diagnoses and the Problems Edit sheet.
+ */
+export function OnsetField({
+  label,
+  value,
+  onChange,
+  error,
+  disabled,
+  min,
+}: {
+  label: string;
+  value: string | undefined;
+  onChange: (next: string | undefined) => void;
+  error?: string;
+  disabled?: boolean;
+  min?: string;
+}) {
+  const { t } = useTranslation();
+  const today = todayIso();
+  const [mode, setMode] = useState<'date' | 'year'>(isYearOnly(value) ? 'year' : 'date');
+  const [year, setYear] = useState(isYearOnly(value) ? (value ?? '').slice(0, 4) : '');
+  const thisYear = Number(today.slice(0, 4));
+  const yearBad = mode === 'year' && year !== '' && (!/^\d{4}$/.test(year) || Number(year) > thisYear || Number(year) < 1900);
+  return (
+    <div className={styles.form}>
+      <Segmented<'date' | 'year'>
+        label={t('onsetPrecision', '{{label}}: exact date or year only', { label, interpolation: { escapeValue: false } })}
+        value={mode}
+        onChange={(m) => {
+          setMode(m);
+          if (m === 'year') {
+            const y = calendarDay(value)?.slice(0, 4) ?? '';
+            setYear(y);
+            onChange(y ? yearOnlyDate(y) : undefined);
+          } else {
+            onChange(undefined);
+          }
+        }}
+        options={[
+          { key: 'date', label: t('onsetExactDate', 'Date') },
+          { key: 'year', label: t('onsetYearOnly', 'Year only') },
+        ]}
+      />
+      {mode === 'date' ? (
+        <Field
+          label={label}
+          type="date"
+          min={min}
+          max={today}
+          value={calendarDay(value) && !isYearOnly(value) ? calendarDay(value) : ''}
+          onChange={(e) => onChange(e.target.value || undefined)}
+          error={error}
+          disabled={disabled}
+        />
+      ) : (
+        <Field
+          label={t('onsetYearLabel', '{{label}}: year', { label, interpolation: { escapeValue: false } })}
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder={String(thisYear)}
+          maxLength={4}
+          value={year}
+          onChange={(e) => {
+            const y = e.target.value.replace(/\D/g, '').slice(0, 4);
+            setYear(y);
+            onChange(/^\d{4}$/.test(y) ? yearOnlyDate(y) : undefined);
+          }}
+          hint={t('onsetYearHint', 'Saved as the middle of that year (1 July) and shown as the year.')}
+          error={yearBad ? t('onsetYearBad', 'Enter a year from 1900 to {{year}}.', { year: thisYear }) : error}
+          disabled={disabled}
+        />
+      )}
+    </div>
+  );
 }
 
 function DiagnosisRow({
@@ -115,7 +199,7 @@ function DiagnosisRow({
                     label={t('matchingDiagnoses', 'Matching diagnoses')}
                     value={undefined}
                     onChange={(uuid) => onChange({ concept: search.data!.find((c) => c.uuid === uuid) })}
-                    options={search.data.map((c) => ({ key: c.uuid, label: c.display }))}
+                    options={search.data.map((c) => ({ key: c.uuid, label: c.code ? `${c.display} · ${c.code}` : c.display }))}
                   />
                 </div>
               ) : (
@@ -138,12 +222,10 @@ function DiagnosisRow({
           { key: 'inactive', label: t('inactive', 'Inactive') },
         ]}
       />
-      <Field
+      <OnsetField
         label={t('onsetDateOptional', 'Onset date (optional)')}
-        type="date"
-        max={today}
-        value={row.onsetDate ?? ''}
-        onChange={(e) => onChange({ onsetDate: e.target.value || undefined })}
+        value={row.onsetDate}
+        onChange={(d) => onChange({ onsetDate: d })}
         error={showErrors && future ? t('dateNotFuture', 'The date cannot be in the future.') : undefined}
         disabled={disabled}
       />
@@ -159,6 +241,8 @@ export default function DiagnosesSheet({ open, onClose, online, existingNames, u
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<SaveError | null>(null);
   const [partial, setPartial] = useState<number>(0);
+  // TASK-0052: what each row (by uuid) held on its first try, to tell "the first version was saved"
+  const firstTry = useRef(new Map<string, string>());
 
   useEffect(() => {
     if (open) {
@@ -166,6 +250,7 @@ export default function DiagnosesSheet({ open, onClose, online, existingNames, u
       setShowErrors(false);
       setError(null);
       setPartial(0);
+      firstTry.current = new Map();
     }
   }, [open]);
 
@@ -186,8 +271,26 @@ export default function DiagnosesSheet({ open, onClose, online, existingNames, u
     setSaving(true);
     setError(null);
     try {
-      const items: Array<ConditionInput> = rows.map(({ concept, freeText, status, onsetDate }) => ({ concept, freeText, status, onsetDate }));
+      const items: Array<ConditionInput> = rows.map(({ concept, freeText, status, onsetDate, uuid }) => ({ concept, freeText, status, onsetDate, uuid }));
+      const edited = new Set<string>();
+      for (const i of items) {
+        const fp = rowBody(i);
+        const first = firstTry.current.get(i.uuid!);
+        if (first === undefined) {
+          firstTry.current.set(i.uuid!, fp);
+        } else if (first !== fp) {
+          edited.add(i.uuid!);
+        }
+      }
       const res = await onSave(items);
+      if (res.saved.some((x) => x.outcome === 'already-saved' && edited.has(x.uuid))) {
+        // the FIRST version of that diagnosis is on the list, not the edited one (the list shows what is saved)
+        showToast(
+          t('firstVersionSaved', 'The first version was saved. Your later changes were not saved. Check it and add the changes if needed.'),
+          'warning',
+          8000,
+        );
+      }
       if (res.failed.length === 0) {
         onClose();
         return;
@@ -205,18 +308,21 @@ export default function DiagnosesSheet({ open, onClose, online, existingNames, u
   };
 
   const count = rows.length;
+  // TASK-0051 handoff: X / Back / Cancel with a diagnosis picked or typed asks first
+  const guard = useDiscardGuard(open && !saving && rows.some((r) => r.query.trim() || r.concept || r.freeText), onClose);
   return (
+    <>
     <Sheet
       open={open}
-      onClose={onClose}
+      onClose={guard.requestClose}
       title={t('addDiagnoses', 'Add diagnoses')}
       footer={
         <>
-          <Button onClick={onClose} disabled={saving}>
+          <Button onClick={guard.requestClose} disabled={saving}>
             {t('cancel', 'Cancel')}
           </Button>
           <Button variant="primary" onClick={save} disabled={saving || !online}>
-            {saving ? t('saving', 'Saving…') : count > 1 ? t('saveNDiagnoses', 'Save {{count}} diagnoses', { count }) : t('save', 'Save')}
+            {saving ? t('saving', 'Saving…') : count > 1 ? t('saveNDiagnoses', 'Save {{count}} diagnoses', { defaultValue_one: 'Save {{count}} diagnosis', count }) : t('save', 'Save')}
           </Button>
         </>
       }
@@ -248,5 +354,7 @@ export default function DiagnosesSheet({ open, onClose, online, existingNames, u
         />
       </div>
     </Sheet>
+    {guard.prompt}
+    </>
   );
 }

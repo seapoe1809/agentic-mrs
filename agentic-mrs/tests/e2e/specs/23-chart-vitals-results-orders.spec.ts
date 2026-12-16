@@ -35,20 +35,22 @@ test.describe('TASK-0030 vitals @t30', () => {
     assertSynthetic(p);
     await app.goto(`/patient/${p.uuid}/vitals`);
     const main = page.getByRole('main');
-    await expect(main.getByRole('heading', { name: 'Latest vitals' })).toBeVisible();
+    // TASK-0038 #10: on the record screen Latest is one line ("Old · Last set …" or "Last set …" + Show) above the form
+    const latest = main.getByTestId('latest-vitals-line').or(main.getByText('No vitals recorded yet. Add them below.'));
+    await expect(latest.first()).toBeVisible();
     for (const name of ['Vital signs', 'Biometrics', 'Glucose', 'Intake & output', 'Glasgow Coma Scale', 'Mental status', 'CIWA-Ar (alcohol withdrawal)', 'Custom']) {
       await expect(main.getByRole('button', { name: new RegExp(`^${name.replace(/[()&]/g, '.')}`) })).toHaveAttribute('aria-expanded', /true|false/);
     }
     // the latest card is above the first section
-    const card = main.getByRole('heading', { name: 'Latest vitals' });
+    const card = latest.first();
     const first = main.getByRole('button', { name: /^Vital signs/ });
     expect((await card.boundingBox())!.y).toBeLessThan((await first.boundingBox())!.y);
     const gcs = main.getByRole('button', { name: /^Glasgow Coma Scale/ });
     await expect(gcs).toHaveAttribute('aria-expanded', 'false');
-    await app.tap(main.getByRole('button', { name: 'Add Glasgow Coma Scale' }));
+    await app.tap(main.getByRole('button', { name: 'Record Glasgow Coma Scale' }));
     await expect(gcs).toHaveAttribute('aria-expanded', 'true');
     await expect(main.getByRole('radio', { name: '4, Spontaneous' })).toBeFocused();
-    const add = await main.getByRole('button', { name: 'Add Glasgow Coma Scale' }).boundingBox();
+    const add = await main.getByRole('button', { name: 'Record Glasgow Coma Scale' }).boundingBox();
     expect(add!.height).toBeGreaterThanOrEqual(36); // visual; the 48 px hit area is checked by 18-screens
     await expect(page.getByRole('link', { name: /full chart|↗/ })).toHaveCount(0);
     const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
@@ -86,7 +88,7 @@ test.describe('TASK-0030 vitals @t30', () => {
     await expect(box).toBeVisible();
     await box.fill('7');
     await expect(main.getByRole('region', { name: 'Custom' }).getByText('High', { exact: true })).toBeVisible();
-    await app.tap(main.getByRole('button', { name: 'Add Glasgow Coma Scale' }));
+    await app.tap(main.getByRole('button', { name: 'Record Glasgow Coma Scale' }));
     await app.tap(main.getByRole('radio', { name: '4, Spontaneous' }));
     await app.tap(main.getByRole('radio', { name: '5, Oriented' }));
     await app.tap(main.getByRole('radio', { name: '6, Obeys commands' }));
@@ -96,7 +98,7 @@ test.describe('TASK-0030 vitals @t30', () => {
     });
     const w0 = app.writes.length;
     await app.tap(page.getByRole('button', { name: 'Save vitals' }));
-    await expect(page.getByText('Vitals saved.')).toBeVisible();
+    await expect(page.getByText(/^Vitals saved( at \d{1,2}:\d{2})?\.$/).first()).toBeVisible();
     expect(shortWrites(app.writes.slice(w0))).toEqual(['POST /ws/rest/v1/encounter']);
     const enc = await newestEncounter(api, p.uuid, VITALS_ENCOUNTER_TYPE);
     if (enc) cleanup.push(() => api.delete(`${REST}/encounter/${enc}?reason=test`));
@@ -219,16 +221,16 @@ test.describe('TASK-0030 results @t30', () => {
 });
 
 test.describe('TASK-0030 orders @t30', () => {
-  test('orders list: Labs / Meds / Other headings only, no desktop link; New order tabs Labs / Sets / Meds / Other (read only)', async ({ app, page, api }) => {
+  test('orders list: Labs / Meds / Other headings only, no desktop link; New order tabs Labs / Sets / Meds / Other / Refer (read only)', async ({ app, page, api }) => {
     const [p] = await patientsWithActiveVisit(api);
     test.skip(!p, 'no active visit');
     await app.goto(`/patient/${p.uuid}/orders`);
     const heads = await page.getByRole('main').getByRole('heading', { level: 2 }).allTextContents();
-    for (const h of heads.filter((x) => !/Allerg|Latest/.test(x))) expect(h).toMatch(/^(Labs|Meds|Other)\d*$/);
+    for (const h of heads.filter((x) => !/Allerg|Latest/.test(x))) expect(h).toMatch(/^(Labs|Meds|Other|Other orders)\d*$/); // TASK-0039 #14: "Other orders"
     await expect(page.getByRole('link', { name: /full chart/ })).toHaveCount(0);
     await app.goto(`/patient/${p.uuid}/orders/new`);
     const tabs = page.getByRole('radiogroup', { name: 'What to order' }).getByRole('radio');
-    await expect(tabs).toHaveText(['Labs', 'Sets', 'Meds', 'Other']);
+    await expect(tabs).toHaveText(['Labs', 'Sets', 'Meds', 'Other', 'Refer']); // TASK-0039 #17 added Refer (ui-tester: outdated expectation)
     expect(app.writes).toEqual([]);
   });
 

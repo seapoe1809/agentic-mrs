@@ -142,7 +142,24 @@ AC-3), and that switch is a separate owner decision. Then run `make kb-check` an
 re-runs `12-personas.spec.ts` and the BUG-0012 spec. The server roles must also be narrowed (BUG-0012 option 2), or
 the buttons only hide what the server still allows.
 
-## 4. Pharmacist phone access (L-12) — design, not implemented
+## 4. Pharmacist phone access (L-12) — built 2026-12-09 (TASK-0035)
+
+**As built (differences from the design below):**
+- Live check 2026-12-09: role `Inventory Dispensing` holds `Get Users`, `Get Locations`, `Get Concepts` and stock
+  management `App:`/`Task:` privileges, including `Task: stockmanagement.stockItems.dispense`. It has no `Get Patients`,
+  `Get Encounters`, `Get Orders` or `Get Allergies`. The FHIR worklist read answers **500** with OperationOutcome
+  "Privileges required: Get Encounters" (not 403), so `utils/errors.ts isForbidden()` treats 401/403 and that text as
+  "no access".
+- Config: the full-app rule stays `access.requiredPrivileges` (unchanged); limited entries are a separate list,
+  `access.limitedEntries`, so old config keeps working without a compatibility branch. The dispensing entry is keyed
+  on the verified privilege `Task: stockmanagement.stockItems.dispense`, not on the role name (SEC-0961).
+- Worklist forbidden: the status chips are hidden too (nothing to filter), not shown without counts.
+- Code: `src/shell/app-access.ts` (new), `access-gate`, `app-shell` (TabBar), `nav-drawer`, `screens/dispensing`.
+  Tests: `shell/app-access.test.ts`, `access-gate.test.tsx`, `nav.test.tsx`, `screens/dispensing.test.tsx`; e2e
+  `specs/humanizer-t35-pharmacist.spec.ts`, `specs/12-personas.spec.ts` (pharmacist out of `NO_APP`).
+- Result today: the pharmacist lands on Dispensing with "You don't have access to prescriptions." until the owner
+  picks a pharmacist role (option (b) recommended). No role or privilege was changed.
+
 
 ### Why the pharmacist sees "no access" today
 - `src/frontend/esm-agenticmrs-ui/src/root.component.tsx` wraps **every** route in `<AccessGate>`.

@@ -118,12 +118,14 @@ export function draftToForm(values: Partial<Record<VitalKeyV1, number>> | undefi
 }
 
 export interface VitalsPayload {
+  /** TASK-0052: client uuid, minted when the form opens and kept across retries (ADR 0014). */
+  uuid?: string;
   patient: string;
   encounterType: string;
   location?: string;
   visit: string;
   form?: string;
-  obs: Array<{ concept: string; value: number } | ObsInput>;
+  obs: Array<({ concept: string; value: number } | ObsInput) & { uuid?: string }>;
 }
 
 /** Same shape as O3 esm-patient-vitals-app (POST /encounter), plus the active visit uuid. */
@@ -137,27 +139,54 @@ export function buildVitalsPayload(args: {
   concepts: VitalsConceptConfig;
   /** TASK-0024: obs (and obs groups) for the configured flowsheet fields, same encounter. */
   extraObs?: Array<ObsInput>;
+  /** TASK-0052: encounter uuid (client-minted, ADR 0014). */
+  uuid?: string;
+  /** TASK-0052: uuid for each obs, by a stable key (concept path); same key -> same uuid on a retry. */
+  obsUuid?: (key: string) => string;
 }): VitalsPayload {
   const obs: VitalsPayload['obs'] = (Object.entries(args.values) as Array<[keyof VitalsConceptConfig, number]>)
     .filter(([key, v]) => args.concepts[key] && Number.isFinite(v))
     .map(([key, v]) => ({ concept: args.concepts[key], value: v }));
   obs.push(...(args.extraObs ?? []));
   return {
+    ...(args.uuid ? { uuid: args.uuid } : {}),
     patient: args.patientUuid,
     encounterType: args.encounterTypeUuid,
     ...(args.locationUuid ? { location: args.locationUuid } : {}),
     visit: args.visitUuid,
     ...(args.formUuid ? { form: args.formUuid } : {}),
-    obs,
+    obs: args.obsUuid ? withObsUuids(obs, args.obsUuid) : obs,
   };
 }
 
 /**
+ * TASK-0052: a uuid on every obs and group member, keyed by concept path (+ occurrence), so a retry of the same form
+ * sends the same obs uuids. Shared by vitals, notes and typed results.
+ */
+export function withObsUuids<O extends { concept: string; groupMembers?: Array<{ concept: string }> }>(
+  obs: Array<O>,
+  uuidFor: (key: string) => string,
+  prefix = '',
+): Array<O & { uuid: string }> {
+  const seen = new Map<string, number>();
+  return obs.map((o) => {
+    const n = seen.get(o.concept) ?? 0;
+    seen.set(o.concept, n + 1);
+    const key = `${prefix}${o.concept}#${n}`;
+    return {
+      ...o,
+      uuid: uuidFor(key),
+      ...(o.groupMembers ? { groupMembers: withObsUuids(o.groupMembers, uuidFor, `${key}/`) } : {}),
+    };
+  });
+}
+
+/**
  * Creates the Vitals encounter. Called ONLY from a human tap: the Save button, or the assistant card's
- * "Confirm & save" when every value is inside the backend ranges (TASK-0018). The caller then revalidates the patient's
+ * the screen's Save vitals tap when every value is inside the backend ranges (TASK-0018). The caller then revalidates the patient's
  * cached reads with the provider-bound mutate (useRevalidatePatient, BUG-0001): the global swr `mutate` missed them.
  */
-// SEC[P2|AUDIT|SEC-0083]: vitals writes rely on server-side encounter audit (creator/date) only; no client-side record of who confirmed a critical value (needs backend support, see vitals-capture.md Handoffs)
+// SEC[P2|AUDIT|SEC-0083]: vitals writes rely on server-side encounter audit (creator/date) only; no client-side record of who confirmed a critical value (needs backend support, see vitals-capture.md Handoffs); the payload also sends no encounterProviders, so no encounter_provider row records who took the vitals (TASK-0014 finding b, C-020)
 export async function saveVitals(payload: VitalsPayload, signal?: AbortSignal) {
   const res = await openmrsFetch(`${restBaseUrl}/encounter`, {
     method: 'POST',

@@ -20,6 +20,7 @@ import { EmptyLine, Section, SectionError, SectionSkeleton } from '../components
 import { Button, Card, GlowCard, kitStyles } from '../kit/primitives.component';
 import { List, ListRow, Skeleton } from '../kit/collections.component';
 import { useOnline } from '../hooks/useOnline';
+import { exitFormTo } from '../hooks/useLeaveGuard';
 import AppShell from '../shell/app-shell.component';
 import { buildCheckoutModel, useBillableServices, usePatientBill, usePaymentModes } from '../resources/checkout.resource';
 import { formatDisplayDate } from '../utils/format';
@@ -114,7 +115,7 @@ export default function Checkout({ patientUuid }: { patientUuid: string }) {
             }
             subtitle={
               l.units !== undefined
-                ? t('unitMath', '{{count}} units × {{rate}} = {{amount}}', {
+                ? t('unitMath', '{{count}} units × {{rate}} = {{amount}}', { defaultValue_one: '{{count}} unit × {{rate}} = {{amount}}',
                     count: l.units,
                     rate: formatMoney(setup.unitRate, money),
                     amount: formatMoney(l.amount, money),
@@ -158,12 +159,12 @@ export default function Checkout({ patientUuid }: { patientUuid: string }) {
       actionBar={
         <BottomActionBar note={payNote} noteLevel={online && mismatch ? 'critical' : 'info'}>
           {model?.fullyPaid ? (
-            <Button variant="primary" onClick={() => navigate(summaryPath)}>
+            <Button variant="primary" onClick={() => exitFormTo(navigate, summaryPath)}>
               {t('done', 'Done')}
             </Button>
           ) : (
             <>
-              <Button variant="secondary" onClick={() => navigate(summaryPath)}>
+              <Button variant="secondary" onClick={() => exitFormTo(navigate, summaryPath)}>
                 {t('backToSummary', 'Back to summary')}
               </Button>
               {showButton('checkout.takePayment') ? (
@@ -183,7 +184,7 @@ export default function Checkout({ patientUuid }: { patientUuid: string }) {
           label={t('balanceDue', 'Balance due')}
           value={<MoneyAmount amount={model.balance} format={money} />}
           meta={t('totalPaid', 'Total {{total}} · Paid {{paid}}', { total: formatMoney(model.total, money), paid: formatMoney(model.paid, money) })}
-          badge={model.totalUnits !== undefined ? t('nUnits', '{{count}} units', { count: model.totalUnits }) : undefined}
+          badge={model.totalUnits !== undefined ? t('nUnits', '{{count}} units', { defaultValue_one: '{{count}} unit', count: model.totalUnits }) : undefined}
           data-testid="balance-hero"
         />
       ) : setup && !error && (loading || bill.data === undefined) ? (

@@ -5,10 +5,11 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useEffect, useState } from 'react';
+import { useLookBeforeResend } from '../hooks/useClientUuid';
+import React, { useEffect, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import { useTranslation } from '../utils/i18n';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
 import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
@@ -20,38 +21,50 @@ import { ChipFilter, ChoiceList, List, Section, Segmented, SkeletonList } from '
 import { Sheet, showToast } from '../kit/overlays.component';
 import { useOnline } from '../hooks/useOnline';
 import AppShell from '../shell/app-shell.component';
+import { useCriticalWorklist } from '../resources/critical-worklist.resource';
 import type { PagedResult } from '../resources/paging';
 import {
+  type QueueBoardRow,
   type QueueRef,
-  addToQueue,
+  type QueueVitalsFact,
   backendOrder,
   endQueueEntry,
+  queueNamed,
+  raisePriority,
+  readLastQueue,
+  roleDefaultQueue,
   statusUuid,
   transitionQueueEntry,
+  findTransitioned,
+  useQueueBoard,
+  useQueueVitals,
   useQueues,
   useRefreshQueue,
+  useUserNames,
+  writeLastQueue,
 } from '../resources/queue.resource';
 import { rememberPatient } from '../resources/patients.resource';
 import {
   type PersonLite,
   type QueueEntryRow,
-  useCriticalResultsToday,
-  useQueueEntries,
 } from '../resources/today.resource';
 import { SafetyFlagsProvider } from '../resources/safety-flags.resource';
 
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { type VisitType, startVisit, useRefreshVisits } from '../resources/visit.resource';
+import type { VisitType } from '../resources/visit.resource';
 import { httpStatus } from '../utils/errors';
 import PatientRow from '../screens/patient-row.component';
 import { formatWait } from '../utils/format';
 import { useShowButton } from '../shell/buttons';
+import { SendToQueueSheet, useSendToQueue } from './send-to-queue.component';
+import { QueueVitalsLine, queueVitalsWords, useLargeText } from './queue-row-facts';
 
 // Queue (W-10, docs/design/screens/queue.md): one queue at a time; "With staff" then "Waiting" in the backend's
 // order. Call in / Done per row (one tap, the row names the patient); "Call next" asks first because the app
 // picks who. Add to queue lives on the patient summary.
 
-type WriteError = 'forbidden' | 'failed' | null;
+// BUG-0041: 'refused' = the server answered but did not accept the change (4xx other than 403): not a connection problem.
+type WriteError = 'forbidden' | 'refused' | 'failed' | null;
 
 function priorityBadge(priority: string | undefined) {
   return priority && !/^not urgent$/i.test(priority) ? <AlertBadge level="warning">{priority}</AlertBadge> : undefined;
@@ -67,6 +80,21 @@ export interface QueueViewProps {
   locationName?: string;
   onCallIn: (e: QueueEntryRow, queue: QueueRef) => Promise<void>;
   onDone: (e: QueueEntryRow) => Promise<void>;
+  /** TASK-0041 #6/#7: after Call in (row or Call next) open the patient's chart. Config queue.openChartOnCallIn. */
+  openChartOnCallIn?: boolean;
+  /** TASK-0041 #11: vitals taken today per patient uuid (undefined = still loading / failed: the line is not shown). */
+  vitals?: Record<string, QueueVitalsFact>;
+  /** TASK-0041 #11: signed-in user (Mine = entries this user called in) and names of who called patients in. */
+  me?: string;
+  staffNames?: Record<string, string>;
+  /** TASK-0041 #6: arrived from "Next patient": focus the first waiting row's Call in. */
+  focusNext?: boolean;
+  /** TASK-0039 #4: "Send to" (hand-off to the next queue, priority kept). Absent = no button. */
+  sendTo?: {
+    handOff?: Record<string, string>;
+    urgentNames?: Array<string>;
+    onSend: (e: QueueEntryRow, args: { queue: QueueRef; statusUuid: string; priorityUuid?: string; comment?: string }) => Promise<void>;
+  };
   now?: Date;
 }
 
@@ -80,6 +108,12 @@ export function QueueView({
   locationName,
   onCallIn,
   onDone,
+  sendTo,
+  openChartOnCallIn = false,
+  vitals,
+  me,
+  staffNames,
+  focusNext = false,
   now = new Date(),
 }: QueueViewProps) {
   const { t } = useTranslation();
@@ -87,15 +121,48 @@ export function QueueView({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<WriteError>(null);
   const [confirmNext, setConfirmNext] = useState(false);
+  const [sending, setSending] = useState<QueueEntryRow | undefined>();
+  const [mineOnly, setMineOnly] = useState(false);
+  const [largeText, textProbe] = useLargeText();
   const list = queues.data ?? [];
   const queue = list.find((q) => q.uuid === selected) ?? list[0];
   const lower = (xs: Array<string>) => xs.map((x) => x.toLowerCase());
   const inQueue = (entries.data ?? []).filter((e) => e.queueUuid === queue?.uuid);
   const waiting = backendOrder(inQueue.filter((e) => lower(statusNames.waiting).includes(e.status.toLowerCase())));
-  const withStaff = inQueue.filter((e) => lower(statusNames.consult).includes(e.status.toLowerCase()));
+  const withStaffAll = inQueue.filter((e) => lower(statusNames.consult).includes(e.status.toLowerCase()));
+  // TASK-0041 #11: Mine = patients this user called in (the in-service entry's creator); waiting rows stay shared
+  const createdBy = (e: QueueEntryRow) => (e as QueueBoardRow).createdBy?.uuid;
+  const withStaff = mineOnly && me ? withStaffAll.filter((e) => createdBy(e) === me) : withStaffAll;
   const showButton = useShowButton();
   const canCallIn = Boolean(statusUuid(queue, statusNames.consult));
   const next = waiting[0];
+  // TASK-0041 #6: "Next patient" lands here with the first waiting row's Call in focused (one tap to call)
+  useEffect(() => {
+    if (focusNext && next) {
+      const b = document.querySelector<HTMLButtonElement>('[data-next-call-in="true"]');
+      b?.focus();
+      b?.scrollIntoView?.({ block: 'center' });
+    }
+  }, [focusNext, next?.uuid]);
+  const callIn = (e: QueueEntryRow) =>
+    run(e.uuid, async () => {
+      await onCallIn(e, queue!);
+      setConfirmNext(false);
+      if (openChartOnCallIn) {
+        open(e.patient);
+      }
+    });
+  const withWhom = (e: QueueEntryRow) => {
+    const by = createdBy(e);
+    if (!by) {
+      return undefined;
+    }
+    return by === me
+      ? t('qWithYou', 'With you')
+      : staffNames?.[by]
+        ? t('qWithName', 'With {{name}}', { name: staffNames[by], interpolation: { escapeValue: false } })
+        : undefined;
+  };
 
   const open = (p: PersonLite) => {
     rememberPatient(p);
@@ -107,7 +174,8 @@ export function QueueView({
     try {
       await fn();
     } catch (e) {
-      setError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      const status = httpStatus(e);
+      setError(status === 403 ? 'forbidden' : status && status >= 400 && status < 500 ? 'refused' : 'failed');
     } finally {
       setBusy(null);
     }
@@ -143,6 +211,23 @@ export function QueueView({
               : undefined,
           }))}
         />
+        {/* TASK-0041 #14: at large text the floating Call next would cover a row: it sits here, inline, instead */}
+        {largeText && next && canCallIn && showButton('queue.callNext') ? (
+          <Button variant="primary" size="lg" block onClick={() => setConfirmNext(true)} disabled={!online} data-testid="call-next-inline">
+            {t('callNext', 'Call next')}
+          </Button>
+        ) : null}
+        {withStaffAll.length > 0 && me ? (
+          <Segmented<'all' | 'mine'>
+            label={t('qWhoseShow', 'Show patients with staff')}
+            value={mineOnly ? 'mine' : 'all'}
+            onChange={(k) => setMineOnly(k === 'mine')}
+            options={[
+              { key: 'all', label: t('qAll', 'All') },
+              { key: 'mine', label: t('qMine', 'Mine') },
+            ]}
+          />
+        ) : null}
         {error ? (
           <Alert
             level="warning"
@@ -153,7 +238,9 @@ export function QueueView({
                     'noQueueWriteAccess',
                     "You don't have access to change the queue. Ask your clinic admin if you need it.",
                   )
-                : t('queueWriteFailed', "The queue didn't update. Check your connection and try again.")
+                : error === 'refused'
+                  ? t('queueWriteRefused', "The queue didn't accept the change. Wait a few seconds and try again.")
+                  : t('queueWriteFailed', "The queue didn't update. Check your connection and try again.")
             }
           />
         ) : null}
@@ -163,9 +250,13 @@ export function QueueView({
           <SkeletonList rows={4} label={t('loadingQueue', 'Loading queue')} />
         ) : (
           <>
-            <Section title={t('withStaff', 'With staff')} meta={String(withStaff.length)}>
+            <Section title={mineOnly ? t('withYouTitle', 'With you') : t('withStaff', 'With staff')} meta={String(withStaff.length)}>
               {withStaff.length === 0 ? (
-                <EmptyLine>{t('nobodyWithStaff', 'Nobody is being seen in this queue.')}</EmptyLine>
+                <EmptyLine>
+                  {mineOnly
+                    ? t('nobodyWithYou', 'You have nobody called in from this queue. Switch to All to see everyone.')
+                    : t('nobodyWithStaff', 'Nobody is being seen in this queue.')}
+                </EmptyLine>
               ) : (
                 <List>
                   {withStaff.map((e) => (
@@ -173,20 +264,42 @@ export function QueueView({
                       key={e.uuid}
                       patient={e.patient}
                       onOpen={open}
-                      end={e.startedAt ? dayjs(e.startedAt).format('HH:mm') : undefined}
-                      endSub={e.status}
-                      extra={priorityBadge(e.priority)}
+                      end={waitMin(e) !== undefined ? formatWait(waitMin(e)!, t) : undefined}
+                      endSub={withWhom(e) ?? e.status}
+                      extra={
+                        <>
+                          {priorityBadge(e.priority)}
+                          {vitals ? <QueueVitalsLine fact={vitals[e.patient.uuid]} t={t} /> : null}
+                        </>
+                      }
+                      spokenExtra={vitals ? queueVitalsWords(vitals[e.patient.uuid], t).spoken : undefined}
                       trailing={
-                        showButton('queue.done') ? (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            disabled={!online || busy !== null}
-                            onClick={() => run(e.uuid, () => onDone(e))}
-                            aria-label={t('doneName', 'Done with {{name}}', { name: e.patient.name })}
-                          >
-                            {busy === e.uuid ? t('saving', 'Saving…') : t('queueDone', 'Done')}
-                          </Button>
+                        showButton('queue.done') || (sendTo && list.length > 1 && showButton('queue.callIn')) ? (
+                          <>
+                            {/* TASK-0039 #4: hand-off keeps visit + priority (2 taps: Send to -> Send) */}
+                            {sendTo && list.length > 1 && showButton('queue.callIn') ? (
+                              <Button
+                                variant="moss"
+                                size="sm"
+                                disabled={!online || busy !== null}
+                                onClick={() => setSending(e)}
+                                aria-label={t('sendToName', 'Send {{name}} to another queue', { name: e.patient.name })}
+                              >
+                                {t('sendTo', 'Send to…')}
+                              </Button>
+                            ) : null}
+                            {showButton('queue.done') ? (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={!online || busy !== null}
+                                onClick={() => run(e.uuid, () => onDone(e))}
+                                aria-label={t('doneName', 'Done with {{name}}', { name: e.patient.name })}
+                              >
+                                {busy === e.uuid ? t('saving', 'Saving…') : t('queueDone', 'Done')}
+                              </Button>
+                            ) : null}
+                          </>
                         ) : undefined
                       }
                     />
@@ -206,14 +319,21 @@ export function QueueView({
                       onOpen={open}
                       end={waitMin(e) !== undefined ? formatWait(waitMin(e)!, t) : undefined}
                       endSub={t('statusWaiting', 'Waiting')}
-                      extra={priorityBadge(e.priority)}
+                      extra={
+                        <>
+                          {priorityBadge(e.priority)}
+                          {vitals ? <QueueVitalsLine fact={vitals[e.patient.uuid]} t={t} /> : null}
+                        </>
+                      }
+                      spokenExtra={vitals ? queueVitalsWords(vitals[e.patient.uuid], t).spoken : undefined}
                       trailing={
                         canCallIn && showButton('queue.callIn') ? (
                           <Button
                             variant="moss"
                             size="sm"
                             disabled={!online || busy !== null}
-                            onClick={() => run(e.uuid, () => onCallIn(e, queue!))}
+                            onClick={() => callIn(e)}
+                            data-next-call-in={e.uuid === next?.uuid ? 'true' : undefined}
                             aria-label={t('callInName', 'Call in {{name}}', { name: e.patient.name })}
                           >
                             {busy === e.uuid ? t('calling', 'Calling…') : t('callIn', 'Call in')}
@@ -237,14 +357,28 @@ export function QueueView({
       title={t('queueTitle', 'Queue')}
       crumb={locationName}
       fab={
-        next && canCallIn && showButton('queue.callNext') ? (
+        next && canCallIn && showButton('queue.callNext') && !largeText ? (
           <Button variant="primary" size="lg" onClick={() => setConfirmNext(true)} disabled={!online}>
             {t('callNext', 'Call next')}
           </Button>
         ) : undefined
       }
     >
+      {textProbe}
       {body}
+      {sendTo ? (
+        <SendToQueueSheet
+          open={Boolean(sending)}
+          onClose={() => setSending(undefined)}
+          entry={sending}
+          queues={queues}
+          handOff={sendTo.handOff}
+          urgentNames={sendTo.urgentNames}
+          waitingNames={statusNames.waiting}
+          online={online}
+          onSend={(args) => sendTo.onSend(sending!, args)}
+        />
+      ) : null}
       <Sheet
         open={confirmNext && Boolean(next)}
         onClose={() => setConfirmNext(false)}
@@ -258,14 +392,9 @@ export function QueueView({
             <Button
               variant="primary"
               disabled={busy !== null || !online}
-              onClick={() =>
-                run(next!.uuid, async () => {
-                  await onCallIn(next!, queue!);
-                  setConfirmNext(false);
-                })
-              }
+              onClick={() => callIn(next!)}
             >
-              {t('callIn', 'Call in')}
+              {openChartOnCallIn ? t('callInAndOpen', 'Call in and open chart') : t('callIn', 'Call in')}
             </Button>
           </>
         }
@@ -295,7 +424,7 @@ export function QueueView({
   );
 }
 
-let selectedQueue: string | undefined; // in memory for the session: Queue keeps its tab when you come back
+let selectedQueue: string | undefined; // in memory for the session when there is no signed-in user uuid
 
 export default function QueueScreen() {
   const { t } = useTranslation();
@@ -304,41 +433,81 @@ export default function QueueScreen() {
   const online = useOnline();
   const location = session?.sessionLocation;
   const queues = useQueues(location?.uuid);
-  const entries = useQueueEntries({ location: location?.uuid, maxPages: config.paging?.listMaxPages });
-  const refresh = useRefreshQueue();
-  const [selected, setSelected] = useState<string | undefined>(
-    selectedQueue ?? (config.queue?.defaultQueueUuid || undefined),
+  // TASK-0041 #11: same open entries as Today, plus who created each (Call in = who is seeing the patient)
+  const entries = useQueueBoard({ location: location?.uuid, maxPages: config.paging?.listMaxPages });
+  const me = session?.user?.uuid;
+  const routeState = useLocation().state as { nextPatient?: boolean } | null;
+  const staffUuids = (entries.data ?? []).map((e) => e.createdBy?.uuid).filter((u): u is string => Boolean(u) && u !== me);
+  const staffNames = useUserNames(staffUuids);
+  const queueVitals = useQueueVitals(
+    (entries.data ?? []).map((e) => e.patient.uuid),
+    config.vitals,
+    config.criticalInterpretationCodes,
   );
+  const refresh = useRefreshQueue();
+  const send = useSendToQueue();
+  const callInLook = useLookBeforeResend();
+  // TASK-0041 #7: each user lands on the queue they used last (per user, this device). The in-memory pick is only for a
+  // session without a user uuid (it must not carry one user's queue over to the next sign-in on this tab).
+  const [selected, setSelected] = useState<string | undefined>(() => (me ? readLastQueue(me) : selectedQueue));
   useEffect(() => {
     selectedQueue = selected;
-  }, [selected]);
-  const critical = useCriticalResultsToday(
-    config.criticalInterpretationCodes,
-    undefined,
-    config.paging?.criticalResultsMaxPages,
-    config.lab?.criticalWindowHours ?? 72,
+    writeLastQueue(session?.user?.uuid, selected);
+  }, [selected, session?.user?.uuid]);
+  // BUG-0085: nothing picked yet on this device -> the queue for the user's role (config queue.defaultQueueByRole:
+  // physician -> Consultation, nurse -> Triage), else queue.defaultQueueUuid, else the first queue. Not stored: a config
+  // change still applies until the user taps a chip, and from then on the last-used queue wins.
+  const roleNames = ((session?.user as { roles?: Array<{ display?: string; name?: string }> } | undefined)?.roles ?? []).map(
+    (r) => r.display ?? r.name ?? '',
   );
+  // a remembered queue that is not at this location (user moved) falls through to the role default as well
+  const remembered = selected && (!queues.data || queues.data.some((q) => q.uuid === selected)) ? selected : undefined;
+  const shown =
+    remembered ?? roleDefaultQueue(queues.data, roleNames, config.queue?.defaultQueueByRole) ?? (config.queue?.defaultQueueUuid || undefined);
+  // TASK-0040: row flags = unacknowledged critical results (any location: the flag follows the patient)
+  const critical = useCriticalWorklist();
   return (
     <SafetyFlagsProvider uuids={(entries.data ?? []).map((e) => e.patient.uuid)} critical={critical.data}>
       <QueueView
         queues={queues}
         entries={entries}
-        selected={selected}
+        selected={shown}
         onSelect={setSelected}
         statusNames={config.queueStatus}
         online={online}
         locationName={location?.display}
+        openChartOnCallIn={config.queue?.openChartOnCallIn ?? true}
+        vitals={queueVitals.data}
+        me={me}
+        staffNames={staffNames.data}
+        focusNext={Boolean(routeState?.nextPatient)}
         onCallIn={async (e, q) => {
           const to = statusUuid(q, config.queueStatus.consult);
           if (!to) {
             throw new Error('no in-service status on this queue');
           }
-          await transitionQueueEntry(e.uuid, to);
+          // TASK-0052: the module mints the new entry (no client id): after a lost reply, look before resending
+          const res = await callInLook.run(
+            {
+              post: () => transitionQueueEntry(e.uuid, to),
+              lookup: (since) => findTransitioned(e.patient.uuid, e.uuid, { statusUuid: to, queueUuid: e.queueUuid }, since),
+            },
+            e.uuid,
+          );
           await refresh();
-          showToast(t('calledToast', '{{name}} called in.', { name: e.patient.name }));
+          if (res.outcome === 'already-saved') {
+            showToast(t('savedFirstTry', 'Saved. It reached the server the first time.'));
+          } else {
+            showToast(t('calledToast', '{{name}} called in.', { name: e.patient.name }));
+          }
+        }}
+        sendTo={{
+          handOff: config.queue?.handOff,
+          urgentNames: config.queue?.urgentPriorityNames,
+          onSend: send,
         }}
         onDone={async (e) => {
-          await endQueueEntry(e.uuid);
+          await endQueueEntry(e.uuid, new Date(), e.startedAt);
           await refresh();
           showToast(t('doneToast', '{{name}} is out of the queue.', { name: e.patient.name }));
         }}
@@ -363,6 +532,11 @@ export interface AddToQueueSheetProps {
   waitingNames: Array<string>;
   online: boolean;
   onAdd: (args: { queue: QueueRef; priorityUuid: string; statusUuid: string; visitTypeUuid?: string }) => Promise<void>;
+  /**
+   * BUG-0054: the assistant's proposal ("Add to Consultation (urgent)"): the queue whose name has the word is picked and
+   * the priority raised to the word (never lowered), once per opening. The user's Add tap is still the only write.
+   */
+  assist?: { queue?: string; priority?: 'normal' | 'urgent' | 'emergency' };
 }
 
 export function AddToQueueSheet(props: AddToQueueSheetProps) {
@@ -379,9 +553,11 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
     waitingNames,
     online,
     onAdd,
+    assist,
   } = props;
   const { t } = useTranslation();
   const list = queues.data ?? [];
+  const assistApplied = useRef(false);
   const [queueUuid, setQueueUuid] = useState<string | undefined>(undefined);
   const [priority, setPriority] = useState<string | undefined>(undefined);
   const [visitType, setVisitType] = useState<string | undefined>(undefined);
@@ -393,6 +569,8 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
   useEffect(() => {
     if (open) {
       setError(null);
+    } else {
+      assistApplied.current = false;
     }
   }, [open]);
   useEffect(() => {
@@ -419,6 +597,20 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
       );
     }
   }, [open, hasVisit, visitType, typeKey, defaultVisitTypeUuid]);
+  useEffect(() => {
+    // BUG-0054 (after the default pickers, so it wins in the same commit): apply the assistant's queue + priority words once the queues are loaded (the user can still change both)
+    if (!open || !assist || assistApplied.current || !queueKey) {
+      return;
+    }
+    assistApplied.current = true;
+    const all = queues.data ?? [];
+    const target = queueNamed(assist.queue, all) ?? all.find((q) => q.uuid === queueUuid) ?? all.find((q) => q.uuid === defaultQueueUuid) ?? all[0];
+    if (target) {
+      setQueueUuid(target.uuid);
+      setPriority(raisePriority(target, target.priorities[0]?.uuid, assist.priority));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, assist, queueKey]);
 
   const waitingStatus = statusUuid(queue, waitingNames);
   const reason = !online
@@ -554,35 +746,5 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
   );
 }
 
-/** Container wiring for the summary: start the visit if needed, then POST /visit-queue-entry. */
-export function useAddToQueue(patientUuid: string, activeVisitUuid: string | undefined) {
-  const { t } = useTranslation();
-  const session = useSession();
-  const refreshQueue = useRefreshQueue();
-  const refreshVisits = useRefreshVisits();
-  return async ({
-    queue,
-    priorityUuid,
-    statusUuid: status,
-    visitTypeUuid,
-  }: {
-    queue: QueueRef;
-    priorityUuid: string;
-    statusUuid: string;
-    visitTypeUuid?: string;
-  }) => {
-    let visitUuid = activeVisitUuid;
-    if (!visitUuid) {
-      const v = await startVisit({
-        patientUuid,
-        visitTypeUuid: visitTypeUuid!,
-        locationUuid: session!.sessionLocation!.uuid,
-      });
-      visitUuid = v.uuid;
-      await refreshVisits(patientUuid);
-    }
-    await addToQueue({ visitUuid: visitUuid!, patientUuid, queueUuid: queue.uuid, statusUuid: status, priorityUuid });
-    await refreshQueue();
-    showToast(t('addedToQueueToast', 'Added to {{queue}}.', { queue: queue.name }));
-  };
-}
+// TASK-0056 part 2: useAddToQueue is in ./add-to-queue (the summary needs the hook, not this screen); re-exported.
+export { useAddToQueue } from './add-to-queue';

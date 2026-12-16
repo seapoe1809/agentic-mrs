@@ -188,6 +188,23 @@
         2,
         25
       ]
+    },
+    {
+      "test": "Urine albumin/creatinine ratio (spot)",
+      "concept_uuid": "8530eea9-f3c8-44d5-a560-b7314d878232",
+      "loinc": "9318-7",
+      "units": "mg/g",
+      "uuid": "94aab6d8-46d2-434f-a777-bc01a052394c",
+      "normal": [
+        0,
+        30
+      ],
+      "absolute": [
+        0,
+        30000
+      ],
+      "status": "draft",
+      "source": "KDIGO 2024 CKD guideline albuminuria categories A1 < 30, A2 30-300, A3 > 300 mg/g; ADA SOC 2025 S11"
     }
   ]
 }

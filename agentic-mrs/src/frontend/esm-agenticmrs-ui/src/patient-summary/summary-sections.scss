@@ -42,3 +42,10 @@
   display: grid;
   gap: 8px;
 }
+
+// BUG-0072: a core vital sign with no reading ("Not recorded"): muted, but still a tile so the absence is stated
+.vitalMissing {
+  display: block;
+  color: var(--ink-2);
+  font: 400 var(--fs-sm) / 1.3 var(--font-sans);
+}

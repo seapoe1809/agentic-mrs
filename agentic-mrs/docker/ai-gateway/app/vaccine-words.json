@@ -1,0 +1,22 @@
+{
+  "_comment": "AgenticMRS (MPL 2.0 + Healthcare Disclaimer, see LICENSE/NOTICE). TASK-0039 #6: words a clinician says for a vaccine -> the phone's vaccine list (answers of CIEL:984, live 2026-12-10, TASK-0040). The chart assistant's add_immunization ticks ONLY vaccines the user named; dates and dose numbers only when said. Vocabulary only (no schedule, no clinical rule). 'words' match case-insensitively as whole words (a space also matches a hyphen); 'exact' match case-sensitively (short words that are also ordinary words: 'MR' vs 'Mr', 'JE', 'TT', 'Td'). 'unless' = a longer name that wins (measles-rubella is MR, not measles). Label = the card text (phone display map suggestion, TASK-0040); concept = OpenMRS concept uuid the phone ticks.",
+  "vaccines": [
+    {"label": "BCG", "concept": "886AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["bcg"]},
+    {"label": "Pentavalent (DTP-HepB-Hib)", "concept": "1686AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["penta", "pentavalent", "dpt hib hepb", "dtp hepb hib"]},
+    {"label": "OPV (oral polio)", "concept": "783AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["opv", "oral polio", "polio drops", "polio drop", "pulse polio"]},
+    {"label": "fIPV / IPV (injectable polio)", "concept": "1422AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["ipv", "fipv", "f ipv", "injectable polio", "inactivated polio"]},
+    {"label": "DTP", "concept": "781AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["dtp", "dpt", "dtap", "dtwp"]},
+    {"label": "Hepatitis B", "concept": "782AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["hep b", "hepb", "hepatitis b"]},
+    {"label": "Hib", "concept": "5261AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["hib"]},
+    {"label": "Rotavirus", "concept": "83531AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["rota", "rotavirus", "rotavac"]},
+    {"label": "PCV (pneumococcal)", "concept": "82215AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["pcv", "pneumococcal"]},
+    {"label": "MR (measles-rubella)", "concept": "162586AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["measles rubella"], "exact": ["MR"]},
+    {"label": "MMR", "concept": "159701AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["mmr"]},
+    {"label": "Measles", "concept": "36AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["measles"], "unless": ["measles rubella"]},
+    {"label": "JE (Japanese encephalitis)", "concept": "496c0c4c-d7fb-448e-b3d6-f7fca89cf4f7", "words": ["japanese encephalitis"], "exact": ["JE"]},
+    {"label": "Vitamin A", "concept": "86339AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["vitamin a", "vit a"]},
+    {"label": "Td (tetanus-diphtheria)", "concept": "17AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["tetanus diphtheria"], "exact": ["Td", "TD"]},
+    {"label": "Tetanus toxoid", "concept": "84879AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["tetanus toxoid"], "exact": ["TT"]},
+    {"label": "Yellow fever", "concept": "5864AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "words": ["yellow fever"]}
+  ]
+}

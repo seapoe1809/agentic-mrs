@@ -7,7 +7,7 @@
  */
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { useTrackedSWR } from './use-tracked-swr';
-import { type SessionUserLike, userHasPrivileges } from '../assistant/access';
+import { type SessionUserLike, userHasPrivileges } from '../assistant/privileges';
 
 // Clinical forms (TASK-0026 P6; desktop @openmrs/esm-patient-forms-app "Clinical forms"). Existing REST only:
 //   GET /form                          forms on the server (same custom rep and filter as the desktop list)

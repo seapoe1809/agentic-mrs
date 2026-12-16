@@ -49,7 +49,7 @@ describe('Checkout (read-only)', () => {
   it('shows units x rate maths, modifier tag, totals and payment modes from config/server', () => {
     renderInApp(<Checkout patientUuid={PATIENT_UUID} />, '/patient/' + PATIENT_UUID + '/checkout');
     expect(screen.getByText('2 units × $10.00 = $20.00')).toBeInTheDocument();
-    expect(screen.getByText('1 units × $10.00 = $10.00')).toBeInTheDocument();
+    expect(screen.getByText('1 unit × $10.00 = $10.00')).toBeInTheDocument();
     expect(screen.getByText('Modifier')).toBeInTheDocument();
     expect(screen.getByText('Total units').nextSibling).toHaveTextContent('3');
     expect(screen.getByText('$10.00 per unit (from 1 Dec 2026)')).toBeInTheDocument();

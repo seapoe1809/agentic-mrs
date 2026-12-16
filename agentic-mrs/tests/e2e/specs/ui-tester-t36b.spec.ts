@@ -153,8 +153,8 @@ test.describe('ui-tester TASK-0036 Lane B @uitester @t36b', () => {
     await expect(rowOf().getByText(/^Ordered by /)).toBeVisible();
     await expect(page.getByText(/\d\.0 Milligram|Milligram Oral|Thrice daily/)).toHaveCount(0);
     await expect(page.getByText('To change a dose, stop the order and place a new one.')).toHaveCount(0);
-    for (const n of ['Renew Acetaminophen 325 mg', 'Change dose of Acetaminophen 325 mg']) await hit48(rowOf().getByRole('button', { name: n }), n);
-    await hit48(rowOf().getByRole('button', { name: /^Stop/ }), 'Stop (order row)');
+    // TASK-0038 #8: Renew + ⋮ on the row; Change dose and Stop in the shared ⋮ sheet
+    for (const n of ['Renew Acetaminophen 325 mg', 'Actions for Acetaminophen 325 mg']) await hit48(rowOf().getByRole('button', { name: n }), n);
     // 360 px: how the row actions wrap
     const tops = await rowOf().evaluate((li) =>
       [...li.querySelectorAll('button')].map((b) => ({ t: (b.textContent ?? '').trim(), top: Math.round(b.getBoundingClientRect().top), left: Math.round(b.getBoundingClientRect().left) })),
@@ -200,7 +200,8 @@ test.describe('ui-tester TASK-0036 Lane B @uitester @t36b', () => {
     await expect(rowOf().getByText(LINE)).toBeVisible();
     app.resetTaps();
     const w1 = app.writes.length;
-    await app.tap(rowOf().getByRole('button', { name: 'Change dose of Acetaminophen 325 mg' }));
+    await app.tap(rowOf().getByRole('button', { name: 'Actions for Acetaminophen 325 mg' }));
+    await app.tap(page.getByRole('dialog').getByRole('button', { name: 'Change dose of Acetaminophen 325 mg' }));
     const dose = page.getByLabel('Dose');
     await expect(dose).toHaveValue('650');
     await expect(dose).toBeFocused().catch(() => note('change-dose', 'Dose not focused'));
@@ -220,6 +221,12 @@ test.describe('ui-tester TASK-0036 Lane B @uitester @t36b', () => {
     resp = page.waitForResponse((r) => ENC_POST.test(r.url()) && r.request().method() === 'POST');
     await app.tap(page.getByRole('button', { name: 'Sign order' }));
     const changeEnc = await (await resp).json();
+    // ui-tester 2026-12-10: the app returns to the list only after the chart revalidates; wait for it before reloading
+    const tSigned = Date.now();
+    const formAfter = await page.locator('main').innerText().catch(() => '');
+    await expect(page).toHaveURL(/\/orders$/, { timeout: 30_000 });
+    note('change-sign-to-list-ms', String(Date.now() - tSigned));
+    note('change-form-while-waiting', formAfter.replace(/\s+/g, ' ').slice(0, 200));
     note('change-taps', String(app.taps));
     expect(app.writes.length - w1).toBe(1);
     const changeOrder = (await (await api.get(`${REST}/encounter/${changeEnc.uuid}?v=custom:(orders:(uuid,action,dose,previousOrder:(uuid)))`)).json()).orders;
@@ -232,8 +239,9 @@ test.describe('ui-tester TASK-0036 Lane B @uitester @t36b', () => {
     await expect(page.getByText(LINE)).toHaveCount(0);
 
     // ---- Stop the changed order (so Order again can place a NEW one) ----
-    await app.tap(rowOf().getByRole('button', { name: /^Stop/ }));
-    const stopSheet = page.getByRole('dialog');
+    await app.tap(rowOf().getByRole('button', { name: /^Actions for / }));
+    await app.tap(page.getByRole('dialog').getByRole('button', { name: /^Stop/ }));
+    const stopSheet = page.getByRole('dialog', { name: 'Stop this order?' });
     await axe(page, 'Stop sheet');
     resp = page.waitForResponse((r) => ENC_POST.test(r.url()) && r.request().method() === 'POST');
     await app.tap(stopSheet.getByRole('button', { name: /^Stop/ }).last());
@@ -242,9 +250,9 @@ test.describe('ui-tester TASK-0036 Lane B @uitester @t36b', () => {
 
     // ---- #18 Past segment: Replaced / Stopped, Order again = NEW, same fields ----
     await app.goto(`/patient/${A.uuid}/orders`);
-    await app.tap(page.getByRole('radio', { name: 'Past (30 days)' }));
+    await app.tap(page.getByRole('radio', { name: /^Past/ }) /* TASK-0041 #12: "Past" + Show older */);
     await app.settle();
-    await hit48(page.getByRole('radio', { name: 'Past (30 days)' }), 'Past segment');
+    await hit48(page.getByRole('radio', { name: /^Past/ }) /* TASK-0041 #12: "Past" + Show older */, 'Past segment');
     const pastRows = page.getByRole('listitem').filter({ hasText: `${tag} after food` });
     await expect(pastRows.filter({ hasText: /Replaced / }).first()).toBeVisible();
     await expect(pastRows.filter({ hasText: /Stopped / }).first()).toBeVisible();
@@ -453,7 +461,7 @@ test.describe('ui-tester TASK-0036 Lane B @uitester @t36b', () => {
     const acet = page.getByRole('listitem').filter({ hasText: /^Acetaminophen/ });
     note('b-medicines', JSON.stringify(await page.getByRole('main').innerText().then((t) => t.replace(/\s+/g, ' ').slice(0, 500))));
     await expect(acet).toHaveCount(1);
-    await expect(acet.getByText('×2')).toBeVisible();
+    await expect(acet.getByText(/Ordered 2 times/)).toBeVisible(); // TASK-0038 #13: meta text, not a "×2" badge
     await expect(page.getByText(/\d\.0 Milligram|Milligram Oral|Thrice daily/)).toHaveCount(0);
     await hit48(acet.getByRole('button', { name: /^Order .* again$/ }), 'Order again (Medicines)');
     await app.shot(`ut36b-medicines-${info.project.name}`);

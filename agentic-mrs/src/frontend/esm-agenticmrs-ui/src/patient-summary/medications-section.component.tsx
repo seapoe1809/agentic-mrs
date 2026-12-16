@@ -5,6 +5,8 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useSummaryLoadPhase } from './summary-load-phase';
+import { MedReviewStrip } from '../chart/med-review-strip.component';
 import React, { useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { ConfigurableLink, navigate, useConfig } from '@openmrs/esm-framework';
@@ -16,7 +18,7 @@ import { useShowButton } from '../shell/buttons';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { Button } from '../kit/primitives.component';
 import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
-import { Field, List, ListRow } from '../kit/collections.component';
+import { breakAtSlash, Field, List, ListRow } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
 import { kitStyles } from '../kit/primitives.component';
 import type { MedicationItem, MedicationSummary } from '../resources/patient-summary.resource';
@@ -119,7 +121,7 @@ export function StopMedicineSheet<T extends StoppableMedicine>({
             </Alert>
           ) : null}
           <p>
-            <b>{med.name}</b>
+            <b>{breakAtSlash(med.name)}</b>
             {med.line || [med.dose, med.route, med.frequency].filter(Boolean).length ? (
               <span className={kitStyles.small}> · {med.line || [med.dose, med.route, med.frequency].filter(Boolean).join(' · ')}</span>
             ) : null}
@@ -141,8 +143,10 @@ export function StopMedicineSheet<T extends StoppableMedicine>({
 /**
  * TASK-0036 follow-up (acceptance #1): one medicine's actions in a bottom sheet (thumb zone), opened from the row's
  * one "⋮" button, so a row stays two lines. Renew = 2 taps (⋮, Renew), then Sign on the order form.
+ * TASK-0038 #8: shared with Orders and Medicines (same sheet everywhere); there Renew sits on the row, so the sheet holds
+ * Change dose and Stop (pass no onRenew).
  */
-function MedicineActionsSheet({
+export function MedicineActionsSheet<T extends { name: string; highAlert?: boolean }>({
   med,
   line,
   onClose,
@@ -150,12 +154,12 @@ function MedicineActionsSheet({
   onChange,
   onStop,
 }: {
-  med: MedicationItem | null;
+  med: T | null;
   line?: string;
   onClose: () => void;
-  onRenew?: (m: MedicationItem) => void;
-  onChange?: (m: MedicationItem) => void;
-  onStop?: (m: MedicationItem) => void;
+  onRenew?: (m: T) => void;
+  onChange?: (m: T) => void;
+  onStop?: (m: T) => void;
 }) {
   const { t } = useTranslation();
   const name = med?.name ?? '';
@@ -206,7 +210,13 @@ export default function MedicationsSection({ result, patientUuid, chartBasePath,
   const open = (mode: 'renew' | 'change', id: string) => navigate({ to: phonePatientPath(patientUuid, `orders/new?${mode}=${encodeURIComponent(id)}`) });
   const show = useShowButton();
   const canChange = review && show('order.new');
-  const history = useMedicineHistory(patientUuid, config.orders?.careSettingUuid ?? '', config.orders?.drugOrderTypeUuid ?? '', config.paging?.listMaxPages);
+  // TASK-0049: the dosing lines are step 2 on the summary (after allergies / meds / vitals); until then rows show the FHIR dose
+  const history = useMedicineHistory(
+    useSummaryLoadPhase().secondary ? patientUuid : '',
+    config.orders?.careSettingUuid ?? '',
+    config.orders?.drugOrderTypeUuid ?? '',
+    config.paging?.listMaxPages,
+  );
   const asNeeded = t('asNeededShort', 'as needed');
   const lineOf = (m: MedicationItem) => {
     const h = history.data?.find((x) => x.uuid === m.id);
@@ -286,7 +296,7 @@ export default function MedicationsSection({ result, patientUuid, chartBasePath,
         {review && data.active.length > SHOWN ? (
           <div className={editStyles.actions}>
             <Button variant="ghost" size="sm" onClick={() => setExpanded((x) => !x)} aria-expanded={expanded}>
-              {expanded ? t('showFewerMedicines', 'Show fewer') : t('showAllMedicines', 'Show all {{count}} medicines', { count: data.active.length })}
+              {expanded ? t('showFewerMedicines', 'Show fewer') : t('showAllMedicines', 'Show all {{count}} medicines', { defaultValue_one: 'Show {{count}} medicine', count: data.active.length })}
             </Button>
           </div>
         ) : null}
@@ -299,7 +309,24 @@ export default function MedicationsSection({ result, patientUuid, chartBasePath,
     );
   }
   return (
-    <Section id="amrs-meds" title={title} count={data?.active.length || undefined} savedAtStamp={savedAtStamp} bare={bare} action={add}>
+    <Section
+      id="amrs-meds"
+      title={title}
+      count={data?.active.length || undefined}
+      savedAtStamp={savedAtStamp}
+      bare={bare}
+      action={
+        review ? (
+          <>
+            {/* TASK-0041 #5 / BUG-0057: review stamp + Review in the head row (self-contained; nothing when the server has no review API) */}
+            <MedReviewStrip variant="head" patientUuid={patientUuid} onChangeDose={canChange ? (id) => open('change', id) : undefined} />
+            {add}
+          </>
+        ) : (
+          add
+        )
+      }
+    >
       {content}
       {canChange || onStop ? (
         <MedicineActionsSheet

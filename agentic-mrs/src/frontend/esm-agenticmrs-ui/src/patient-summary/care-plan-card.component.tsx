@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useSummaryLoadPhase } from './summary-load-phase';
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
@@ -14,15 +15,22 @@ import type { AgenticConfig } from '../config-schema';
 import { showToast } from '../kit/overlays.component';
 import { usePatientAppointments } from '../resources/appointments.resource';
 import { upcomingAppointments, upcomingOrders, useCliniciansSeen } from '../resources/care-team.resource';
-import { useActiveOrders } from '../resources/chart-lists.resource';
+import { type OrderItem, useActiveOrders } from '../resources/chart-lists.resource';
 import { addCarePlanChecked, endEnrollment, useCarePlans, useCarePlanTypes, type CarePlan } from '../resources/episodes.resource';
-import { type CareTeam, createPerson, setCareTeamLink, useCareTeam, usePersonSearch, useProviderSearch } from '../resources/relationships.resource';
+import { type CareTeam, createPersonOnce, setCareTeamLinkOnce, useCareTeam, usePersonSearch, useProviderSearch } from '../resources/relationships.resource';
+import { renewAfter } from '../utils/client-uuid';
+import { useKeyedClientUuids, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { useRevalidatePatient } from '../resources/revalidate';
 import type { ChartFacts } from '../notes-ai/charting-client';
 import { useShowButton } from '../shell/buttons';
 import { AiSummary } from './ai-summary.component';
 import { AddCarePlanSheet, CompletePlanSheet, type CareRole, CarePlanSectionView, CareRoleSheet, todayIso } from './care-plan-section.component';
+
+/** TASK-0038 #11: a drug order (by the configured order type, else the server's type name). */
+export function isDrugOrder(o: OrderItem, drugOrderTypeUuid?: string): boolean {
+  return drugOrderTypeUuid && o.orderTypeUuid ? o.orderTypeUuid === drugOrderTypeUuid : /drug/i.test(o.type);
+}
 
 /** Care plan card on the summary (TASK-0029): data, Add sheets, and the AI summary (display only). */
 export default function CarePlanCard({
@@ -32,6 +40,7 @@ export default function CarePlanCard({
   aiFacts,
   careTeam,
   split,
+  near = true,
 }: {
   patientUuid: string;
   online: boolean;
@@ -40,6 +49,11 @@ export default function CarePlanCard({
   careTeam?: TrackedResult<CareTeam>;
   /** TASK-0036 #9: render the care team as its own "Care team" section after Care plan. */
   split?: boolean;
+  /**
+   * TASK-0042 #15: false until the section is within about one screen of the viewport (the summary decides): the two
+   * below-the-fold reads (active orders of every type, the last 50 encounters' clinicians) wait until then.
+   */
+  near?: boolean;
 }) {
   const { t } = useTranslation();
   const config = useConfig<AgenticConfig>();
@@ -47,14 +61,26 @@ export default function CarePlanCard({
   const show = useShowButton();
   const navigate = useNavigate();
   const revalidate = useRevalidatePatient();
+  const planIds = useKeyedClientUuids(patientUuid); // TASK-0052: one care plan uuid per plan type being added
+  const outcome = useSaveOutcomeCopy();
   const pc = config.patientChart;
   const base = `/patient/${encodeURIComponent(patientUuid)}`;
 
   const plans = useCarePlans(patientUuid, pc ?? {});
-  const ordersRaw = useActiveOrders(patientUuid, config.orders?.careSettingUuid, config.paging?.listMaxPages);
-  const apptsRaw = usePatientAppointments(patientUuid);
-  const seen = useCliniciansSeen(patientUuid, pc?.cliniciansSeenEncounters ?? 50);
-  const orders = useMemo(() => ({ ...ordersRaw, data: ordersRaw.data ? upcomingOrders(ordersRaw.data) : undefined }), [ordersRaw]);
+  const later = near ? patientUuid : '';
+  const ordersRaw = useActiveOrders(later, config.orders?.careSettingUuid, config.paging?.listMaxPages);
+  // TASK-0049: below the fold on the summary: wait for the summary's last load step (at once elsewhere)
+  const apptsRaw = usePatientAppointments(useSummaryLoadPhase().later ? patientUuid : '');
+  const seen = useCliniciansSeen(later, pc?.cliniciansSeenEncounters ?? 50);
+  // TASK-0038 #11: active medicines are not "upcoming" (they are in Active medicines); only orders still to be done
+  const drugType = config.orders?.drugOrderTypeUuid;
+  const orders = useMemo(
+    () => ({
+      ...ordersRaw,
+      data: ordersRaw.data ? upcomingOrders(ordersRaw.data).filter((o) => !isDrugOrder(o, drugType)) : undefined,
+    }),
+    [ordersRaw, drugType],
+  );
   const appointments = useMemo(() => ({ ...apptsRaw, data: apptsRaw.data ? upcomingAppointments(apptsRaw.data) : undefined }), [apptsRaw]);
 
   const [addingPlan, setAddingPlan] = useState(false);
@@ -130,14 +156,19 @@ export default function CarePlanCard({
         online={online}
         onSave={async (d) => {
           // BUG-0018: re-read the patient's plans right before the POST; an active plan of this type = nothing written
+          let res: { outcome: 'saved' | 'already-saved' };
           try {
-            await addCarePlanChecked({ patientUuid, cfg: pc ?? {}, programUuid: d.programUuid, date: d.date, locationUuid: session?.sessionLocation?.uuid, description: d.description, goals: d.goals });
+            // TASK-0052: the plan's client uuid (per type); a retry after a lost reply finds it instead of refusing
+            res = await renewAfter(
+              () => planIds.renew(d.programUuid),
+              addCarePlanChecked({ patientUuid, cfg: pc ?? {}, programUuid: d.programUuid, date: d.date, locationUuid: session?.sessionLocation?.uuid, description: d.description, goals: d.goals, uuid: planIds.get(d.programUuid) }),
+            );
           } catch (e) {
             await revalidate(patientUuid);
             throw e;
           }
           await revalidate(patientUuid);
-          showToast(t('carePlanSaved', 'Care plan saved.'));
+          outcome.announce(res.outcome, false, t('carePlanSaved', 'Care plan saved.'));
         }}
       />
       {role ? (
@@ -149,11 +180,11 @@ export default function CarePlanCard({
           online={online}
           useSearch={role === 'proxy' ? people : providers}
           // TASK-0034: an outside doctor as PCP, or a relative as proxy, who is not in the record yet
-          onCreatePerson={role === 'specialist' ? undefined : (input) => createPerson(input, config.patientDetails?.phoneAttributeTypeUuid)}
-          onSave={async (p) => {
-            await setCareTeamLink({ patientUuid, personUuid: p.personUuid, typeUuid: roleType!, replace: current?.uuid, startDate: todayIso() });
+          onCreatePerson={role === 'specialist' ? undefined : (input, uuid) => createPersonOnce(input, config.patientDetails?.phoneAttributeTypeUuid, uuid)}
+          onSave={async (p, uuid) => {
+            const res = await setCareTeamLinkOnce({ patientUuid, personUuid: p.personUuid, typeUuid: roleType!, replace: current?.uuid, startDate: todayIso(), uuid });
             await revalidate(patientUuid);
-            showToast(t('careTeamSaved', 'Saved.'));
+            outcome.announce(res.outcome, false, t('careTeamSaved', 'Saved.'));
           }}
         />
       ) : null}

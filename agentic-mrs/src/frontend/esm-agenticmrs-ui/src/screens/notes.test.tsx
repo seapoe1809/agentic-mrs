@@ -442,7 +442,9 @@ describe('Clinician note compose', () => {
         notes={ok([{ uuid: 'n1', datetime: '2026-12-03T08:40:00Z', text }])}
       />,
     );
-    expect(screen.getByText('Clinician note')).toBeInTheDocument();
+    // TASK-0038 #13: the type is meta text, not a badge
+    expect(screen.getByText(/Clinician note/)).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Recent notes' }).querySelector('[data-level]')).toBeNull();
     expect(screen.getByText('Assessment: Viral URTI')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Read full note' }));
     expect(screen.getByText(/Plan:\s*Fluids/)).toBeInTheDocument();

@@ -52,13 +52,14 @@ test.describe('ui-tester t30 vitals @uitester @t30', () => {
     test.skip(!p, 'no active visit');
     await app.goto(`/patient/${p!.uuid}/vitals`);
     const main = page.getByRole('main');
-    await expect(main.getByRole('heading', { name: 'Latest vitals' })).toBeVisible();
-    const adds = await main.getByRole('button', { name: /^Add / }).evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label') ?? (b.textContent ?? '').trim()));
+    // TASK-0038 #10: Latest is one line on the record screen; section buttons read "Record" (aria "Record <section>")
+    await expect(main.getByTestId('latest-vitals-line').or(main.getByText('No vitals recorded yet. Add them below.')).first()).toBeVisible();
+    const adds = await main.getByRole('button', { name: /^Record / }).evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label') ?? (b.textContent ?? '').trim()));
     note('vitals-add-buttons', JSON.stringify(adds));
     expect(adds.length).toBeGreaterThanOrEqual(7);
     const bad: Array<string> = [];
     for (const name of adds) {
-      const sec = name.replace(/^Add /, '');
+      const sec = name.replace(/^Record /, '');
       if (/custom metric|metric$/i.test(sec)) {
         continue;
       }
@@ -73,7 +74,7 @@ test.describe('ui-tester t30 vitals @uitester @t30', () => {
       }
     }
     note('vitals-add-no-focus', JSON.stringify(bad));
-    expect.soft(bad, 'Add focuses the first field of its section').toEqual([]);
+    expect.soft(bad, 'Record focuses the first field of its section').toEqual([]);
     await axe(page, 'vitals all sections open');
     await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
     await page.waitForTimeout(300);

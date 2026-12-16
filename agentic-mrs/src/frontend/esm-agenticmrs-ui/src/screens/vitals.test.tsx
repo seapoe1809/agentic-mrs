@@ -114,16 +114,26 @@ describe('Vitals capture', () => {
     expect(onSave).toHaveBeenCalledWith({ temperature: 25 });
   });
 
-  it('critical: blocks until "Value is correct" is ticked (+1 tap, J4.4)', async () => {
+  it('critical: Save opens one "Values checked" sheet (+1 tap, J4.4; TASK-0039 #3)', async () => {
     const { onSave } = setup();
     await userEvent.type(screen.getByLabelText('Pulse, bpm'), '35');
-    expect(screen.getByRole('alert')).toHaveTextContent('Critical high: 35 bpm. Is this correct?');
+    expect(screen.getByTestId('crit-pulse')).toHaveTextContent('Critical high35 bpm');
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByText('Error')).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
     expect(onSave).not.toHaveBeenCalled();
-    expect(screen.getByText('Confirm the critical values above, or correct them.')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Value is correct' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
+    expect(screen.getByText('Check this value')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Values checked, save' }));
     expect(onSave).toHaveBeenCalledWith({ pulse: 35 });
+  });
+
+  it('critical: "Check again" closes the sheet and saves nothing', async () => {
+    const { onSave } = setup();
+    await userEvent.type(screen.getByLabelText('Pulse, bpm'), '35');
+    await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(screen.queryByText('Check this value')).toBeNull();
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it('outside the absolute range or not whole: blocked with a fix-it message', async () => {
@@ -264,13 +274,12 @@ describe('Vitals prefill from the assistant (TASK-0013, review tier)', () => {
     expect(onSave).toHaveBeenCalledWith({ systolicBloodPressure: 15, diastolicBloodPressure: 12, pulse: 25 });
   });
 
-  it('a critical drafted value still needs the "Value is correct" confirmation before Save', async () => {
+  it('a critical drafted value still needs the "Values checked" confirmation before Save', async () => {
     const { onSave } = setup({ draft: { pulse: 40 } });
-    expect(screen.getByText(/Critical high: 40 bpm\. Is this correct\?/)).toBeInTheDocument();
+    expect(screen.getByTestId('crit-pulse')).toHaveTextContent('Critical high');
     await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
     expect(onSave).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Value is correct' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Values checked, save' }));
     expect(onSave).toHaveBeenCalledWith({ pulse: 40 });
   });
 
@@ -396,5 +405,47 @@ describe('per-persona buttons on Vitals', () => {
     setup();
     expect(screen.queryByRole('button', { name: 'Save vitals' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+  });
+});
+
+describe('TASK-0039 #3: one "Values checked" confirmation for a set of critical vitals', () => {
+  it('4 critical values: per-field badges with words, no checkboxes, no "Error"; Save + 1 tap saves the set', async () => {
+    const { onSave } = setup();
+    await userEvent.type(screen.getByLabelText('Systolic, mmHg'), '35');
+    await userEvent.type(screen.getByLabelText('Diastolic, mmHg'), '3');
+    await userEvent.type(screen.getByLabelText('Pulse, bpm'), '35');
+    await userEvent.type(screen.getByLabelText('Temperature, °C'), '4');
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+    expect(screen.queryByText('Error')).toBeNull();
+    // BP flags sit together under the pair (full row), each naming its field
+    const sys = screen.getByTestId('crit-systolicBloodPressure');
+    expect(sys).toHaveTextContent('Systolic: Critical high');
+    expect(screen.getByTestId('crit-diastolicBloodPressure').parentElement).toBe(sys.parentElement);
+    expect(screen.getByTestId('crit-temperature')).toHaveTextContent('Critical low');
+    await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
+    const sheet = screen.getByRole('dialog', { name: 'Check 4 values' });
+    const rows = within(within(sheet).getByTestId('check-values-list')).getAllByRole('listitem');
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'Systolic35 mmHgCritical high',
+      'Diastolic3 mmHgCritical low',
+      'Pulse35 bpmCritical high',
+      'Temperature4 °CCritical low',
+    ]);
+    expect(onSave).not.toHaveBeenCalled();
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Values checked, save' }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave).toHaveBeenCalledWith({ systolicBloodPressure: 35, diastolicBloodPressure: 3, pulse: 35, temperature: 4 });
+  });
+
+  it('a value changed after the check needs the check again', async () => {
+    const { onSave } = setup({ onSave: jest.fn(() => Promise.reject(new Error('x'))) } as never);
+    await userEvent.type(screen.getByLabelText('Pulse, bpm'), '35');
+    await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Values checked, save' }));
+    await userEvent.clear(screen.getByLabelText('Pulse, bpm'));
+    await userEvent.type(screen.getByLabelText('Pulse, bpm'), '36');
+    await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
+    expect(screen.getByRole('dialog', { name: 'Check this value' })).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
   });
 });

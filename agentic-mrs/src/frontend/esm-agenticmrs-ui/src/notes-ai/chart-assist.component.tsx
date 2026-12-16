@@ -139,7 +139,7 @@ export function AiDraftNotice({ draft, edited }: { draft: ChartDraft; edited: bo
       title={t('aiDraftTitle', 'AI draft ({{engine}}): check every line before saving', { engine: engineName(draft.provider) || t('ai', 'AI') })}
     >
       {edited ? t('aiDraftEditedBody', 'You have edited the draft. Nothing is saved until you tap Save note.') : t('aiDraftBody', 'Boxes you had already typed in were kept. Nothing is saved until you tap Save note.')}
-      {draft.dropped ? ` ${t('aiDropped', '{{count}} sentence(s) were left out because they named a medicine or value that is not in the chart or your words.', { count: draft.dropped })}` : ''}
+      {draft.dropped ? ` ${t('aiDropped', '{{count}} sentences were left out because they named a medicine or value that is not in the chart or your words.', { defaultValue_one: '{{count}} sentence was left out because it named a medicine or value that is not in the chart or your words.', count: draft.dropped })}` : ''}
     </Alert>
   );
 }

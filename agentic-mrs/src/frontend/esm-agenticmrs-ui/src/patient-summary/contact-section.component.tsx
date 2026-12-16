@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useSummaryLoadPhase } from './summary-load-phase';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useConfig } from '@openmrs/esm-framework';
@@ -197,12 +198,15 @@ export function ContactEditSheet({
   );
 }
 
-/** Contact details for one patient + the Save handler (summary section and the photo sheet share it). */
-export function usePatientContact(patientUuid: string) {
+/**
+ * Contact details for one patient + the Save handler (summary section and the photo sheet share it).
+ * TASK-0049: `load` false = don't read yet (summary below-the-fold step); Save always targets `patientUuid`.
+ */
+export function usePatientContact(patientUuid: string, load = true) {
   const { t } = useTranslation();
   const config = useConfig<AgenticConfig>();
   const phoneType = config.patientDetails?.phoneAttributeTypeUuid ?? '';
-  const contact = useContactDetails(patientUuid, phoneType);
+  const contact = useContactDetails(load ? patientUuid : '', phoneType);
   const revalidate = useRevalidatePatient();
   const onSave: ContactSectionViewProps['onSave'] = async (before, after) => {
     await saveContact(patientUuid, phoneType, before, contactDiff(before, after));
@@ -214,7 +218,8 @@ export function usePatientContact(patientUuid: string) {
 
 export default function ContactSection({ patientUuid, online, deceased, savedAtStamp }: { patientUuid: string; online: boolean; deceased?: boolean; savedAtStamp?: Date }) {
   const show = useShowButton();
-  const { contact, onSave } = usePatientContact(patientUuid);
+  // TASK-0049: below the fold on the summary: read in the summary's last step (always at once elsewhere)
+  const { contact, onSave } = usePatientContact(patientUuid, useSummaryLoadPhase().later);
   return (
     <ContactSectionView
       contact={contact}

@@ -5,10 +5,15 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import { renewAfter } from '../utils/client-uuid';
+import { useKeyedClientUuids, useSaveOutcomeCopy } from '../hooks/useClientUuid';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import dayjs from 'dayjs';
+import { useConfig } from '@openmrs/esm-framework';
 import { useTranslation } from '../utils/i18n';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useSession } from '../utils/server-text';
+import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { EmptyLine, SectionError } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
@@ -27,6 +32,7 @@ import {
   BedNotFreed,
   adtSupport,
   admit,
+  dayOfStay,
   discharge,
   requestTransfer,
   useAdtConfig,
@@ -34,14 +40,29 @@ import {
   useWardBeds,
   useWardRequests,
   useWards,
+  wardVitalsState,
 } from '../resources/ward.resource';
+import { useAllergies, useConditions, useCriticalResults, useLatestVitals } from '../resources/patient-summary.resource';
+import { useAllergyStatus } from '../resources/allergies.resource';
+import { oneRowPerTest, useCriticalAcks } from '../resources/results.resource';
+import { usePendingLabOrders } from '../resources/result-groups.resource';
+import { useLatestMedReview } from '../resources/med-review.resource';
+import { useLatestDischarge } from '../resources/discharge-note.resource';
+import { type QueueVitalKey, QUEUE_VITAL_KEYS, useQueueVitals } from '../resources/queue.resource';
+import { useCriticalWorklist } from '../resources/critical-worklist.resource';
+import { queueVitalsWords } from '../queue/queue-row-facts';
+import { endVisit } from '../resources/visit.resource';
+import { reviewedToday } from '../chart/med-review-strip.component';
+import { VisitSummarySheet } from '../chart/visit-summary.component';
 import { OfflineNote, type SaveError, SaveErrorAlert, toSaveError } from '../patient-summary/edit-common';
-import { formatClinicalDateTime } from '../utils/format';
+import { formatClinicalDateTime, formatDisplayDate } from '../utils/format';
 import editStyles from '../patient-summary/summary-edit.scss';
+import chartStyles from '../chart/chart.scss';
 
 type Loaded<T> = { data?: T; error?: Error; isLoading: boolean; retry: () => void };
 
 const name = (x: { patientName: string; patientId?: string }) => [x.patientName, x.patientId].filter(Boolean).join(' · ');
+const chartPath = (uuid: string, seg: string) => `/patient/${encodeURIComponent(uuid)}/${seg}`;
 
 // ---------------- ward list ----------------
 
@@ -112,24 +133,77 @@ export function WardsView({ wards, inpatients, requests, onOpen }: WardsViewProp
 
 // ---------------- one ward ----------------
 
-type Tab = 'patients' | 'requests' | 'beds';
-type Can = { admit: boolean; transfer: boolean; discharge: boolean };
+type Tab = 'patients' | 'requests' | 'beds' | 'needsVitals';
+type Can = { admit: boolean; transfer: boolean; discharge: boolean; finishVisit?: boolean };
 
-export interface WardViewProps {
-  ward?: Ward;
-  wards: Loaded<Array<Ward>>;
-  inpatients: Loaded<Array<Inpatient>>;
-  requests: Loaded<Array<WardRequest>>;
-  beds: Loaded<Array<Bed>>;
-  showBeds: boolean;
-  config: Loaded<AdtConfig>;
-  online: boolean;
-  can: Can;
-  onAdmit: (r: WardRequest) => Promise<void>;
-  onTransfer: (p: Inpatient, to: Ward) => Promise<void>;
-  onDischarge: (p: Inpatient, bed?: Bed) => Promise<void>;
-  now?: Date;
+/** TASK-0042 #8: what a ward row says beyond name and bed (one read per ward, no N+1). */
+export interface WardRowFact {
+  /** Newest vitals in the last day (ISO), undefined = none. */
+  vitalsAt?: string;
+  /** Critical vital values in words ("HR 132, SpO₂ 86"). */
+  vitalsCritical?: string;
+  /** Unacknowledged critical lab results in words ("Potassium 6.8"). */
+  labCritical?: Array<string>;
 }
+
+/** TASK-0042 #4: the ward-round facts at the top of the patient sheet (safety first). */
+export interface RoundFacts {
+  loading: boolean;
+  allergyStatus?: 'unknown' | 'none' | 'list';
+  allergies?: Array<string>;
+  /** Unacknowledged critical lab results (words). */
+  critical?: Array<string>;
+  vitalsAt?: string | null;
+  problems?: Array<string>;
+}
+
+/** TASK-0042 #1: what is still open before discharge. undefined = still loading / not known on this server. */
+export interface DischargeChecks {
+  summarySavedAt?: string | null;
+  pending?: number;
+  critical?: number;
+  medsReviewedToday?: boolean;
+}
+
+export type RoundFactsHook = (patientUuid: string, enabled: boolean) => RoundFacts;
+export type DischargeChecksHook = (p: Inpatient, enabled: boolean) => DischargeChecks;
+
+/** Real data for the sheet's facts (the summary's own SWR keys: opening the chart afterwards costs nothing new). */
+export const useRoundFacts: RoundFactsHook = (patientUuid, enabled) => {
+  const config = useConfig<AgenticConfig>();
+  const id = enabled ? patientUuid : '';
+  const allergies = useAllergies(id);
+  const status = useAllergyStatus(id);
+  const conditions = useConditions(id);
+  const vitals = useLatestVitals(id, config?.vitals ?? ({} as AgenticConfig['vitals']));
+  const crit = useCriticalResults(id, config?.criticalInterpretationCodes ?? [], config?.criticalResultsLookbackCount ?? 50, config?.lab?.criticalWindowHours ?? 72);
+  const acks = useCriticalAcks(id, config?.criticalAck?.path);
+  const ackReady = Boolean(acks.data) && !acks.error;
+  const rows = crit.data ? oneRowPerTest(crit.data.filter((o) => !config?.vitals?.bmi || o.conceptUuid !== config.vitals.bmi)) : undefined;
+  return {
+    loading: Boolean(enabled) && (allergies.isLoading || crit.isLoading),
+    allergyStatus: status.data,
+    allergies: allergies.data?.map((a) => (a.severity === 'severe' || a.highCriticality ? `${a.allergen} (severe)` : a.allergen)),
+    critical: rows?.filter((r) => !(ackReady && r.obsIds.every((o) => (acks.data![o] ?? []).length > 0))).map((r) => `${r.name} ${r.value}`),
+    vitalsAt: vitals.data ? (vitals.data.lastRecorded ?? null) : undefined,
+    problems: conditions.data?.active.map((c) => c.name),
+  };
+};
+
+export const useDischargeChecks: DischargeChecksHook = (p, enabled) => {
+  const config = useConfig<AgenticConfig>();
+  const facts = useRoundFacts(p.patientUuid, enabled);
+  const id = enabled ? p.patientUuid : '';
+  const pending = usePendingLabOrders(id, config?.orders?.testOrderTypeUuid);
+  const review = useLatestMedReview(id);
+  const saved = useLatestDischarge(p.patientUuid, p.visitUuid, config?.visitNote, enabled);
+  return {
+    summarySavedAt: saved.data === undefined ? undefined : (saved.data?.datetime ?? null),
+    pending: pending.data?.length,
+    critical: facts.critical?.length,
+    medsReviewedToday: review.error ? undefined : review.data === undefined ? undefined : Boolean(review.data && reviewedToday(review.data)),
+  };
+};
 
 function useRun(online: boolean, onDone: () => void) {
   const busy = useRef(false);
@@ -161,7 +235,7 @@ function Facts({ rows }: { rows: Array<[string, React.ReactNode | undefined]> })
       {rows
         .filter(([, v]) => v)
         .map(([k, v]) => (
-          <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+          <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
             <dt>{k}</dt>
             <dd style={{ margin: 0, color: 'var(--ink)', textAlign: 'right' }}>{v}</dd>
           </div>
@@ -204,7 +278,7 @@ function RequestSheet({ ward, item, onClose, online, canAdmit, onAdmit }: { ward
           {!r.visitUuid ? (
             <Alert level="warning" role="status" title={t('wardNoVisit', 'This patient has no active visit, so they cannot be admitted. Start a visit first.')} />
           ) : null}
-          <Button variant="ghost" size="sm" onClick={() => navigate(`/patient/${encodeURIComponent(r.patientUuid)}/summary`)}>
+          <Button variant="ghost" onClick={() => navigate(chartPath(r.patientUuid, 'summary'))}>
             {t('wardOpenPatient', 'Open patient')}
           </Button>
           {!online ? <OfflineNote text={t('offlineWard', 'Offline. Connect to admit, transfer or discharge.')} /> : null}
@@ -219,6 +293,139 @@ function RequestSheet({ ward, item, onClose, online, canAdmit, onAdmit }: { ward
   );
 }
 
+/** "Vitals 06:10 · 8 h ago" (TASK-0042 #4/#8). */
+function vitalsAgo(at: string | undefined | null, t: ReturnType<typeof useTranslation>['t'], now = new Date()) {
+  if (!at) {
+    return t('wardNoVitals', 'No vitals recorded');
+  }
+  const h = Math.max(0, Math.floor((now.getTime() - new Date(at).getTime()) / 3_600_000));
+  return t('wardVitalsAgo', 'Vitals {{time}} · {{hours}} h ago', { time: formatClinicalDateTime(at, t, now), hours: h, interpolation: { escapeValue: false } });
+}
+
+/** TASK-0042 #4: safety line, last vitals, problems: what a ward round needs before anything else. */
+function RoundFactsBlock({ facts, now }: { facts: RoundFacts; now?: Date }) {
+  const { t } = useTranslation();
+  if (facts.loading && !facts.allergies && !facts.critical) {
+    return <SkeletonList rows={2} label={t('wardLoadingFacts', 'Loading allergies and results')} />;
+  }
+  const allergyWords =
+    facts.allergies && facts.allergies.length
+      ? t('wardAllergies', 'Allergies: {{list}}', { list: facts.allergies.join(', '), interpolation: { escapeValue: false } })
+      : facts.allergyStatus === 'none'
+        ? t('wardNoKnownAllergies', 'No known allergies')
+        : facts.allergies
+          ? t('wardAllergiesNotRecorded', 'Allergies not recorded')
+          : undefined;
+  return (
+    <div className={chartStyles.t42aRound} data-testid="ward-round-facts">
+      {allergyWords ? (
+        <p className={kitStyles.small} style={{ margin: 0 }}>
+          <AlertBadge level={facts.allergies?.length ? 'warning' : facts.allergyStatus === 'none' ? 'neutral' : 'info'}>{allergyWords}</AlertBadge>
+        </p>
+      ) : null}
+      {facts.critical?.length ? (
+        <p className={kitStyles.small} style={{ margin: 0 }}>
+          <AlertBadge level="critical">
+            {t('wardCriticalWords', 'Critical, not acknowledged: {{list}}', { list: facts.critical.join(', '), interpolation: { escapeValue: false } })}
+          </AlertBadge>
+        </p>
+      ) : null}
+      {facts.vitalsAt !== undefined ? <p className={kitStyles.small} style={{ margin: 0 }}>{vitalsAgo(facts.vitalsAt, t, now)}</p> : null}
+      {facts.problems?.length ? (
+        <p className={kitStyles.small} style={{ margin: 0 }}>
+          {t('wardProblems', 'Problems: {{list}}', { list: facts.problems.slice(0, 4).join(', ') + (facts.problems.length > 4 ? ` +${facts.problems.length - 4}` : ''), interpolation: { escapeValue: false } })}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function checkWord(ok: boolean | undefined, t: ReturnType<typeof useTranslation>['t']) {
+  return ok === undefined ? '' : ok ? t('wardCheckDone', 'Done') : t('wardCheckOpen', 'Not yet');
+}
+
+/** TASK-0042 #1: the discharge checklist. Reminders only: it never blocks the discharge (as Finish visit). */
+function DischargeChecklist({ p, checks, onSummary, onOpen }: { p: Inpatient; checks: DischargeChecks; onSummary?: () => void; onOpen: (seg: string) => void }) {
+  const { t } = useTranslation();
+  const rows: Array<{ key: string; label: string; state: string; ok?: boolean; action?: React.ReactNode }> = [
+    {
+      key: 'summary',
+      label: t('vsDischargeTitle', 'Discharge summary'),
+      ok: checks.summarySavedAt === undefined ? undefined : Boolean(checks.summarySavedAt),
+      state:
+        checks.summarySavedAt === undefined
+          ? t('wardChecking', 'Checking…')
+          : checks.summarySavedAt
+            ? t('wardSummarySaved', 'Saved {{when}}', { when: formatClinicalDateTime(checks.summarySavedAt, t), interpolation: { escapeValue: false } })
+            : t('wardSummaryNotSaved', 'Not saved yet'),
+      action: onSummary ? (
+        <Button size="md" variant={checks.summarySavedAt ? 'ghost' : 'secondary'} onClick={onSummary} aria-haspopup="dialog" data-testid="discharge-summary-open">
+          {checks.summarySavedAt ? t('wardSummaryOpen', 'Open') : t('wardSummaryWrite', 'Write')}
+        </Button>
+      ) : undefined,
+    },
+    {
+      key: 'pending',
+      label: t('wardPendingResults', 'Results still pending'),
+      ok: checks.pending === undefined ? undefined : checks.pending === 0,
+      state: checks.pending === undefined ? '' : checks.pending ? t('wardPendingN', '{{count}} tests waiting', { defaultValue_one: '{{count}} test waiting', count: checks.pending }) : t('wardNone', 'None'),
+      action: checks.pending ? (
+        <Button size="md" variant="ghost" onClick={() => onOpen('results')}>
+          {t('wardSeeResults', 'Results')}
+        </Button>
+      ) : undefined,
+    },
+    {
+      key: 'critical',
+      label: t('wardCriticalCheck', 'Critical results not acknowledged'),
+      ok: checks.critical === undefined ? undefined : checks.critical === 0,
+      state: checks.critical === undefined ? '' : checks.critical ? t('wardCriticalN', '{{count}} critical', { count: checks.critical }) : t('wardNone', 'None'),
+      action: checks.critical ? (
+        <Button size="md" variant="ghost" onClick={() => onOpen('results?flagged=1')}>
+          {t('wardSeeResults', 'Results')}
+        </Button>
+      ) : undefined,
+    },
+    {
+      key: 'meds',
+      label: t('wardMedsHome', 'Medicines at home reviewed'),
+      ok: checks.medsReviewedToday,
+      state: checks.medsReviewedToday === undefined ? '' : checks.medsReviewedToday ? t('wardReviewedToday', 'Reviewed today') : t('wardNotReviewedToday', 'Not reviewed today'),
+      action:
+        checks.medsReviewedToday === false ? (
+          <Button size="md" variant="ghost" onClick={() => onOpen('medicines')}>
+            {t('medicines', 'Medicines')}
+          </Button>
+        ) : undefined,
+    },
+  ];
+  return (
+    <section aria-label={t('wardBeforeDischarge', 'Before discharge')} className={chartStyles.t42aChecklist} data-testid="discharge-checklist">
+      <h3 className={kitStyles.small} style={{ margin: 0, fontWeight: 600 }}>
+        {t('wardBeforeDischarge', 'Before discharge')}
+      </h3>
+      <ul>
+        {rows.map((r) => (
+          <li key={r.key} data-testid={`discharge-check-${r.key}`}>
+            <span aria-hidden="true" className={chartStyles.t42aCheckMark}>
+              {r.ok === undefined ? '·' : r.ok ? '✓' : '!'}
+            </span>
+            <span>
+              <b>{r.label}</b>
+              <br />
+              <span className={kitStyles.small}>{[checkWord(r.ok, t), r.state].filter(Boolean).join(' · ')}</span>
+            </span>
+            {r.action ?? <span />}
+          </li>
+        ))}
+      </ul>
+      <p className={kitStyles.small} style={{ margin: 0 }}>
+        {t('wardChecklistNote', 'These are reminders. You can discharge {{name}} now and finish them later.', { name: p.patientName, interpolation: { escapeValue: false } })}
+      </p>
+    </section>
+  );
+}
+
 function PatientSheet({
   ward,
   item,
@@ -229,6 +436,10 @@ function PatientSheet({
   can,
   onTransfer,
   onDischarge,
+  onDischarged,
+  roundFacts,
+  dischargeChecks,
+  now,
 }: {
   ward?: Ward;
   item: Inpatient | null;
@@ -239,20 +450,29 @@ function PatientSheet({
   can: Can;
   onTransfer: (p: Inpatient, to: Ward) => Promise<void>;
   onDischarge: (p: Inpatient, bed?: Bed) => Promise<void>;
+  onDischarged: (p: Inpatient, bed?: Bed) => void;
+  roundFacts: RoundFactsHook;
+  dischargeChecks: DischargeChecksHook;
+  now?: Date;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [mode, setMode] = useState<'view' | 'transfer' | 'discharge'>('view');
   const [to, setTo] = useState<string | undefined>(undefined);
   const [touched, setTouched] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const { run, saving, error, setError } = useRun(online, onClose);
   useEffect(() => {
     setMode('view');
     setTo(undefined);
     setTouched(false);
     setError(null);
+    // BUG-0101: the discharge summary belongs to this opening of the sheet; reopening never brings it back by itself
+    setSummaryOpen(false);
   }, [item?.patientUuid, setError]);
   const p = item;
+  const facts = roundFacts(p?.patientUuid ?? '', Boolean(p));
+  const checks = dischargeChecks(p ?? ({ patientUuid: '', patientName: '' } as Inpatient), Boolean(p) && mode === 'discharge');
   const requestWord = (r?: Inpatient['request']) =>
     !r
       ? undefined
@@ -261,6 +481,8 @@ function PatientSheet({
         : r.type === 'DISCHARGE'
           ? t('wardDischargeRequested', 'Discharge requested')
           : r.type;
+  const go = (seg: string) => p && navigate(chartPath(p.patientUuid, seg));
+  const today = now ?? new Date();
 
   let footer: React.ReactNode = null;
   if (p && mode === 'transfer') {
@@ -290,7 +512,16 @@ function PatientSheet({
         <Button onClick={() => setMode('view')} disabled={saving}>
           {t('back', 'Back')}
         </Button>
-        <Button variant="danger" onClick={() => run(() => onDischarge(p, bed))} disabled={saving || !online}>
+        <Button
+          variant="danger"
+          onClick={() =>
+            run(async () => {
+              await onDischarge(p, bed);
+              onDischarged(p, bed);
+            })
+          }
+          disabled={saving || !online}
+        >
           {saving ? t('saving', 'Saving…') : t('wardDischargeConfirm', 'Confirm discharge')}
         </Button>
       </>
@@ -312,19 +543,31 @@ function PatientSheet({
     );
   }
 
+  const day = p ? dayOfStay(p.admitted ?? p.since, today) : undefined;
   return (
     <Sheet open={Boolean(p)} onClose={onClose} title={p?.patientName ?? ''} kicker={p?.patientId} footer={footer}>
       {p ? (
         <div className={editStyles.form}>
+          {mode !== 'transfer' ? <RoundFactsBlock facts={facts} now={now} /> : null}
           <Facts
             rows={[
               [t('wardWard', 'Ward'), p.wardName],
               [t('wardBed', 'Bed'), bed?.number],
-              [t('wardOnWardSince', 'On this ward since'), p.since ? formatClinicalDateTime(p.since, t) : undefined],
-              [t('wardAdmitted', 'Admitted'), p.admitted && p.admitted !== p.since ? formatClinicalDateTime(p.admitted, t) : undefined],
+              [t('wardOnWardSince', 'On this ward since'), p.since ? formatClinicalDateTime(p.since, t, now) : undefined],
+              [t('wardAdmitted', 'Admitted'), p.admitted && p.admitted !== p.since ? formatClinicalDateTime(p.admitted, t, now) : undefined],
+              [t('wardDayOfStay', 'Day of stay'), day ? t('wardDayN', 'Day {{day}}', { day }) : undefined],
               [t('wardOpenRequest', 'Open request'), requestWord(p.request)],
             ]}
           />
+          {mode === 'view' ? (
+            // TASK-0042 #4: the ward-round actions, 48 px each, one tap to the form (Transfer / Discharge stay in the footer)
+            <div className={chartStyles.t42aActions} role="group" aria-label={t('wardRoundActions', 'Ward round')}>
+              <Button onClick={() => go('vitals')}>{t('wardActVitals', 'Vitals')}</Button>
+              <Button onClick={() => go('notes/new')}>{t('wardActNote', 'Note')}</Button>
+              <Button onClick={() => go('notes/new?kind=handover')}>{t('wardActHandover', 'Hand-over')}</Button>
+              <Button onClick={() => go('summary')}>{t('wardActChart', 'Open chart')}</Button>
+            </div>
+          ) : null}
           {mode === 'transfer' ? (
             <fieldset className={editStyles.group}>
               <legend>{t('wardTransferWhere', 'Transfer to which ward?')}</legend>
@@ -340,16 +583,14 @@ function PatientSheet({
             </fieldset>
           ) : null}
           {mode === 'discharge' ? (
-            <Alert level="warning" role="status" title={t('wardDischargeAsk', 'Discharge {{name}} from {{ward}}?', { name: p.patientName, ward: ward?.name ?? '', interpolation: { escapeValue: false } })}>
-              {bed
-                ? t('wardDischargeBed', 'Bed {{bed}} is freed. The visit stays open until it is ended.', { bed: bed.number, interpolation: { escapeValue: false } })
-                : t('wardDischargeVisit', 'The visit stays open until it is ended.')}
-            </Alert>
-          ) : null}
-          {mode === 'view' ? (
-            <Button variant="ghost" size="sm" onClick={() => navigate(`/patient/${encodeURIComponent(p.patientUuid)}/summary`)}>
-              {t('wardOpenPatient', 'Open patient')}
-            </Button>
+            <>
+              <DischargeChecklist p={p} checks={checks} onSummary={p.visitUuid ? () => setSummaryOpen(true) : undefined} onOpen={go} />
+              <Alert level="warning" role="status" title={t('wardDischargeAsk', 'Discharge {{name}} from {{ward}}?', { name: p.patientName, ward: ward?.name ?? '', interpolation: { escapeValue: false } })}>
+                {bed
+                  ? t('wardDischargeBedFreed', 'Bed {{bed}} is freed. You can finish the visit on the next step.', { bed: bed.number, interpolation: { escapeValue: false } })
+                  : t('wardDischargeNext', 'You can finish the visit on the next step.')}
+              </Alert>
+            </>
           ) : null}
           {!online ? <OfflineNote text={t('offlineWard', 'Offline. Connect to admit, transfer or discharge.')} /> : null}
           <SaveErrorAlert
@@ -357,39 +598,210 @@ function PatientSheet({
             forbidden={t('noWardAccess', "You don't have access to admit, transfer or discharge. Ask your clinic admin if you need it.")}
             failed={t('wardNotSaved', 'Not saved. Try again.')}
           />
+          {p.visitUuid ? (
+            <VisitSummarySheet
+              open={summaryOpen}
+              onClose={() => setSummaryOpen(false)}
+              patientUuid={p.patientUuid}
+              visitUuid={p.visitUuid}
+              discharge={{ admitted: formatDisplayDate(p.admitted ?? p.since), discharged: formatDisplayDate(today.toISOString()) }}
+            />
+          ) : null}
         </div>
       ) : null}
     </Sheet>
   );
 }
 
+/**
+ * TASK-0042 #1: after "Confirm discharge" the clinician is not left at "the visit stays open": the next steps are right
+ * here (Discharge summary, Finish visit = the same call as the chart's Finish visit). Nothing is written without a tap.
+ */
+function DischargedSheet({
+  item,
+  ward,
+  bedNumber,
+  onClose,
+  online,
+  canFinish,
+  onFinishVisit,
+  now,
+}: {
+  item: Inpatient | null;
+  ward?: Ward;
+  bedNumber?: string;
+  onClose: () => void;
+  online: boolean;
+  canFinish: boolean;
+  onFinishVisit: (p: Inpatient) => Promise<void>;
+  now?: Date;
+}) {
+  const { t } = useTranslation();
+  const [finished, setFinished] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const { run, saving, error, setError } = useRun(online, () => setFinished(true));
+  useEffect(() => {
+    setFinished(false);
+    setError(null);
+    setSummaryOpen(false);
+  }, [item?.patientUuid, setError]);
+  const p = item;
+  const today = now ?? new Date();
+  return (
+    <Sheet
+      open={Boolean(p)}
+      onClose={onClose}
+      title={p ? t('wardDischargedTitle', '{{name}} discharged', { name: p.patientName, interpolation: { escapeValue: false } }) : ''}
+      kicker={p?.patientId}
+      footer={
+        p ? (
+          <>
+            <Button onClick={onClose}>{t('close', 'Close')}</Button>
+            {canFinish && p.visitUuid && !finished ? (
+              <Button variant="primary" onClick={() => run(() => onFinishVisit(p))} disabled={saving || !online} data-testid="discharged-finish-visit">
+                {saving ? t('saving', 'Saving…') : t('finishVisit', 'Finish visit')}
+              </Button>
+            ) : null}
+          </>
+        ) : null
+      }
+    >
+      {p ? (
+        <div className={editStyles.form}>
+          <Alert
+            level="success"
+            role="status"
+            title={
+              bedNumber
+                ? t('wardDischargedBed', 'Discharged from {{ward}}. Bed {{bed}} is free.', { ward: ward?.name ?? '', bed: bedNumber, interpolation: { escapeValue: false } })
+                : t('wardDischargedFrom', 'Discharged from {{ward}}.', { ward: ward?.name ?? '', interpolation: { escapeValue: false } })
+            }
+          >
+            {finished
+              ? t('wardVisitFinished', 'The visit is finished.')
+              : p.visitUuid
+                ? t('wardVisitStillOpen', 'The visit is still open. Finish it when the patient leaves.')
+                : null}
+          </Alert>
+          {p.visitUuid ? (
+            <Button variant="secondary" onClick={() => setSummaryOpen(true)} aria-haspopup="dialog" data-testid="discharged-summary">
+              {t('vsDischargeTitle', 'Discharge summary')}
+            </Button>
+          ) : null}
+          {!online ? <OfflineNote text={t('offlineWard', 'Offline. Connect to admit, transfer or discharge.')} /> : null}
+          <SaveErrorAlert error={error} forbidden={t('noVisitEndAccess', "You don't have access to finish visits.")} failed={t('wardVisitNotFinished', 'The visit was not finished. Try again.')} />
+          {p.visitUuid ? (
+            <VisitSummarySheet
+              open={summaryOpen}
+              onClose={() => setSummaryOpen(false)}
+              patientUuid={p.patientUuid}
+              visitUuid={p.visitUuid}
+              discharge={{ admitted: formatDisplayDate(p.admitted ?? p.since), discharged: formatDisplayDate(today.toISOString()) }}
+            />
+          ) : null}
+        </div>
+      ) : null}
+    </Sheet>
+  );
+}
+
+/** Row second line words (TASK-0042 #8): vitals state + critical values in words. */
+export function wardRowWords(fact: WardRowFact | undefined, dueHours: number, t: ReturnType<typeof useTranslation>['t'], now = new Date()) {
+  const v = wardVitalsState(fact?.vitalsAt, dueHours, now);
+  const vitals =
+    v.state === 'none'
+      ? t('wardRowNoVitals', 'No vitals since yesterday')
+      : v.state === 'due'
+        ? t('wardRowVitalsDue', 'Vitals due · last {{hours}} h ago', { hours: v.hours })
+        : t('wardRowVitalsAt', 'Vitals {{time}} · {{hours}} h ago', { time: dayjs(fact!.vitalsAt).format('HH:mm'), hours: v.hours });
+  const critical = [fact?.vitalsCritical, ...(fact?.labCritical ?? [])].filter(Boolean).join(', ');
+  return { vitals, needsVitals: v.state !== 'ok', critical: critical ? t('wardRowCritical', 'Critical: {{list}}', { list: critical, interpolation: { escapeValue: false } }) : undefined };
+}
+
+export interface WardViewProps {
+  ward?: Ward;
+  wards: Loaded<Array<Ward>>;
+  inpatients: Loaded<Array<Inpatient>>;
+  requests: Loaded<Array<WardRequest>>;
+  beds: Loaded<Array<Bed>>;
+  showBeds: boolean;
+  config: Loaded<AdtConfig>;
+  online: boolean;
+  can: Can;
+  onAdmit: (r: WardRequest) => Promise<void>;
+  onTransfer: (p: Inpatient, to: Ward) => Promise<void>;
+  onDischarge: (p: Inpatient, bed?: Bed) => Promise<void>;
+  /** TASK-0042 #1: Finish visit from the discharged step (same call as the chart's Finish visit). */
+  onFinishVisit?: (p: Inpatient) => Promise<void>;
+  /** TASK-0042 #8: per patient uuid; absent = not loaded (rows as before). */
+  rowFacts?: Record<string, WardRowFact>;
+  vitalsDueHours?: number;
+  /** Patient whose sheet opens on arrival (chart header "Inpatient" line, TASK-0042 #3). */
+  openPatientUuid?: string;
+  roundFacts?: RoundFactsHook;
+  dischargeChecks?: DischargeChecksHook;
+  now?: Date;
+}
+
 /** One ward: patients (with bed and open requests), admission/transfer requests waiting here, beds. */
-export function WardView({ ward, wards, inpatients, requests, beds, showBeds, config, online, can, onAdmit, onTransfer, onDischarge, now }: WardViewProps) {
+export function WardView({
+  ward,
+  wards,
+  inpatients,
+  requests,
+  beds,
+  showBeds,
+  config,
+  online,
+  can,
+  onAdmit,
+  onTransfer,
+  onDischarge,
+  onFinishVisit,
+  rowFacts,
+  vitalsDueHours = 8,
+  openPatientUuid,
+  roundFacts = useRoundFacts,
+  dischargeChecks = useDischargeChecks,
+  now,
+}: WardViewProps) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<Tab>('patients');
-  const [openPatient, setOpenPatient] = useState<string | null>(null);
+  const [openPatient, setOpenPatient] = useState<string | null>(openPatientUuid ?? null);
   const [openRequest, setOpenRequest] = useState<string | null>(null);
+  const [discharged, setDischarged] = useState<{ p: Inpatient; bed?: string } | null>(null);
   const support = adtSupport(config.data);
-  const allowed: Can = { admit: can.admit && support.admit, transfer: can.transfer && support.transfer, discharge: can.discharge && support.discharge };
+  // BUG-0060: a ward with beds whose bed list hasn't loaded can't tell which bed to free, so discharge waits for it
+  // (otherwise the patient would stay in the bed in Bed management). The beds notice below says why + Try again.
+  const bedsMissing = showBeds && !beds.data;
+  const allowed: Can = {
+    admit: can.admit && support.admit,
+    transfer: can.transfer && support.transfer,
+    discharge: can.discharge && support.discharge && !bedsMissing,
+  };
   const here = (inpatients.data ?? []).filter((p) => p.wardUuid === ward?.uuid);
   const waiting = (requests.data ?? []).filter((r) => r.toUuid === ward?.uuid);
   const bedOf = (patientUuid: string) => (beds.data ?? []).find((b) => b.patients.some((x) => x.uuid === patientUuid));
   const patient = here.find((p) => p.patientUuid === openPatient) ?? null;
   const request = waiting.find((r) => r.key === openRequest) ?? null;
+  const words = (p: Inpatient) => (rowFacts ? wardRowWords(rowFacts[p.patientUuid], vitalsDueHours, t, now) : undefined);
+  const needsVitals = rowFacts ? here.filter((p) => words(p)?.needsVitals) : [];
 
   let body: React.ReactNode;
-  const failed = tab === 'patients' ? inpatients : tab === 'requests' ? requests : beds;
+  const failed = tab === 'patients' || tab === 'needsVitals' ? inpatients : tab === 'requests' ? requests : beds;
   if (!ward && wards.data) {
     body = <EmptyLine>{t('wardNotFound', 'This ward was not found. Go back to Wards and choose another.')}</EmptyLine>;
   } else if (wards.error || failed.error) {
     body = <SectionError blocking message={t('wardFailed', "The ward didn't load. Try again.")} onRetry={wards.error ? wards.retry : failed.retry} />;
   } else if (!ward || !failed.data) {
     body = <SkeletonList rows={4} label={t('loadingWard', 'Loading ward')} />;
-  } else if (tab === 'patients') {
-    body = here.length ? (
+  } else if (tab === 'patients' || tab === 'needsVitals') {
+    const list = tab === 'needsVitals' ? needsVitals : here;
+    body = list.length ? (
       <List label={t('wardPatients', 'Patients')}>
-        {here.map((p) => {
+        {list.map((p) => {
           const bed = bedOf(p.patientUuid);
+          const w = words(p);
           return (
             <ListRow
               key={p.patientUuid}
@@ -397,18 +809,37 @@ export function WardView({ ward, wards, inpatients, requests, beds, showBeds, co
               subtitle={[p.patientId, bed ? t('wardBedN', 'Bed {{bed}}', { bed: bed.number, interpolation: { escapeValue: false } }) : undefined].filter(Boolean).join(' · ')}
               end={p.since ? formatClinicalDateTime(p.since, t, now) : undefined}
               extra={
-                p.request ? (
-                  <AlertBadge level="info">{p.request.type === 'TRANSFER' ? t('wardBadgeTransfer', 'Transfer requested') : t('wardBadgeDischarge', 'Discharge requested')}</AlertBadge>
+                p.request || w ? (
+                  <>
+                    {w ? (
+                      <span className={kitStyles.small} data-testid="ward-row-vitals">
+                        {w.vitals}
+                      </span>
+                    ) : null}
+                    {w?.needsVitals ? <AlertBadge level="warning">{t('wardBadgeNeedsVitals', 'Needs vitals')}</AlertBadge> : null}
+                    {w?.critical ? <AlertBadge level="critical">{w.critical}</AlertBadge> : null}
+                    {p.request ? (
+                      <AlertBadge level="info">{p.request.type === 'TRANSFER' ? t('wardBadgeTransfer', 'Transfer requested') : t('wardBadgeDischarge', 'Discharge requested')}</AlertBadge>
+                    ) : null}
+                  </>
                 ) : undefined
               }
               onClick={() => setOpenPatient(p.patientUuid)}
-              ariaLabel={t('openInpatient', 'Open {{patient}}', { patient: p.patientName, interpolation: { escapeValue: false } })}
+              ariaLabel={
+                w
+                  ? t('openInpatientFacts', 'Open {{patient}}. {{facts}}', {
+                      patient: p.patientName,
+                      facts: [w.vitals, w.critical].filter(Boolean).join('. '),
+                      interpolation: { escapeValue: false },
+                    })
+                  : t('openInpatient', 'Open {{patient}}', { patient: p.patientName, interpolation: { escapeValue: false } })
+              }
             />
           );
         })}
       </List>
     ) : (
-      <EmptyLine>{t('wardNoPatients', 'No patients on this ward.')}</EmptyLine>
+      <EmptyLine>{tab === 'needsVitals' ? t('wardAllVitalsDone', 'Every patient on this ward has recent vitals.') : t('wardNoPatients', 'No patients on this ward.')}</EmptyLine>
     );
   } else if (tab === 'requests') {
     body = waiting.length ? (
@@ -447,6 +878,7 @@ export function WardView({ ward, wards, inpatients, requests, beds, showBeds, co
 
   const tabs: Array<{ key: Tab; label: string; count?: number }> = [
     { key: 'patients', label: t('wardPatients', 'Patients'), count: inpatients.data ? here.length : undefined },
+    ...(rowFacts ? [{ key: 'needsVitals' as const, label: t('wardNeedsVitals', 'Needs vitals'), count: needsVitals.length }] : []),
     { key: 'requests', label: t('wardRequests', 'Requests'), count: requests.data ? waiting.length : undefined },
     ...(showBeds ? [{ key: 'beds' as const, label: t('wardBeds', 'Beds'), count: beds.data?.length }] : []),
   ];
@@ -454,6 +886,9 @@ export function WardView({ ward, wards, inpatients, requests, beds, showBeds, co
   return (
     <AppShell title={ward?.name ?? t('ward', 'Ward')} crumb={t('wards', 'Wards')} back={{ label: t('wards', 'Wards'), to: -1, fallback: '/ward' }}>
       <ChipFilter<Tab> label={t('wardView', 'Ward view')} value={tab} onChange={setTab} options={tabs} />
+      {showBeds && beds.error && tab !== 'beds' ? (
+        <SectionError message={t('wardBedsFailed', "Beds didn't load, so bed numbers are not shown and discharge waits. Try again.")} onRetry={beds.retry} />
+      ) : null}
       {config.error ? <SectionError message={t('wardConfigFailed', "Admit, transfer and discharge settings didn't load. Try again.")} onRetry={config.retry} /> : null}
       {body}
       <PatientSheet
@@ -466,6 +901,20 @@ export function WardView({ ward, wards, inpatients, requests, beds, showBeds, co
         can={allowed}
         onTransfer={onTransfer}
         onDischarge={onDischarge}
+        onDischarged={(p, bed) => setDischarged({ p, bed: bed?.number })}
+        roundFacts={roundFacts}
+        dischargeChecks={dischargeChecks}
+        now={now}
+      />
+      <DischargedSheet
+        item={discharged?.p ?? null}
+        ward={ward}
+        bedNumber={discharged?.bed}
+        onClose={() => setDischarged(null)}
+        online={online}
+        canFinish={Boolean(can.finishVisit && onFinishVisit)}
+        onFinishVisit={onFinishVisit ?? (() => Promise.resolve())}
+        now={now}
       />
       <RequestSheet ward={ward} item={request} onClose={() => setOpenRequest(null)} online={online} canAdmit={allowed.admit} onAdmit={onAdmit} />
     </AppShell>
@@ -482,23 +931,65 @@ export function WardsScreen() {
   return <WardsView wards={wards} inpatients={inpatients} requests={requests} onOpen={(w) => navigate(`/ward/${encodeURIComponent(w.uuid)}`)} />;
 }
 
+/** TASK-0042 #8: one vitals search for the ward (fhir2 patient=a,b,c, since yesterday 00:00) + the critical worklist. */
+function useWardRowFacts(patientUuids: Array<string>): Record<string, WardRowFact> | undefined {
+  const config = useConfig<AgenticConfig>();
+  const { t } = useTranslation();
+  const concepts = useMemo(() => {
+    const v = (config?.vitals ?? {}) as Partial<Record<QueueVitalKey, string>>;
+    return Object.fromEntries(QUEUE_VITAL_KEYS.filter((k) => v[k]).map((k) => [k, v[k]])) as Partial<Record<QueueVitalKey, string>>;
+  }, [config?.vitals]);
+  const yesterday = useMemo(() => new Date(Date.now() - 86_400_000), []);
+  const vitals = useQueueVitals(patientUuids, concepts, config?.criticalInterpretationCodes ?? [], yesterday);
+  const crit = useCriticalWorklist({});
+  return useMemo(() => {
+    if (!patientUuids.length || (!vitals.data && !vitals.error)) {
+      return undefined;
+    }
+    const out: Record<string, WardRowFact> = {};
+    for (const u of patientUuids) {
+      const f = vitals.data?.[u];
+      const w = f ? queueVitalsWords(f, t) : undefined;
+      const labs = (crit.data ?? []).filter((r) => r.patientUuid === u).map((r) => `${r.name} ${r.value}`);
+      out[u] = {
+        ...(f ? { vitalsAt: f.at } : {}),
+        ...(f?.critical.length ? { vitalsCritical: w?.critical?.replace(/^[^:]*:\s*/, '') } : {}),
+        ...(labs.length ? { labCritical: labs } : {}),
+      };
+    }
+    return out;
+  }, [patientUuids, vitals.data, vitals.error, crit.data, t]);
+}
+
 export function WardScreen() {
   const { t } = useTranslation();
   const { wardUuid } = useParams();
+  const [params] = useSearchParams();
   const session = useSession();
   const online = useOnline();
   const show = useShowButton();
   const revalidate = useRevalidate();
+  const config0 = useConfig<AgenticConfig>();
   const wards = useWards();
   const ward = wards.data?.find((w) => w.uuid === wardUuid);
   const inpatients = useInpatients();
   const requests = useWardRequests();
   const beds = useWardBeds(wardUuid, wards.bedsModule);
   const config = useAdtConfig();
+  const hereUuids = useMemo(
+    () => (inpatients.data ?? []).filter((p) => p.wardUuid === wardUuid).map((p) => p.patientUuid).sort(),
+    [inpatients.data, wardUuid],
+  );
+  const rowFacts = useWardRowFacts(hereUuids);
   const who = { providerUuid: session?.currentProvider?.uuid };
+  // TASK-0052 (ADR 0014): one encounter uuid per ADT tap target (request, patient + ward), the same on every retry
+  const adtIds = useKeyedClientUuids(wardUuid);
+  const outcome = useSaveOutcomeCopy();
   const refresh = async (patientUuid: string, msg: string, level?: 'warning') => {
     await revalidate((key) => keyMentions(key, '/emrapi/inpatient/') || keyMentions(key, '/admissionLocation') || keyMentions(key, patientUuid));
-    showToast(msg, level);
+    if (msg) {
+      showToast(msg, level);
+    }
   };
   const c = config.data ?? {};
   return (
@@ -511,26 +1002,48 @@ export function WardScreen() {
       showBeds={wards.bedsModule && Boolean(ward?.totalBeds)}
       config={config}
       online={online}
-      can={{ admit: show('ward.admit'), transfer: show('ward.transfer'), discharge: show('ward.discharge') }}
+      can={{ admit: show('ward.admit'), transfer: show('ward.transfer'), discharge: show('ward.discharge'), finishVisit: show('visit.end') }}
+      rowFacts={rowFacts}
+      vitalsDueHours={config0?.ward?.vitalsDueHours ?? 8}
+      openPatientUuid={params.get('patient') ?? undefined}
       onAdmit={async (r) => {
-        await admit(r, wardUuid!, c, who);
+        const key = `admit:${r.patientUuid}`;
+        const res = await renewAfter(() => adtIds.renew(key), admit(r, wardUuid!, c, who, (step) => adtIds.get(key, step)));
+        if (res === 'already-saved') {
+          await refresh(r.patientUuid, '');
+          outcome.announce(res, false, '');
+          return;
+        }
         await refresh(r.patientUuid, t('wardAdmittedToast', '{{name}} admitted to {{ward}}.', { name: r.patientName, ward: ward?.name ?? '', interpolation: { escapeValue: false } }));
       }}
       onTransfer={async (p, to) => {
-        await requestTransfer(p, wardUuid!, to.uuid, c, who);
+        const key = `transfer:${p.patientUuid}|${to.uuid}`;
+        const res = await renewAfter(() => adtIds.renew(key), requestTransfer(p, wardUuid!, to.uuid, c, who, (step) => adtIds.get(key, step)));
+        if (res === 'already-saved') {
+          await refresh(p.patientUuid, '');
+          outcome.announce(res, false, '');
+          return;
+        }
         await refresh(p.patientUuid, t('wardTransferToast', 'Transfer to {{ward}} requested.', { ward: to.name, interpolation: { escapeValue: false } }));
       }}
       onDischarge={async (p, bed) => {
+        const key = `discharge:${p.patientUuid}`;
         try {
-          await discharge(p, wardUuid!, c, who, bed?.id);
+          await renewAfter(() => adtIds.renew(key), discharge(p, wardUuid!, c, who, bed?.id, (step) => adtIds.get(key, step)));
         } catch (e) {
           if (e instanceof BedNotFreed) {
+            adtIds.renew(key); // the discharge is saved; only the bed is left
             await refresh(p.patientUuid, t('wardBedNotFreed', 'Discharged. The bed is still marked taken: free it in Bed management.'), 'warning');
             return;
           }
           throw e;
         }
         await refresh(p.patientUuid, t('wardDischargedToast', '{{name}} discharged.', { name: p.patientName, interpolation: { escapeValue: false } }));
+      }}
+      onFinishVisit={async (p) => {
+        await endVisit(p.visitUuid!);
+        await revalidate((key) => keyMentions(key, p.patientUuid) || keyMentions(key, '/visit'));
+        showToast(t('visitEndedToast', 'Visit ended.'));
       }}
     />
   );

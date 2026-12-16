@@ -16,6 +16,7 @@ import { Skeleton } from '../kit/collections.component';
 import { formatAge, formatClinicalDateTime, formatDisplayDate, formatDeathDateTime } from '../utils/format';
 import { phonePatientPath } from '../utils/paths';
 import { useAllergies } from '../resources/patient-summary.resource';
+import { usePatientBannerPresent } from '../shell/app-shell.component';
 import styles from './screens.scss';
 import banner from '../components/patient-banner-compact.scss';
 
@@ -54,7 +55,8 @@ function HeaderAllergyChip({ patientUuid }: { patientUuid: string }) {
 
 /**
  * Identity card at the top of every patient screen: two identifiers (name + sex · age · DOB · ID), the
- * active visit, deceased. Never truncated.
+ * active visit, deceased. The `full` card clamps the name to 2 lines (BUG-0087; full name in the heading's text and the
+ * identity sheet); the compact line never truncates.
  *
  * TASK-0036: two variants. `full` (summary): identity, badges and one row of visit actions. `compact` (every other
  * chart screen, the default when there is no avatar or visit action): one sticky line, avatar, name, "F · 28 y · ID"
@@ -86,6 +88,8 @@ export default function PatientHeader({
   variant?: 'full' | 'compact';
 }) {
   const { t } = useTranslation();
+  // TASK-0038 #4: this banner is the identity line, so the app bar drops its name crumb (no cut-off duplicate)
+  usePatientBannerPresent();
   const mode = variant ?? (onAvatar || visitAction ? 'full' : 'compact');
   if (mode === 'compact') {
     return (
@@ -96,12 +100,14 @@ export default function PatientHeader({
   }
   if (isLoading || !patient) {
     return (
-      <Card aria-busy="true" aria-label={t('loadingPatient', 'Loading patient')}>
+      // BUG-0087: same padding and row geometry as the loaded card, so the safety strip under it does not move
+      <Card className={banner.fullCard} aria-busy="true" aria-label={t('loadingPatient', 'Loading patient')}>
         <div className={styles.identity}>
           <Skeleton width={48} height={48} radius="16px" />
-          <span style={{ display: 'grid', gap: 8 }}>
-            <Skeleton width="70%" height={18} />
-            <Skeleton width="85%" height={12} />
+          {/* BUG-0087: room for 2 name lines + the meta line (as the loaded card), so a long name does not move the strip */}
+          <span className={banner.fullText} style={{ gap: 8 }}>
+            <Skeleton width="70%" height={20} />
+            <Skeleton width="85%" height={14} />
           </span>
         </div>
       </Card>
@@ -127,7 +133,7 @@ export default function PatientHeader({
         ) : (
           <Avatar name={name} toneKey={patientUuid} size="lg" />
         )}
-        <div>
+        <div className={banner.fullText}>
           {/* TASK-0036 #1: the bar says "Patient summary"; the name is the card's heading (screen readers jump to it) */}
           <h2 className={classNames(styles.identityName, banner.fullName)}>{name}</h2>
           <p className={styles.identityMeta}>{patientMeta(patient, t)}</p>

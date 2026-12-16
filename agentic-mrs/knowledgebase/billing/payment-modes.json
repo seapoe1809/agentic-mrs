@@ -9,5 +9,14 @@
     { "name": "UPI",       "uuid": "a9e1c003-0000-4000-8000-000000000003", "active": true },
     { "name": "Insurance", "uuid": "a9e1c003-0000-4000-8000-000000000004", "active": true },
     { "name": "Bitcoin",   "uuid": "a9e1c003-0000-4000-8000-000000000005", "active": true, "note": "Via BTCPay Server (plan §8); priced in active currency, rate locked at invoice." }
-  ]
+  ],
+  "retire_stock": {
+    "status": "draft",
+    "note": "BUG-0081: payment modes the billing module ships (Liquibase seed) that are not knowledgebase modes. kb-sync writes them as Initializer 'Void/Retire' rows: retired, never deleted (old payments may reference them). Owner sign-off pending (DEFERRED).",
+    "modes": [
+      { "name": "Cash",          "uuid": "526bf278-ba81-4436-b867-c2f6641d060a", "reason": "duplicates knowledgebase Cash" },
+      { "name": "Bank transfer", "uuid": "2b1b9aae-5d35-43dd-9214-3fd370fd7737", "reason": "not a knowledgebase payment mode" },
+      { "name": "Paypal",        "uuid": "e168c141-f5fd-4eec-bd3e-633bed1c9606", "reason": "not a knowledgebase payment mode" }
+    ]
+  }
 }

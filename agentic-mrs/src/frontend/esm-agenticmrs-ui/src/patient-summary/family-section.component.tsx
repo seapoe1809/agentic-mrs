@@ -22,20 +22,27 @@ import {
   type NewPersonInput,
   type RelationOption,
   type RelationshipType,
-  addRelationship,
-  createPerson,
+  addRelationshipOnce,
+  createPersonOnce,
   newPersonName,
   newPersonProblems,
   relationOptions,
   removeRelationship,
   useFamily,
+  usePersonSearch,
   useRelationshipTypes,
 } from '../resources/relationships.resource';
+import { guardiansOf, isChild, linkGuardian, normaliseGuardian, recordConsent, saveGuardianPhone, unlinkGuardian, useConsent } from '../resources/guardian.resource';
+import { GuardianBlock, LinkGuardianSheet } from './guardian-consent.component';
 import { NewPersonFields, emptyPerson } from './new-person-fields.component';
 import type { PersonLite } from '../resources/today.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { useRevalidatePatient } from '../resources/revalidate';
 import { httpStatus } from '../utils/errors';
+import { isSaveConflict, saveOnce } from '../utils/client-uuid';
+import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
+import { ownedBy, verifyObs, verifyRelationship } from '../resources/verify.resource';
+import { useDiscardGuard } from '../components/discard-guard.component';
 import { useShowButton } from '../shell/buttons';
 import styles from './patient-chart.scss';
 
@@ -59,9 +66,11 @@ export interface FamilySectionViewProps {
   /** Opens the link sheet. */
   onAdd: () => void;
   onUnlink: (m: FamilyMember) => Promise<void>;
+  /** TASK-0048: a child's "Parent or guardian" + consent block, above the other family (whose list then leaves them out). */
+  top?: React.ReactNode;
 }
 
-export function FamilySectionView({ patientName, family, online, canLink, canUnlink, onOpen, onAdd, onUnlink }: FamilySectionViewProps) {
+export function FamilySectionView({ patientName, family, online, canLink, canUnlink, onOpen, onAdd, onUnlink, top }: FamilySectionViewProps) {
   const { t } = useTranslation();
   const [unlinking, setUnlinking] = useState<FamilyMember | null>(null);
   const [busy, setBusy] = useState(false);
@@ -80,7 +89,7 @@ export function FamilySectionView({ patientName, family, online, canLink, canUnl
     body = <SectionSkeleton lines={2} label={t('loadingFamily', 'Loading family')} />;
   } else if (!list.length) {
     body = (
-      <EmptyNote>{t('noFamilyShort', 'No family linked.')}</EmptyNote>
+      <EmptyNote>{top ? t('noOtherFamily', 'No other family linked.') : t('noFamilyShort', 'No family linked.')}</EmptyNote>
     );
   } else {
     body = (
@@ -148,6 +157,7 @@ export function FamilySectionView({ patientName, family, online, canLink, canUnl
         ) : undefined
       }
     >
+      {top}
       {body}
       <Sheet
         open={Boolean(unlinking)}
@@ -202,9 +212,10 @@ export interface LinkFamilySheetProps {
   /** Already linked people (not offered again). */
   linked: Array<string>;
   useSearch: (q: string) => TrackedResult<Array<PersonLite>>;
-  onLink: (other: PersonLite, opt: RelationOption) => Promise<void>;
+  /** `uuid` (TASK-0052): the link's client uuid, one per (person, relation), the same on every retry. */
+  onLink: (other: PersonLite, opt: RelationOption, uuid: string) => Promise<void>;
   /** TASK-0034: a relative who is not a patient here is added as a person first. Absent = patients only. */
-  onCreatePerson?: (input: NewPersonInput) => Promise<{ uuid: string; name: string }>;
+  onCreatePerson?: (input: NewPersonInput, uuid: string) => Promise<{ uuid: string; name: string }>;
 }
 
 /** Find the other patient (or add a person) -> choose what they are to this patient -> Link (one tap). */
@@ -213,12 +224,20 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
   const [q, setQ] = useState('');
   const [other, setOther] = useState<PersonLite | null>(null);
   const [rel, setRel] = useState<string | undefined>(undefined);
-  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden'>('idle');
+  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden' | 'conflict'>('idle');
   const [creating, setCreating] = useState(false);
   const [person, setPerson] = useState<NewPersonInput>(emptyPerson());
   const [touched, setTouched] = useState(false);
   // created but not linked yet (the link failed): Link again links them, never a second person record
   const [created, setCreated] = useState<{ uuid: string; name: string } | null>(null);
+  // TASK-0052 (ADR 0014): the new person and each (person, relation) link keep one uuid across retries
+  const [, renewIds, ids] = useClientUuid();
+  const fail = (e: unknown) => {
+    if (isSaveConflict(e)) {
+      renewIds();
+    }
+    setState(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : 'failed');
+  };
   const query = useDebounced(q, 300);
   const results = useSearch(open && !other && !creating ? query : '');
   useEffect(() => {
@@ -231,7 +250,9 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
       setPerson(emptyPerson());
       setTouched(false);
       setCreated(null);
+      renewIds();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset on close only
   }, [open]);
   const options = useMemo(() => relationOptions(types.data ?? []), [types.data]);
   const picked = options.find((o) => o.key === rel);
@@ -248,12 +269,12 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
       }
       setState('saving');
       try {
-        const p = created ?? (await onCreatePerson(person));
+        const p = created ?? (await onCreatePerson(person, ids.child('person')));
         setCreated(p);
-        await onLink({ uuid: p.uuid, name: p.name, gender: person.sex || undefined }, picked);
+        await onLink({ uuid: p.uuid, name: p.name, gender: person.sex || undefined }, picked, ids.child(`link:${p.uuid}|${picked.key}`));
         onClose();
       } catch (e) {
-        setState(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+        fail(e);
       }
       return;
     }
@@ -262,10 +283,10 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
     }
     setState('saving');
     try {
-      await onLink(other, picked);
+      await onLink(other, picked, ids.child(`link:${other.uuid}|${picked.key}`));
       onClose();
     } catch (e) {
-      setState(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      fail(e);
     }
   };
 
@@ -289,18 +310,28 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
       {state === 'forbidden' ? (
         <Alert level="critical" role="alert" title={t('linkForbidden', "You don't have access to link patients. Ask your clinic admin.")} />
       ) : null}
+      {state === 'conflict' ? (
+        <Alert
+          level="critical"
+          role="alert"
+          title={t('saveConflict', 'Not saved. The server could not confirm this save, so it was not sent again. Check the chart, then tap Save to try once more.')}
+        />
+      ) : null}
     </>
   );
   const back = other || (creating && !created);
+  // TASK-0051 handoff: a new relative's typed details ask before X / Back / Cancel throws them away
+  const guard = useDiscardGuard(open && !saving && creating && !created && Boolean(person.givenName.trim() || person.familyName.trim() || person.phone?.trim()), onClose);
 
   return (
+    <>
     <Sheet
       open={open}
-      onClose={onClose}
+      onClose={guard.requestClose}
       title={creating ? t('addRelative', 'Add a relative who is not a patient') : t('linkFamily', 'Link family member')}
       footer={
         <>
-          <Button onClick={back ? () => (other ? setOther(null) : setCreating(false)) : onClose} disabled={saving}>
+          <Button onClick={back ? () => (other ? setOther(null) : setCreating(false)) : guard.requestClose} disabled={saving}>
             {back ? t('back', 'Back') : t('cancel', 'Cancel')}
           </Button>
           {other || creating ? (
@@ -399,10 +430,23 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
         </div>
       )}
     </Sheet>
+    {guard.prompt}
+    </>
   );
 }
 
-export default function FamilySection({ patientUuid, patientName, online }: { patientUuid: string; patientName: string; online: boolean }) {
+export default function FamilySection({
+  patientUuid,
+  patientName,
+  online,
+  birthDate,
+}: {
+  patientUuid: string;
+  patientName: string;
+  online: boolean;
+  /** TASK-0048: under guardian.childUnderYears, the parent / guardian + consent block shows first. */
+  birthDate?: string;
+}) {
   const { t } = useTranslation();
   const config = useConfig<AgenticConfig>();
   const show = useShowButton();
@@ -412,11 +456,56 @@ export default function FamilySection({ patientUuid, patientName, online }: { pa
   const family = useFamily(patientUuid, exclude);
   const [adding, setAdding] = useState(false);
   const types = useRelationshipTypes(adding, exclude);
+  const gcfg = useMemo(() => normaliseGuardian(config.guardian), [config.guardian]);
+  const child = isChild(birthDate, gcfg.childUnderYears);
+  const guardians = useMemo(() => (child ? guardiansOf(family.data, gcfg) : []), [child, family.data, gcfg]);
+  const consent = useConsent(child ? patientUuid : '', gcfg);
+  const [linkingGuardian, setLinkingGuardian] = useState(false);
+  const guardianRels = new Set(guardians.map((g) => g.relationshipUuid));
+  const others: TrackedResult<Array<FamilyMember>> = child && family.data ? { ...family, data: family.data.filter((m) => !guardianRels.has(m.uuid)) } : family;
+  const afterGuardianChange = (personUuid: string) => Promise.all([revalidate(patientUuid), revalidate(personUuid)]);
+  const outcome = useSaveOutcomeCopy();
   return (
     <>
       <FamilySectionView
         patientName={patientName}
-        family={family}
+        family={others}
+        top={
+          child && family.data ? (
+            <GuardianBlock
+              childName={patientName}
+              cfg={gcfg}
+              guardians={guardians}
+              consent={consent}
+              online={online}
+              canLink={show('family.link')}
+              canUnlink={show('family.unlink')}
+              onOpen={(uuid) => navigate(`/patient/${encodeURIComponent(uuid)}/summary`)}
+              onAddGuardian={() => setLinkingGuardian(true)}
+              onUnlink={async (g, reason) => {
+                await unlinkGuardian(g.relationshipUuid, reason, todayIso());
+                await afterGuardianChange(g.person.uuid);
+                showToast(t('unlinked', 'Link removed.'));
+              }}
+              onSavePhone={async (g, phone) => {
+                await saveGuardianPhone(g.person.uuid, phone, gcfg.phoneAttributeType, g.phone?.uuid);
+                await afterGuardianChange(g.person.uuid);
+                showToast(t('guardianPhoneSaved', 'Phone saved.'));
+              }}
+              onRecordConsent={async (input, uuid) => {
+                // TASK-0052: the consent obs group's uuid comes from the sheet (the same on every retry)
+                const res = await saveOnce({
+                  uuid,
+                  post: () => recordConsent(patientUuid, input, gcfg, new Date(), uuid),
+                  verify: verifyObs,
+                  sameRecord: ownedBy(patientUuid),
+                });
+                await revalidate(patientUuid);
+                outcome.announce(res.outcome, false, t('consentSaved', 'Consent saved.'));
+              }}
+            />
+          ) : undefined
+        }
         online={online}
         canLink={show('family.link')}
         canUnlink={show('family.unlink')}
@@ -437,13 +526,41 @@ export default function FamilySection({ patientUuid, patientName, online }: { pa
         types={types}
         linked={(family.data ?? []).map((m) => m.person.uuid)}
         useSearch={usePatientSearch}
-        onCreatePerson={(input) => createPerson(input, config.patientDetails?.phoneAttributeTypeUuid)}
-        onLink={async (other, opt) => {
-          await addRelationship(patientUuid, other.uuid, opt, todayIso());
+        onCreatePerson={(input, uuid) => createPersonOnce(input, config.patientDetails?.phoneAttributeTypeUuid, uuid)}
+        onLink={async (other, opt, uuid) => {
+          const res = await addRelationshipOnce(patientUuid, other.uuid, opt, todayIso(), uuid);
           await Promise.all([revalidate(patientUuid), revalidate(other.uuid)]);
+          if (res.outcome === 'already-saved') {
+            outcome.announce(res.outcome, false, '');
+            return;
+          }
           showToast(t('linked', '{{name}} linked as {{relation}}.', { name: other.name, relation: opt.label.toLowerCase() }));
         }}
       />
+      {child ? (
+        <LinkGuardianSheet
+          open={linkingGuardian}
+          onClose={() => setLinkingGuardian(false)}
+          childName={patientName}
+          childUuid={patientUuid}
+          cfg={gcfg}
+          online={online}
+          linked={guardians.map((g) => g.person.uuid)}
+          useSearch={usePersonSearch}
+          onCreatePerson={(input, uuid) => createPersonOnce(input, gcfg.phoneAttributeType, uuid)}
+          onLink={async (p, typeId, uuid) => {
+            const type = gcfg.relationshipTypes.find((x) => x.id === typeId)!;
+            await saveOnce({
+              uuid,
+              post: () => linkGuardian(patientUuid, p.uuid, type, todayIso(), uuid),
+              verify: verifyRelationship(patientUuid),
+              sameRecord: ownedBy(patientUuid),
+            });
+            await afterGuardianChange(p.uuid);
+            showToast(t('guardianLinked', '{{name}} linked as parent or guardian.', { name: p.name }));
+          }}
+        />
+      ) : null}
     </>
   );
 }

@@ -21,7 +21,8 @@ function deps(over: Partial<ExecDeps> = {}): ExecDeps & { navigate: jest.Mock; s
     navigate: jest.fn(),
     searchPatients: jest.fn(async () => []),
     context: { screen: 'summary', patientUuid: P1 },
-    t: (_k: string, d: string, o?: Record<string, unknown>) => d.replace(/\{\{(\w+)\}\}/g, (_, k) => String(o?.[k] ?? '')),
+    t: (_k: string, d: string, o?: Record<string, unknown>) =>
+      d.replace(/\{\{(\w+)\}\}/g, (_, k) => String(o?.[k] ?? '')),
     ...over,
   } as ExecDeps & { navigate: jest.Mock; searchPatients: jest.Mock };
 }
@@ -35,7 +36,9 @@ describe('contract v1 (client-side validation)', () => {
     expect(cleanAction({ tool: 'draft_note', args: { text: 'x' }, confirm: 'tap' })?.confirm).toBe('review');
     // v2 tiers: reads are always `auto`, whatever the body says
     expect(cleanAction({ tool: 'open_patient', args: { query: 'Asha' }, confirm: 'review' })?.confirm).toBe('auto');
-    expect(cleanAction({ tool: 'record_vitals', args: { values: { pulse: 72 } }, confirm: 'auto' }, 2)?.confirm).toBe('one_tap');
+    expect(cleanAction({ tool: 'record_vitals', args: { values: { pulse: 72 } }, confirm: 'auto' }, 2)?.confirm).toBe(
+      'one_tap',
+    );
   });
 
   it('drops unknown tools (orders, billing submission, permissions) and malformed args', () => {
@@ -55,7 +58,10 @@ describe('contract v1 (client-side validation)', () => {
   });
 
   it('keeps only numeric vitals and a valid patient uuid', () => {
-    const a = cleanAction({ tool: 'record_vitals', args: { patientUuid: 'not-a-uuid', values: { systolic: 120, diastolic: 80, pulse: '72' } } });
+    const a = cleanAction({
+      tool: 'record_vitals',
+      args: { patientUuid: 'not-a-uuid', values: { systolic: 120, diastolic: 80, pulse: '72' } },
+    });
     expect(a?.args).toEqual({ values: { systolic: 120, diastolic: 80 } });
     expect(a?.summary).toBe('Record vitals (review): BP 120/80');
   });
@@ -70,10 +76,21 @@ describe('contract v1 (client-side validation)', () => {
   });
 
   it('keeps which engine answered (TASK-0019), only for llm answers and known engines', () => {
-    expect(parseAssistResponse({ contractVersion: 2, source: 'llm', reply: 'ok', actions: [], provider: 'medgemma' }).provider).toBe('medgemma');
-    expect(parseAssistResponse({ contractVersion: 2, source: 'llm', reply: 'ok', actions: [], provider: 'claude-code' }).provider).toBe('claude-code');
-    expect(parseAssistResponse({ contractVersion: 2, source: 'llm', reply: 'ok', actions: [], provider: 'evil' }).provider).toBeUndefined();
-    expect(parseAssistResponse({ contractVersion: 2, source: 'rules', reply: 'ok', actions: [], provider: 'medgemma' }).provider).toBeUndefined();
+    expect(
+      parseAssistResponse({ contractVersion: 2, source: 'llm', reply: 'ok', actions: [], provider: 'medgemma' })
+        .provider,
+    ).toBe('medgemma');
+    expect(
+      parseAssistResponse({ contractVersion: 2, source: 'llm', reply: 'ok', actions: [], provider: 'claude-code' })
+        .provider,
+    ).toBe('claude-code');
+    expect(
+      parseAssistResponse({ contractVersion: 2, source: 'llm', reply: 'ok', actions: [], provider: 'evil' }).provider,
+    ).toBeUndefined();
+    expect(
+      parseAssistResponse({ contractVersion: 2, source: 'rules', reply: 'ok', actions: [], provider: 'medgemma' })
+        .provider,
+    ).toBeUndefined();
   });
 
   it('context comes from the route', () => {
@@ -86,9 +103,15 @@ describe('contract v1 (client-side validation)', () => {
 
 describe('on-phone rules (mock / fallback)', () => {
   it('parses the suggestion chips and common phrasings', () => {
-    expect(parseRules('Record BP 120/80, pulse 72')).toEqual([{ tool: 'record_vitals', args: { values: { systolic: 120, diastolic: 80, pulse: 72 } } }]);
-    expect(parseRules('Add a note: cough for 3 days')).toEqual([{ tool: 'draft_note', args: { text: 'cough for 3 days' } }]);
-    expect(parseRules('Open patient Asha Example')).toEqual([{ tool: 'open_patient', args: { query: 'Asha Example' } }]);
+    expect(parseRules('Record BP 120/80, pulse 72')).toEqual([
+      { tool: 'record_vitals', args: { values: { systolic: 120, diastolic: 80, pulse: 72 } } },
+    ]);
+    expect(parseRules('Add a note: cough for 3 days')).toEqual([
+      { tool: 'draft_note', args: { text: 'cough for 3 days' } },
+    ]);
+    expect(parseRules('Open patient Asha Example')).toEqual([
+      { tool: 'open_patient', args: { query: 'Asha Example' } },
+    ]);
     expect(parseRules("What's waiting?")).toEqual([{ tool: 'show_tasks', args: { filter: 'waiting' } }]);
     expect(parseRules('Show my tasks')).toEqual([{ tool: 'show_tasks', args: {} }]);
     expect(parseRules('Open bill')).toEqual([{ tool: 'open_checkout', args: {} }]);
@@ -98,7 +121,11 @@ describe('on-phone rules (mock / fallback)', () => {
   it('patient actions get the patient from the screen only', () => {
     const r = rulesAssist('pulse 80', { screen: 'summary', patientUuid: P1 });
     expect(r.source).toBe('rules');
-    expect(r.actions[0]).toMatchObject({ tool: 'record_vitals', confirm: 'review', args: { patientUuid: P1, values: { pulse: 80 } } });
+    expect(r.actions[0]).toMatchObject({
+      tool: 'record_vitals',
+      confirm: 'review',
+      args: { patientUuid: P1, values: { pulse: 80 } },
+    });
     expect(rulesAssist('blah', { screen: 'today' }).actions).toEqual([]);
   });
 });
@@ -109,7 +136,10 @@ describe('executors', () => {
   it('open_patient: 1 match navigates, several give a pick list, none gives a message (GET search only)', async () => {
     const d = deps({ context: { screen: 'today' } });
     d.searchPatients.mockResolvedValueOnce([{ uuid: P1, name: 'Asha Example' }]);
-    expect(await executeAction(act({ tool: 'open_patient', args: { query: 'Asha' } }), d)).toEqual({ kind: 'navigated', to: `/patient/${P1}/summary` });
+    expect(await executeAction(act({ tool: 'open_patient', args: { query: 'Asha' } }), d)).toEqual({
+      kind: 'navigated',
+      to: `/patient/${P1}/summary`,
+    });
     expect(d.navigate).toHaveBeenCalledWith(`/patient/${P1}/summary`, undefined);
 
     d.searchPatients.mockResolvedValueOnce([
@@ -121,7 +151,10 @@ describe('executors', () => {
 
     d.searchPatients.mockResolvedValueOnce([]);
     const none = await executeAction(act({ tool: 'open_patient', args: { query: 'Nobody Test' } }), d);
-    expect(none).toMatchObject({ kind: 'message', text: 'No patient found for "Nobody Test". Check the spelling or search by ID.' });
+    expect(none).toMatchObject({
+      kind: 'message',
+      text: 'No patient found for "Nobody Test". Check the spelling or search by ID.',
+    });
   });
 
   it('tap tier: open_screen / show_tasks / open_checkout only navigate', async () => {
@@ -140,26 +173,37 @@ describe('executors', () => {
 
   it('review tier: record_vitals and draft_note open a prefilled form and NEVER write (no POST, no fetch)', async () => {
     const d = deps();
-    const v = await executeAction(act({ tool: 'record_vitals', args: { patientUuid: P1, values: { systolic: 120, diastolic: 80 } } }), d);
+    const v = await executeAction(
+      act({ tool: 'record_vitals', args: { patientUuid: P1, values: { systolic: 120, diastolic: 80 } } }),
+      d,
+    );
     expect(v).toEqual({ kind: 'navigated', to: `/patient/${P1}/vitals` });
-    expect(d.navigate).toHaveBeenLastCalledWith(`/patient/${P1}/vitals`, { state: { assistantDraft: { vitals: { systolic: 120, diastolic: 80 } } } });
+    expect(d.navigate).toHaveBeenLastCalledWith(`/patient/${P1}/vitals`, {
+      state: { assistantDraft: { vitals: { systolic: 120, diastolic: 80 } } },
+    });
     await executeAction(act({ tool: 'draft_note', args: { text: 'Cough 3 days.' } }), d);
-    expect(d.navigate).toHaveBeenLastCalledWith(`/patient/${P1}/notes/new`, { state: { assistantDraft: { note: 'Cough 3 days.' } } });
+    expect(d.navigate).toHaveBeenLastCalledWith(`/patient/${P1}/notes/new`, {
+      state: { assistantDraft: { note: 'Cough 3 days.' } },
+    });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(d.searchPatients).not.toHaveBeenCalled();
   });
 
   it('patient-scoped actions need the patient on screen and refuse a different one', async () => {
     const noPatient = deps({ context: { screen: 'today' } });
-    expect(await executeAction(act({ tool: 'record_vitals', args: { values: { pulse: 70 } } }), noPatient)).toMatchObject({
+    expect(
+      await executeAction(act({ tool: 'record_vitals', args: { values: { pulse: 70 } } }), noPatient),
+    ).toMatchObject({
       kind: 'message',
       text: 'Open a patient first, then ask again.',
     });
     const other = deps();
-    expect(await executeAction(act({ tool: 'draft_note', args: { patientUuid: P2, text: 'x' } }), other)).toMatchObject({
-      kind: 'message',
-      text: 'That was for a different patient. Nothing was opened.',
-    });
+    expect(await executeAction(act({ tool: 'draft_note', args: { patientUuid: P2, text: 'x' } }), other)).toMatchObject(
+      {
+        kind: 'message',
+        text: 'That was for a different patient. Nothing was opened.',
+      },
+    );
     expect(noPatient.navigate).not.toHaveBeenCalled();
     expect(other.navigate).not.toHaveBeenCalled();
   });
@@ -168,9 +212,23 @@ describe('executors', () => {
 describe('gateway client', () => {
   it('POSTs {message, context} to /agenticmrs-ai/v1/assist and validates the reply', async () => {
     fetchMock.mockResolvedValueOnce({
-      data: { source: 'llm', reply: 'Recording.', actions: [{ tool: 'record_vitals', args: { values: { pulse: 72 }, patientUuid: P1 }, summary: 'Record vitals (review): Pulse 72', confirm: 'tap' }] },
+      data: {
+        source: 'llm',
+        reply: 'Recording.',
+        actions: [
+          {
+            tool: 'record_vitals',
+            args: { values: { pulse: 72 }, patientUuid: P1 },
+            summary: 'Record vitals (review): Pulse 72',
+            confirm: 'tap',
+          },
+        ],
+      },
     });
-    const res = await gatewayClient('/agenticmrs-ai/v1').assist({ message: 'pulse 72', context: { screen: 'summary', patientUuid: P1 } });
+    const res = await gatewayClient('/agenticmrs-ai/v1').assist({
+      message: 'pulse 72',
+      context: { screen: 'summary', patientUuid: P1 },
+    });
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('/agenticmrs-ai/v1/assist');
     expect(init.method).toBe('POST');
@@ -179,8 +237,15 @@ describe('gateway client', () => {
   });
 
   it('status maps the v1 body', async () => {
-    fetchMock.mockResolvedValueOnce({ data: { mode: 'off', provider: null, model: null, features: { assistant: false } } });
-    expect(await gatewayClient('/agenticmrs-ai/v1/').status()).toEqual({ mode: 'off', provider: null, model: null, features: { assistant: false } });
+    fetchMock.mockResolvedValueOnce({
+      data: { mode: 'off', provider: null, model: null, features: { assistant: false } },
+    });
+    expect(await gatewayClient('/agenticmrs-ai/v1/').status()).toEqual({
+      mode: 'off',
+      provider: null,
+      model: null,
+      features: { assistant: false },
+    });
     expect(fetchMock.mock.calls[0][0]).toBe('/agenticmrs-ai/v1/status');
   });
 });

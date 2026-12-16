@@ -6,7 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React from 'react';
-import { act, screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useSession } from '@openmrs/esm-framework';
 import { VitalsView, splitValues } from './vitals.component';
@@ -155,11 +155,11 @@ describe('glucose LO / HI and I/O "Are you sure?"', () => {
     await openGroup('Glucose');
     await userEvent.click(screen.getByRole('button', { name: 'LO: below the meter range' }));
     expect(screen.getByRole('button', { name: 'LO: below the meter range' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText(/POC glucose: LO, below the meter range \(under 10 u1\)\. Is this correct\?/)).toBeInTheDocument();
+    expect(screen.getByText(/POC glucose: LO, below the meter range \(under 10 u1\)\./)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
     expect(onSave).not.toHaveBeenCalled();
-    await userEvent.click(within(screen.getByRole('alert')).getByLabelText('Value is correct'));
-    await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
+    expect(within(screen.getByTestId('check-values-list')).getByText('Below meter range')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Values checked, save' }));
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ glucose: 'LO' }));
     const obs = buildFlowsheetObs(flowsheet.groups, { glucose: 'HI' });
     expect(obs).toEqual([
@@ -182,11 +182,11 @@ describe('glucose LO / HI and I/O "Are you sure?"', () => {
     const { onSave } = setup();
     await openGroup('Intake & output');
     await userEvent.type(screen.getByLabelText('Oral, mL'), '300');
-    expect(screen.getByText('300 mL in one entry is more than 200 mL. Are you sure?')).toBeInTheDocument();
+    expect(screen.getByText('300 mL in one entry is more than 200 mL.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
     expect(onSave).not.toHaveBeenCalled();
-    await userEvent.click(within(screen.getByRole('alert')).getByLabelText('Value is correct'));
-    await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
+    expect(within(screen.getByTestId('check-values-list')).getByText('Out of usual range')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Values checked, save' }));
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ oralIntake: 300 }));
   });
 });
@@ -277,7 +277,8 @@ describe('BMI (research §7a + owner addendum)', () => {
     setup({ patient: { ...adult, birthDate: '2016-01-01' } });
     await userEvent.type(screen.getByLabelText('Weight, kg'), '30');
     await userEvent.type(screen.getByLabelText('Height, cm'), '130');
-    expect(screen.getByTestId('bmi-line')).toHaveTextContent('No adult BMI category under 18 years. Use a growth chart.');
+    // TASK-0038 #5: BMI-for-age from the WHO tables in the knowledgebase (lazy), instead of the old "Use a growth chart"
+    await waitFor(() => expect(screen.getByTestId('bmi-line')).toHaveTextContent(/BMI-for-age \(WHO\): centile \d+, z [+−]\d\.\d/));
     expect(within(screen.getByTestId('bmi-line')).queryByText(/Normal|Overweight|Obese|Underweight/)).not.toBeInTheDocument();
   });
 });

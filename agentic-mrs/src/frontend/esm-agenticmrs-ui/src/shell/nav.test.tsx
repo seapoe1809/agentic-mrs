@@ -174,7 +174,7 @@ describe('top-left menu (drawer)', () => {
         .getAllByRole('link')
         .map((l) => l.textContent?.replace('(full desktop view)', '').trim());
     const clinicalItems = texts(clinical);
-    expect(clinicalItems.slice(0, 4)).toEqual(['ProblemsActive and resolved', 'AllergiesEdit or delete', 'MedicinesActive and past', 'ImmunizationsOn the summary']);
+    expect(clinicalItems.slice(0, 4)).toEqual(['ProblemsActive and resolved', 'AllergiesEdit or delete', 'MedicinesActive and past', 'ImmunizationsDoses, due and overdue']);
     expect(clinicalItems).toContain('RecordsScanned records and photos');
     expect(clinicalItems).toContain('FamilyOn the summary');
     expect(clinicalItems.slice(-4)).toEqual([
@@ -183,14 +183,17 @@ describe('top-left menu (drawer)', () => {
       'Clinical formsFill a form for this visit',
       'Vitals historyEvery reading, with flags',
     ]);
-    expect(within(clinical).getByRole('link', { name: /Immunizations/ })).toHaveAttribute('href', `/openmrs/spa/agenticmrs/patient/${P1}/summary#immunizations`);
+    expect(within(clinical).getByRole('link', { name: /Immunizations/ })).toHaveAttribute('href', `/openmrs/spa/agenticmrs/patient/${P1}/immunizations`);
     expect(texts(group)).toEqual([
       'Appointments',
       'Bill and checkout',
+      // TASK-0042 #7: admission starts on the phone (sheet on the summary)
+      'Admit to ward…Request admission or admit now',
       'Edit patient detailsName, sex, date of birth',
       'Message about this patientSends a chart link only',
       'Add to queueQueue at this location',
     ]);
+    expect(within(group).getByRole('link', { name: /Admit to ward/ })).toHaveAttribute('href', `/openmrs/spa/agenticmrs/patient/${P1}/summary?open=admit`);
     // TASK-0028: no desktop chart link in This patient; the top-right menu's one desktop item is "Full system".
     expect(within(group).queryByRole('link', { name: /full chart|full desktop view/ })).not.toBeInTheDocument();
     const desktop = within(dialog).getAllByRole('link', { name: /full desktop view/ });
@@ -221,12 +224,13 @@ describe('top-left menu (drawer)', () => {
 });
 
 describe('bottom bars', () => {
-  it('app bar: Today · Patients · Assistant · Tasks · More, Assistant in the centre opens the assistant', async () => {
+  // BUG-0079: Queue joined the app bar (thumb zone); the Assistant stays the 4th slot, as on the patient bar
+  it('app bar: Today · Patients · Queue · Assistant · Tasks · More, the Assistant opens the assistant', async () => {
     renderInApp(<AppShell title="Today">x</AppShell>, '/today');
     const nav = screen.getByRole('navigation', { name: 'Main navigation' });
     const items = Array.from(nav.querySelectorAll('a, button'));
-    expect(items.map((i) => i.textContent)).toEqual(['Today', 'Patients', 'Assistant', 'Tasks', 'More']);
-    const assist = within(nav).getByRole('button', { name: 'Assistant' });
+    expect(items.map((i) => i.textContent)).toEqual(['Today', 'Patients', 'Queue', 'Ask', 'Tasks', 'More']);
+    const assist = within(nav).getByRole('button', { name: 'Ask the assistant' });
     expect(assist).toHaveAttribute('aria-haspopup', 'dialog');
     await userEvent.click(assist);
     expect(await screen.findByRole('dialog', { name: 'Assistant' })).toBeInTheDocument();
@@ -245,7 +249,7 @@ describe('bottom bars', () => {
       'Summary',
       'Vitals',
       'Results',
-      'Assistant',
+      'Ask',
       'Orders',
       'Notes',
     ]);
@@ -262,7 +266,7 @@ describe('bottom bars', () => {
     (useConfig as jest.Mock).mockReturnValue(testConfig({ assistant: { ...testConfig().assistant, enabled: false } }));
     renderInApp(<AppShell title="Today">x</AppShell>, '/today');
     expect(
-      within(screen.getByRole('navigation', { name: 'Main navigation' })).queryByRole('button', { name: 'Assistant' }),
+      within(screen.getByRole('navigation', { name: 'Main navigation' })).queryByRole('button', { name: /assistant/i }),
     ).not.toBeInTheDocument();
   });
 });
@@ -281,5 +285,79 @@ describe('Messages in the menu (TASK-0021)', () => {
     await userEvent.click(item);
     expect(screen.getByTestId('location')).toHaveTextContent('/messages');
     act(() => setUnreadCount(0));
+  });
+});
+
+describe('L-12 limited mode (TASK-0035): pharmacist on role Inventory Dispensing', () => {
+  const DISPENSE = 'Task: stockmanagement.stockItems.dispense';
+  beforeEach(() => {
+    (useSession as jest.Mock).mockReturnValue({
+      authenticated: true,
+      user: {
+        display: 'persona-pharmacist',
+        privileges: [{ display: 'Get Locations' }, { display: DISPENSE }],
+        roles: [{ display: 'Inventory Dispensing' }],
+      },
+      sessionLocation: { uuid: 'l1', display: 'Pharmacy' },
+    });
+  });
+
+  it('bottom bar: Dispensing + More, no Today/Patients/Tasks, no Assistant', () => {
+    renderInApp(<AppShell title="Dispensing">x</AppShell>, '/dispensing');
+    const bar = screen.getByRole('navigation', { name: 'Main navigation' });
+    expect(within(bar).getAllByRole('link').map((l) => l.textContent)).toEqual(['Dispensing', 'More']);
+    expect(within(bar).getByRole('link', { name: 'Dispensing' })).toHaveAttribute('aria-current', 'page');
+    expect(within(bar).queryByRole('button', { name: /assistant/i })).not.toBeInTheDocument();
+  });
+
+  it('menu: Dispensing, More, Settings only; no patients, recent patients or queue', async () => {
+    rememberPatient({ uuid: P1, name: 'Asha Example', identifier: 'TEST-000123' });
+    renderInApp(<AppShell title="Dispensing">x</AppShell>, '/dispensing');
+    await userEvent.click(screen.getByTestId('menu-button'));
+    const dialog = await screen.findByRole('dialog', { name: 'Menu' });
+    const nav = within(dialog).getByRole('navigation', { name: 'Menu' });
+    expect(within(nav).getAllByRole('link').map((l) => l.querySelector('span span')?.textContent)).toEqual([
+      'Dispensing',
+      'More',
+      'Settings',
+    ]);
+    expect(within(dialog).queryByRole('heading', { name: 'Recent patients' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('Asha Example')).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+    await userEvent.click(within(nav).getByRole('link', { name: /More/ }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/more');
+  });
+
+  it('BUG-0044: session without a person (role cannot read People): no Full system, one plain line instead', async () => {
+    const assign = jest.fn();
+    const orig = window.location;
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...orig, assign } });
+    renderInApp(<AppShell title="Dispensing">x</AppShell>, '/dispensing');
+    await userEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: /Account menu/ }));
+    const menu = await screen.findByRole('menu', { name: 'Account menu' });
+    expect(within(menu).queryByRole('menuitem', { name: /Full system/ })).not.toBeInTheDocument();
+    expect(within(menu).getByRole('note')).toHaveTextContent(
+      'Full system needs a staff profile on your account. Ask your clinic admin.',
+    );
+    expect(within(menu).getByRole('menuitem', { name: 'Settings and account' })).toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+    Object.defineProperty(window, 'location', { configurable: true, value: orig });
+  });
+
+  it('BUG-0044: limited session WITH a person keeps Full system', async () => {
+    (useSession as jest.Mock).mockReturnValue({
+      authenticated: true,
+      user: {
+        display: 'persona-pharmacist',
+        person: { uuid: 'p1', display: 'Test Pharmacist Persona' },
+        privileges: [{ display: 'Get Locations' }, { display: DISPENSE }],
+        roles: [{ display: 'Inventory Dispensing' }],
+      },
+      sessionLocation: { uuid: 'l1', display: 'Pharmacy' },
+    });
+    renderInApp(<AppShell title="Dispensing">x</AppShell>, '/dispensing');
+    await userEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: /Account menu/ }));
+    expect(await screen.findByRole('menuitem', { name: /Full system/ })).toBeInTheDocument();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
   });
 });

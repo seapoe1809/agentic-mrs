@@ -195,6 +195,9 @@ export function FormFillView({
   const rangeMsgId = useId();
   const ranges = useFormNumberRanges(formUuid, started && canFill);
   const rangeProblems = useFormRangeGuard(host, ranges.questions, ranges.concepts, rangeMsgId);
+  // BUG-0059: offline, the engine's Save must not POST (forms are not queued). Stop its submit on the host (capture
+  // phase, before the engine's own handler), keep the answers, and say why in plain words.
+  const offlineBlocked = useOfflineSaveBlock(host, online);
   useEffect(() => {
     if (ready && online) {
       setStarted(true);
@@ -252,7 +255,13 @@ export function FormFillView({
   } else {
     body = (
       <>
-        {!online ? <OfflineNote text={t('offlineFormOpen', "Offline. Your answers stay here, but the form can't be saved until you're connected.")} /> : null}
+        {offlineBlocked ? (
+          <Alert level="warning" role="alert" title={t('formOfflineNotSaved', 'Not saved. Saving needs a connection.')}>
+            <p>{t('formOfflineNotSavedBody', "Your answers stay here. Tap Save again when you're back online.")}</p>
+          </Alert>
+        ) : !online ? (
+          <OfflineNote text={t('offlineFormOpen', 'Offline. Your answers stay here. Saving needs a connection.')} />
+        ) : null}
         {rangeProblems.length ? (
           <div id={rangeMsgId}>
             <Alert level="warning" role="alert" title={t('formRangeTitle', 'Not saved. Check the number, then tap Save again.')}>
@@ -305,6 +314,31 @@ export function FormFillView({
       </Sheet>
     </AppShell>
   );
+}
+
+/**
+ * BUG-0059: while offline, stop the form engine's submit (capture phase on the host, so the engine's handler never runs
+ * and nothing is POSTed). Returns true after a blocked Save tap, until the phone is back online.
+ * The engine's markup and answers are untouched; Save works again as soon as `online` is true.
+ */
+export function useOfflineSaveBlock(host: HTMLElement | null, online: boolean): boolean {
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => {
+    if (online) {
+      setBlocked(false);
+    }
+    if (!host || online) {
+      return undefined;
+    }
+    const onSubmit = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation(); // capture phase on an ancestor: the engine's handler never runs
+      setBlocked(true);
+    };
+    host.addEventListener('submit', onSubmit, true);
+    return () => host.removeEventListener('submit', onSubmit, true);
+  }, [host, online]);
+  return blocked && !online;
 }
 
 /** "Taille: 99999 is more than 272 cm, the most this field allows." — limits come from the server's concept. */

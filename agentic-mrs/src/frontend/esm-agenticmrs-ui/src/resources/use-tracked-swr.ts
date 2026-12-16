@@ -7,7 +7,7 @@
  */
 import { useCallback, useState } from 'react';
 import useSWR from 'swr';
-import { openmrsFetch } from '../utils/server-text';
+import { fetchClaimingEarly } from './early-fetch';
 
 export interface TrackedResult<T> {
   data: T | undefined;
@@ -25,7 +25,8 @@ export interface TrackedResult<T> {
 // SEC[P3|PHI-AT-REST|SEC-0070]: chart data lives in the in-memory SWR cache only (no IndexedDB/localStorage); any future offline persistence of these responses needs encrypted storage + wipe on sign-out before it ships
 export function useTrackedSWR<Raw, T>(url: string | null, map: (raw: Raw) => T): TrackedResult<T> {
   const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
-  const { data, error, isLoading, mutate } = useSWR<{ data: Raw }, Error>(url, openmrsFetch, {
+  // TASK-0049: claims a request the summary already started for this URL (early-fetch.ts), else fetches as before
+  const { data, error, isLoading, mutate } = useSWR<{ data: Raw }, Error>(url, fetchClaimingEarly, {
     onSuccess: () => setSavedAt(new Date()),
     shouldRetryOnError: false,
   });

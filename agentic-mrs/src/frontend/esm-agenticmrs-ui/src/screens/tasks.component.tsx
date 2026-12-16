@@ -23,7 +23,6 @@ import {
   type CriticalResultRow,
   type PendingBill,
   type QueueEntryRow,
-  useCriticalResultsToday,
   usePendingBills,
   useQueueEntries,
 } from '../resources/today.resource';
@@ -31,7 +30,9 @@ import { rememberPatient } from '../resources/patients.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import type { PagedResult } from '../resources/paging';
 import { httpStatus } from '../utils/errors';
-import { formatValueUnit, formatWait } from '../utils/format';
+import { formatClinicalDateTime, formatWait } from '../utils/format';
+import { formatValueDisplayUnit } from '../utils/units';
+import { useCriticalWorklist } from '../resources/critical-worklist.resource';
 import PatientRow from './patient-row.component';
 import ScopeChips from '../components/scope-chips.component';
 import { useListScope } from '../resources/scope';
@@ -39,7 +40,9 @@ import { SafetyFlagsProvider } from '../resources/safety-flags.resource';
 
 
 export interface TasksViewProps {
-  critical: PagedResult<Array<CriticalResultRow>>;
+  critical: PagedResult<Array<CriticalResultRow & { count?: number; patientId?: string }>>;
+  /** TASK-0040: 'ack' = critical results nobody has acknowledged yet (module); 'scan' / absent = FHIR scan of the window. */
+  criticalSource?: 'ack' | 'scan';
   queue: PagedResult<Array<QueueEntryRow>>;
   bills: PagedResult<Array<PendingBill>>;
   criticalCodes: Array<string>;
@@ -53,12 +56,12 @@ export interface TasksViewProps {
  * Tasks: the shift's work list, read-only, from backend lists. Safety first: critical results, then
  * patients waiting in a queue, then bills ready for payment (handed to esm-billing).
  */
-export function TasksView({ critical, queue, bills, criticalCodes, waitingNames, locationName, now = new Date(), scopeChips }: TasksViewProps) {
+export function TasksView({ critical, criticalSource, queue, bills, criticalCodes, waitingNames, locationName, now = new Date(), scopeChips }: TasksViewProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { hash } = useLocation();
   const flagWord = useFlagWord();
-  const checkedLine = useCheckedLine();
+  const checkedLine = useCheckedLine(criticalSource);
   const hours = useCriticalWindowHours();
   useEffect(() => {
     if (hash) {
@@ -69,6 +72,19 @@ export function TasksView({ critical, queue, bills, criticalCodes, waitingNames,
     rememberPatient(p);
     navigate(`/patient/${p.uuid}/summary`);
   };
+  // TASK-0040: a critical result opens the patient's Results, where the Critical group has Acknowledge
+  const openResults = (p: { uuid: string; name: string }) => {
+    rememberPatient(p);
+    navigate(`/patient/${p.uuid}/results`);
+  };
+  const unacked = criticalSource === 'ack';
+  const valueWords = (o: { name: string; value: string; unit?: string; count?: number }) =>
+    [
+      `${o.name} ${formatValueDisplayUnit(o.value, o.unit)}`,
+      (o.count ?? 1) > 1 ? t('nCriticalValues', '{{count}} critical values', { count: o.count }) : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
   const waiting = (queue.data ?? []).filter((q) => waitingNames.map((x) => x.toLowerCase()).includes(q.status.toLowerCase()));
 
   return (
@@ -76,7 +92,11 @@ export function TasksView({ critical, queue, bills, criticalCodes, waitingNames,
       {scopeChips}
       <div id="amrs-critical">
         <Section
-          title={t('criticalResultsWindow', 'Critical results · last {{hours}} h', { hours })}
+          title={
+            unacked
+              ? t('criticalToAcknowledge', 'Critical results to acknowledge')
+              : t('criticalResultsWindow', 'Critical results · last {{hours}} h', { hours })
+          }
           meta={critical.data ? `${critical.data.length}${critical.page && !critical.page.complete ? '+' : ''}` : undefined}
         >
           {critical.error ? (
@@ -85,30 +105,48 @@ export function TasksView({ critical, queue, bills, criticalCodes, waitingNames,
             <SkeletonList rows={2} label={t('loadingCritical', 'Loading critical results')} />
           ) : (
             <>
-              {critical.page && !critical.page.complete ? <CriticalCheckIncomplete page={critical.page} onRetry={critical.retry} /> : null}
+              {critical.page && !critical.page.complete ? <CriticalCheckIncomplete page={critical.page} onRetry={critical.retry} source={criticalSource} /> : null}
               {critical.data.length === 0 ? (
                 critical.page && !critical.page.complete ? null : (
-                  <Alert level="success" role="status" title={t('noCriticalWindow', 'No critical lab results in the last {{hours}} h.', { hours })}>
-                    {checkedLine(critical.page) ? `${checkedLine(critical.page)}.` : undefined}
+                  <Alert
+                    level="success"
+                    role="status"
+                    title={
+                      unacked
+                        ? t('noCriticalToAck', 'No critical results waiting to be acknowledged (last {{hours}} h).', { hours })
+                        : t('noCriticalWindow', 'No critical lab results in the last {{hours}} h.', { hours })
+                    }
+                  >
+                    {!unacked && checkedLine(critical.page) ? `${checkedLine(critical.page)}.` : undefined}
                   </Alert>
                 )
               ) : (
                 <>
+                  {unacked ? (
+                    <p className={kitStyles.small} style={{ margin: 0 }}>
+                      {t('criticalTapToAck', 'Last {{hours}} h, newest first. Tap a patient to see the result and acknowledge it.', { hours })}
+                    </p>
+                  ) : null}
                   <List>
-                    {critical.data.map((o) => (
-                      <ListRow
-                        key={o.id}
-                        lead={<Avatar name={o.patientName} toneKey={o.patientUuid} />}
-                        title={o.patientName}
-                        subtitle={`${o.name} ${formatValueUnit(o.value, o.unit)}`}
-                        end={o.effective ? dayjs(o.effective).format('HH:mm') : undefined}
-                        extra={<AlertBadge level="critical">{flagWord(flagLevel(o.interpretationCode, criticalCodes)) || t('alertCritical', 'Critical')}</AlertBadge>}
-                        onClick={() => openSummary({ uuid: o.patientUuid, name: o.patientName })}
-                        ariaLabel={`${o.patientName}, ${o.name} ${formatValueUnit(o.value, o.unit)}, ${flagWord(flagLevel(o.interpretationCode, criticalCodes))}`}
-                      />
-                    ))}
+                    {critical.data.map((o) => {
+                      const flag = flagWord(flagLevel(o.interpretationCode, criticalCodes)) || t('alertCritical', 'Critical');
+                      const when = formatClinicalDateTime(o.effective, t);
+                      return (
+                        <ListRow
+                          key={`${o.patientUuid}:${o.id}`}
+                          lead={<Avatar name={o.patientName} toneKey={o.patientUuid} />}
+                          title={o.patientName}
+                          subtitle={valueWords(o)}
+                          end={when || undefined}
+                          endSub={o.patientId}
+                          extra={<AlertBadge level="critical">{flag}</AlertBadge>}
+                          onClick={() => openResults({ uuid: o.patientUuid, name: o.patientName })}
+                          ariaLabel={[o.patientName, o.patientId, valueWords(o), flag, when, t('openResults', 'open results')].filter(Boolean).join(', ')}
+                        />
+                      );
+                    })}
                   </List>
-                  {critical.page?.complete ? <p className={kitStyles.small}>{checkedLine(critical.page)}.</p> : null}
+                  {!unacked && critical.page?.complete ? <p className={kitStyles.small}>{checkedLine(critical.page)}.</p> : null}
                 </>
               )}
             </>
@@ -189,12 +227,7 @@ export default function TasksScreen() {
   const sessionLoc = session?.sessionLocation;
   const scope = useListScope(config.listScope?.defaultToSessionLocation ?? true, sessionLoc?.uuid);
   const maxPages = config.paging?.listMaxPages;
-  const critical = useCriticalResultsToday(
-    config.criticalInterpretationCodes,
-    undefined,
-    config.paging?.criticalResultsMaxPages,
-    config.lab?.criticalWindowHours ?? 72,
-  );
+  const critical = useCriticalWorklist({ location: scope.location });
   const queue = useQueueEntries({ location: scope.location, maxPages });
   const bills = usePendingBills({ maxPages });
   const uuids = [...(queue.data ?? []).map((q) => q.patient.uuid), ...(bills.data ?? []).map((b) => b.patient.uuid)];
@@ -202,6 +235,7 @@ export default function TasksScreen() {
     <SafetyFlagsProvider uuids={uuids} critical={critical.data} ready={Boolean((queue.data || queue.error) && (bills.data || bills.error))}>
       <TasksView
         critical={critical}
+        criticalSource={critical.source}
         queue={queue}
         bills={bills}
         criticalCodes={config.criticalInterpretationCodes}

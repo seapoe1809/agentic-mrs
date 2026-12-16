@@ -19,6 +19,19 @@ SCREENS = ("today", "patients", "tasks", "more", "summary", "vitals", "notes", "
            "orders", "results", "messages", "allergies", "medicines", "problems", "visits")
 PATIENT_SCREENS = ("summary", "vitals", "notes", "checkout", "orders", "results", "allergies", "medicines", "problems",
                    "visits")
+# TASK-0045 (TASK-0042 #16): finishing a visit or a stay. Each opens a chart sheet / form on the phone (executors.ts
+# FINISH_ROUTES); its own tap is the only write. Chosen by the gateway from the user's words (chart_agent.finish_targets),
+# never offered to the model (not in the LLM schema enums).
+FINISH_SCREENS = ("visit-summary", "discharge-summary", "med-review", "handover", "admit")
+FINISH_LABELS = {"visit-summary": "Open the visit summary to print or share",
+                 "discharge-summary": "Open the discharge summary (review, save, print)",
+                 "med-review": "Open Medicines to review them",
+                 "handover": "Open the hand-over (SBAR) form",
+                 "admit": "Open Admit to ward (pick the ward, then confirm)"}
+MODEL_SCREENS = SCREENS
+MODEL_PATIENT_SCREENS = PATIENT_SCREENS
+SCREENS = SCREENS + FINISH_SCREENS
+PATIENT_SCREENS = PATIENT_SCREENS + FINISH_SCREENS
 # TASK-0037: in-chart list filters the phone already supports (results?flagged=1 / ?new=1); results screen only
 SCREEN_FILTERS = ("flagged", "new")
 VITAL_KEYS = ("systolic", "diastolic", "pulse", "temperature", "respiratoryRate", "spo2", "weight", "height")
@@ -29,9 +42,15 @@ VOLUME_KEYS = FLOWSHEET_KEYS[1:]
 VITAL_KEYS = VITAL_KEYS + FLOWSHEET_KEYS
 PRIORITIES = ("normal", "urgent", "emergency")
 QUEUE_ACTIONS = ("call", "done")
+# TASK-0039 #4: "send" = hand the queued patient to another queue (the phone's Send to… sheet opens prefilled; its Send
+# tap writes POST queue-entry/transition). Set only by the chart agent from the user's words (never in the LLM schema).
+QUEUE_SEND = "send"
+# TASK-0039 #6: add_immunization opens the Immunizations "Give vaccines" sheet with these vaccines ticked; its Save writes.
+MAX_VACCINES = 10
 
-# ADR 0006 v2 tiers. auto = read/navigation, runs at once. one_tap = the bot fills everything, ONE human
-# "Confirm & save" tap writes it. review = same write tool but required info is missing: opens the prefilled form.
+# ADR 0006 v2 tiers. auto = read/navigation (the phone still waits for one card tap, TASK-0038 #7). one_tap = the bot
+# fills everything; the card tap opens the prefilled form and only the form's own Save writes (BUG-0037, TASK-0018).
+# review = same write tool but required info is missing: opens the prefilled form. No tier writes from the card.
 TIERS = {
     "open_patient": "auto",
     "open_screen": "auto",
@@ -62,19 +81,24 @@ TIERS = {
     "add_allergy": "one_tap",
     "start_episode": "one_tap",
     "end_episode": "one_tap",
+    # TASK-0039 #6: always review (the sheet's date / dose / lot are checked by the human; its "Save N vaccines" writes)
+    "add_immunization": "review",
 }
 TOOLS = tuple(TIERS)
+# Tools only the gateway proposes (deterministically from the user's words); never in a model's JSON schema.
+GATEWAY_ONLY_TOOLS = ("add_immunization",)
 WRITE_TOOLS = tuple(t for t, tier in TIERS.items() if tier != "auto")
 # Patient for these comes from context.patientUuid or an earlier open_patient/search_by_phone (patientFrom) -
 # never from the model. No patient -> the action is dropped and the reply says so.
 NEEDS_PATIENT = ("record_vitals", "draft_note", "start_visit", "end_visit", "check_in_appointment",
                  "book_appointment", "add_to_queue", "queue_transition", "review_labs", "draft_clinical_note",
-                 "draft_order", "change_medication", "add_allergy", "start_episode", "end_episode")
+                 "draft_order", "change_medication", "add_allergy", "start_episode", "end_episode", "add_immunization")
 # Patient-optional: patientUuid/patientFrom attached when known, kept without one (v1 behaviour).
 PATIENT_OPTIONAL = ("open_checkout", "open_screen")
 PATIENT_SOURCES = ("open_patient", "search_by_phone")
 
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+CONCEPT_UUID_RE = re.compile(r"^[0-9A-Za-z-]{36}$")
 PHONE_RE = re.compile(r"^\+?[\d\s-]+$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -124,6 +148,12 @@ def _enum(v, name, allowed):
     if not isinstance(v, str) or v.strip().lower() not in allowed:
         raise Invalid(f"{name}: not allowed")
     return v.strip().lower()
+
+
+def _category(v):
+    """TASK-0038 #17: allergy category, any case in -> the phone's word out ("Medicine", "Food", ...)."""
+    low = _enum(v, "category", tuple(c.lower() for c in ALLERGY_CATEGORIES))
+    return next((c for c in ALLERGY_CATEGORIES if c.lower() == low), None)
 
 
 def _phone(v):
@@ -206,11 +236,35 @@ def validate_args(tool, args):
         return _drop_none({"queue": _str(args.get("queue"), "queue", MAX_NAME, required=False),
                            "priority": _enum(args.get("priority"), "priority", PRIORITIES)})
     if tool == "queue_transition":
-        _only(args, ("action",))
-        a = _enum(args.get("action"), "action", QUEUE_ACTIONS)
+        _only(args, ("action", "queue", "priority"))
+        a = _enum(args.get("action"), "action", QUEUE_ACTIONS + (QUEUE_SEND,))
         if not a:
             raise Invalid("action: required")
-        return {"action": a}
+        if a != QUEUE_SEND:
+            if args.get("queue") is not None or args.get("priority") is not None:
+                raise Invalid("queue/priority: only with action send")
+            return {"action": a}
+        return _drop_none({"action": a, "queue": _str(args.get("queue"), "queue", MAX_NAME, required=False),
+                           "priority": _enum(args.get("priority"), "priority", PRIORITIES)})
+    if tool == "add_immunization":
+        _only(args, ("vaccines", "date"))
+        vs = args.get("vaccines")
+        if not isinstance(vs, list) or not 1 <= len(vs) <= MAX_VACCINES:
+            raise Invalid("vaccines: 1-%d required" % MAX_VACCINES)
+        clean = []
+        for v in vs:
+            if not isinstance(v, dict):
+                raise Invalid("vaccines: not an object")
+            _only(v, ("name", "concept", "doseNumber"))
+            c = v.get("concept")
+            # OpenMRS concept uuid: dashed UUID or the 36-char CIEL form ("1686AAAA…")
+            if c is not None and not (isinstance(c, str) and CONCEPT_UUID_RE.match(c)):
+                raise Invalid("vaccines.concept: not a concept uuid")
+            d = v.get("doseNumber")
+            if d is not None and not (isinstance(d, int) and not isinstance(d, bool) and 1 <= d <= 9):
+                raise Invalid("vaccines.doseNumber: 1-9")
+            clean.append(_drop_none({"name": _str(v.get("name"), "name", MAX_NAME), "concept": c, "doseNumber": d}))
+        return _drop_none({"vaccines": clean, "date": _date(args.get("date"))})
     if tool == "send_message":
         _only(args, ("to", "text"))
         # SEC[P2|AI-OUTPUT|SEC-0220]: model-drafted message text may carry patient details from the user's words into a clinician message; it is only a draft the human edits and sends, but no PHI filter/warning exists — add a content check before production
@@ -230,7 +284,8 @@ def validate_args(tool, args):
             raise Invalid("sections: empty")
         return clean
     if tool == "draft_order":
-        # SEC[P2|AI-OUTPUT|SEC-0402]: drug name, dose, route, frequency and duration are NOT grounded in the user's words (ground() covers vitals/dates/names only) — a hallucinated or injected dose reaches the Sign order card prefilled at one_tap; ground numbers/drug words against the message (as for vitals) before production
+        # drug name, dose, route, frequency and duration are grounded in the user's words before this (SEC-0402 fixed,
+        # TASK-0018): assistant.plain_guard outside a chart, chart_agent.process inside one
         kind = _enum(args.get("kind"), "kind", ORDER_KINDS)
         if not kind:
             raise Invalid("kind: required")
@@ -265,10 +320,13 @@ def validate_args(tool, args):
             out["orderUuid"] = args["orderUuid"]
         return out
     if tool == "add_allergy":
-        _only(args, ("allergen", "reaction", "severity"))
+        _only(args, ("allergen", "reaction", "severity", "category"))
+        # TASK-0038 #17: category (Medicine / Food / Environment / Other) prefills the allergy sheet; the clinician can
+        # change it before Save. Set by chart_agent from the allergen words (or a valid model value), never required.
         return _drop_none({"allergen": _str(args.get("allergen"), "allergen", MAX_NAME),
                            "reaction": _str(args.get("reaction"), "reaction", MAX_NAME, required=False),
-                           "severity": _enum(args.get("severity"), "severity", SEVERITIES)})
+                           "severity": _enum(args.get("severity"), "severity", SEVERITIES),
+                           "category": _category(args.get("category"))})
     if tool == "start_episode":
         _only(args, ("name",))
         return _drop_none({"name": _str(args.get("name"), "name", MAX_NAME, required=False)})
@@ -281,6 +339,7 @@ def validate_args(tool, args):
 # TASK-0037 chart tools
 MED_CHANGES = ("renew", "change_dose", "stop")
 SEVERITIES = ("mild", "moderate", "severe")
+ALLERGY_CATEGORIES = ("Medicine", "Food", "Environment", "Other")  # the phone allergy sheet's words
 
 
 # TASK-0020 clinician tools
@@ -347,7 +406,7 @@ def _summary(tool, args, confirm="auto"):
     if tool == "search_by_phone":
         return f"Find patient by phone: {args['phone']}"
     if tool == "open_screen":
-        return f"Go to {args['screen'].capitalize()}"
+        return FINISH_LABELS.get(args["screen"]) or f"Go to {args['screen'].capitalize()}"
     if tool == "show_tasks":
         return f"Show tasks: {args['filter']}" if args.get("filter") else "Show my tasks"
     if tool == "open_checkout":
@@ -382,7 +441,13 @@ def _summary(tool, args, confirm="auto"):
         q = args.get("queue") or "queue"
         return f"Add to {q}" + (f" ({args['priority']})" if args.get("priority") else "") + suffix
     if tool == "queue_transition":
+        if args["action"] == QUEUE_SEND:
+            return f"Send to {args.get('queue') or 'the next queue'}" + (
+                f" ({args['priority']})" if args.get("priority") else "") + suffix
         return ("Call next: this patient" if args["action"] == "call" else "Mark queue visit done") + suffix
+    if tool == "add_immunization":
+        names = ", ".join(v["name"] + (f" dose {v['doseNumber']}" if v.get("doseNumber") else "") for v in args["vaccines"])
+        return f"Give vaccines{suffix}: {names}" + (f", given {args['date']}" if args.get("date") else "")
     if tool == "send_message":
         t = args["text"]
         return f"Message {args['to']}{suffix}: " + (t if len(t) <= 60 else t[:57] + "...")
@@ -558,7 +623,7 @@ def llm_schema(chart=False):
             "actions": {"type": "array", "maxItems": MAX_ACTIONS, "items": {"anyOf": [
                 tool("open_patient", obj({"query": s}, ["query"])),
                 tool("search_by_phone", obj({"phone": s}, ["phone"])),
-                tool("open_screen", obj({"screen": {"type": "string", "enum": list(SCREENS)}}, ["screen"])),
+                tool("open_screen", obj({"screen": {"type": "string", "enum": list(MODEL_SCREENS)}}, ["screen"])),
                 tool("show_tasks", obj({"filter": s})),
                 tool("open_checkout", obj({})),
                 tool("record_vitals", obj({"values": vitals}, ["values"])),
@@ -586,11 +651,12 @@ def llm_schema(chart=False):
         keep = [i for i in items if i["properties"]["tool"]["enum"][0] in CHART_LLM_TOOLS]
         enum = lambda vals: {"type": "string", "enum": list(vals)}
         keep[[i["properties"]["tool"]["enum"][0] for i in keep].index("open_screen")]["properties"]["args"] = obj(
-            {"screen": enum(PATIENT_SCREENS), "filter": enum(SCREEN_FILTERS)}, ["screen"])
+            {"screen": enum(MODEL_PATIENT_SCREENS), "filter": enum(SCREEN_FILTERS)}, ["screen"])
         keep += [
             tool("change_medication", obj({"name": s, "change": enum(MED_CHANGES), "dose": {"type": "number"},
                                            "doseUnit": s, "frequency": s}, ["name", "change"])),
-            tool("add_allergy", obj({"allergen": s, "reaction": s, "severity": enum(SEVERITIES)}, ["allergen"])),
+            tool("add_allergy", obj({"allergen": s, "reaction": s, "severity": enum(SEVERITIES),
+                                     "category": enum(ALLERGY_CATEGORIES)}, ["allergen"])),
             tool("start_episode", obj({"name": s})),
             tool("end_episode", obj({})),
             tool("lookup_chart", obj({"topic": enum(LOOKUP_TOPICS), "term": s}, ["topic"])),
@@ -613,8 +679,12 @@ def schema_items(schema):
 
 
 # TASK-0037: tools offered to the model inside a chart (the patient is fixed: no patient lookups, no app-wide lists)
-CHART_LLM_TOOLS = ("open_screen", "record_vitals", "draft_note", "start_visit", "end_visit", "review_labs",
-                   "draft_clinical_note", "draft_order", "send_message", "open_checkout")
+# BUG-0036: add_to_queue too (the Summary opens its Add to queue sheet; that sheet's own tap is the only write)
+# TASK-0039 #7/#8: book_appointment too (the patient's Appointments opens the Book sheet with the date the gateway resolved
+# from the user's words, e.g. "in 3 months"; its Book tap is the only write)
+CHART_LLM_TOOLS = ("open_screen", "record_vitals", "draft_note", "start_visit", "end_visit", "add_to_queue",
+                   "book_appointment", "review_labs", "draft_clinical_note", "draft_order", "send_message",
+                   "open_checkout")
 # answers the gateway gives itself (never sent to the phone as actions)
-LOOKUP_TOPICS = ("allergies", "medications", "labs", "vitals", "conditions", "episode", "visit")
+LOOKUP_TOPICS = ("allergies", "medications", "labs", "vitals", "conditions", "episode", "visit", "changes")
 PSEUDO_TOOLS = ("lookup_chart", "clarify", "other_patient")

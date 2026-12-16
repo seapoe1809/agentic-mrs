@@ -7,7 +7,8 @@
  */
 import React from 'react';
 import dayjs from 'dayjs';
-import { fhirBaseUrl } from '@openmrs/esm-framework';
+import { fhirBaseUrl, useConfig } from '@openmrs/esm-framework';
+import type { AgenticConfig } from '../config-schema';
 import { useTranslation } from '../utils/i18n';
 import { FlagBadge, flagLevel, useFlagWord, type FlagLevel } from '../components/clinical-value.component';
 import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
@@ -16,7 +17,7 @@ import { Button } from '../kit/primitives.component';
 import { type Bundle, type FhirObservation, entries } from '../resources/fhir-types';
 import { type ObservationItem, mapObservation } from '../resources/patient-summary.resource';
 import { useTrackedSWR } from '../resources/use-tracked-swr';
-import { formatValueUnit } from '../utils/format';
+import { formatValueDisplayUnit, labShortName, spokenValueUnit } from '../utils/units';
 import styles from './summary-sections.scss';
 
 // TASK-0036 #4: Latest labs on the summary (0 taps). The newest result day's tests, flagged first, at most 5, each with
@@ -99,10 +100,12 @@ export default function LatestLabsSection({
 }) {
   const { t } = useTranslation();
   const flagWord = useFlagWord();
+  const labNames = useConfig<AgenticConfig>()?.labDisplayNames;
   const { data, error, isLoading, retry } = useLatestLabs(patientUuid, criticalCodes, lookback);
   let content: React.ReactNode;
   let bare = false;
   let action: React.ReactNode;
+  let sharedTime: string | undefined;
   if (error) {
     content = <SectionError message={t('labsFailed', "Lab results didn't load. Try again.")} onRetry={retry} />;
   } else if (isLoading || !data) {
@@ -121,23 +124,30 @@ export default function LatestLabsSection({
         {t('allResults', 'All results')}
       </Button>
     );
+    // TASK-0038 #12: one time for the whole day's results goes in the head ("Today · 15:35"), not on every row
+    const times = new Set(data.items.map((o) => dayjs(o.effective).format('HH:mm')));
+    sharedTime = times.size === 1 ? [...times][0] : undefined;
     content = (
       <>
         <List label={t('latestLabsList', 'Latest lab results, flagged first')}>
           {data.items.map((o) => {
             const level: FlagLevel = flagLevel(o.interpretationCode, criticalCodes);
             const flagged = level !== 'none' && level !== 'normal';
-            const value = formatValueUnit(o.value, o.unit);
+            // TASK-0038 #12: units as people read them ("×10³/µL"); the screen reader hears them in words
+            const value = formatValueDisplayUnit(o.value, o.unit);
+            const spoken = spokenValueUnit(o.value, o.unit);
+            // BUG-0050: knowledgebase short name ("Serum creatinine", "HbA1c"), never the long concept name
+            const name = labShortName(o.name, o.conceptUuid, labNames);
             return (
               <ListRow
                 key={o.id}
-                title={o.name}
-                subtitle={dayjs(o.effective).format('HH:mm')}
+                title={name}
+                subtitle={sharedTime ? undefined : dayjs(o.effective).format('HH:mm')}
                 end={value}
                 extra={flagged ? <FlagBadge level={level} /> : undefined}
                 onClick={onAll}
                 ariaLabel={t('labRowOpen', '{{reading}}. Open results', {
-                  reading: [o.name, value, flagged ? flagWord(level) : '', dayjs(o.effective).format('HH:mm')].filter(Boolean).join(', '),
+                  reading: [name, spoken, flagged ? flagWord(level) : '', dayjs(o.effective).format('HH:mm')].filter(Boolean).join(', '),
                   interpolation: { escapeValue: false },
                 })}
               />
@@ -156,7 +166,7 @@ export default function LatestLabsSection({
     <Section
       id="amrs-labs"
       title={t('latestLabs', 'Latest labs')}
-      meta={data?.day ? relativeDay(data.day, t, now) : undefined}
+      meta={data?.day ? [relativeDay(data.day, t, now), sharedTime].filter(Boolean).join(' · ') : undefined}
       savedAtStamp={savedAtStamp}
       bare={bare}
       action={action}

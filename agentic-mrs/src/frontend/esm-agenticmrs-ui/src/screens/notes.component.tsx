@@ -5,7 +5,8 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { type VisitDiagnosis, VisitDiagnosesField, visitDiagnosesPayload } from './visit-diagnoses-field.component';
+import { useCardUuid } from '../assistant/card-uuid';
+import { type VisitDiagnosis, VisitDiagnosesField, problemListAdditions, visitDiagnosesPayload } from './visit-diagnoses-field.component';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -21,6 +22,7 @@ import { Button, Card, kitStyles } from '../kit/primitives.component';
 import { Section, Segmented, Skeleton, SkeletonList } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
 import { useOnline } from '../hooks/useOnline';
+import { exitForm, useLeaveGuard } from '../hooks/useLeaveGuard';
 import AppShell from '../shell/app-shell.component';
 import { PlusIcon } from '../shell/icons.component';
 import {
@@ -28,26 +30,56 @@ import {
   type AllergyItem,
   useActiveVisit,
   useAllergies,
+  useConditions,
   useLatestVitals,
 } from '../resources/patient-summary.resource';
 import { AiSignedLine } from '../components/ai-signed.component';
-import { type AiProvenance, type VisitNoteRow, buildVisitNotePayload, saveVisitNote, useVisitNotes } from '../resources/notes.resource';
+import {
+  type AiProvenance,
+  type VisitNoteRow,
+  buildVisitNotePayload,
+  type VisitNotePayload,
+  withNoteUuids,
+  saveHandoverNote,
+  saveVisitNote,
+  useVisitNotes,
+} from '../resources/notes.resource';
 import {
   type ClinicalNote,
   type NoteSectionKey,
   type ObjectiveFact,
   NOTE_SECTIONS,
+  SBAR_KEYS,
+  type SbarKey,
+  type SbarNote,
+  sbarHasContent,
+  sbarNoteText,
   buildClinicalNotePayload,
   buildObjectiveFacts,
+  buildVisitFacts,
+  startOfTomorrow,
+  type VisitOrderFact,
   hasNoteContent,
   notePreview,
+  recordDateTime,
 } from '../resources/clinical-note.resource';
-import { usePatientLabResults } from '../resources/chart-lists.resource';
+import { ageInWords } from '../patient-summary/stale';
+import { usePatientVisits } from '../resources/visits-history.resource';
+import { newResultsSince } from '../chart/chart-lists.component';
+import { usePatientLabResults, useActiveOrders } from '../resources/chart-lists.resource';
+import { useMedicineHistory } from '../resources/medicines-history.resource';
+import { usePatientAppointments } from '../resources/appointments.resource';
+import { dosingLine } from '../resources/orders.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { useAssistantDraft } from '../assistant/use-assistant-draft';
 import { useRevalidatePatient } from '../resources/revalidate';
 import { type AttachmentItem, useAttachments } from '../resources/attachments.resource';
-import { addConditions, type ConditionInput, type DiagnosisOption, useDiagnosisSearch } from '../resources/conditions.resource';
+import {
+  addConditions,
+  type ConditionInput,
+  type DiagnosisOption,
+  useDiagnosisSearch,
+} from '../resources/conditions.resource';
 import type { ChartDraft, ChartFacts } from '../notes-ai/charting-client';
 import { useChartFacts } from '../notes-ai/chart-facts';
 import {
@@ -60,9 +92,17 @@ import {
 import { DictateButton, insertAt } from '../notes-ai/dictation.component';
 import { AttachmentList, AttachSheet } from '../notes-ai/attachments.component';
 import { httpStatus } from '../utils/errors';
+import { isSaveConflict, saveOnce, saveOnceAndRenew } from '../utils/client-uuid';
+import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
+import { ownedBy, verifyEncounter, verifyVisit } from '../resources/verify.resource';
 import { formatClinicalDateTime } from '../utils/format';
 import PatientHeader from './patient-header.component';
-import { NoActiveVisit, type VisitStartProps, unlessDeceased, useVisitStart } from '../components/visit-sheets.component';
+import {
+  NoActiveVisit,
+  type VisitStartProps,
+  unlessDeceased,
+  useVisitStart,
+} from '../components/visit-sheets.component';
 import styles from './screens.scss';
 import { useShowButton } from '../shell/buttons';
 // TASK-0029: notes grouped by episode of care
@@ -71,13 +111,22 @@ import {
   type EpisodeLink,
   groupByEpisode,
   linkEncounterToEpisode,
+  mapLinks,
   moveEncounterToEpisode,
-  useEpisodeLinks,
   useEpisodes,
 } from '../resources/episodes.resource';
 import { formatDisplayDate } from '../utils/format';
+import { startVisit, useRefreshVisits } from '../resources/visit.resource';
 import chartStyles from '../patient-summary/patient-chart.scss';
-import { MoveNoteSheet } from './move-note-sheet.component';
+import {
+  MoveNoteSheet,
+  type NoteMove,
+  NoteMoveLine,
+  type RawLinkHistory,
+  noteMoves,
+} from './move-note-sheet.component';
+import { restBaseUrl } from '@openmrs/esm-framework';
+import { useTrackedSWR } from '../resources/use-tracked-swr';
 
 function AllergyBadge({ allergies }: { allergies: TrackedResult<Array<AllergyItem>> }) {
   const { t } = useTranslation();
@@ -110,6 +159,13 @@ export interface NotesListViewProps {
   /** TASK-0034: move a note to another episode (or out of one). Absent = no Move buttons. */
   onMoveNote?: (note: VisitNoteRow, target: string | null) => Promise<void>;
   online?: boolean;
+  /** TASK-0038 #16: past moves per note (encounter uuid), newest first; empty until the API returns voided links. */
+  moves?: Record<string, Array<NoteMove>>;
+  /**
+   * TASK-0044 #10: older notes. 'more' = the list is full (there may be older ones): "Show older notes"; 'loading' =
+   * asked for more; 'end' = asked and none left ("No older notes."); absent = nothing shown.
+   */
+  older?: { state: 'more' | 'loading' | 'end'; onShowOlder: () => void };
 }
 
 /** One collapsible episode group of notes. */
@@ -121,7 +177,9 @@ function EpisodeNotes({
   notes,
   onMove,
   groupKey,
+  moves,
 }: {
+  moves?: Record<string, Array<NoteMove>>;
   title: string;
   sub: string;
   open: boolean;
@@ -136,7 +194,13 @@ function EpisodeNotes({
   return (
     <li className={styles.episodeGroup} data-episode={groupKey}>
       <Card>
-        <button type="button" className={chartStyles.episodeHead} aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
+        <button
+          type="button"
+          className={chartStyles.episodeHead}
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={onToggle}
+        >
           <span>
             <span className={chartStyles.episodeTitle}>{title}</span>
             <span className={chartStyles.lineSub} style={{ display: 'block' }}>
@@ -144,7 +208,10 @@ function EpisodeNotes({
             </span>
           </span>
           <AlertBadge level="neutral">
-            {t('countNotesShort', '{{count}} notes', { count: notes.length })} {open ? '▴' : '▾'}
+            {notes.length === 1
+              ? t('oneNote', '1 note')
+              : t('countNotesShort', '{{count}} notes', { defaultValue_one: '{{count}} note', count: notes.length })}{' '}
+            {open ? '▴' : '▾'}
           </AlertBadge>
         </button>
         {open && !notes.length ? (
@@ -154,7 +221,7 @@ function EpisodeNotes({
         ) : open ? (
           <ul id={bodyId} className={styles.notes} aria-label={title}>
             {notes.map((n) => (
-              <NoteItem key={n.uuid} n={n} onMove={onMove} />
+              <NoteItem key={n.uuid} n={n} onMove={onMove} moves={moves?.[n.uuid]} />
             ))}
           </ul>
         ) : null}
@@ -170,7 +237,9 @@ function GroupedNotes({
   onMove,
   focus,
   expand,
+  moves,
 }: {
+  moves?: Record<string, Array<NoteMove>>;
   notes: Array<VisitNoteRow>;
   episodes: Array<Episode>;
   links: Array<EpisodeLink>;
@@ -182,7 +251,10 @@ function GroupedNotes({
 }) {
   const { t } = useTranslation();
   const groups = useMemo(
-    () => groupByEpisode(notes, episodes, links).filter((g) => g.items.length || g.episode?.open || (focus && g.episode?.uuid === focus)),
+    () =>
+      groupByEpisode(notes, episodes, links).filter(
+        (g) => g.items.length || g.episode?.open || (focus && g.episode?.uuid === focus),
+      ),
     [notes, episodes, links, focus],
   );
   const key = (g: (typeof groups)[number]) => g.episode?.uuid ?? 'none';
@@ -197,7 +269,9 @@ function GroupedNotes({
     scrolled.current = focused;
     // after the shell's scroll-to-top on a new route (a parent effect, so it runs after this one)
     const id = window.setTimeout(() => {
-      const el = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-episode]') ?? []).find((x) => x.dataset.episode === focused);
+      const el = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-episode]') ?? []).find(
+        (x) => x.dataset.episode === focused,
+      );
       if (el && typeof el.scrollIntoView === 'function') {
         el.scrollIntoView({ block: 'start' });
       }
@@ -223,7 +297,17 @@ function GroupedNotes({
             : `${formatDisplayDate(e.start)} – ${formatDisplayDate(e.end)}`
           : t('notInEpisodeSub', 'Notes outside any episode');
         return (
-          <EpisodeNotes key={k} groupKey={k} title={title} sub={sub} open={open} onToggle={() => setToggled((m) => ({ ...m, [k]: !open }))} notes={g.items} onMove={onMove} />
+          <EpisodeNotes
+            key={k}
+            groupKey={k}
+            title={title}
+            sub={sub}
+            open={open}
+            onToggle={() => setToggled((m) => ({ ...m, [k]: !open }))}
+            notes={g.items}
+            onMove={onMove}
+            moves={moves}
+          />
         );
       })}
     </ul>
@@ -231,7 +315,15 @@ function GroupedNotes({
 }
 
 /** One note: type + date + author, a preview (the assessment for a clinician note), the full text on request. */
-function NoteItem({ n, onMove }: { n: VisitNoteRow; onMove?: (n: VisitNoteRow) => void }) {
+function NoteItem({
+  n,
+  onMove,
+  moves,
+}: {
+  n: VisitNoteRow;
+  onMove?: (n: VisitNoteRow) => void;
+  moves?: Array<NoteMove>;
+}) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const { structured, preview } = notePreview(n.text);
@@ -242,7 +334,9 @@ function NoteItem({ n, onMove }: { n: VisitNoteRow; onMove?: (n: VisitNoteRow) =
       variant="ghost"
       size="sm"
       onClick={() => onMove(n)}
-      aria-label={t('moveNoteFrom', 'Move note from {{when}} to another episode', { when: formatClinicalDateTime(n.datetime, t) })}
+      aria-label={t('moveNoteFrom', 'Move note from {{when}} to another episode', {
+        when: formatClinicalDateTime(n.datetime, t),
+      })}
     >
       {t('moveShort', 'Move')}
     </Button>
@@ -251,15 +345,17 @@ function NoteItem({ n, onMove }: { n: VisitNoteRow; onMove?: (n: VisitNoteRow) =
     <li>
       <Card className={styles.noteCard}>
         <p className={styles.noteMeta}>
-          <AlertBadge level="neutral">
-            {structured ? t('clinicianNote', 'Clinician note') : t('visitNote', 'Visit note')}
-          </AlertBadge>{' '}
+          {/* TASK-0038 #13: the note type is plain meta text (every note had the same badge: noise, no signal) */}
           <b>{formatClinicalDateTime(n.datetime, t)}</b>
-          {[n.author, n.visitType].filter(Boolean).length ? (
-            <span> · {[n.author, n.visitType].filter(Boolean).join(' · ')}</span>
-          ) : null}
+          <span>
+            {' · '}
+            {[structured ? t('clinicianNote', 'Clinician note') : t('visitNote', 'Visit note'), n.author, n.visitType]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
         </p>
         {n.aiAssisted ? <AiSignedLine author={n.author} /> : null}
+        <NoteMoveLine moves={moves} />
         <p className={styles.noteText} id={textId}>
           {open ? n.text : preview}
         </p>
@@ -285,7 +381,20 @@ function NoteItem({ n, onMove }: { n: VisitNoteRow; onMove?: (n: VisitNoteRow) =
 }
 
 /** Notes (TASK-0013/0020, docs/design/screens/notes.md): recent visit notes, newest first; "Write note" in the thumb zone. */
-export function NotesListView({ patientUuid, patient, patientLoading, visit, allergies, notes, episodes, episodeLinks, onMoveNote, online = true }: NotesListViewProps) {
+export function NotesListView({
+  patientUuid,
+  patient,
+  patientLoading,
+  visit,
+  allergies,
+  notes,
+  episodes,
+  episodeLinks,
+  onMoveNote,
+  online = true,
+  moves,
+  older,
+}: NotesListViewProps) {
   const showButton = useShowButton();
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -333,14 +442,33 @@ export function NotesListView({ patientUuid, patient, patientLoading, visit, all
             {t('noNotes', 'No visit notes yet for this patient.')}
           </EmptyLine>
         ) : episodes?.data?.length ? (
-          <GroupedNotes notes={notes.data} episodes={episodes.data} links={episodeLinks ?? []} onMove={onMoveNote ? setMoving : undefined} focus={focus} expand={expand} />
+          <GroupedNotes
+            notes={notes.data}
+            episodes={episodes.data}
+            links={episodeLinks ?? []}
+            onMove={onMoveNote ? setMoving : undefined}
+            focus={focus}
+            expand={expand}
+            moves={moves}
+          />
         ) : (
           <ul className={styles.notes} aria-label={t('recentNotes', 'Recent notes')}>
             {notes.data.map((n) => (
-              <NoteItem key={n.uuid} n={n} />
+              <NoteItem key={n.uuid} n={n} moves={moves?.[n.uuid]} />
             ))}
           </ul>
         )}
+        {notes.data?.length && older ? (
+          older.state === 'end' ? (
+            <p className={kitStyles.small} role="status" data-testid="notes-no-older">
+              {t('noOlderNotes', 'No older notes.')}
+            </p>
+          ) : (
+            <Button variant="secondary" block onClick={older.onShowOlder} disabled={older.state === 'loading'} data-testid="notes-show-older">
+              {older.state === 'loading' ? t('loading', 'Loading…') : t('showOlderNotes', 'Show older notes')}
+            </Button>
+          )
+        ) : null}
       </Section>
       {onMoveNote && episodes?.data?.length ? (
         <MoveNoteSheet
@@ -361,7 +489,7 @@ export function NotesListView({ patientUuid, patient, patientLoading, visit, all
 
 // ======================= compose =======================
 
-export type NoteMode = 'clinician' | 'free';
+export type NoteMode = 'clinician' | 'free' | 'handover';
 
 export interface ObjectiveFactsResult {
   data?: Array<ObjectiveFact>;
@@ -394,15 +522,31 @@ export interface NoteComposeViewProps {
   ) => Promise<void>;
   /** TASK-0036 #16: diagnosis search for "Diagnoses for this visit"; absent = no field. */
   useDxSearch?: (q: string) => TrackedResult<Array<DiagnosisOption>>;
+  /** TASK-0041 #13: active coded problems offered as one-tap chips in "Diagnoses for this visit". */
+  activeProblems?: Array<DiagnosisOption>;
   /** Read-only facts for Objective (latest vitals, flagged labs). */
   facts?: ObjectiveFactsResult;
   /** Start a visit from the phone (W-08). */
   visitStart?: VisitStartProps;
+  /**
+   * TASK-0038 #18: with no visit the composer is usable at once; Save starts this visit first (named on the button's
+   * note), then saves the note in it. Absent = the old gate (start a visit before saving).
+   */
+  startOnSave?: { visitTypeName: string; locationName?: string };
   /** TASK-0023: chart facts for "Draft with AI"; when given, the AI panel and the Dictate buttons are shown. */
   aiFacts?: ChartFacts;
   /** TASK-0023: the patient's scanned records/photos; when given, the "Scanned records" card is shown. */
   attachments?: TrackedResult<Array<AttachmentItem>>;
   onAttached?: () => void | Promise<void>;
+  /** TASK-0042 #11: open on this kind (`notes/new?kind=handover`); ignored when the screen offers no kinds. */
+  initialMode?: NoteMode;
+  /** TASK-0042 #11: hand-over save (its own encounter type); absent = onSave (visit note, as before). */
+  onSaveHandover?: (text: string) => Promise<void>;
+}
+
+/** `?kind=` values for notes/new (contract for the ward sheet and the assistant, TASK-0042 #4/#16). */
+export function noteModeFromParam(kind: string | null | undefined): NoteMode | undefined {
+  return kind === 'handover' || kind === 'clinician' || kind === 'free' ? kind : undefined;
 }
 
 function useSectionCopy() {
@@ -433,19 +577,44 @@ function useSectionCopy() {
 }
 
 function ObjectiveFacts({
-  facts,
+  facts: all,
   excluded,
   onToggle,
   disabled,
+  section,
 }: {
   facts?: ObjectiveFactsResult;
   excluded: Set<string>;
   onToggle: (id: string) => void;
   disabled: boolean;
+  /** TASK-0039 #9: "plan" = the "This visit" lines under Plan; default = the Objective facts. */
+  section?: 'plan';
 }) {
   const { t } = useTranslation();
-  if (!facts) {
+  if (!all) {
     return null;
+  }
+  const facts: ObjectiveFactsResult = all.data
+    ? { ...all, data: all.data.filter((f) => (section === 'plan' ? f.section === 'plan' : f.section !== 'plan')) }
+    : all;
+  if (section === 'plan') {
+    // nothing done in this visit yet (or still loading): no empty line under Plan
+    if (!facts.data?.length) {
+      return null;
+    }
+    return (
+      <fieldset className={styles.factList} data-testid="this-visit-facts">
+        <legend className={kitStyles.small}>
+          {t('thisVisitLegend', 'This visit, from the chart. Untick what you leave out.')}
+        </legend>
+        {facts.data.map((f) => (
+          <label key={f.id} className={styles.factRow}>
+            <input type="checkbox" checked={!excluded.has(f.id)} onChange={() => onToggle(f.id)} disabled={disabled} />
+            <span>{f.text}</span>
+          </label>
+        ))}
+      </fieldset>
+    );
   }
   if (facts.error && !facts.data) {
     return (
@@ -469,7 +638,12 @@ function ObjectiveFacts({
   return (
     <fieldset className={styles.factList}>
       <legend className={kitStyles.small}>
-        {t('factsLegend', 'From the chart (read-only). Untick what you leave out.')}
+        {facts.data.some((f) => f.old)
+          ? t(
+              'factsLegendOld',
+              'From the chart (read-only). Old facts start unticked: tick them only if they still apply.',
+            )
+          : t('factsLegend', 'From the chart (read-only). Untick what you leave out.')}
       </legend>
       {facts.data.map((f) => {
         const lvl = f.level ? alertLevelForFlag(f.level) : null;
@@ -478,6 +652,13 @@ function ObjectiveFacts({
             <input type="checkbox" checked={!excluded.has(f.id)} onChange={() => onToggle(f.id)} disabled={disabled} />
             <span>
               {f.text}
+              {f.old ? (
+                <>
+                  {' '}
+                  <AlertBadge level="warning">{t('oldWord', 'Old')}</AlertBadge>{' '}
+                  <span className={kitStyles.small}>{ageInWords(f.at, t)}</span>
+                </>
+              ) : null}
               {lvl === 'critical' ? (
                 <>
                   {' '}
@@ -514,17 +695,38 @@ export function NoteComposeView({
   attachments,
   onAttached,
   useDxSearch,
+  activeProblems,
+  startOnSave,
+  initialMode,
+  onSaveHandover,
 }: NoteComposeViewProps) {
   const showButton = useShowButton();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const sectionCopy = useSectionCopy();
-  const [mode, setMode] = useState<NoteMode>(onSaveClinical && !draft ? 'clinician' : 'free');
+  // an assistant draft keeps its own kind; the kinds are offered only with the clinician note
+  const [mode, setMode] = useState<NoteMode>(
+    initialMode && onSaveClinical && !draft && !clinicalDraft ? initialMode : onSaveClinical && !draft ? 'clinician' : 'free',
+  );
   const [text, setText] = useState(draft ?? '');
   const [note, setNote] = useState<ClinicalNote>(clinicalDraft ?? {});
+  // TASK-0041 #16: hand-over (SBAR)
+  const [sbar, setSbar] = useState<SbarNote>({});
+  const handover = mode === 'handover';
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  // TASK-0038 #1: facts older than the window start unticked (once, when they arrive; the clinician may tick them)
+  const factsSeeded = useRef(false);
+  useEffect(() => {
+    if (!factsSeeded.current && facts?.data) {
+      factsSeeded.current = true;
+      const old = facts.data.filter((f) => f.old).map((f) => f.id);
+      if (old.length) {
+        setExcluded(new Set(old));
+      }
+    }
+  }, [facts?.data]);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<'failed' | 'forbidden' | null>(null);
+  const [saveError, setSaveError] = useState<'failed' | 'forbidden' | 'conflict' | null>(null);
   const [discard, setDiscard] = useState(false);
   // TASK-0023: AI draft (fills empty boxes only), suggested diagnoses the clinician ticks, dictation targets.
   const [aiDraft, setAiDraft] = useState<ChartDraft | null>(null);
@@ -536,15 +738,19 @@ export function NoteComposeView({
   const fieldId = useId();
   const name = patient ? displayName(patient) : '';
   const listPath = `/patient/${encodeURIComponent(patientUuid)}/notes`;
-  const hasVisit = Boolean(visit.data);
+  // TASK-0038 #18: no visit + Save may start one = the note can be saved (the Save tap starts the visit first)
+  const startsVisit = visit.data === null && Boolean(startOnSave) && Boolean(visitStart);
+  const hasVisit = Boolean(visit.data) || startsVisit;
   const clinician = mode === 'clinician' && Boolean(onSaveClinical);
   const fromDraft = clinician ? Boolean(clinicalDraft) : Boolean(draft);
   const edited = fromDraft && (clinician ? JSON.stringify(note) !== JSON.stringify(clinicalDraft) : text !== draft);
   const included = useMemo(() => (facts?.data ?? []).filter((f) => !excluded.has(f.id)), [facts?.data, excluded]);
   const typed = clinician ? NOTE_SECTIONS.some((k) => (note[k] ?? '').trim()) : Boolean(text.trim());
+  // BUG-0068: the phone's back gesture / browser Back asks too
+  const leaveGuard = useLeaveGuard(typed && !saving, { onBack: () => setDiscard(true) });
   // The chart facts added to Objective are not a note by themselves: something the clinician wrote is required, or an
   // empty form would save an app-generated note under the clinician's name (found in e2e 2026-12-04, BUG-0010).
-  const hasContent = clinician ? typed && hasNoteContent(note, included) : Boolean(text.trim());
+  const hasContent = handover ? sbarHasContent(sbar) : clinician ? typed && hasNoteContent(note, included) : Boolean(text.trim());
   const aiEdited = Boolean(aiDraft) && NOTE_SECTIONS.some((k) => aiNote[k] !== undefined && aiNote[k] !== note[k]);
   // TASK-0027 item 8: text from the chart-assist draft or the assistant is marked as AI-drafted when saved, even if
   // edited (the clinician reviewed and signed it); an AI draft that filled no section does not count
@@ -569,6 +775,25 @@ export function NoteComposeView({
     setAiDraft(d);
     setDx([]);
   };
+  // TASK-0038 #18: arriving from "Write" puts the caret in the first field (Subjective, or the Quick note box); not over
+  // an assistant draft (the clinician reads it first)
+  useEffect(() => {
+    if (fromDraft) {
+      return;
+    }
+    const put = () => {
+      // never take the caret from a field the clinician already tapped
+      const active = document.activeElement;
+      if (active && /^(?:INPUT|TEXTAREA|SELECT|BUTTON)$/.test(active.tagName)) {
+        return;
+      }
+      areas.current[clinician ? 'subjective' : 'free']?.focus({ preventScroll: false });
+    };
+    // again once the chart around it has loaded (a cold start re-renders the page after the first paint)
+    const ids = [80, 700].map((ms) => window.setTimeout(put, ms));
+    return () => ids.forEach((id) => window.clearTimeout(id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on arrival and when the kind of note changes
+  }, [mode]);
   const dictateInto = (k: NoteSectionKey | 'free', words: string) => {
     const el = areas.current[k];
     if (k === 'free') {
@@ -578,9 +803,26 @@ export function NoteComposeView({
     }
   };
 
+  const sbarCopy: Record<SbarKey, { label: string; ph: string }> = {
+    situation: { label: t('sbarSituation', 'Situation'), ph: t('sbarSituationPh', 'What is happening now, and why you are handing over') },
+    background: { label: t('sbarBackground', 'Background'), ph: t('sbarBackgroundPh', 'Why they are here, key history, what was done') },
+    assessment: { label: t('sbarAssessment', 'Assessment'), ph: t('sbarAssessmentPh', 'What you think is going on; how stable') },
+    recommendation: { label: t('sbarRecommendation', 'Recommendation'), ph: t('sbarRecommendationPh', 'What needs doing next, by whom, by when') },
+  };
   let reason: string | undefined;
   if (!online) {
     reason = t('offlineNote', 'Offline. Connect to save the note.');
+  } else if (startsVisit) {
+    reason = startOnSave!.locationName
+      ? t('noteStartsVisitAt', 'Save starts a new {{type}} at {{location}} and saves the note in it.', {
+          type: startOnSave!.visitTypeName,
+          location: startOnSave!.locationName,
+          interpolation: { escapeValue: false },
+        })
+      : t('noteStartsVisit', 'Save starts a new {{type}} and saves the note in it.', {
+          type: startOnSave!.visitTypeName,
+          interpolation: { escapeValue: false },
+        });
   } else if (visit.data === null) {
     reason = t('needVisitNotePhone', 'Notes are saved to a visit. Start a visit first.');
   } else if (clinician && !typed) {
@@ -594,9 +836,15 @@ export function NoteComposeView({
     }
     setSaving(true);
     try {
-      if (clinician) {
+      if (handover) {
+        await (onSaveHandover ?? onSave)(sbarNoteText(sbar, included));
+      } else if (clinician) {
         if (visitDx.length) {
-          await onSaveClinical!(note, included, dx.length ? toConditionInputs(dx) : undefined, ai, visitDx);
+          // TASK-0041 #13: ticked "Also add to problem list" rows join the condition writes (after the note saves)
+          const adds = [...(dx.length ? toConditionInputs(dx) : []), ...problemListAdditions(visitDx)].filter(
+            (c, i, all) => !c.concept || all.findIndex((x) => x.concept?.uuid === c.concept!.uuid) === i,
+          );
+          await onSaveClinical!(note, included, adds.length ? adds : undefined, ai, visitDx);
         } else if (dx.length || ai) {
           await onSaveClinical!(note, included, dx.length ? toConditionInputs(dx) : undefined, ai);
         } else {
@@ -608,7 +856,8 @@ export function NoteComposeView({
         await onSave(text.trim());
       }
     } catch (e) {
-      setSaveError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      // TASK-0052: a conflict is never resent; the next Save tap is a new save (new uuid)
+      setSaveError(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : 'failed');
       setSaving(false);
     }
   };
@@ -628,16 +877,21 @@ export function NoteComposeView({
     <AppShell
       title={clinician ? t('newClinicianNote', 'New clinician note') : t('newVisitNote', 'New visit note')}
       crumb={name}
-      back={{ label: t('backToNotes', 'Back to notes'), to: listPath }}
+      // TASK-0044 #2: the back chevron asks like Cancel does (typed text was lost silently before)
+      back={{ label: t('backToNotes', 'Back to notes'), to: -1 as const, fallback: listPath, ...(typed && !saving ? { onBack: () => setDiscard(true) } : {}) }}
       actionBar={
-        <BottomActionBar note={reason} noteLevel={visit.data === null ? 'warning' : 'info'}>
-          <Button variant="ghost" onClick={() => (typed ? setDiscard(true) : navigate(listPath))} disabled={saving}>
+        <BottomActionBar note={reason} noteLevel={visit.data === null && !startsVisit ? 'warning' : 'info'}>
+          <Button variant="ghost" onClick={() => (typed ? setDiscard(true) : exitForm(navigate, listPath))} disabled={saving}>
             {t('cancel', 'Cancel')}
           </Button>
           {showButton('note.save') ? (
-          <Button variant="primary" onClick={submit} disabled={saving || !hasContent || !hasVisit || !online}>
-            {saving ? t('saving', 'Saving…') : t('saveNote', 'Save note')}
-          </Button>
+            <Button variant="primary" onClick={submit} disabled={saving || !hasContent || !hasVisit || !online}>
+              {saving
+                ? t('saving', 'Saving…')
+                : startsVisit
+                  ? t('startVisitAndSave', 'Start visit and save')
+                  : t('saveNote', 'Save note')}
+            </Button>
           ) : null}
         </BottomActionBar>
       }
@@ -654,6 +908,7 @@ export function NoteComposeView({
           options={[
             { key: 'clinician', label: t('clinicianNote', 'Clinician note') },
             { key: 'free', label: t('quickNote', 'Quick note') },
+            { key: 'handover', label: t('handoverNote', 'Hand-over') },
           ]}
         />
       ) : null}
@@ -671,16 +926,57 @@ export function NoteComposeView({
           title={
             saveError === 'forbidden'
               ? t('noNoteAccess', "You don't have access to write notes. Ask your clinic admin if you need it.")
-              : t('noteNotSaved', 'Note not saved. The server did not respond. Your text is kept. Try again.')
+              : saveError === 'conflict'
+                ? t(
+                    'saveConflict',
+                    'Not saved. The server could not confirm this save, so it was not sent again. Check the chart, then tap Save to try once more.',
+                  )
+                : t('noteNotSaved', 'Note not saved. The server did not respond. Your text is kept. Try again.')
           }
         />
       ) : null}
 
-      {visit.data === null ? (
+      {startsVisit ? (
+        // TASK-0038 #18: no sheet over the composer when Save can start the visit; typing starts at once
+        <Alert level="info" role="status" title={t('noVisitYet', 'No active visit yet')}>
+          {t('noVisitYetBody', 'Write the note now. Saving it starts the visit (see the note above Save).')}
+        </Alert>
+      ) : visit.data === null ? (
         <NoActiveVisit purpose="note" patientName={name} online={online} visitStart={visitStart} autoOpen />
       ) : null}
 
-      {clinician ? (
+      {handover ? (
+        <>
+          {SBAR_KEYS.map((k) => {
+            const id = `${fieldId}-sbar-${k}`;
+            const copy = sbarCopy[k];
+            return (
+              <Card key={k} style={{ display: 'grid', gap: 8 }}>
+                <div className={styles.noteLabel}>
+                  <label htmlFor={id}>{copy.label}</label>
+                </div>
+                {k === 'assessment' ? <ObjectiveFacts facts={facts} excluded={excluded} onToggle={toggleFact} disabled={saving} /> : null}
+                {k === 'recommendation' ? (
+                  <ObjectiveFacts facts={facts} excluded={excluded} onToggle={toggleFact} disabled={saving} section="plan" />
+                ) : null}
+                <textarea
+                  id={id}
+                  className={styles.noteArea}
+                  style={{ minHeight: 96 }}
+                  value={sbar[k] ?? ''}
+                  onChange={(e) => setSbar((prev) => ({ ...prev, [k]: e.target.value }))}
+                  rows={3}
+                  placeholder={copy.ph}
+                  disabled={saving}
+                />
+              </Card>
+            );
+          })}
+          <p className={kitStyles.small}>
+            {t('handoverHint', 'Saved as a hand-over note in the current visit, under your name, with these four headings. Ticked facts are added.')}
+          </p>
+        </>
+      ) : clinician ? (
         <>
           {aiFacts ? <DraftWithAi facts={aiFacts} online={online} disabled={saving} onDraft={applyAiDraft} /> : null}
           {aiDraft ? <AiDraftNotice draft={aiDraft} edited={aiEdited} /> : null}
@@ -707,6 +1003,14 @@ export function NoteComposeView({
                 </div>
                 {k === 'objective' ? (
                   <ObjectiveFacts facts={facts} excluded={excluded} onToggle={toggleFact} disabled={saving} />
+                ) : k === 'plan' ? (
+                  <ObjectiveFacts
+                    facts={facts}
+                    excluded={excluded}
+                    onToggle={toggleFact}
+                    disabled={saving}
+                    section="plan"
+                  />
                 ) : null}
                 <textarea
                   id={id}
@@ -727,10 +1031,15 @@ export function NoteComposeView({
           {aiDraft ? (
             <DiagnosisChips suggestions={aiDraft.suggestedDiagnoses} picked={dx} onChange={setDx} disabled={saving} />
           ) : null}
-          {useDxSearch ? <VisitDiagnosesField value={visitDx} onChange={setVisitDx} useSearch={useDxSearch} disabled={saving} /> : null}
+          {useDxSearch ? (
+            <VisitDiagnosesField value={visitDx} onChange={setVisitDx} useSearch={useDxSearch} disabled={saving} activeProblems={activeProblems} />
+          ) : null}
           {ai ? (
             <p className={kitStyles.small} role="note">
-              {t('aiWillBeMarked', 'This note will be saved as "Drafted with AI assistant · reviewed and signed by" you.')}
+              {t(
+                'aiWillBeMarked',
+                'This note will be saved as "Drafted with AI assistant · reviewed and signed by" you.',
+              )}
             </p>
           ) : null}
           <p className={kitStyles.small}>
@@ -769,7 +1078,10 @@ export function NoteComposeView({
           </p>
           {ai ? (
             <p className={kitStyles.small} role="note">
-              {t('aiWillBeMarked', 'This note will be saved as "Drafted with AI assistant · reviewed and signed by" you.')}
+              {t(
+                'aiWillBeMarked',
+                'This note will be saved as "Drafted with AI assistant · reviewed and signed by" you.',
+              )}
             </p>
           ) : null}
         </Card>
@@ -780,9 +1092,9 @@ export function NoteComposeView({
           <div className={styles.noteLabel}>
             <span>{t('scannedRecords', 'Scanned records and photos')}</span>
             {showButton('record.add') ? (
-            <Button variant="ghost" size="sm" onClick={() => setAttaching(true)} disabled={saving || !online}>
-              {t('addRecordShort', 'Add record')}
-            </Button>
+              <Button variant="ghost" size="sm" onClick={() => setAttaching(true)} disabled={saving || !online}>
+                {t('addRecordShort', 'Add record')}
+              </Button>
             ) : null}
           </div>
           <AttachmentList result={attachments} limit={4} />
@@ -801,12 +1113,22 @@ export function NoteComposeView({
 
       <Sheet
         open={discard}
-        onClose={() => setDiscard(false)}
+        onClose={() => {
+          leaveGuard.stay();
+          setDiscard(false);
+        }}
         title={t('discardNoteQ', 'Discard this note?')}
         footer={
           <>
-            <Button onClick={() => setDiscard(false)}>{t('keepEditing', 'Keep editing')}</Button>
-            <Button variant="danger" onClick={() => navigate(listPath)}>
+            <Button
+              onClick={() => {
+                leaveGuard.stay();
+                setDiscard(false);
+              }}
+            >
+              {t('keepEditing', 'Keep editing')}
+            </Button>
+            <Button variant="danger" onClick={() => leaveGuard.leave(() => exitForm(navigate, listPath))}>
               {t('discard', 'Discard')}
             </Button>
           </>
@@ -829,12 +1151,45 @@ export default function NotesScreen({ patientUuid }: { patientUuid: string }) {
   const { patient, isLoading } = usePatient(patientUuid);
   const visit = useActiveVisit(patientUuid);
   const allergies = useAllergies(patientUuid);
-  const notes = useVisitNotes(patientUuid, config.visitNote);
+  // TASK-0044 #10: long histories: the newest `listLimit` notes, then 20 more per "Show older notes" tap. While the
+  // bigger list loads, the rows already on screen stay (no skeleton flash).
+  const first = config.visitNote?.listLimit || 20;
+  const [limit, setLimit] = useState(first);
+  const fetched = useVisitNotes(patientUuid, config.visitNote, limit);
+  const shown = useRef<Array<VisitNoteRow> | undefined>(undefined);
+  if (fetched.data) {
+    shown.current = fetched.data;
+  }
+  const loadingMore = !fetched.data && !fetched.error && limit > first && Boolean(shown.current);
+  const notes = loadingMore ? { ...fetched, data: shown.current } : fetched;
+  const older =
+    loadingMore
+      ? { state: 'loading' as const, onShowOlder: () => undefined }
+      : fetched.data && fetched.data.length >= limit
+        ? { state: 'more' as const, onShowOlder: () => setLimit((l) => l + 20) }
+        : fetched.data && limit > first
+          ? { state: 'end' as const, onShowOlder: () => undefined }
+          : undefined;
   const pc: Partial<AgenticConfig['patientChart']> = config.patientChart ?? {};
   const episodes = useEpisodes(patientUuid, pc);
-  const links = useEpisodeLinks(patientUuid, pc);
+  // TASK-0038 #16: link history incl. voided links (where a note was). The API ignores includeAll today (schema
+  // handoff), so no voided rows come back and no move line is shown; an error shows nothing either.
+  const history = useTrackedSWR<{ results?: Array<RawLinkHistory> }, Array<RawLinkHistory>>(
+    patientUuid && pc.episodeProgramUuid && pc.episodeEncounterPath
+      ? `${restBaseUrl}${pc.episodeEncounterPath}?patient=${patientUuid}&includeAll=true&v=custom:(uuid,voided,dateVoided,voidReason,voidedBy:(person:(display)),dateCreated,episode:(uuid),encounter:(uuid))`
+      : null,
+    (raw) => raw?.results ?? [],
+  );
+  // TASK-0042 #11 (DEFERRED 2026-12-10): the active links are the history's non-voided rows, so Notes reads
+  // episodeencounter once instead of twice (with and without includeAll)
+  const linkData = useMemo(() => (history.data ? mapLinks({ results: history.data }) : undefined), [history.data]);
+  const links = { error: history.error, data: linkData };
   // TASK-0034: Move needs the link resource, the episode list and the note.write button (no new button id)
   const canMove = Boolean(pc.episodeEncounterPath) && showButton('note.write') && !links.error;
+  const moves = useMemo(
+    () => (history.error ? {} : noteMoves(history.data, episodes.data ?? [])),
+    [history.data, history.error, episodes.data],
+  );
   return (
     <NotesListView
       patientUuid={patientUuid}
@@ -846,6 +1201,8 @@ export default function NotesScreen({ patientUuid }: { patientUuid: string }) {
       episodes={episodes}
       episodeLinks={links.data}
       online={online}
+      moves={moves}
+      older={older}
       onMoveNote={
         canMove && links.data
           ? async (n, target) => {
@@ -863,35 +1220,127 @@ export default function NotesScreen({ patientUuid }: { patientUuid: string }) {
   );
 }
 
+/** TASK-0038 #1: a flagged lab older than this many days starts unticked in a new note (display default, not a clinical rule). */
+const LAB_FACT_DAYS = 30;
+
 /** Latest vitals + flagged labs as Objective facts (read-only copies, presentation only). */
 function useObjectiveFacts(patientUuid: string): ObjectiveFactsResult {
-  const { t } = useTranslation();
   const config = useConfig<AgenticConfig>();
   const flagWord = useFlagWord();
   const vitals = useLatestVitals(patientUuid, config.vitals);
   const labs = usePatientLabResults(patientUuid, config.results?.pageSize ?? 100);
+  const visits = usePatientVisits(patientUuid, 5);
+  // TASK-0039 #9: what was done in this visit (orders, dose changes, the next booking) for Plan
+  const active = useActiveVisit(patientUuid);
+  const cs = config.orders?.careSettingUuid ?? '';
+  const drugType = config.orders?.drugOrderTypeUuid ?? '';
+  const meds = useMedicineHistory(patientUuid, cs, drugType, config.paging?.listMaxPages);
+  const orders = useActiveOrders(patientUuid, cs, config.paging?.listMaxPages);
+  const appts = usePatientAppointments(patientUuid);
+  const visitFacts = useMemo(() => {
+    const started = active.data?.started;
+    if (!started) {
+      return [];
+    }
+    const since = new Date(started).getTime();
+    const rows: Array<VisitOrderFact> = [];
+    for (const m of meds.data ?? []) {
+      if (!m.activated || new Date(m.activated).getTime() < since) {
+        continue;
+      }
+      // a dose change = a medicine of the same concept replaced at the same time (REVISE)
+      const prev = (meds.data ?? []).find(
+        (x) =>
+          x.uuid !== m.uuid &&
+          x.replaced &&
+          x.conceptUuid === m.conceptUuid &&
+          Boolean(x.ended) &&
+          new Date(x.ended!).getTime() >= since - 60_000,
+      );
+      rows.push({
+        uuid: m.uuid,
+        name: m.name,
+        kind: 'drug',
+        activated: m.activated,
+        line: dosingLine(m.dosing),
+        ...(prev ? { was: dosingLine(prev.dosing) } : {}),
+      });
+    }
+    const otherConcept = config.orders?.otherConceptUuid;
+    for (const o of orders.data ?? []) {
+      if (o.orderTypeUuid === drugType || !o.activated) {
+        continue;
+      }
+      const isOther = Boolean(otherConcept && o.conceptUuid === otherConcept);
+      rows.push({
+        uuid: o.uuid,
+        name: isOther && o.instructions ? o.instructions : o.name,
+        kind: isOther ? 'other' : 'lab',
+        activated: o.activated,
+      });
+    }
+    const next = (appts.data ?? [])
+      .filter((a) => new Date(a.start).getTime() >= startOfTomorrow() && !/cancel/i.test(a.status))
+      .sort((a, b) => a.start.localeCompare(b.start))[0];
+    return buildVisitFacts({
+      visitStart: started,
+      orders: rows,
+      followUp: next ? { start: next.start, service: next.service } : undefined,
+      when: recordDateTime,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active.data?.started, meds.data, orders.data, appts.data, drugType, config.orders?.otherConceptUuid]);
   return useMemo(() => {
     const settled = vitals.data !== undefined || vitals.error;
     const labsSettled = labs.data !== undefined || labs.error;
-    if (!settled || !labsSettled) {
+    const visitsSettled = visits.data !== undefined || visits.error;
+    if (!settled || !labsSettled || !visitsSettled) {
       return { isLoading: true };
     }
+    // TASK-0038 #1: same windows as the rest of the chart (stale vitals; Results "New" = since the previous visit)
+    const staleHours = config.staleVitalsHours ?? 24;
     if (vitals.error && labs.error) {
       return { error: vitals.error };
     }
     return {
-      data: buildObjectiveFacts({
-        vitals: vitals.data,
-        labs: labs.data,
-        criticalCodes: config.criticalInterpretationCodes,
-        flagWord,
-        when: (iso) => formatClinicalDateTime(iso, t),
-        unitLabels: config.unitLabels,
-      }),
+      data: [
+        ...buildObjectiveFacts({
+          vitals: vitals.data,
+          labs: labs.data,
+          criticalCodes: config.criticalInterpretationCodes,
+          flagWord,
+          // the saved text is read later: always the full date with the year, never "Today"
+          when: recordDateTime,
+          unitLabels: config.unitLabels,
+          labNames: config.labDisplayNames,
+          vitalsOldBefore: new Date(Date.now() - staleHours * 3_600_000).toISOString(),
+          // labs: before the "New" window, or more than LAB_FACT_DAYS old (a patient seen rarely: a year-old result is
+          // still "since the last visit"); DEFERRED 2026-12-09 TASK-0038 #1
+          labsOldBefore: [
+            newResultsSince(visits.data).since,
+            new Date(Date.now() - LAB_FACT_DAYS * 86_400_000).toISOString(),
+          ]
+            .sort()
+            .pop(),
+        }),
+        ...visitFacts,
+      ],
     };
-    // flagWord/t are stable per render language
+    // flagWord is stable per render language
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vitals.data, vitals.error, labs.data, labs.error, config.criticalInterpretationCodes, config.unitLabels]);
+  }, [
+    vitals.data,
+    vitals.error,
+    labs.data,
+    labs.error,
+    visits.data,
+    visits.error,
+    config.criticalInterpretationCodes,
+    config.unitLabels,
+    config.labDisplayNames,
+    config.staleVitalsHours,
+    visitFacts,
+  ]);
 }
 
 export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
@@ -903,9 +1352,62 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
   const { patient, isLoading } = usePatient(patientUuid);
   const visit = useActiveVisit(patientUuid);
   const allergies = useAllergies(patientUuid);
+  const conditions = useConditions(patientUuid);
   const draft = useAssistantDraft('note');
   const clinicalDraft = useAssistantDraft('clinicalNote');
+  const cardUuid = useCardUuid();
   const visitStart = useVisitStart(patientUuid);
+  const showButton = useShowButton();
+  const refreshVisits = useRefreshVisits();
+  const [params] = useSearchParams();
+  // TASK-0038 #18: Save may start the visit (default type, else the only type; at the session location)
+  const types = visitStart.visitTypes.data ?? [];
+  const newVisitType =
+    types.find((v) => v.uuid === config.visit?.defaultVisitTypeUuid) ?? (types.length === 1 ? types[0] : undefined);
+  const location = session?.sessionLocation;
+  const canStartOnSave = Boolean(
+    newVisitType && location?.uuid && showButton('visit.start') && unlessDeceased(patient, visitStart),
+  );
+  // TASK-0052 (ADR 0014): the note encounter (and each note obs, each diagnosis) gets its uuid when the form opens and
+  // keeps it on every retry; the visit that Save may start has its own, kept until the note itself is saved, so a
+  // retry after a lost "visit started" reply finds that visit instead of starting a second one
+  const [noteUuid, renewNote, noteIds] = useClientUuid(patientUuid, cardUuid); // a card's uuid when a card opened it
+  const [newVisitUuid, renewVisit] = useClientUuid(patientUuid);
+  const outcome = useSaveOutcomeCopy();
+  const visitUuidForSave = async (): Promise<string> => {
+    if (visit.data) {
+      return visit.data.uuid;
+    }
+    if (!canStartOnSave) {
+      throw new Error('no visit');
+    }
+    // one human tap (Save) = start the named visit, then the note; a failed note leaves the visit started (said in the error)
+    await saveOnce({
+      uuid: newVisitUuid,
+      post: () => startVisit({ patientUuid, visitTypeUuid: newVisitType!.uuid, locationUuid: location!.uuid, uuid: newVisitUuid }),
+      verify: verifyVisit,
+      sameRecord: ownedBy(patientUuid),
+    }).catch((e) => {
+      if (isSaveConflict(e)) {
+        renewVisit();
+      }
+      throw e;
+    });
+    await refreshVisits(patientUuid).catch(() => undefined);
+    return newVisitUuid;
+  };
+  /** One note POST with the form's uuids; a lost reply is read back by uuid (never resent by itself). */
+  const saveNoteOnce = async (payload: VisitNotePayload, post: (p: VisitNotePayload) => Promise<unknown> = (p) => saveVisitNote(p)) => {
+    const edited = noteIds.editedSinceFirstTry({ ...payload, visit: undefined });
+    const res = await saveOnceAndRenew(renewNote, {
+      uuid: noteUuid,
+      post: () => post(withNoteUuids(payload, noteUuid, noteIds.child)),
+      verify: verifyEncounter,
+      sameRecord: ownedBy(patientUuid),
+    });
+    renewVisit();
+    return { ...res, edited };
+  };
   const facts = useObjectiveFacts(patientUuid);
   const revalidatePatient = useRevalidatePatient();
   const bannerPatient = patient as BannerPatient | undefined;
@@ -920,24 +1422,27 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
   // a failed link (module not loaded) only means it is grouped by date.
   const episodes = useEpisodes(patientUuid, config.patientChart ?? {});
   const openEpisode = episodes.data?.find((e) => e.open);
-  const linkToEpisode = async (res: unknown) => {
-    const encounterUuid = (res as { data?: { uuid?: string } } | undefined)?.data?.uuid;
+  const linkToEpisode = async (res: { response?: unknown; record?: { uuid?: string } }) => {
+    const encounterUuid = (res.response as { data?: { uuid?: string } } | undefined)?.data?.uuid ?? res.record?.uuid;
     if (openEpisode && encounterUuid && config.patientChart?.episodeEncounterPath) {
       await linkEncounterToEpisode(config.patientChart, openEpisode.uuid, encounterUuid).catch(() => undefined);
     }
   };
-  const done = async () => {
+  const done = async (res: { outcome: 'saved' | 'already-saved'; edited: boolean }) => {
     try {
       await revalidatePatient(patientUuid); // BUG-0001: the list shows the new note on arrival
     } catch {
       // the note IS saved; a failed refresh must not show "Note not saved" (the list loads again on open)
     }
-    showToast(t('noteSaved', 'Note saved.'));
-    navigate(`/patient/${encodeURIComponent(patientUuid)}/notes`);
+    // after "the first version was saved" the notes list (opened next) shows what is on the server
+    outcome.announce(res.outcome, res.edited, t('noteSaved', 'Note saved.'));
+    // BUG-0068: back to where the clinician came from; the form entry is not left behind for the next Back
+    exitForm(navigate, `/patient/${encodeURIComponent(patientUuid)}/notes`);
   };
   return (
     <NoteComposeView
       visitStart={unlessDeceased(patient, visitStart)}
+      startOnSave={canStartOnSave ? { visitTypeName: newVisitType!.name, locationName: location?.display } : undefined}
       patientUuid={patientUuid}
       patient={patient as BannerPatient | undefined}
       patientLoading={isLoading}
@@ -949,10 +1454,10 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
       online={online}
       facts={facts}
       onSave={async (text, ai) => {
-        const saved = await saveVisitNote(
+        const saved = await saveNoteOnce(
           buildVisitNotePayload({
             patientUuid,
-            visitUuid: visit.data!.uuid,
+            visitUuid: await visitUuidForSave(),
             text,
             ...(ai ? { ai } : {}),
             cfg: config.visitNote,
@@ -961,7 +1466,27 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
           }),
         );
         await linkToEpisode(saved);
-        await done();
+        await done(saved);
+      }}
+      initialMode={noteModeFromParam(params.get('kind'))}
+      onSaveHandover={async (text) => {
+        // TASK-0042 #11: the hand-over encounter type (TASK-0043); empty config or a server without the type = a visit
+        // note, as before
+        const args = {
+          patientUuid,
+          visitUuid: await visitUuidForSave(),
+          text,
+          cfg: config.visitNote,
+          encounterTypeUuid: config.handover?.encounterTypeUuid || undefined,
+          locationUuid: session?.sessionLocation?.uuid,
+          providerUuid: session?.currentProvider?.uuid,
+        };
+        // the hand-over's own type falls back to a visit note on a 400 (nothing saved), with the same uuids
+        const saved = await saveNoteOnce(buildVisitNotePayload(args), (p) =>
+          saveHandoverNote({ ...args, uuid: p.uuid, obsUuid: p.obs[0]?.uuid }),
+        );
+        await linkToEpisode(saved);
+        await done(saved);
       }}
       aiFacts={aiFacts}
       attachments={attachments}
@@ -973,10 +1498,13 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
         }
       }}
       useDxSearch={(q) => useDiagnosisSearch(q, config.summaryEditing?.diagnosisConceptClassUuid)}
+      activeProblems={(conditions.data?.active ?? [])
+        .filter((c) => c.conceptUuid)
+        .map((c) => ({ uuid: c.conceptUuid!, display: c.name }))}
       onSaveClinical={async (note, included, diagnoses, ai, visitDiagnoses) => {
         const payload = buildClinicalNotePayload({
           patientUuid,
-          visitUuid: visit.data!.uuid,
+          visitUuid: await visitUuidForSave(),
           note,
           ...(ai ? { ai } : {}),
           facts: included,
@@ -985,18 +1513,21 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
           providerUuid: session?.currentProvider?.uuid,
         });
         // TASK-0036 #16: visit diagnoses ride in the same encounter (one POST, verified live 2026-12-07)
-        const saved = await saveVisitNote(
-          visitDiagnoses?.length ? ({ ...payload, diagnoses: visitDiagnosesPayload(patientUuid, visitDiagnoses) } as typeof payload) : payload,
+        const saved = await saveNoteOnce(
+          visitDiagnoses?.length
+            ? ({ ...payload, diagnoses: visitDiagnosesPayload(patientUuid, visitDiagnoses) } as typeof payload)
+            : payload,
         );
         await linkToEpisode(saved);
         // TASK-0023: diagnoses the clinician ticked are recorded only now, after the note itself was saved.
         if (diagnoses?.length) {
-          const res = await addConditions(patientUuid, diagnoses, {
+          // TASK-0052: one uuid per diagnosis (kept with the note's uuids), so a lost reply is found, not re-added
+          const res = await addConditions(patientUuid, diagnoses.map((d) => ({ ...d, uuid: noteIds.child(`dx:${d.concept?.uuid ?? `text:${d.freeText ?? ''}`}`) })), {
             recorderProviderUuid: session?.currentProvider?.uuid,
           }).catch(() => null);
           if (!res || res.failed.length) {
             showToast(
-              t('dxNotAdded', 'Note saved. {{count}} diagnosis(es) not added: add them from the summary.', {
+              t('dxNotAdded', 'Note saved. {{count}} diagnoses not added: add them from the summary.', { defaultValue_one: 'Note saved. {{count}} diagnosis not added: add it from the summary.',
                 count: res ? res.failed.length : diagnoses.length,
               }),
               'warning',
@@ -1004,7 +1535,7 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
             );
           }
         }
-        await done();
+        await done(saved);
       }}
     />
   );

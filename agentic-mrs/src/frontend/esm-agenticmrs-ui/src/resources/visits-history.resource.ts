@@ -103,7 +103,9 @@ export function usePatientVisits(patientUuid: string, pageSize = 10): VisitPages
       return next ? wsPath(next) : null;
     },
     (url: string) => openmrsFetch<RestPage<RestVisit>>(url).then((r) => r.data),
-    { onSuccess: () => setSavedAt(new Date()), shouldRetryOnError: false, revalidateFirstPage: false },
+    // BUG-0077: the newest page is asked again on every revalidation (screen opened): a reading or visit saved on
+    // another phone shows without a reload. Only "Show more" pages stay cached.
+    { onSuccess: () => setSavedAt(new Date()), shouldRetryOnError: false, revalidateFirstPage: true },
   );
   const rows = data
     ?.flatMap((p) => p.results ?? [])

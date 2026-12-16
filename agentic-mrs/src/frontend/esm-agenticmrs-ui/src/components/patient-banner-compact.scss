@@ -54,13 +54,63 @@
 }
 .fullName {
   font-size: 19px;
-  line-height: 1.2;
+  // BUG-0098: no line clamp, no max-height: the name is identity (must-not-truncate, like BUG-0035's compact line).
+  // It wraps to as many lines as it needs; the screen reader heading and the identity sheet say the same.
+}
+// BUG-0087: the name + meta column always has room for 2 name lines and 1 meta line, loaded or not, so the card's
+// height is the same before and after the patient read for 1- and 2-line names (the safety strip never moves).
+// Round 3 (2 px residual): line heights are set here with a higher specificity than the shared `.identityName` /
+// `.identityMeta` (screens.scss), whose `font` shorthand (20 px / 1.2) won over `.fullName` by load order.
+// BUG-0098: those line heights and the reservation were fixed px (23 / 18 / 64 px), so at 200 % text a 38 px name sat
+// on a 23 px line inside a 46 px box: clipped to "Test Scenario-…" and printed over the meta line. Now every length is
+// `max(<the 100 % px value>, <em>)`: at default size the max is still the whole-pixel value (no BUG-0087 residual: em
+// factors are rounded DOWN so the px side wins), and when the text grows the em side wins and everything grows with it.
+$full-name-line: max(23px, 1.21em); // 19 px font: 22.99 px -> 23 px; 38 px font: 46 px
+$full-meta-line: max(18px, 1.38em); // 13 px font: 17.94 px -> 18 px; 26 px font: 35.9 px
+.fullText {
+  // own font size = the meta size (--fs-sm, 13 px), so the reservation's em follows the text size like its lines do
+  font-size: 13px;
+  display: grid;
+  align-content: center;
+  // 2 x 23 + 18 = 64 px at 100 %; 4.92 em = 63.96 px at 13 px, 127.9 px at 26 px (2 x 46 + 36 = 128)
+  min-height: max(64px, 4.92em);
+
+  > .fullName {
+    font-size: 19px;
+    line-height: $full-name-line;
+  }
+  > p {
+    line-height: $full-meta-line;
+    margin: 0;
+  }
 }
 .fullBadges {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
+}
+// BUG-0087: the summary's late lines (visit, queue, episodes, stay, problems, guardian) in their own card UNDER the
+// safety strip, so nothing above the strip changes height after first paint. Nothing to show = no card.
+.contextCard {
+  @include t.amrs-card;
+  padding: 10px 16px;
+  display: grid;
+
+  &:empty {
+    display: none;
+  }
+  // the first key/value line needs no divider above it
+  > :first-child > button:first-child,
+  > :first-child > :first-child > button:first-child {
+    border-top: 0;
+  }
+}
+.contextBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 0;
 }
 .fullActions {
   display: flex;
@@ -80,6 +130,11 @@ $col: 560px; // shell.scss column
 .compactWrap {
   position: relative;
   min-height: 56px;
+  // BUG-0073: the shell renders the offline banner before the screen's content, so it sat in the placeholder's row,
+  // under the fixed line ("Offline." cut off). The placeholder goes first in the screen grid; the offline banner (and
+  // everything else) follows below the patient line. Only the in-flow placeholder moves: the fixed line, the DOM order
+  // and so the reading / focus order are unchanged.
+  order: -1;
 }
 .compactFixed {
   position: fixed;

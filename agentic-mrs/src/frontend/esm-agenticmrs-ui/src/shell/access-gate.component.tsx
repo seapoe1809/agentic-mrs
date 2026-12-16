@@ -5,21 +5,40 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React from 'react';
+import React, { useLayoutEffect } from 'react';
 import { useTranslation } from '../utils/i18n';
-import { useConfig } from '@openmrs/esm-framework';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useSession } from '../utils/server-text';
-import type { AgenticConfig } from '../config-schema';
 import { Alert } from '../components/alert.component';
 import { Button } from '../kit/primitives.component';
-import { type SessionUserLike, userHasPrivileges } from '../assistant/access';
+import { useAppAccess } from './app-access';
 import { BrandMark } from '../screens/login.component';
 import { signOut } from './sign-out.component';
+import { applyTheme } from './theme';
 import styles from '../screens/screens.scss';
 
 /** L-12 (test-plan §1): signed in, but without the access the app needs. Sign out is the only action. */
 export function NoAccessView({ name, onSignOut }: { name?: string; onSignOut: () => void }) {
   const { t } = useTranslation();
+  // BUG-0061: this page does not mount AppShell, so mark <html> the same way (as the sign-in page does). The phone rule
+  // in shell/shell.scss then hides the stock O3 chrome (top nav, 40 px Help button); Sign out is the only control.
+  // Our module only: the O3 help-menu app itself is untouched.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const had = root.hasAttribute('data-amrs-shell');
+    const hadTheme = root.hasAttribute('data-amrs-auto-theme');
+    root.setAttribute('data-amrs-shell', '');
+    root.setAttribute('data-amrs-auto-theme', '');
+    applyTheme();
+    return () => {
+      if (!had) {
+        root.removeAttribute('data-amrs-shell');
+      }
+      if (!hadTheme) {
+        root.removeAttribute('data-amrs-auto-theme');
+      }
+    };
+  }, []);
   return (
     <main className={styles.loginPage}>
       <div className={styles.brand}>
@@ -48,18 +67,32 @@ export function NoAccessView({ name, onSignOut }: { name?: string; onSignOut: ()
   );
 }
 
+/** Limited mode (L-12): a path outside the entry goes to the entry's landing screen (replace: Back does not loop). */
+function LimitedRoutes({ entryPath, allowed, children }: { entryPath: string; allowed: (p: string) => boolean; children: React.ReactNode }) {
+  const { pathname } = useLocation();
+  return allowed(pathname) ? <>{children}</> : <Navigate to={entryPath} replace />;
+}
+
 /**
- * Display gate only. A signed-in user without the configured EXISTING O3 privileges (config access.requiredPrivileges;
- * "System Developer" passes, as in the framework) sees NoAccessView instead of screens that would all fail. Nothing is
- * granted or removed; the server checks every request.
+ * Display gate only (L-12, TASK-0035; shell/app-access.ts). Full access: the app. A user who lacks the configured
+ * EXISTING O3 privileges but matches a limited entry (e.g. a pharmacist on role Inventory Dispensing) gets only that
+ * entry's screens plus More/Settings. Anyone else sees NoAccessView. Nothing is granted or removed; the server checks
+ * every request.
  */
-// SEC[P3|AUTHZ|SEC-0483]: UI-only app access gate from the cached session's privileges; the REST/FHIR privilege checks are the real control. Review access.requiredPrivileges against the persona matrix before production
+// SEC[P3|AUTHZ|SEC-0483]: UI-only app access gate from the cached session's privileges; limited mode (access.limitedEntries) is navigation only, and the REST/FHIR privilege checks are the real control. Review access.requiredPrivileges and access.limitedEntries against the persona matrix before production
 export default function AccessGate({ children }: { children: React.ReactNode }) {
   const session = useSession();
-  const config = useConfig<AgenticConfig>();
-  const user = session?.user as (SessionUserLike & { display?: string }) | undefined;
-  if (session?.authenticated && user && !userHasPrivileges(user, config?.access?.requiredPrivileges)) {
-    return <NoAccessView name={user.display} onSignOut={signOut} />;
+  const access = useAppAccess();
+  const user = session?.user as { display?: string } | undefined;
+  if (access.mode === 'none') {
+    return <NoAccessView name={user?.display} onSignOut={signOut} />;
+  }
+  if (access.mode === 'limited' && access.entry) {
+    return (
+      <LimitedRoutes entryPath={access.entry.path} allowed={access.allowed}>
+        {children}
+      </LimitedRoutes>
+    );
   }
   return <>{children}</>;
 }

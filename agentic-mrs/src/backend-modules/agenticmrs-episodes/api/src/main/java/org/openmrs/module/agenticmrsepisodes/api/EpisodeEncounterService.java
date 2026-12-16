@@ -38,6 +38,22 @@ public interface EpisodeEncounterService extends OpenmrsService {
 	List<EpisodeEncounter> getByEncounter(Encounter encounter);
 
 	/**
+	 * Item 16 (TASK-0038, REST {@code includeAll=true}): includeVoided=true also returns voided links (move history)
+	 * with voidedBy / dateVoided / voidReason. Same privileges as the default search.
+	 */
+	@Transactional(readOnly = true)
+	@Authorized({ "Get Encounters", "Get Patient Programs" })
+	List<EpisodeEncounter> getByPatient(Patient patient, boolean includeVoided);
+
+	@Transactional(readOnly = true)
+	@Authorized({ "Get Encounters", "Get Patient Programs" })
+	List<EpisodeEncounter> getByEpisode(PatientProgram episode, boolean includeVoided);
+
+	@Transactional(readOnly = true)
+	@Authorized({ "Get Encounters", "Get Patient Programs" })
+	List<EpisodeEncounter> getByEncounter(Encounter encounter, boolean includeVoided);
+
+	/**
 	 * Saves a link. Idempotent: if the episode/encounter pair is already linked, the existing row is returned
 	 * (and un-voided if it was voided). Episode and encounter must belong to the same patient.
 	 */

@@ -1,0 +1,84 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// BUG-0079: a row of 1-3 pill buttons inside the shell's glass dock (shell.scss .dock, above the tab bar).
+// BUG-0086: the wrapper is a size container, so the row can stack on its own width measured in its own text size (em):
+// that works whichever way the phone enlarges text (browser text size, or every font size doubled).
+.dock {
+  container: amrs-dock / inline-size;
+  min-width: 0;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: t.$amrs-space-target-gap;
+
+  > * {
+    flex: 1 1 0;
+    // BUG-0089: min-width stays auto (= the label's longest word) so a pill never splits a word ("allergies"); the row
+    // wraps instead, also where container queries are missing. max-width caps that minimum at the row.
+    max-width: 100%;
+    min-height: t.$amrs-touch-min;
+    padding: 0 12px;
+    white-space: normal; // wraps between words
+    overflow-wrap: break-word; // a single word splits only if it alone is wider than the row
+    line-height: 1.15;
+  }
+  // the primary (last) gets the room
+  > :last-child:not(:first-child) {
+    flex-grow: 1.4;
+  }
+}
+
+// Dynamic type >= 150% (or a 320 px screen): one button per line, primary at the bottom (tokens.md 2.2).
+// 19em of the dock's own font: 324 px dock at 16 px = 20.25em (one row); at 24 px (150 %) = 13.5em (stacked).
+@container amrs-dock (max-width: 19em) {
+  .row {
+    flex-direction: column;
+
+    > * {
+      flex: 0 0 auto;
+      width: 100%;
+    }
+  }
+}
+// Browser text size (rem) and very narrow screens, also where container queries are missing.
+@media (max-width: 21rem) {
+  .row {
+    flex-direction: column;
+
+    > * {
+      flex: 0 0 auto;
+      width: 100%;
+    }
+  }
+}
+
+// BUG-0087: skeleton row while the visit / queue / allergy facts load (same height as a button row, no buttons)
+.placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-pill, 999px);
+  background: var(--surface-2);
+}
+
+// BUG-0087: a changed action set fades in while taps are ignored (DOCK_SETTLE_MS); no movement, so nothing to chase
+.row[data-settling='true'] > * {
+  animation: amrs-dock-settle 500ms ease-out both;
+  @include t.amrs-reduced-motion;
+}
+@keyframes amrs-dock-settle {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}

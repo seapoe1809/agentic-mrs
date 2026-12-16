@@ -1,0 +1,20 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License,
+# v. 2.0. If a copy of the MPL was not distributed with this file, You can
+# obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+# under the terms of the Healthcare Disclaimer in the LICENSE file.
+# Copyright (C) AgenticMRS contributors.
+#
+# Optional HTTP/2 (TLS) listener on the gateway (HTTP2-GATEWAY, ADR 0013). Adds a port; port 80 is unchanged.
+#   make h2-cert && make up AGENTICMRS_H2=1        -> https://localhost:${AGENTICMRS_H2_PORT:-8443}/openmrs/spa/
+# or, gateway only:  make h2-up
+# Without this file the gateway is exactly the plain-HTTP gateway (no cert needed).
+name: agenticmrs
+services:
+  gateway:
+    ports:
+      # SEC[P1|AUTHN|SEC-0002]: like port 80, published on all interfaces (phones on the LAN) with the upstream default admin password
+      - "${AGENTICMRS_H2_PORT:-8443}:443"
+    volumes:
+      - ./gateway/agenticmrs-h2.conf.template:/etc/nginx/templates/agenticmrs-h2.conf.template:ro
+      - ./data/certs/h2/fullchain.pem:/etc/nginx/agenticmrs-certs/fullchain.pem:ro
+      - ./data/certs/h2/privkey.pem:/etc/nginx/agenticmrs-certs/privkey.pem:ro

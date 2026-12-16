@@ -7,7 +7,7 @@
  */
 import { useCallback, useState } from 'react';
 import useSWR from 'swr';
-import { openmrsFetch } from '../utils/server-text';
+import { fetchClaimingEarly } from './early-fetch';
 import type { TrackedResult } from './use-tracked-swr';
 
 // Paging for every list (TASK-0015 W-01/W-02, docs/schema/connections.md F-2). The server silently stops a REST list
@@ -53,7 +53,8 @@ interface RestPage<R> {
 }
 
 type Fetch = (url: string) => Promise<{ data: unknown }>;
-const defaultFetch: Fetch = (url) => openmrsFetch(url);
+// TASK-0049: the first page may already be on its way (early-fetch.ts, summary safety reads)
+const defaultFetch: Fetch = (url) => fetchClaimingEarly(url);
 
 async function walk<R>(
   firstUrl: string,
@@ -122,6 +123,9 @@ export function fetchRestPages<R>(url: string, maxPages: number, fetcher: Fetch 
   );
 }
 
+/** SWR key of a paged list (exported so a caller can look it up in the SWR cache, TASK-0049). */
+export const pagedKey = (kind: 'fhir' | 'rest', maxPages: number, url: string) => ['amrs-paged', kind, maxPages, url];
+
 export interface PagedResult<T> extends TrackedResult<T> {
   page?: PageInfo;
 }
@@ -138,7 +142,7 @@ export function usePagedSWR<R, T>(
 ): PagedResult<T> {
   const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
   const { data, error, isLoading, mutate } = useSWR<{ items: Array<R>; page: PageInfo }, Error>(
-    url ? ['amrs-paged', kind, maxPages, url] : null,
+    url ? pagedKey(kind, maxPages, url) : null,
     () => (kind === 'fhir' ? fetchFhirPages<R>(url!, maxPages) : fetchRestPages<R>(url!, maxPages)),
     { onSuccess: () => setSavedAt(new Date()), shouldRetryOnError: false },
   );

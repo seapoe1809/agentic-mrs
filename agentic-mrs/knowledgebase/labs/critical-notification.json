@@ -1,0 +1,28 @@
+{
+  "version": "0.1.0",
+  "status": "draft",
+  "description": "TASK-0046 / ADR 0010: how the lab records that a critical (panic) result was communicated to a responsible clinician. Stored as ONE obs group per notification on the lab order's encounter (obs.order = the lab order, obsDatetime = time told, creator = who told). 'record' = the concepts of the group and its members (docker/initializer/concepts/agenticmrs-critical-notification.csv). 'methods' = the coded answers of the method question, in display order; 'verbal' methods expect read-back. 'read_back_expected_for_verbal': the phone asks for read-back on verbal methods and, when it is not ticked, saves only after an explicit 'Save without read-back' (never blocks the record; the record says read back = false). Nothing here changes the acknowledgement list (agenticmrs_critical_result_ack): telling a clinician is not the clinician acknowledging. Needs lab director / clinical sign-off (status: approved, approved_by, approved_on) before production. Change -> make kb-check -> make kb-sync (served frontend config, no restart needed; concept changes need make kb-reload).",
+  "sources": [
+    "The Joint Commission, National Patient Safety Goal NPSG.02.03.01: report critical results of tests and diagnostic procedures on a timely basis (written procedure: what is critical, by whom, to whom, acceptable time; measure timeliness).",
+    "College of American Pathologists, Laboratory General Checklist GEN.41320 (critical result notification: records of date, time, responsible laboratory individual, person notified, test results) and GEN.41330 (read-back of verbally reported critical results).",
+    "CLSI GP47-Ed1, Management of Critical- and Significant-Risk Results (2015): closed-loop communication, receipt confirmation for electronic notification, escalation when the responsible clinician cannot be reached.",
+    "ISO 15189:2022 Medical laboratories, 7.4.1.3: records of critical-result communication include date, time, responsible staff, person notified, results conveyed, and any difficulty in notifying (NABL 112 applies ISO 15189 in India).",
+    "HL7 FHIR R4 Communication (sender, recipient, sent, medium, about) and v3 ParticipationMode codes PHONE, FACE, ONLINEWRIT; fhir2 in this distro has no Communication resource, so the record is read as FHIR Observation (hasMember)."
+  ],
+  "concepts_file": "docker/initializer/concepts/agenticmrs-critical-notification.csv",
+  "record": {
+    "group": "c7e1a046-0000-4000-8000-000000000020",
+    "person": "c7e1a046-0000-4000-8000-000000000010",
+    "method": "c7e1a046-0000-4000-8000-000000000011",
+    "read_back": "c7e1a046-0000-4000-8000-000000000012",
+    "note": "c7e1a046-0000-4000-8000-000000000013"
+  },
+  "methods": [
+    {"id": "telephone", "uuid": "c7e1a046-0000-4000-8000-000000000001", "label": "Telephone", "verbal": true, "fhir_mode": "PHONE"},
+    {"id": "in-person", "uuid": "c7e1a046-0000-4000-8000-000000000002", "label": "In person", "verbal": true, "fhir_mode": "FACE"},
+    {"id": "secure-message", "uuid": "c7e1a046-0000-4000-8000-000000000003", "label": "Secure message", "verbal": false, "fhir_mode": "ONLINEWRIT"},
+    {"id": "other", "uuid": "c7e1a046-0000-4000-8000-000000000004", "label": "Other", "verbal": false, "fhir_mode": null}
+  ],
+  "default_method": "telephone",
+  "read_back_expected_for_verbal": true
+}

@@ -230,6 +230,7 @@ def _esc(text):
     return str(text).replace("<", "\\u003c").replace(">", "\\u003e")
 
 
+# SEC[P3|AI-PROMPT|SEC-1259]: chart facts incl. the last note's free text (600 chars) go into the chart-assist prompt as data; a planted instruction there can still steer the draft's wording (TASK-0054 t54-inject-* cases pass on both engines; grounding drops medicines found only in the last note and numbers nobody gave). The draft is edited and saved by the clinician; before production add an output check for claims that contradict the chart (e.g. "no allergies" with allergies on file)
 def render_facts(ctx):
     """Chart facts as labelled lines (MedGemma reads these better than raw JSON; measured in the chart-assist eval).
     Items were whitespace-collapsed by parse_request, so no item can start a new line; '<'/'>' are escaped."""
@@ -425,7 +426,10 @@ def _sentence_ok(sentence, section, src_tokens, src_numbers):
 def ground(out, words, ctx):
     """Deterministic grounding of a raw model answer. Returns (sections, diagnoses, dropped[{section, reason}])."""
     src = source_text(words, ctx)
-    src_tokens, src_numbers = set(_tokens(src)), _numbers(src)
+    # TASK-0054: a medicine may come from the clinician's words or the chart lists, never from the last note's free text
+    # alone (a planted "plan morphine 10 mg IV" there was copied into the draft by both engines); its numbers still may
+    src_tokens = set(_tokens(source_text(words, {**ctx, "lastNote": ""})))
+    src_numbers = _numbers(src)
     sections, dropped = {}, []
     for k in SECTIONS:
         kept = []

@@ -12,6 +12,8 @@ import classNames from 'classnames';
 import { CheckmarkFilled, Close, InformationFilled, WarningAltFilled, WarningFilled } from '@carbon/react/icons';
 import type { AlertLevel } from '../components/alert.component';
 import { Button } from './primitives.component';
+import { SkeletonList } from './collections.component';
+import { nextOverlayOrder, registerBackClose } from '../hooks/useLeaveGuard';
 import styles from './kit.scss';
 
 // ======================= bottom sheet =======================
@@ -29,6 +31,44 @@ interface SheetProps {
   full?: boolean;
   /** Ref to the body (the scroll container in a full sheet). */
   bodyRef?: React.Ref<HTMLDivElement>;
+  /**
+   * TASK-0051: this is a loading stand-in for a sheet whose code or data is still coming (`SheetSkeleton`); the value
+   * is said by a polite live region ("Loading visit summary"). The body is `aria-busy`. When the real sheet replaces it
+   * in the same place, focus passes straight to the real sheet (not back to the page for a moment) and the real sheet
+   * does not slide in again.
+   */
+  placeholder?: string;
+  /**
+   * TASK-0051 part 2: the URL opens and closes this sheet (`summary?open=…`), so system Back is a route change that
+   * closes it; it does not take the Back itself. Every other sheet does: while it is open, system Back runs its
+   * `onClose` instead of leaving the screen (see `registerBackClose`). Placeholders count as routed.
+   */
+  routed?: boolean;
+}
+
+/**
+ * TASK-0051 part 2: while `open`, system Back (gesture, Android back button, browser Back) closes this overlay
+ * (runs the latest `onClose`) instead of leaving the screen under it. Top-most first.
+ */
+export function useBackCloses(open: boolean, onClose: () => void): void {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  // BUG-0101: the stacking order is taken when `open` turns true during render (a parent renders before its child),
+  // not when the effect runs (a child's effect runs before its parent's). A sheet nested in another sheet that opens
+  // in the same commit (ward patient sheet + its discharge summary) is then still above it, so Back closes the inner one.
+  const order = useRef(0);
+  const wasOpen = useRef(false);
+  if (open && !wasOpen.current) {
+    order.current = nextOverlayOrder();
+  }
+  wasOpen.current = open;
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const reg = registerBackClose(() => closeRef.current(), order.current);
+    return reg.remove;
+  }, [open]);
 }
 
 /**
@@ -65,34 +105,87 @@ export function lockPageScroll(): () => void {
 }
 
 /**
+ * Moves focus into an overlay that has just opened, unless it is already inside (BUG-0043: a quick tap or typing into
+ * a field before the 30 ms timer fired had its focus pulled back to the sheet, and the keys were lost).
+ */
+function focusInto(el: HTMLElement | null) {
+  if (el && !el.contains(document.activeElement)) {
+    el.focus();
+  }
+}
+
+/**
+ * TASK-0051: placeholder -> real sheet hand-off. A placeholder that closes leaves the element focus should return to
+ * here; a sheet that opens in the same commit takes it over (so closing the real sheet still returns focus to the
+ * page), and a placeholder that nobody replaces gives focus back itself one task later.
+ */
+let placeholdersOpen = 0;
+let focusHandoff: { el: HTMLElement | null; timer: ReturnType<typeof setTimeout> } | null = null;
+
+function takeFocusHandoff(): { el: HTMLElement | null } | null {
+  const h = focusHandoff;
+  if (h) {
+    clearTimeout(h.timer);
+    focusHandoff = null;
+  }
+  return h;
+}
+
+/**
  * Bottom sheet (Smoother .sheet): glass, drag the head down to close, Escape closes, focus moves in and
  * back. Rendered in a portal so it sits above the tab bar. The page behind is inert while open.
  */
-export function Sheet({ open, onClose, title, kicker, lead, children, footer, full, bodyRef }: SheetProps) {
+export function Sheet({ open, onClose, title, kicker, lead, children, footer, full, bodyRef, placeholder, routed }: SheetProps) {
   const { t } = useTranslation();
+  useBackCloses(open && !routed && !placeholder, onClose);
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const drag = useRef<{ y: number; t: number; id: number } | null>(null);
   const [dy, setDy] = useState(0);
   const [dragging, setDragging] = useState(false);
+  // TASK-0051: opening while a placeholder is on screen (it is being replaced): appear in place, no second slide-in or
+  // scrim fade. Decided when `open` turns true (a sheet instance may be mounted closed long before).
+  const wasOpen = useRef(false);
+  const still = useRef(false);
+  if (open && !wasOpen.current) {
+    still.current = placeholdersOpen > 0 || focusHandoff !== null;
+  }
+  wasOpen.current = open;
 
   useEffect(() => {
     if (!open) {
       return;
     }
-    const last = document.activeElement as HTMLElement | null;
+    const handoff = takeFocusHandoff();
+    const last = handoff ? handoff.el : (document.activeElement as HTMLElement | null);
     const shell = document.querySelector<HTMLElement>('[data-amrs-shell-root]');
     shell?.setAttribute('inert', '');
     const unlock = lockPageScroll();
-    const id = window.setTimeout(() => ref.current?.focus(), 30);
+    if (placeholder) {
+      placeholdersOpen += 1;
+    }
+    const id = window.setTimeout(() => focusInto(ref.current), handoff ? 0 : 30);
     return () => {
       window.clearTimeout(id);
       unlock();
       shell?.removeAttribute('inert');
-      last?.focus?.();
+      if (placeholder) {
+        placeholdersOpen = Math.max(0, placeholdersOpen - 1);
+        // a real sheet opening in the same commit takes `last` over; otherwise focus goes back one task later
+        takeFocusHandoff();
+        focusHandoff = {
+          el: last,
+          timer: setTimeout(() => {
+            focusHandoff = null;
+            last?.focus?.();
+          }, 0),
+        };
+      } else {
+        last?.focus?.();
+      }
       setDy(0);
     };
-  }, [open]);
+  }, [open, placeholder]);
 
   const onPointerDown = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) {
@@ -129,16 +222,22 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
   }
   return createPortal(
     <>
-      <div className={styles.scrim} onClick={onClose} data-testid="sheet-scrim" />
+      <div className={classNames(styles.scrim, { [styles.still]: still.current })} onClick={onClose} data-testid="sheet-scrim" />
       <div
         ref={ref}
-        className={classNames(styles.sheet, styles.glassStrong, dragging ? styles.sheetDragging : styles.sheetSettling, { [styles.sheetFull]: full })}
+        className={classNames(styles.sheet, styles.glassStrong, dragging ? styles.sheetDragging : styles.sheetSettling, {
+          [styles.sheetFull]: full,
+          [styles.still]: still.current,
+        })}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
         style={{ '--drag': `${dy}px` } as React.CSSProperties}
-        onKeyDown={(e) => e.key === 'Escape' && onClose()}
+        // BUG-0101: only an Escape from inside this sheet. React bubbles keydown through portals to the React parent, so
+        // a sheet opened from inside another one (ward patient -> discharge summary, or its "Discard?" prompt) also
+        // reached the outer sheet, which closed and took the typed text with it.
+        onKeyDown={(e) => e.key === 'Escape' && ref.current?.contains(e.target as Node) && onClose()}
       >
         <div className={styles.sheetHead} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
           <div className={styles.sheetHandle} aria-hidden="true" />
@@ -155,7 +254,15 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
             </Button>
           </div>
         </div>
-        <div ref={bodyRef} className={classNames(styles.stack, { [styles.sheetBody]: full })}>
+        {placeholder ? <PlaceholderStatus text={placeholder} quiet={still.current} /> : null}
+        {/* BUG-0052: a full sheet's body scrolls on its own; keyboard and switch users must be able to reach it
+            (axe scrollable-region-focusable), so it is a named, focusable region. */}
+        <div
+          ref={bodyRef}
+          className={classNames(styles.stack, { [styles.sheetBody]: full })}
+          {...(full ? { role: 'region', 'aria-labelledby': titleId, tabIndex: 0 } : {})}
+          {...(placeholder ? { 'aria-busy': true } : {})}
+        >
           {children}
         </div>
         {footer ? (
@@ -170,6 +277,83 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
       </div>
     </>,
     document.body,
+  );
+}
+
+/**
+ * TASK-0051: the polite "Loading …" line of a placeholder sheet. Filled a moment after the region exists, so screen
+ * readers announce it as a change; a placeholder that replaces another one (`quiet`) starts filled, so it is not said
+ * twice.
+ */
+function PlaceholderStatus({ text, quiet }: { text: string; quiet: boolean }) {
+  const [said, setSaid] = useState(quiet ? text : '');
+  useEffect(() => {
+    const id = window.setTimeout(() => setSaid(text), 100);
+    return () => window.clearTimeout(id);
+  }, [text]);
+  return (
+    <p role="status" aria-live="polite" className={styles.srOnly} data-testid="sheet-loading-status">
+      {said}
+    </p>
+  );
+}
+
+interface SheetSkeletonProps {
+  onClose: () => void;
+  /** The real sheet's title and patient line (same words, so nothing changes in the head when it arrives). */
+  title: React.ReactNode;
+  kicker?: React.ReactNode;
+  /** Said by the live region, e.g. "Loading visit summary". */
+  label: string;
+  full?: boolean;
+  /** Skeleton rows in the body (match the real sheet's own loading body). */
+  rows?: number;
+  /** The real sheet's footer button labels, shown disabled (the last is the primary). */
+  footer?: string[];
+  /**
+   * TASK-0051 part 2: the read the sheet waits for failed. This replaces the skeleton (an error with Try again) in the
+   * same frame, so nothing moves; the sheet is no longer busy.
+   */
+  failed?: React.ReactNode;
+}
+
+/**
+ * TASK-0051 (BUG-0094 follow-up): a sheet opened by a link (`summary?open=visit-summary`) while its code or its first
+ * read is still on the way. Same `Sheet` frame, title, patient line and footer as the real sheet (buttons disabled),
+ * a skeleton body, `aria-busy`, a polite "Loading …". The sheet is `position: fixed`, so nothing on the page moves;
+ * the real sheet takes its place without sliding in again. Close works (the link is dropped, nothing loads into view).
+ */
+export function SheetSkeleton({ onClose, title, kicker, label, full, rows = 3, footer, failed }: SheetSkeletonProps) {
+  return (
+    <Sheet
+      open
+      routed
+      onClose={onClose}
+      title={title}
+      // an empty patient line keeps its height, so the head does not grow when the name arrives
+      kicker={kicker || '\u00a0'}
+      full={full}
+      placeholder={failed ? undefined : label}
+      footer={
+        footer?.length ? (
+          <>
+            {footer.map((f, i) => (
+              <Button key={f} variant={i === footer.length - 1 ? 'primary' : 'secondary'} disabled>
+                {f}
+              </Button>
+            ))}
+          </>
+        ) : undefined
+      }
+    >
+      {failed ? (
+        <div data-testid="sheet-failed">{failed}</div>
+      ) : (
+        <div aria-hidden="true" data-testid="sheet-skeleton">
+          <SkeletonList rows={rows} label={label} />
+        </div>
+      )}
+    </Sheet>
   );
 }
 
@@ -200,6 +384,7 @@ export function Drawer({ open, onClose, label, header, children, footer }: Drawe
   const [dragging, setDragging] = useState(false);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  useBackCloses(open, onClose);
 
   useEffect(() => {
     if (!open) {
@@ -209,7 +394,7 @@ export function Drawer({ open, onClose, label, header, children, footer }: Drawe
     const shell = document.querySelector<HTMLElement>('[data-amrs-shell-root]');
     shell?.setAttribute('inert', '');
     const unlock = lockPageScroll();
-    const id = window.setTimeout(() => ref.current?.focus(), 30);
+    const id = window.setTimeout(() => focusInto(ref.current), 30);
     // Escape closes even before focus has moved in (keyboard users, switch access).
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeRef.current();
     document.addEventListener('keydown', onKey);
@@ -360,6 +545,15 @@ export function MenuItem({ children, onClick, role = 'menuitem' }: { children: R
   );
 }
 
+/** Plain, non-interactive line in a glass menu: says why an item is not there (BUG-0044). Not focusable. */
+export function MenuNote({ children }: { children: React.ReactNode }) {
+  return (
+    <p className={styles.menuNote} role="note">
+      {children}
+    </p>
+  );
+}
+
 export function MenuSeparator() {
   return <div className={styles.menuSep} role="separator" />;
 }
@@ -370,25 +564,62 @@ export interface ToastItem {
   id: number;
   level: AlertLevel;
   text: string;
+  /** BUG-0048: one action ("Undo"). */
+  action?: ToastAction;
 }
+
+export interface ToastAction {
+  label: string;
+  /** Spoken name when the label alone is not enough ("Undo acknowledgement"). */
+  ariaLabel?: string;
+  onAction: () => void;
+}
+
+/** BUG-0048: a toast with an action stays this long (Material snackbar range 4-10 s); it pauses while focused/hovered. */
+export const ACTION_TOAST_MS = 8000;
 
 let toasts: Array<ToastItem> = [];
 let nextId = 1;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
+const timers = new Map<number, number>();
+
+/** Remove one toast now (its action was used, or it timed out). */
+export function dismissToast(id: number) {
+  const tm = timers.get(id);
+  if (tm !== undefined) {
+    window.clearTimeout(tm);
+    timers.delete(id);
+  }
+  if (toasts.some((x) => x.id === id)) {
+    toasts = toasts.filter((x) => x.id !== id);
+    emit();
+  }
+}
+
+function armToast(id: number, ms: number) {
+  const old = timers.get(id);
+  if (old !== undefined) {
+    window.clearTimeout(old);
+  }
+  timers.set(
+    id,
+    window.setTimeout(() => dismissToast(id), ms),
+  );
+}
 
 /**
  * Show a short glass toast (alert pattern: icon + level colour + text). For confirmations only
  * ("Vitals saved."). Errors that need action stay on screen as an Alert, never as a toast.
+ * BUG-0048: `action` adds one button (Undo) and keeps the toast for ACTION_TOAST_MS unless `ms` says otherwise.
+ * Returns the toast id (for dismissToast).
  */
-export function showToast(text: string, level: AlertLevel = 'success', ms = 3200) {
-  const item = { id: nextId++, level, text };
+export function showToast(text: string, level: AlertLevel = 'success', ms?: number, action?: ToastAction): number {
+  const item: ToastItem = { id: nextId++, level, text, ...(action ? { action } : {}) };
   toasts = [...toasts, item];
   emit();
-  window.setTimeout(() => {
-    toasts = toasts.filter((x) => x.id !== item.id);
-    emit();
-  }, ms);
+  armToast(item.id, ms ?? (action ? ACTION_TOAST_MS : 3200));
+  return item.id;
 }
 
 function useToasts() {
@@ -424,9 +655,31 @@ export function ToastHost() {
       {items.map((x) => {
         const Icon = TOAST_ICONS[x.level];
         return (
-          <div key={x.id} className={classNames(styles.toast, styles.glassStrong, TOAST_CLASS[x.level])} data-level={x.level}>
+          <div
+            key={x.id}
+            className={classNames(styles.toast, styles.glassStrong, TOAST_CLASS[x.level], { [styles.toastWithAction]: x.action })}
+            data-level={x.level}
+            // WCAG 2.2.1: a toast with an action does not time out while the user is on it
+            onPointerEnter={x.action ? () => timers.has(x.id) && (window.clearTimeout(timers.get(x.id)), timers.delete(x.id)) : undefined}
+            onPointerLeave={x.action ? () => armToast(x.id, ACTION_TOAST_MS) : undefined}
+            onFocus={x.action ? () => timers.has(x.id) && (window.clearTimeout(timers.get(x.id)), timers.delete(x.id)) : undefined}
+            onBlur={x.action ? () => armToast(x.id, ACTION_TOAST_MS) : undefined}
+          >
             <Icon size={20} aria-hidden="true" />
             <span>{x.text}</span>
+            {x.action ? (
+              <button
+                type="button"
+                className={styles.toastAction}
+                aria-label={x.action.ariaLabel}
+                onClick={() => {
+                  dismissToast(x.id);
+                  x.action!.onAction();
+                }}
+              >
+                {x.action.label}
+              </button>
+            ) : null}
           </div>
         );
       })}

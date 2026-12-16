@@ -174,7 +174,7 @@ export class App {
     for (let attempt = 0; attempt < 2; attempt++) {
       const before = await this.page.getByRole('log', { name: 'Conversation' }).locator(':scope > div').count();
       await this.page.getByLabel('Ask the assistant').fill(text);
-      await this.tap(this.page.getByRole('button', { name: 'Send' }));
+      await this.tap(this.page.getByRole('button', { name: 'Send', exact: true }));
       await this.page.getByRole('status', { name: 'Thinking…' }).waitFor({ state: 'detached', timeout: 60_000 });
       const failed = await this.page.getByText("The assistant service isn't answering.").isVisible().catch(() => false);
       const after = await this.page.getByRole('log', { name: 'Conversation' }).locator(':scope > div').count();

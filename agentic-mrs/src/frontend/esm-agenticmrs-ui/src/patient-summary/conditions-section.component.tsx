@@ -12,10 +12,11 @@ import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components
 import { List, ListRow } from '../kit/collections.component';
 import type { ConditionSummary } from '../resources/patient-summary.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { formatDisplayDate } from '../utils/format';
+import { calendarDay, formatOnset } from '../utils/calendar-date';
 import { phonePatientPath } from '../utils/paths';
 import { Button } from '../kit/primitives.component';
 import styles from './summary-sections.scss';
+import chartStyles from '../chart/chart.scss';
 
 const SHOWN = 5;
 
@@ -56,13 +57,13 @@ export default function ConditionsSection({ result, patientUuid, chartBasePath, 
             <ListRow
               key={c.id}
               title={c.name}
-              subtitle={c.since ? t('since', 'Since {{date}}', { date: formatDisplayDate(c.since) }) : undefined}
+              subtitle={c.since ? t('since', 'Since {{date}}', { date: formatOnset(c.since) }) : undefined}
             />
           ))}
         </List>
         {data.active.length > SHOWN ? (
           <ConfigurableLink className={styles.link} to={phonePatientPath(patientUuid, 'problems')}>
-            {t('viewAllConditions', 'View all {{count}} problems', { count: data.active.length })}
+            {t('viewAllConditions', 'View all {{count}} problems', { defaultValue_one: 'View {{count}} problem', count: data.active.length })}
           </ConfigurableLink>
         ) : null}
       </>
@@ -72,5 +73,91 @@ export default function ConditionsSection({ result, patientUuid, chartBasePath, 
     <Section id="amrs-conditions" title={t('activeProblems', 'Active problems')} count={data?.active.length || undefined} savedAtStamp={savedAtStamp} bare={bare} action={error ? undefined : add}>
       {content}
     </Section>
+  );
+}
+
+/** TASK-0041 #4: "Diabetes mellitus, type 2 · Essential hypertension +1" (at most `max` names, then "+N"). */
+export function problemsLineText(names: Array<string>, max = 3): { shown: string; more: number } {
+  const clean = names.map((n) => n.trim()).filter(Boolean);
+  return { shown: clean.slice(0, max).join(' · '), more: Math.max(0, clean.length - max) };
+}
+
+/**
+ * TASK-0041 #4 / #10: the problem list (and enrolled programs) at the top of the summary, inside the header card,
+ * so a doctor sees "T2DM · HTN" before anything else (desktop shows Conditions on the first screen). Tap = Problems /
+ * Programs. Nothing while loading or on error (the Active problems section further down shows those states); "None
+ * recorded" is not shown here either (no extra height for an empty fact). The Active problems section stays.
+ */
+export function ProblemsHeaderLine({
+  conditions,
+  programs,
+  onOpenProblems,
+  onOpenPrograms,
+}: {
+  conditions?: ConditionSummary;
+  /** Active, non-internal enrolments: name + enrolment date (calendar date). */
+  programs?: Array<{ name: string; enrolled?: string }>;
+  onOpenProblems: () => void;
+  onOpenPrograms: () => void;
+}) {
+  const { t } = useTranslation();
+  const names = (conditions?.active ?? []).map((c) => c.name);
+  const p = problemsLineText(names);
+  const progs = programs ?? [];
+  if (!names.length && !progs.length) {
+    return null;
+  }
+  return (
+    <div className={chartStyles.t41aHeadLines} data-testid="header-problems">
+      {names.length ? (
+        <button
+          type="button"
+          className={chartStyles.t41aHeadLine}
+          onClick={onOpenProblems}
+          aria-label={t('headerProblemsAria', 'Problems: {{list}}. Open the problem list.', {
+            list: names.join(', '),
+            interpolation: { escapeValue: false },
+          })}
+        >
+          <span className={chartStyles.t41aHeadKey}>{t('headerProblems', 'Problems')}</span>
+          <span className={chartStyles.t41aHeadVal}>
+            {p.shown}
+            {p.more ? <span className={chartStyles.t41aHeadMore}> +{p.more}</span> : null}
+          </span>
+          <span aria-hidden="true" className={chartStyles.t41aHeadChevron}>
+            ›
+          </span>
+        </button>
+      ) : null}
+      {progs.length ? (
+        <button
+          type="button"
+          className={chartStyles.t41aHeadLine}
+          onClick={onOpenPrograms}
+          aria-label={t('headerProgramsAria', 'Programs: {{list}}. Open programs.', {
+            list: progs.map((x) => x.name).join(', '),
+            interpolation: { escapeValue: false },
+          })}
+        >
+          <span className={chartStyles.t41aHeadKey}>{t('headerPrograms', 'Programs')}</span>
+          <span className={chartStyles.t41aHeadVal}>
+            {progs
+              .map((x) =>
+                x.enrolled
+                  ? t('headerProgramSince', '{{name}} (enrolled {{year}})', {
+                      name: x.name,
+                      year: calendarDay(x.enrolled)?.slice(0, 4),
+                      interpolation: { escapeValue: false },
+                    })
+                  : x.name,
+              )
+              .join(' · ')}
+          </span>
+          <span aria-hidden="true" className={chartStyles.t41aHeadChevron}>
+            ›
+          </span>
+        </button>
+      ) : null}
+    </div>
   );
 }

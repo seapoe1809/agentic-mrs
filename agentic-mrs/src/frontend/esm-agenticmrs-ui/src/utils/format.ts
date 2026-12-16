@@ -37,6 +37,22 @@ export function formatDisplayDate(iso: string | undefined): string {
   return d.isValid() ? d.format('D MMM YYYY') : '';
 }
 
+/**
+ * BUG-0051: ISO calendar dates inside a sentence ("Book: Appointment, 2027-03-10") read as words ("10 Mar 2027"), the
+ * copy-guide date style. Only whole YYYY-MM-DD tokens that are real dates change.
+ */
+export function isoDatesInWords(text: string): string;
+export function isoDatesInWords(text: string | undefined): string | undefined;
+export function isoDatesInWords(text: string | undefined): string | undefined {
+  if (!text) {
+    return text;
+  }
+  return text.replace(/(^|[^\d-])(\d{4}-\d{2}-\d{2})(?![\d-])/g, (m, pre: string, iso: string) => {
+    const d = dayjs(iso);
+    return d.isValid() && d.format('YYYY-MM-DD') === iso ? `${pre}${d.format('D MMM YYYY')}` : m;
+  });
+}
+
 /** Date of death (TASK-0027): "3 Dec 2026, 14:20"; the time only when one was recorded (not midnight). */
 export function formatDeathDateTime(iso: string | undefined): string {
   if (!iso) {

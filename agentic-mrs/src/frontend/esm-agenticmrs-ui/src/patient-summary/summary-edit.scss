@@ -9,10 +9,13 @@
 
 .form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
   gap: 14px;
+  min-width: 0;
 }
 .group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
   gap: 8px;
   margin: 0;
   padding: 0;
@@ -40,15 +43,30 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+// The picked allergen + "Change". BUG-0089: only the name may break anywhere; the button keeps its word whole and
+// drops under the name (row wraps) when both do not fit, e.g. at 200 % text.
 .picked {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 4px 10px;
   min-height: 48px;
   font: 600 16px / 1.35 var(--font-sans);
   color: var(--ink);
-  overflow-wrap: anywhere;
+
+  // the name takes the room; 12em basis: shares the row with the button at 100 %, own row at 200 %
+  > :first-child {
+    flex: 1 1 12em;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  > button {
+    flex: none;
+    margin-left: auto; // stays at the right edge (thumb side) when it drops to its own row
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
 }
 .results {
   max-height: 280px;
@@ -56,13 +74,15 @@
 }
 .pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); // BUG-0086
   gap: 10px;
   align-items: start;
 }
 // One diagnosis in the multi-add sheet.
 .item {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
+  min-width: 0;
   gap: 12px;
   padding: 14px;
   border-radius: var(--r-lg);

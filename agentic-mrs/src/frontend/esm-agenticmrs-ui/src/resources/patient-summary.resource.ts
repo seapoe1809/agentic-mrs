@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useCallback } from 'react';
 import { fhirBaseUrl, restBaseUrl } from '@openmrs/esm-framework';
 import type { VitalsConceptConfig } from '../config-schema';
 import {
@@ -16,7 +17,7 @@ import {
   conceptText,
   entries,
 } from './fhir-types';
-import { useTrackedSWR } from './use-tracked-swr';
+import { type TrackedResult, useTrackedSWR } from './use-tracked-swr';
 import { conditionListUrl, mapRestConditions } from './conditions.resource';
 import { PAGE_SIZE, type PagedResult, usePagedSWR } from './paging';
 
@@ -60,9 +61,12 @@ export function mapAllergies(bundle: Bundle<FhirAllergy>): Array<AllergyItem> {
     );
 }
 
+/** TASK-0049: one builder per summary safety read, shared by the hook and the summary's early start (no second call). */
+export const allergiesUrl = (patientUuid: string) => `${fhirBaseUrl}/AllergyIntolerance?patient=${patientUuid}&_summary=data`;
+
 export function useAllergies(patientUuid: string) {
   return useTrackedSWR<Bundle<FhirAllergy>, Array<AllergyItem>>(
-    patientUuid ? `${fhirBaseUrl}/AllergyIntolerance?patient=${patientUuid}&_summary=data` : null,
+    patientUuid ? allergiesUrl(patientUuid) : null,
     mapAllergies,
   );
 }
@@ -119,11 +123,12 @@ export function mapCriticalResults(items: Array<ObservationItem>, criticalCodes:
 }
 
 /** Critical = the backend-computed interpretation is in the configured list. The UI never decides a flag. */
+export const criticalResultsUrl = (patientUuid: string, lookback: number) =>
+  `${fhirBaseUrl}/Observation?patient=${patientUuid}&category=laboratory&_sort=-date&_count=${lookback}&_summary=data`;
+
 export function useCriticalResults(patientUuid: string, criticalCodes: Array<string>, lookback: number, windowHours?: number) {
   return useTrackedSWR<Bundle<FhirObservation>, Array<CriticalItem>>(
-    patientUuid
-      ? `${fhirBaseUrl}/Observation?patient=${patientUuid}&category=laboratory&_sort=-date&_count=${lookback}&_summary=data`
-      : null,
+    patientUuid ? criticalResultsUrl(patientUuid, lookback) : null,
     (bundle) => mapCriticalResults(entries(bundle).map(mapObservation), criticalCodes, windowHours),
   );
 }
@@ -137,11 +142,12 @@ interface RestFlagResponse {
   results: Array<{ uuid: string; message?: string; voided?: boolean; flag?: { display?: string } }>;
 }
 
+export const patientFlagsUrl = (patientUuid: string) =>
+  `${restBaseUrl}/patientflags/patientflag?patient=${patientUuid}&v=custom:(uuid,message,voided,flag:(display))`;
+
 export function usePatientFlags(patientUuid: string) {
   return useTrackedSWR<RestFlagResponse, Array<FlagItem>>(
-    patientUuid
-      ? `${restBaseUrl}/patientflags/patientflag?patient=${patientUuid}&v=custom:(uuid,message,voided,flag:(display))`
-      : null,
+    patientUuid ? patientFlagsUrl(patientUuid) : null,
     (raw) =>
       (raw?.results ?? [])
         .filter((f) => !f.voided)
@@ -195,9 +201,11 @@ export function mapMedications(bundle: Bundle<FhirMedicationRequest>, highAlert:
  * client-side, because fhir2 4.3.0 returns 500 on "&status=active" (server NPE). A page of 100 includes stopped
  * orders, so without paging an active order past #100 would be missed; `page` says whether all were read.
  */
+export const activeMedicationsUrl = (patientUuid: string) => `${fhirBaseUrl}/MedicationRequest?patient=${patientUuid}&_count=${PAGE_SIZE}&_summary=data`;
+
 export function useActiveMedications(patientUuid: string, highAlert: Array<string>, maxPages = 5): PagedResult<MedicationSummary> {
   return usePagedSWR<FhirMedicationRequest, MedicationSummary>(
-    patientUuid ? `${fhirBaseUrl}/MedicationRequest?patient=${patientUuid}&_count=${PAGE_SIZE}&_summary=data` : null,
+    patientUuid ? activeMedicationsUrl(patientUuid) : null,
     'fhir',
     maxPages,
     (items) => mapMedications({ resourceType: 'Bundle', entry: items.map((resource) => ({ resource })) }, highAlert),
@@ -211,6 +219,11 @@ export interface VitalsSummary {
   /** Numeric values per vital, oldest first (up to 12), for trend sparklines. */
   history: Partial<Record<VitalKey, Array<number>>>;
   lastRecorded?: string;
+  /**
+   * BUG-0072: true when only the newest 100 vital readings were read ($lastn unavailable): a missing vital may still
+   * exist further back, so it must not be called "not recorded".
+   */
+  partial?: boolean;
 }
 
 export function mapVitals(bundle: Bundle<FhirObservation>, concepts: VitalsConceptConfig): VitalsSummary {
@@ -218,7 +231,15 @@ export function mapVitals(bundle: Bundle<FhirObservation>, concepts: VitalsConce
   const history: Partial<Record<VitalKey, Array<number>>> = {};
   const byConcept = new Map<string, VitalKey>(Object.entries(concepts).map(([k, v]) => [v, k as VitalKey]));
   let lastRecorded: string | undefined;
-  for (const o of entries(bundle).map(mapObservation)) {
+  // BUG-0072: $lastn groups readings by code (newest first inside each code); a stable newest-first sort keeps "first
+  // seen per vital = latest" and the oldest-first trend true for both the $lastn answer and the plain search fallback
+  const obs = entries(bundle)
+    .map(mapObservation)
+    .map((o, i) => ({ o, i, at: Date.parse(o.effective ?? '') }))
+    .map((x) => (Number.isNaN(x.at) ? { ...x, at: Number.NEGATIVE_INFINITY } : x))
+    .sort((a, b) => b.at - a.at || a.i - b.i)
+    .map((x) => x.o);
+  for (const o of obs) {
     const key = o.conceptUuid ? byConcept.get(o.conceptUuid) : undefined;
     if (key && !latest[key]) {
       latest[key] = o;
@@ -234,14 +255,51 @@ export function mapVitals(bundle: Bundle<FhirObservation>, concepts: VitalsConce
   return { latest, history, lastRecorded };
 }
 
-export function useLatestVitals(patientUuid: string, concepts: VitalsConceptConfig) {
-  const codes = Object.values(concepts).filter(Boolean).join(',');
-  return useTrackedSWR<Bundle<FhirObservation>, VitalsSummary>(
-    patientUuid && codes
-      ? `${fhirBaseUrl}/Observation?patient=${patientUuid}&code=${codes}&_sort=-date&_count=100&_summary=data`
-      : null,
-    (bundle) => mapVitals(bundle, concepts),
-  );
+/** Trend points per vital on a tile (the sparkline keeps up to 12). */
+const VITALS_TREND_POINTS = 11;
+/** fhir2's largest page: the whole $lastn answer must fit in one page (no second request on the summary). */
+const FHIR_MAX_PAGE = 100;
+
+/**
+ * BUG-0072: the newest readings PER VITAL (fhir2 `Observation/$lastn`), not the newest 100 vital obs overall. On a
+ * long history a temperature from 2007 lies behind hundreds of newer BP / weight readings; the old search left it out
+ * and the tile read as not recorded. `max` = trend points per vital, capped so codes x max fits one 100-row page
+ * (9 vitals x 11 = 99). Verified live (fhir2 4.3.0): newest first inside each code, 0.06-0.2 s on 4150 obs.
+ */
+export function latestVitalsUrl(patientUuid: string, concepts: VitalsConceptConfig): string | null {
+  const list = Object.values(concepts ?? {}).filter(Boolean);
+  if (!patientUuid || !list.length) {
+    return null;
+  }
+  const max = Math.max(1, Math.min(VITALS_TREND_POINTS, Math.floor(FHIR_MAX_PAGE / list.length)));
+  return `${fhirBaseUrl}/Observation/$lastn?patient=${patientUuid}&code=${list.join(',')}&max=${max}&_count=${FHIR_MAX_PAGE}&_summary=data`;
+}
+
+/** The pre-BUG-0072 read (newest 100 vital obs). Only used when the server rejects $lastn. */
+export function latestVitalsSearchUrl(patientUuid: string, concepts: VitalsConceptConfig): string | null {
+  const codes = Object.values(concepts ?? {}).filter(Boolean).join(',');
+  return patientUuid && codes ? `${fhirBaseUrl}/Observation?patient=${patientUuid}&code=${codes}&_sort=-date&_count=100&_summary=data` : null;
+}
+
+export function useLatestVitals(patientUuid: string, concepts: VitalsConceptConfig): TrackedResult<VitalsSummary> {
+  const map = (bundle: Bundle<FhirObservation>) => mapVitals(bundle, concepts);
+  const lastn = useTrackedSWR<Bundle<FhirObservation>, VitalsSummary>(latestVitalsUrl(patientUuid, concepts), map);
+  // BUG-0072: a server without $lastn (older fhir2, proxy rule) still gets the newest 100 readings, as before
+  const fallbackOn = Boolean(lastn.error);
+  const search = useTrackedSWR<Bundle<FhirObservation>, VitalsSummary>(fallbackOn ? latestVitalsSearchUrl(patientUuid, concepts) : null, (bundle) => ({
+    ...map(bundle),
+    partial: true,
+  }));
+  const retryLastn = lastn.retry;
+  const retrySearch = search.retry;
+  const retry = useCallback(() => {
+    retryLastn();
+    retrySearch();
+  }, [retryLastn, retrySearch]);
+  if (!fallbackOn) {
+    return lastn;
+  }
+  return { ...search, isLoading: !search.data && !search.error, retry };
 }
 
 export interface ConditionItem {
@@ -250,6 +308,8 @@ export interface ConditionItem {
   since?: string;
   /** Recorded as free text (no concept). */
   nonCoded?: boolean;
+  /** TASK-0041 #13: the diagnosis concept (coded problems only). */
+  conceptUuid?: string;
 }
 
 export interface ConditionSummary {

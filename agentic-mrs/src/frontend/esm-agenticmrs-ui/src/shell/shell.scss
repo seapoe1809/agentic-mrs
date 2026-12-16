@@ -75,7 +75,7 @@ $col: 560px;
   top: calc(var(--safe-t) + var(--amrs-nav-h, 0px) + 6px);
   left: max(8px, calc(50% - #{$col * 0.5} + 8px));
   right: max(8px, calc(50% - #{$col * 0.5} + 8px));
-  height: var(--appbar-h);
+  min-height: var(--appbar-h); // TASK-0038 #3: grows when the title wraps (large text)
   padding: 0 6px 0 16px;
   border-radius: var(--r-pill);
   display: flex;
@@ -102,9 +102,13 @@ $col: 560px;
     font: 600 18px / 1.2 var(--font-sans);
     letter-spacing: -0.02em;
     color: var(--ink);
-    white-space: nowrap;
+    // TASK-0038 #3: up to 2 lines (large text), then "…"; words are not broken
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
-    text-overflow: ellipsis;
+    padding: 2px 0;
   }
 }
 .me {
@@ -146,8 +150,11 @@ $col: 560px;
 .screen {
   max-width: $col;
   margin: 0 auto;
+  // TASK-0038 #3: --appbar-h (set on this element when the title wraps), --amrs-bottom-real (measured tab/action bar)
+  // and --amrs-fab-space (measured FAB) keep the first and last rows clear of the floating bars at any text size
+  --amrs-sticky-top: calc(var(--safe-t) + var(--amrs-nav-h, 0px) + 6px + var(--appbar-h));
   padding: calc(var(--safe-t) + var(--amrs-nav-h, 0px) + 6px + var(--appbar-h) + 18px) var(--gutter)
-    calc(var(--safe-b) + var(--tabbar-h) + 104px);
+    calc(var(--safe-b) + var(--amrs-bottom-real, var(--tabbar-h)) + var(--amrs-fab-space, 104px));
   display: grid;
   gap: 14px;
   align-content: start;
@@ -155,10 +162,10 @@ $col: 560px;
   animation: amrs-screen-in var(--dur) var(--ease-out) both;
 }
 .screenNoFab {
-  padding-bottom: calc(var(--safe-b) + var(--tabbar-h) + 40px);
+  padding-bottom: calc(var(--safe-b) + var(--amrs-bottom-real, var(--tabbar-h)) + 40px);
 }
 .screenDock {
-  padding-bottom: calc(var(--safe-b) + var(--tabbar-h) + 120px);
+  padding-bottom: calc(var(--safe-b) + var(--amrs-bottom-real, var(--tabbar-h)) + var(--amrs-dock-space, 120px));
 }
 @keyframes amrs-screen-in {
   from {
@@ -191,23 +198,15 @@ $col: 560px;
   left: 0;
   width: 0;
   border-radius: var(--r-pill);
-  background: var(--surface);
-  box-shadow: var(--sh-sm), inset 0 1px 0 rgb(255 255 255 / 0.6);
+  // TASK-0038 #9: the ONE selected look: moss pill + bold label (+ aria-current); the Assistant is not filled
+  background: var(--moss);
+  box-shadow: var(--sh-sm);
   pointer-events: none;
   transition:
     transform var(--dur-slow) var(--ease-spring),
     width var(--dur-slow) var(--ease-spring);
 }
-:global([data-theme='dark']) .segInd {
-  background: var(--surface-3);
-  box-shadow: var(--sh-sm), inset 0 1px 0 rgb(255 240 225 / 0.08);
-}
-@media (prefers-color-scheme: dark) {
-  :global(:root[data-amrs-auto-theme]:not([data-theme='light'])) .segInd {
-    background: var(--surface-3);
-    box-shadow: var(--sh-sm), inset 0 1px 0 rgb(255 240 225 / 0.08);
-  }
-}
+
 .segBtn {
   position: relative;
   z-index: 1;
@@ -234,8 +233,12 @@ $col: 560px;
     color: var(--ink-3);
     text-decoration: none;
   }
-  &[aria-current='page'] {
-    color: var(--ink);
+  &[aria-current='page'],
+  &[aria-current='page']:link,
+  &[aria-current='page']:visited,
+  &[aria-current='page']:hover {
+    color: var(--on-moss);
+    font-weight: 700;
   }
   svg {
     fill: none;
@@ -257,8 +260,11 @@ $col: 560px;
   &:hover {
     color: var(--accent-ink);
   }
+  // filled only while its sheet is open (then it is the thing in front)
   &[aria-expanded='true'] .assistPill {
-    transform: scale(0.94);
+    color: var(--on-accent);
+    background: linear-gradient(180deg, var(--btn-sheen), transparent 60%), var(--accent);
+    box-shadow: var(--sh-accent);
   }
 }
 .assistPill {
@@ -267,10 +273,11 @@ $col: 560px;
   border-radius: var(--r-pill);
   display: grid;
   place-items: center;
-  color: var(--on-accent);
-  background: linear-gradient(180deg, var(--btn-sheen), transparent 60%), var(--accent);
-  box-shadow: var(--sh-accent);
-  transition: transform var(--dur) var(--ease-spring);
+  color: var(--accent-ink);
+  background: transparent;
+  transition:
+    transform var(--dur) var(--ease-spring),
+    background-color var(--dur) var(--ease);
 
   svg {
     width: 19px;
@@ -288,8 +295,7 @@ $col: 560px;
     letter-spacing: 0;
   }
 }
-// Six items (patient bar, TASK-0022): 360 px gives 54 px per item (>= 44 px target). Tighter padding and a
-// narrower assistant pill keep "Summary" on one line at 11 px.
+// Six items (patient bar, TASK-0022; app bar with Queue, BUG-0079). Narrower assistant pill.
 .segCompact {
   .segBtn {
     min-width: 0;
@@ -298,10 +304,32 @@ $col: 560px;
     width: 44px;
   }
 }
-@media (max-width: 380px) {
-  .segCompact .segBtn {
-    font-size: 11px;
+// BUG-0097: on phones (<= 430 px) the six-item bars show their labels at the default text size (Material 3 navigation
+// bar / Apple HIG tab bars: short single-word labels, always visible, never truncated). At 360 px the slots were 54 px
+// and "Assistant" (54) / bold "Summary" (53) tripped the fit rule, so the bar fell back to icons only. Now:
+// - the visible word for the Assistant is "Ask" (app-shell.component.tsx);
+// - the bar's side insets go 12 -> 8 px and the track's side padding 6 -> 4 px: slots are 56 px at 360, 61 px at 390;
+// - labels are 11 px, no letter spacing (HIG tab bar labels are 10 pt, M3 label small is 11 sp);
+// - the selected item is the moss pill + white ink + aria-current, at the same weight as the rest (M3's active
+//   indicator; bold widened "Summary" by ~2 px). Shape (the pill) still tells it apart, not only colour.
+// The icons-only fallback (TASK-0038 #3) still applies when the user's text size is enlarged.
+@media (max-width: 430px) {
+  .tabbarCompact {
+    left: 8px;
+    right: 8px;
   }
+  .segCompact {
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+  .segCompact .segBtn,
+  .segCompact .segBtn[aria-current='page'] {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+}
+@media (max-width: 380px) {
   .segCompact .segBtn svg {
     width: 20px;
     height: 20px;
@@ -316,7 +344,25 @@ $col: 560px;
   position: fixed;
   z-index: 9050;
   right: max(16px, calc(50% - #{$col * 0.5} + 16px));
-  bottom: calc(var(--safe-b) + 8px + 64px + 14px);
+  bottom: calc(var(--safe-b) + 8px + var(--amrs-bottom-real, 64px) + 14px);
+
+  // TASK-0038 #3: scrolling down shrinks the extended FAB to its icon (the label stays its accessible name)
+  > :global(button) {
+    max-width: calc(100vw - 32px);
+    white-space: nowrap;
+    overflow: hidden;
+    transition:
+      max-width var(--dur) var(--ease),
+      padding var(--dur) var(--ease);
+  }
+  &[data-small] > :global(button) {
+    max-width: var(--touch-lg, 56px);
+    width: var(--touch-lg, 56px);
+    padding-left: calc((var(--touch-lg, 56px) - 24px) / 2);
+    padding-right: 0;
+    justify-content: flex-start;
+    gap: var(--touch-lg, 56px); // the label moves past the clip (works at any text size)
+  }
 }
 
 // Full-width glass dock above the tab bar (bottom-docked search, patient-list-search.md).
@@ -325,7 +371,7 @@ $col: 560px;
   z-index: 9050;
   left: max(12px, calc(50% - #{$col * 0.5} + 12px));
   right: max(12px, calc(50% - #{$col * 0.5} + 12px));
-  bottom: calc(var(--safe-b) + 8px + 64px + 12px);
+  bottom: calc(var(--safe-b) + 8px + var(--amrs-bottom-real, 64px) + 12px);
   padding: 6px;
   border-radius: var(--r-xl);
   @include t.amrs-glass(true);
@@ -355,4 +401,31 @@ $col: 560px;
   display: inline-flex;
   margin-left: auto;
   color: var(--ink-3);
+}
+
+// TASK-0038 #3: labels on one line; when a label does not fit its slot (large text), icons only (labels stay the
+// accessible names: visually hidden, not removed)
+.segLabel {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  text-align: center;
+}
+.tabbar[data-fit='icons'] {
+  .segLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+  }
+  .segBtn {
+    min-height: 56px;
+  }
+  .segBtn > svg,
+  .assistPill svg {
+    width: 26px;
+    height: 26px;
+  }
 }

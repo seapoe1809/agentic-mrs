@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useCardUuid } from '../assistant/card-uuid';
 import React, { useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
@@ -19,6 +20,7 @@ import { Button, Card, kitStyles } from '../kit/primitives.component';
 import { Field, Section, Segmented, Skeleton } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
 import { useOnline } from '../hooks/useOnline';
+import { exitForm, exitFormTo, useLeaveGuard } from '../hooks/useLeaveGuard';
 import AppShell from '../shell/app-shell.component';
 import {
   type ActiveVisit,
@@ -49,6 +51,7 @@ import {
   OFF_SCALE,
   ageYears,
   applyPreset,
+  fieldsForAge,
   bmiBand,
   buildFlowsheetObs,
   checkEntry,
@@ -64,6 +67,9 @@ import { useRevalidatePatient } from '../resources/revalidate';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { useAssistantDraft } from '../assistant/use-assistant-draft';
 import { httpStatus } from '../utils/errors';
+import { isSaveConflict, saveOnce } from '../utils/client-uuid';
+import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
+import { ownedBy, verifyEncounter } from '../resources/verify.resource';
 import { formatClinicalDateTime } from '../utils/format';
 import { displayName } from '../components/patient-banner-compact.component';
 import PatientHeader from './patient-header.component';
@@ -71,7 +77,11 @@ import { NoActiveVisit, type VisitStartProps, useVisitStart } from '../component
 import styles from './screens.scss';
 import vs from './vitals.scss';
 import { useShowButton } from '../shell/buttons';
+import AfterVitals, { type SavedCritical } from '../queue/after-vitals.component';
+import { usePatientQueueEntries } from '../resources/queue.resource';
+import type { QueueEntryRow } from '../resources/today.resource';
 import { LatestVitals } from '../chart/vitals-latest.component';
+import { useBmiForAge } from '../chart/growth.component';
 import { NewMetricSheet } from '../chart/custom-metric-sheet.component';
 import {
   type CustomMetric,
@@ -132,6 +142,8 @@ export interface VitalsViewProps {
   online: boolean;
   /** Vital keys -> numbers; flowsheet field ids -> number or answer concept; `<id>:unit` -> chosen unit. */
   onSave: (values: FlowsheetValues) => Promise<void>;
+  /** TASK-0041 #6: told which values were confirmed critical, just before onSave (saved screen: Urgent suggestion). */
+  onCriticalSaved?: (critical: Array<SavedCritical>) => void;
   /** Values proposed by the assistant (review tier, ADR 0006): prefilled, marked as a draft, same checks, human Save. */
   draft?: Partial<Record<string, number>>;
   /** Start a visit from the phone (W-08). */
@@ -272,15 +284,19 @@ export function VitalsView(props: VitalsViewProps) {
   } = props;
   const showButton = useShowButton();
   const { t } = useTranslation();
+  const outcomeCopy = useSaveOutcomeCopy();
   const navigate = useNavigate();
   const flowsheet = props.flowsheet ?? CLASSIC_FLOWSHEET;
   const customLabel = t('customMetrics', 'Custom');
   const customData = custom?.metrics.data;
+  const birthDate = props.patient?.birthDate;
   const { groups } = useMemo(() => {
     const preset = applyPreset(flowsheet, props.locationUuid);
+    // TASK-0038 #5: age-limited fields (head circumference: under 2 years) only for patients in range
+    const aged = fieldsForAge(preset.groups, birthDate);
     // TASK-0030: admin-defined metrics are one more section (not limited by location presets)
-    return custom ? { groups: [...preset.groups, customGroup(customData ?? [], customLabel)] } : preset;
-  }, [flowsheet, props.locationUuid, custom, customData, customLabel]);
+    return custom ? { groups: [...aged, customGroup(customData ?? [], customLabel)] } : { ...preset, groups: aged };
+  }, [flowsheet, props.locationUuid, custom, customData, customLabel, birthDate]);
   const fields = useMemo(() => groups.flatMap((g) => g.fields), [groups]);
   const shownVitals = useMemo(() => fields.filter((f) => f.type === 'vital').map((f) => f.vitalsKey!), [fields]);
   const numberFields = useMemo(() => fields.filter((f) => f.type === 'number'), [fields]);
@@ -305,8 +321,9 @@ export function VitalsView(props: VitalsViewProps) {
   const [confirmed, setConfirmed] = useState<Partial<Record<string, boolean>>>({});
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<'failed' | 'forbidden' | null>(null);
+  const [saveError, setSaveError] = useState<'failed' | 'forbidden' | 'conflict' | null>(null);
   const [discard, setDiscard] = useState(false);
+  const [checkSheet, setCheckSheet] = useState(false);
 
   const vitalLabels: Record<FormKey, string> = {
     systolicBloodPressure: t('systolic', 'Systolic'),
@@ -396,6 +413,8 @@ export function VitalsView(props: VitalsViewProps) {
   const enteredVitals = Object.keys(checks) as Array<FormKey>;
   const offScaleIds = Object.keys(offScale).filter((k) => offScale[k]);
   const entered = enteredVitals.length + Object.keys(numberChecks).length + Object.keys(picks).length + offScaleIds.length;
+  // BUG-0068: the phone's back gesture / browser Back asks too
+  const leaveGuard = useLeaveGuard(entered > 0 && !saving, { onBack: () => setDiscard(true) });
   const blocking =
     enteredVitals.filter((k) => ['nan', 'above-absolute', 'below-absolute', 'not-whole'].includes(checks[k]!.check))
       .length +
@@ -461,7 +480,7 @@ export function VitalsView(props: VitalsViewProps) {
     }
   };
 
-  const flag = (k: FormKey): React.ReactNode => {
+  const flag = (k: FormKey, withLabel = false): React.ReactNode => {
     const c = checks[k];
     if (!c) {
       return null;
@@ -475,22 +494,13 @@ export function VitalsView(props: VitalsViewProps) {
       );
     }
     if (c.check === 'critical-high' || c.check === 'critical-low') {
+      // TASK-0039 #3: a badge with words per field (no per-value checkbox); one "Values checked" sheet on Save
       const word = c.check === 'critical-high' ? t('criticalHigh', 'Critical high') : t('criticalLow', 'Critical low');
       return (
-        <Alert
-          level="critical"
-          role="alert"
-          title={t('isThisCorrect', '{{word}}: {{value}}. Is this correct?', { word, value: shown, ...noEscape })}
-        >
-          <label className={styles.criticalCheck}>
-            <input
-              type="checkbox"
-              checked={Boolean(confirmed[k])}
-              onChange={(e) => setConfirmed((x) => ({ ...x, [k]: e.target.checked }))}
-            />
-            {t('valueIsCorrect', 'Value is correct')}
-          </label>
-        </Alert>
+        <span aria-live="polite" className={styles.critFlag} data-testid={`crit-${k}`}>
+          <AlertBadge level="critical">{withLabel ? `${vitalLabels[k]}: ${word}` : word}</AlertBadge>
+          <span className={styles.critFlagValue}>{shown}</span>
+        </span>
       );
     }
     return null;
@@ -514,16 +524,10 @@ export function VitalsView(props: VitalsViewProps) {
       setOffScale((x) => ({ ...x, [id]: undefined }));
     }
   };
-  const confirmBox = (id: string) => (
-    <label className={styles.criticalCheck}>
-      <input type="checkbox" checked={Boolean(confirmed[id])} onChange={(e) => setConfirmed((x) => ({ ...x, [id]: e.target.checked }))} />
-      {t('valueIsCorrect', 'Value is correct')}
-    </label>
-  );
   const disabled = !ready || saving;
   const fromAssistant = t('fromAssistant', 'From Assistant');
 
-  const vitalInput = (k: FormKey, autoFocus = false, showLast = true) => (
+  const vitalInput = (k: FormKey, autoFocus = false, showLast = true, inPair = false) => (
     <Field
       key={k}
       label={vitalLabels[k]}
@@ -538,8 +542,9 @@ export function VitalsView(props: VitalsViewProps) {
       disabled={disabled}
       error={touched || checks[k]?.check !== 'nan' ? vitalError(k) : undefined}
       hint={isDraftValue(k) ? fromAssistant : undefined}
-      below={flag(k)}
+      below={inPair ? undefined : flag(k)}
       autoFocus={autoFocus}
+      data-vital={k}
     />
   );
 
@@ -592,6 +597,7 @@ export function VitalsView(props: VitalsViewProps) {
         error={touched || numberChecks[f.id]?.issue !== 'nan' ? numberError(f) : undefined}
         hint={isDraftValue(f.id) ? fromAssistant : normalHint(f)}
         below={normalFlag(f)}
+        data-field={f.id}
       />
     );
     return (
@@ -652,8 +658,9 @@ export function VitalsView(props: VitalsViewProps) {
         {f.offScale && offScale[f.id] ? (
           <Alert
             level="critical"
-            role="alert"
-            title={t('offScaleConfirm', '{{label}}: {{reading}}, {{meaning}}. Is this correct?', {
+            role="status"
+            word={t('alertCritical', 'Critical')}
+            title={t('offScaleNote', '{{label}}: {{reading}}, {{meaning}}.', {
               label,
               reading: offScale[f.id] === OFF_SCALE.low ? f.offScale.low : f.offScale.high,
               meaning:
@@ -662,23 +669,20 @@ export function VitalsView(props: VitalsViewProps) {
                   : t('aboveMeterRange', 'above the meter range (over {{n}} {{unit}})', { n: opt.max, unit, ...noEscape }),
               ...noEscape,
             })}
-          >
-            {confirmBox(f.id)}
-          </Alert>
+          />
         ) : null}
         {f.offScale?.help ? <span className={kitStyles.small}>{f.offScale.help}</span> : null}
         {largeVolume.includes(f) ? (
           <Alert
             level="warning"
-            role="alert"
-            title={t('largeVolumeQ', '{{value}} in one entry is more than {{limit}}. Are you sure?', {
+            role="status"
+            word={t('outOfUsualRange', 'Out of usual range')}
+            title={t('largeVolumeNote', '{{value}} in one entry is more than {{limit}}.', {
               value: `${fmtVolume(numberChecks[f.id]!.value!)} ${unit}`.trim(),
               limit: `${fmtVolume(f.confirmAbove!)} ${unit}`.trim(),
               ...noEscape,
             })}
-          >
-            {confirmBox(f.id)}
-          </Alert>
+          />
         ) : null}
         {(f.unitOptions?.length ?? 0) > 1 ? (
           <div className={vs.unitSwitch}>
@@ -729,10 +733,19 @@ export function VitalsView(props: VitalsViewProps) {
         out.push(
           <fieldset key="bp" className={styles.bpRow} style={{ border: 0, padding: 0, margin: 0 }}>
             <legend className={kitStyles.srOnly}>{t('bloodPressure', 'Blood pressure')}</legend>
-            {vitalInput('systolicBloodPressure', !focused, false)}
-            {vitalInput('diastolicBloodPressure', false, false)}
+            {vitalInput('systolicBloodPressure', !focused, false, true)}
+            {vitalInput('diastolicBloodPressure', false, false, true)}
           </fieldset>,
         );
+        // TASK-0039 #3: flags under the pair span the full row (at 200 % text they collapsed to word columns)
+        const bpFlags = [flag('systolicBloodPressure', true), flag('diastolicBloodPressure', true)].filter(Boolean);
+        if (bpFlags.length) {
+          out.push(
+            <div key="bp-flags" className={styles.critFlags}>
+              {bpFlags}
+            </div>,
+          );
+        }
         focused = true;
         if (latest.data?.latest.systolicBloodPressure) {
           out.push(
@@ -901,6 +914,8 @@ export function VitalsView(props: VitalsViewProps) {
   const bmiImplausible =
     bmi !== undefined && ((bmiCfg?.warnBelow !== undefined && bmi < bmiCfg.warnBelow) || (bmiCfg?.warnAbove !== undefined && bmi > bmiCfg.warnAbove));
   const bmiToSave = bmi !== undefined && !bmiImplausible ? bmi : undefined;
+  // TASK-0038 #5: children get BMI-for-age (WHO, knowledgebase tables) instead of an adult category
+  const bmiForAge = useBmiForAge(patient, !isAdult && !bmiImplausible ? bmi : undefined);
 
   function bmiLine(): React.ReactNode {
     if (bmi === undefined) {
@@ -913,7 +928,7 @@ export function VitalsView(props: VitalsViewProps) {
     } else if (age === undefined) {
       note = t('bmiNoAge', 'Age unknown, so no BMI category is shown.');
     } else if (!isAdult) {
-      note = t('bmiChild', 'No adult BMI category under {{age}} years. Use a growth chart.', { age: adultAge });
+      note = bmiForAge ?? t('bmiChildGrowth', 'No adult BMI category under {{age}} years. WHO centiles are under Growth on the summary.', { age: adultAge });
     } else if (bmiCfg) {
       note = t('bmiStandard', '{{standard}} cut-offs', { standard: bmiCfg.standardLabel, ...noEscape });
     } else {
@@ -933,11 +948,46 @@ export function VitalsView(props: VitalsViewProps) {
     );
   }
 
+  // TASK-0039 #3: everything the one confirmation lists (vitals critical, meter LO / HI, large single volumes)
+  const checkItems: Array<{ id: string; label: string; value: string; word: string; level: 'critical' | 'warning' }> =
+    unconfirmed.map((id) => {
+      const vc = checks[id as FormKey];
+      if (vc && (vc.check === 'critical-high' || vc.check === 'critical-low')) {
+        return {
+          id,
+          label: vitalLabels[id as FormKey],
+          value: `${raw[id]?.trim()} ${vitalUnit(id as FormKey)}`.trim(),
+          word: vc.check === 'critical-high' ? t('criticalHigh', 'Critical high') : t('criticalLow', 'Critical low'),
+          level: 'critical',
+        };
+      }
+      const f = numberFields.find((x) => x.id === id)!;
+      if (offScale[id]) {
+        return {
+          id,
+          label: labelOf(f),
+          value: offScale[id] === OFF_SCALE.low ? f.offScale!.low : f.offScale!.high,
+          word:
+            offScale[id] === OFF_SCALE.low
+              ? t('belowMeterRangeShort', 'Below meter range')
+              : t('aboveMeterRangeShort', 'Above meter range'),
+          level: 'critical',
+        };
+      }
+      return {
+        id,
+        label: labelOf(f),
+        value: `${fmtVolume(numberChecks[id]!.value!)} ${unitOf(f)}`.trim(),
+        word: t('outOfUsualRange', 'Out of usual range'),
+        level: 'warning',
+      };
+    });
+
   // ---- save ----
-  const submit = async () => {
+  const submit = async (checked = false) => {
     setTouched(true);
     setSaveError(null);
-    if (!entered || blocking || unconfirmed.length || !hasVisit || !online) {
+    if (!entered || blocking || !hasVisit || !online) {
       // a field with an error inside a closed group must be visible
       setOpen((o) => ({
         ...o,
@@ -947,12 +997,28 @@ export function VitalsView(props: VitalsViewProps) {
       }));
       return;
     }
+    // TASK-0039 #3: one "Values checked" confirmation for the whole set of critical / unusual values
+    if (unconfirmed.length && !checked) {
+      setCheckSheet(true);
+      return;
+    }
     setSaving(true);
     try {
       // TASK-0027: the computed BMI is saved with the reading (as desktop O3 does), unless it is implausible
+      // TASK-0041 #6: the values confirmed as critical travel to the saved screen (Urgent suggestion, words)
+      const critical: Array<SavedCritical> = enteredVitals
+        .filter((k) => checks[k]!.check === 'critical-high' || checks[k]!.check === 'critical-low')
+        .map((k) => ({
+          key: k,
+          label: vitalLabels[k],
+          value: `${raw[k]?.trim()} ${vitalUnit(k)}`.trim(),
+          word: checks[k]!.check === 'critical-high' ? t('criticalHigh', 'Critical high') : t('criticalLow', 'Critical low'),
+        }));
+      props.onCriticalSaved?.(critical);
       await onSave(bmiToSave !== undefined ? { ...values, bmi: bmiToSave } : values);
     } catch (e) {
-      setSaveError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      // TASK-0052: a conflict is never resent; the next Save tap is a new save (new uuid)
+      setSaveError(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : 'failed');
       setSaving(false);
     }
   };
@@ -972,8 +1038,6 @@ export function VitalsView(props: VitalsViewProps) {
     reason = t('needVisitPhone', 'Vitals are saved to a visit. Start a visit first.');
   } else if (touched && !entered) {
     reason = t('enterOne', 'Enter at least one vital sign.');
-  } else if (touched && unconfirmed.length) {
-    reason = t('confirmCritical', 'Confirm the critical values above, or correct them.');
   } else if (touched && blocking) {
     reason = t('fixErrors', 'Correct the values marked in red.');
   }
@@ -1103,10 +1167,12 @@ export function VitalsView(props: VitalsViewProps) {
               variant="moss"
               size="sm"
               onClick={() => addTo(g)}
-              aria-label={t('addSectionNamed', 'Add {{section}}', { section: titleOf(g), ...noEscape })}
+              // TASK-0038 #10: the button opens the section and puts the caret in its first field (it adds no field),
+              // so it says what happens: "Record" (same word as the summary's vitals action)
+              aria-label={t('recordSectionNamed', 'Record {{section}}', { section: titleOf(g), ...noEscape })}
               data-testid={`add-${g.id}`}
             >
-              {t('add', 'Add')}
+              {t('record', 'Record')}
             </Button>
           ) : null}
         </div>
@@ -1133,18 +1199,19 @@ export function VitalsView(props: VitalsViewProps) {
     <AppShell
       title={t('recordVitals', 'Record vitals')}
       crumb={name}
-      back={{ label: t('backToSummary', 'Back to summary'), to: summaryPath }}
+      // TASK-0044 #2: the back chevron asks like Cancel does (typed values were lost silently before)
+      back={{ label: t('backToSummary', 'Back to summary'), to: -1 as const, fallback: summaryPath, ...(entered && !saving ? { onBack: () => setDiscard(true) } : {}) }}
       actionBar={
         <BottomActionBar note={reason} noteLevel={visit.data === null ? 'warning' : 'info'}>
           <Button
             variant="ghost"
-            onClick={() => (entered ? setDiscard(true) : navigate(summaryPath))}
+            onClick={() => (entered ? setDiscard(true) : exitForm(navigate, summaryPath))}
             disabled={saving}
           >
             {t('cancel', 'Cancel')}
           </Button>
           {showButton('vitals.save') && !deceased ? (
-            <Button variant="primary" onClick={submit} disabled={saving || !ready || !hasVisit || !online}>
+            <Button variant="primary" onClick={() => submit()} disabled={saving || !ready || !hasVisit || !online}>
               {saving ? t('saving', 'Saving…') : t('saveVitals', 'Save vitals')}
             </Button>
           ) : null}
@@ -1182,7 +1249,9 @@ export function VitalsView(props: VitalsViewProps) {
           title={
             saveError === 'forbidden'
               ? t('noVitalsAccess', "You don't have access to record vitals. Ask your clinic admin if you need it.")
-              : t('vitalsNotSaved', 'Vitals not saved. The server did not respond. Your entries are kept. Try again.')
+              : saveError === 'conflict'
+                ? outcomeCopy.conflict
+                : t('vitalsNotSaved', 'Vitals not saved. The server did not respond. Your entries are kept. Try again.')
           }
         />
       ) : null}
@@ -1199,9 +1268,11 @@ export function VitalsView(props: VitalsViewProps) {
 
       <LatestVitals
         latest={latest}
+        birthDate={patient?.birthDate}
         criticalCodes={props.criticalCodes ?? ['HH', 'LL', 'AA']}
         unitLabels={unitLabels}
         onOpenHistory={props.onOpenHistory}
+        collapsible
       />
 
       {deceased ? null : ranges.error ? (
@@ -1225,13 +1296,72 @@ export function VitalsView(props: VitalsViewProps) {
       ) : null}
 
       <Sheet
+        open={checkSheet}
+        onClose={() => setCheckSheet(false)}
+        title={
+          checkItems.length === 1
+            ? t('checkOneValue', 'Check this value')
+            : t('checkNValues', 'Check {{n}} values', { n: checkItems.length })
+        }
+        footer={
+          <>
+            <Button
+              onClick={() => {
+                setCheckSheet(false);
+                const first = checkItems[0]?.id;
+                window.setTimeout(() => {
+                  document.querySelector<HTMLElement>(`[data-vital="${first}"], [data-field="${first}"]`)?.focus();
+                }, 60);
+              }}
+            >
+              {t('checkAgain', 'Check again')}
+            </Button>
+            <Button
+              variant="primary"
+              data-testid="values-checked"
+              onClick={() => {
+                setConfirmed((x) => ({ ...x, ...Object.fromEntries(checkItems.map((c) => [c.id, true])) }));
+                setCheckSheet(false);
+                void submit(true);
+              }}
+            >
+              {t('valuesCheckedSave', 'Values checked, save')}
+            </Button>
+          </>
+        }
+      >
+        <p className={kitStyles.small} style={{ margin: 0 }}>
+          {t('checkValuesLead', 'Outside critical limits or the usual amount. Check them against the patient and the device, then save.')}
+        </p>
+        <ul className={styles.checkList} data-testid="check-values-list">
+          {checkItems.map((c) => (
+            <li key={c.id} className={styles.checkRow}>
+              <span className={styles.checkName}>{c.label}</span>
+              <span className={styles.checkValue}>{c.value}</span>
+              <AlertBadge level={c.level}>{c.word}</AlertBadge>
+            </li>
+          ))}
+        </ul>
+      </Sheet>
+
+      <Sheet
         open={discard}
-        onClose={() => setDiscard(false)}
+        onClose={() => {
+          leaveGuard.stay();
+          setDiscard(false);
+        }}
         title={t('discardQ', 'Discard these vitals?')}
         footer={
           <>
-            <Button onClick={() => setDiscard(false)}>{t('keepEditing', 'Keep editing')}</Button>
-            <Button variant="danger" onClick={() => navigate(summaryPath)}>
+            <Button
+              onClick={() => {
+                leaveGuard.stay();
+                setDiscard(false);
+              }}
+            >
+              {t('keepEditing', 'Keep editing')}
+            </Button>
+            <Button variant="danger" onClick={() => leaveGuard.leave(() => exitForm(navigate, summaryPath))}>
               {t('discard', 'Discard')}
             </Button>
           </>
@@ -1280,6 +1410,7 @@ export default function VitalsScreen({ patientUuid }: { patientUuid: string }) {
   const ioGroup = groups.find((g) => g.fields.some((f) => f.io));
   const ioHistory = useIoHistory(patientUuid, ioGroup);
   const draft = draftToForm(useAssistantDraft('vitals'));
+  const cardUuid = useCardUuid();
   const visitStart = useVisitStart(patientUuid);
   const showButton = useShowButton();
   // TASK-0030: custom metrics = members of one configured concept set (TASK-0031); none configured = no section
@@ -1288,6 +1419,26 @@ export default function VitalsScreen({ patientUuid }: { patientUuid: string }) {
   const customLabel = t('customMetrics', 'Custom');
   const allGroups = cm?.setUuid ? [...groups, customGroup(metrics.data ?? [], customLabel)] : groups;
   const sectionLatest = useSectionLatest(patientUuid, allGroups, config.unitLabels ?? {});
+  // TASK-0041 #6: a patient waiting in a queue -> after Save, the saved screen offers the hand-off + Next patient
+  const queueEntries = usePatientQueueEntries(patientUuid);
+  const [saved, setSaved] = useState<{ entry: QueueEntryRow; critical: Array<SavedCritical>; at: Date } | null>(null);
+  const savedCritical = useRef<Array<SavedCritical>>([]);
+  // TASK-0052 (ADR 0014): one encounter uuid (and one per obs) from form open, the same on every retry of this save
+  // TASK-0052: opened from an assistant card = that card's uuid (minted when it was shown)
+  const [encounterUuid, renewUuid, uuids] = useClientUuid(patientUuid, cardUuid);
+  const outcome = useSaveOutcomeCopy();
+  if (saved) {
+    return (
+      <AfterVitals
+        patientUuid={patientUuid}
+        patient={patient as BannerPatient | undefined}
+        visit={visit.data}
+        entry={saved.entry}
+        critical={saved.critical}
+        savedAt={saved.at}
+      />
+    );
+  }
   return (
     <VitalsView
       sectionLatest={sectionLatest}
@@ -1323,23 +1474,55 @@ export default function VitalsScreen({ patientUuid }: { patientUuid: string }) {
       flowsheet={flowsheet}
       locationUuid={locationUuid}
       ioHistory={ioGroup ? ioHistory : undefined}
+      onCriticalSaved={(c) => {
+        savedCritical.current = c;
+      }}
       onSave={async (values) => {
         const { vitals, extraObs } = splitValues(values, allGroups);
-        await saveVitals(
-          buildVitalsPayload({
-            patientUuid,
-            encounterTypeUuid: config.vitalsForm.encounterTypeUuid,
-            formUuid: config.vitalsForm.formUuid,
-            locationUuid,
-            visitUuid: visit.data!.uuid,
-            values: vitals,
-            concepts,
-            extraObs,
-          }),
-        );
+        const args = {
+          patientUuid,
+          encounterTypeUuid: config.vitalsForm.encounterTypeUuid,
+          formUuid: config.vitalsForm.formUuid,
+          locationUuid,
+          visitUuid: visit.data!.uuid,
+          values: vitals,
+          concepts,
+          extraObs,
+        };
+        const edited = uuids.editedSinceFirstTry(buildVitalsPayload(args));
+        let result: Awaited<ReturnType<typeof saveOnce>>;
+        try {
+          result = await saveOnce({
+            uuid: encounterUuid,
+            post: () => saveVitals(buildVitalsPayload({ ...args, uuid: encounterUuid, obsUuid: uuids.child })),
+            verify: verifyEncounter,
+            sameRecord: ownedBy(patientUuid),
+          });
+        } catch (e) {
+          if (isSaveConflict(e)) {
+            renewUuid(); // never resend this uuid; the next tap is a new save
+          }
+          throw e;
+        }
+        renewUuid();
         void revalidatePatient(patientUuid); // BUG-0001: provider-bound, so the summary shows the new values
-        showToast(t('vitalsSaved', 'Vitals saved.'));
-        navigate(`/patient/${patientUuid}/summary`);
+        if (result.outcome === 'already-saved' && edited) {
+          // the FIRST version is on the server, not what the form shows: say so and open the saved readings
+          outcome.announce(result.outcome, true, '');
+          exitFormTo(navigate, `/patient/${patientUuid}/vitals/history`);
+          return;
+        }
+        const entry = queueEntries.data?.[0];
+        if (entry && showButton('queue.callIn')) {
+          if (result.outcome === 'already-saved') {
+            outcome.announce(result.outcome, false, '');
+          }
+          setSaved({ entry, critical: savedCritical.current, at: new Date() });
+          return;
+        }
+        outcome.announce(result.outcome, false, t('vitalsSaved', 'Vitals saved.'));
+        // BUG-0068: back to where the user came from; the form entry is not left behind for the next Back
+        exitForm(navigate, `/patient/${patientUuid}/summary`);
       }}
     />
   );

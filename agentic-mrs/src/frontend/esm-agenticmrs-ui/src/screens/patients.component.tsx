@@ -13,6 +13,7 @@ import { useConfig } from '@openmrs/esm-framework';
 import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import ScopeChips from '../components/scope-chips.component';
+import { useCriticalWorklist } from '../resources/critical-worklist.resource';
 import { useListScope } from '../resources/scope';
 import { Alert } from '../components/alert.component';
 import { EmptyLine, SectionError } from '../components/section.component';
@@ -33,7 +34,7 @@ import {
   usePatientSearch,
   useRecentPatients,
 } from '../resources/patients.resource';
-import { type PersonLite, type VisitRow, useCriticalResultsToday, useTodayVisits } from '../resources/today.resource';
+import { type PersonLite, type VisitRow, useTodayVisits } from '../resources/today.resource';
 import { SafetyFlagsProvider } from '../resources/safety-flags.resource';
 
 import type { TrackedResult } from '../resources/use-tracked-swr';
@@ -125,19 +126,22 @@ export function PatientsView({
     body = <Alert level="info" title={t('keepTyping', 'Keep typing: 3 letters for a name, 2 characters for an ID.')} />;
   } else if (searching) {
     const list = results.data ?? [];
+    // BUG-0079: while searching, the results sit at the bottom of the screen, right above the docked search field
+    // (thumb zone): the best match is the row nearest the field, and "Register new patient" lands there too.
     body = (
+      <div className={styles.searchAnchor} data-testid="search-anchor">
       <Section
         title={t('results', 'Results')}
         meta={
           results.data
             ? list.length === 1
               ? t('onePatient', '1 patient')
-              : t('nPatients', '{{count}} patients', { count: list.length })
+              : t('nPatients', '{{count}} patients', { defaultValue_one: '{{count}} patient', count: list.length })
             : undefined
         }
       >
         <div className={kitStyles.srOnly} role="status" aria-live="polite">
-          {results.data ? t('nFound', '{{count}} patients found', { count: list.length }) : ''}
+          {results.data ? t('nFound', '{{count}} patients found', { defaultValue_one: '{{count}} patient found', count: list.length }) : ''}
         </div>
         {results.error ? (
           httpStatus(results.error) === 403 ? (
@@ -185,6 +189,7 @@ export function PatientsView({
           </>
         )}
       </Section>
+      </div>
     );
   } else {
     const visits = today.data ?? [];
@@ -313,12 +318,8 @@ export default function PatientsScreen() {
   const today = useTodayVisits({ location: scope.location, maxPages: config.paging?.listMaxPages });
   const appointments = useAppointmentsOn(new Date(), scope.location);
   const checkIn = useCheckIn();
-  const critical = useCriticalResultsToday(
-    config.criticalInterpretationCodes,
-    undefined,
-    config.paging?.criticalResultsMaxPages,
-    config.lab?.criticalWindowHours ?? 72,
-  );
+  // TASK-0040: row flags = unacknowledged critical results (any location: the flag follows the patient)
+  const critical = useCriticalWorklist();
   const shownResults = debounced.trim() === query.trim() ? results : { ...results, data: undefined };
   const uuids = query.trim()
     ? (shownResults.data ?? []).map((p) => p.uuid)

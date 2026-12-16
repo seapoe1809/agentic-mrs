@@ -70,8 +70,8 @@ export default function EpisodesSection({
     const items = groups?.find((g) => g.episode?.uuid === e.uuid)?.items ?? [];
     const c = countEncounters(items);
     const what = [
-      c.notes === 1 ? t('oneNote', '1 note') : c.notes ? t('nNotes', '{{count}} notes', { count: c.notes }) : '',
-      c.tests === 1 ? t('oneTest', '1 test') : c.tests ? t('nTests', '{{count}} tests', { count: c.tests }) : '',
+      c.notes === 1 ? t('oneNote', '1 note') : c.notes ? t('nNotes', '{{count}} notes', { defaultValue_one: '{{count}} note', count: c.notes }) : '',
+      c.tests === 1 ? t('oneTest', '1 test') : c.tests ? t('nTests', '{{count}} tests', { defaultValue_one: '{{count}} test', count: c.tests }) : '',
       c.other ? t('nOther', '{{count}} other', { count: c.other }) : '',
     ].filter(Boolean);
     const when = e.open

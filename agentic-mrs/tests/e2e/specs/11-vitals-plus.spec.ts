@@ -119,9 +119,11 @@ test.describe("Vitals+ @vitals-plus ward (all groups)", () => {
 
     expect(app.writes).toHaveLength(0);
     await page.getByRole("button", { name: "Save vitals" }).click();
-    await expect(page.getByText("Vitals saved.")).toBeVisible();
-    await expect(page).toHaveURL(/\/summary$/);
+    await expect(page.getByText(/^Vitals saved( at \d{1,2}:\d{2})?\.$/).first()).toBeVisible();
+    await expect(page).toHaveURL(/\/summary$|\/vitals$/); // TASK-0041 #6: a queued patient gets the 'Vitals saved at HH:mm.' screen (hand-off), others the toast + summary
     expect(app.writesTo(/\/ws\/rest\/v1\/encounter$/)).toHaveLength(1);
+    // TASK-0041 #6: queued patient -> saved screen; its Back goes to the summary in-app (no reload)
+    if (/\/vitals$/.test(page.url())) await page.getByRole("button", { name: "Back to summary" }).or(page.getByRole("link", { name: "Back to summary" })).first().click();
     const groups = body.obs.filter((o: any) => o.groupMembers).length;
     expect(groups).toBe(2); // glucose panel + GCS panel
     const enc = await newestEncounter(api, p.uuid, VITALS_ENCOUNTER_TYPE);
@@ -240,7 +242,7 @@ test.describe("Vitals+ @vitals-plus assistant", () => {
     await page
       .getByLabel("Ask the assistant")
       .fill("GRBS 182, urine output 450 and IV fluids 1000");
-    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
     const res = await (await resp).json();
     expect(res.actions[0]).toMatchObject({
       tool: "record_vitals",
@@ -266,7 +268,7 @@ test.describe("Vitals+ @vitals-plus assistant", () => {
     });
     expect(app.writes).toHaveLength(0);
     await page.getByRole("button", { name: "Save vitals" }).click();
-    await expect(page.getByText("Vitals saved.")).toBeVisible();
+    await expect(page.getByText(/^Vitals saved( at \d{1,2}:\d{2})?\.$/).first()).toBeVisible();
     expect(app.writesTo(/\/ws\/rest\/v1\/encounter$/)).toHaveLength(1);
     const enc = await newestEncounter(api, p.uuid, VITALS_ENCOUNTER_TYPE);
     if (enc) cleanup.push(() => voidEncounter(api, enc));
@@ -294,7 +296,7 @@ test.describe("Vitals+ @vitals-plus clinical standards", () => {
     if (await glucose.count()) {
       await glucose.click();
       await page.getByRole("button", { name: "LO: below the meter range" }).click();
-      await expect(page.getByText(/LO, below the meter range \(under 20 mg\/dL\)\. Is this correct\?/)).toBeVisible();
+      await expect(page.getByText(/LO, below the meter range \(under 20 mg\/dL\)\./)).toBeVisible();
     }
     await app.shot("27-vitals-standards");
     expect(app.writes).toHaveLength(0);

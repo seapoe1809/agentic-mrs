@@ -121,6 +121,13 @@ _QUEUE_ADD = re.compile(
     r"^(?:add|put|send|move|place|queue)\s+(?:(?:" + _PRONOUN + r"|" + _NAME + r")\s+)?"
     r"(?:(?:to|in|into|on|for)\s+(?:the\s+)?(?P<q>[A-Za-z][A-Za-z -]{0,40}?)?)?\s*(?:queue)?"
     r"(?:\s+(?:as\s+)?(?:an?\s+)?(?:urgent(?:ly)?|emergency|priority|normal|high\s+priority)(?:\s+case)?)?$")
+# BUG-0036: Hindi-English "isko (triage) queue mein daal do", "line mein laga do", "queue me add kar do" (the "kar do"
+# ending is already cut by _HI_TRAIL; "daal do" / "laga do" are matched here)
+_QUEUE_ADD_HI = re.compile(
+    r"^(?:(?:" + _PRONOUN + r"|isko|ise|inko|unko|usko|use|patient\s+ko|mareez\s+ko|marij\s+ko)\s+)?"
+    r"(?:(?P<q>[a-z][a-z -]{0,30}?)\s+)?(?:queue|line)\s+(?:me|mein|main|mai|mei|par|pe)"
+    r"(?:\s+(?:add|daal|dal|daalo|dalo|laga|lagao|lagaa|bhej|bhejo|bhejiye|rakh|rakho))?"
+    r"(?:\s+(?:do|de|dena|dijiye|dijie))?(?:\s+(?:urgent(?:ly)?|emergency|jaldi))?$", re.I)
 _PRIORITY = [("emergency", re.compile(r"\bemergenc(?:y|ies)\b|\bcritical\b|\bstat\b", re.I)),
              ("urgent", re.compile(r"\burgent(?:ly)?\b|\bhigh\s+priority\b|\bpriority\b|\basap\b", re.I)),
              ("normal", re.compile(r"\bnormal\s+priority\b|\bnon-?urgent\b|\broutine\b", re.I))]
@@ -131,7 +138,8 @@ _VISIT_TYPE_STOP = re.compile(r"^(?:a|an|the|new|his|her|their|this)$", re.I)
 _END_VISIT = re.compile(r"^(?:end|close|stop|finish|complete|discharge\s+and\s+end)\s+(?:the\s+|this\s+|his\s+|her\s+|"
                         r"their\s+)?(?:current\s+|active\s+|ongoing\s+)?visit(?:\s+(?:for|of)\s+(?:" + _PRONOUN + r"|"
                         + _NAME + r"))?$")
-_CHECK_IN = re.compile(r"^(?:check(?:\s|-)?in|mark\s+(?:as\s+)?arrived|arrive)\s*(?:(?:" + _PRONOUN + r"|" + _NAME +
+# TASK-0018 eval: "check her in" / "check Ravi in" (was read as open_patient "her in")
+_CHECK_IN = re.compile(r"^(?:check(?:\s|-)?in|check\s+(?:" + _PRONOUN + r"|" + _nm(3) + r")\s+in|mark\s+(?:as\s+)?arrived|arrive)\s*(?:(?:" + _PRONOUN + r"|" + _NAME +
                        r")\s*)?(?:(?:for|to)\s+(?:(?:his|her|their|the|today'?s|this)\s+)*appointment)?$")
 _BOOK = re.compile(r"^(?:book|schedule|make|fix|set\s+up|add|create|give)\s+(?:(?:" + _PRONOUN + r"|" + _NAME +
                    r")\s+)?(?:(?:an|a|the|new)\s+)*(?P<svc>[A-Za-z][\w -]*?\s+)?"
@@ -141,15 +149,19 @@ _PROVIDER = re.compile(r"\bwith\s+((?:Dr\.?|Doctor)\s+[A-Za-z][\w.'-]*(?:\s+[A-Z
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _NUMWORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
-             "eight": 8, "nine": 9, "ten": 10}
+             "eight": 8, "nine": 9, "ten": 10, "twelve": 12}
 _MON_RX = r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|" \
           r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 _DATE_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 _DATE_DM = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MON_RX + r"\b,?(?:\s+(\d{4}))?", re.I)
 _DATE_MD = re.compile(r"\b" + _MON_RX + r"\s+(\d{1,2})(?:st|nd|rd|th)?\b,?(?:\s+(\d{4}))?", re.I)
 _DATE_REL = re.compile(r"\b(day\s+after\s+tomorrow|tomorrow|tmrw|tmr|today|tonight|next\s+week)\b", re.I)
-_DATE_IN = re.compile(r"\bin\s+(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+(days?|weeks?)\b",
-                      re.I)
+# "in 3 days" / "in 2 weeks"; TASK-0039 #7: also months ("follow-up in 3 months", "after 6 weeks", "3 months later",
+# Hindi-English "3 mahine baad" / "2 hafte baad"). Months are calendar months (day clamped to the month's end).
+_N = r"(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|twelve)"
+_UNIT = r"(days?|din|weeks?|hafte|hafta|months?|mahine|mahina)"
+_DATE_IN = re.compile(r"\b(?:in|after)\s+" + _N + r"\s+" + _UNIT + r"\b|\b" + _N + r"\s+" + _UNIT +
+                      r"\s+(?:later|baad|from\s+now|time)\b", re.I)
 _DATE_WD = re.compile(r"\b(?:(next|this|coming|on)\s+)?(mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)"
                       r"(?:day)?\b", re.I)
 _TIME_MER = re.compile(r"\b(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?)(?![a-z])", re.I)
@@ -194,9 +206,15 @@ def _one_date(kind, m, today):
             return today + datetime.timedelta(days={"day after tomorrow": 2, "tomorrow": 1, "tmrw": 1, "tmr": 1,
                                                     "today": 0, "tonight": 0, "next week": 7}[w])
         if kind == "in":
-            n = m.group(1).lower()
+            n, unit = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+            n, unit = n.lower(), unit.lower()
             n = int(n) if n.isdigit() else _NUMWORDS[n]
-            return today + datetime.timedelta(days=n * (7 if m.group(2).lower().startswith("week") else 1))
+            if unit.startswith(("month", "mahin")):
+                y, mo = divmod(today.month - 1 + n, 12)
+                y, mo = today.year + y, mo + 1
+                last = (datetime.date(y + mo // 12, mo % 12 + 1, 1) - datetime.timedelta(days=1)).day
+                return datetime.date(y, mo, min(today.day, last))
+            return today + datetime.timedelta(days=n * (7 if unit.startswith(("week", "haft")) else 1))
         if kind == "wd":
             target = _WEEKDAYS.index(m.group(2)[:3].lower())
             ahead = (target - today.weekday()) % 7 or 7
@@ -273,9 +291,18 @@ def _with_patient(name, action):
     return ([{"tool": "open_patient", "args": {"query": name}}] if name else []) + [action]
 
 
+# TASK-0018 eval: Hindi-English possessive "Ravi ka BP 140/90 ...", "Meena ki sugar 150 ..." names the patient
+# (before: the vitals bound to whichever chart was open)
+_HI_POSS = re.compile(r"^" + _NAME + r"\s+(?:ka|ki|ke)\b\s*")
+
+
 def _split_for_name(clause):
     """'start a visit for Ravi Kumar' -> ('start a visit', 'Ravi Kumar'); no capitalised name -> (clause, None)."""
     m = _FOR_NAME.search(clause)
+    if not m:
+        h = _HI_POSS.match(clause)
+        if h and not _NAME_STOP.match(h.group("name")):
+            return clause[h.end():].strip(), h.group("name")
     if not m or _NAME_STOP.match(m.group("name")):
         return clause, None
     return (clause[:m.start()] + clause[m.end():]).strip(), m.group("name")
@@ -328,6 +355,7 @@ def _parse_write(clause):
         if mm and (re.search(r"\bqueue\b", low) or mm.group("q")):
             q = (mm.group("q") or "").strip()
             args = {}
+            q = re.sub(r"^(?:the\s+)?queue\s+(?:for|of)\s+", "", q, flags=re.I)  # "the queue for triage" -> triage
             if q and q.lower() not in ("queue", "the queue", "waiting", "waiting list", "line"):
                 args["queue"] = re.sub(r"\s+queue$", "", q, flags=re.I)
             pr = resolve_priority(clause)
@@ -336,6 +364,14 @@ def _parse_write(clause):
             if not args.get("queue") and not re.search(r"\bqueue\b|\bline\b|\bwaiting\b", low):
                 break  # "add vitals" etc. is not a queue request
             return _with_patient(fname or _name(mm), {"tool": "add_to_queue", "args": args})
+    mm = _QUEUE_ADD_HI.match(clause)
+    if mm:
+        q = (mm.group("q") or "").strip()
+        args = {"queue": q} if q and q.lower() not in ("the", "is", "isko", "ko") else {}
+        pr = resolve_priority(clause)
+        if pr:
+            args["priority"] = pr
+        return [{"tool": "add_to_queue", "args": args}]
     return None
 
 
@@ -383,7 +419,9 @@ def _parse_one(clause):
         query = re.sub(r"^(?:named|called)\s+", "", query.strip(" ,.:#-"), flags=re.I)
         query = re.sub(r"\s+(?:please|pls|kindly)$", "", query, flags=re.I)
         query = re.sub(r"'s$", "", query)
-        if query and not _NOT_A_NAME.match(query) and len(query) <= 100:
+        # TASK-0018 eval: "check her in" is not a patient called "her in"
+        if query and not _NOT_A_NAME.match(query) and not re.match(r"(?i)(?:him|her|them|his|their)\b", query) \
+                and len(query) <= 100:
             return [{"tool": "open_patient", "args": {"query": query}}]
     return []
 
@@ -433,13 +471,27 @@ _LAB_ORDER_OK = re.compile(r"\b(?:cbc|bmp|cmp|lft|kft|rft|hba1c|a1c|tsh|inr|pt|l
                            r"troponin|d-dimer|ferritin|b12|vitamin|panel|profile|function|count|test|abg|lytes)\b", re.I)
 
 
+# TASK-0038 #6: "what changed since the last visit?" (same words as the phone's chart-changes.ts isWhatChangedQuestion;
+# the phone answers the short form itself, the gateway answers it inside a longer question)
+_SINCE_VISIT = re.compile(r"\bsince\s+(?:the\s+|my\s+|her\s+|his\s+|their\s+)?(?:last|previous|prior)\s+"
+                          r"(?:visit|time|consult(?:ation)?)\b", re.I)
+_CHANGED = re.compile(r"\b(?:what(?:'?s| is| has)?\s+(?:changed|new|happened|different)|(?:anything|something)\s+new|"
+                      r"any\s+(?:changes|updates)|changes|updates|kya\s+(?:badla|naya))\b", re.I)
+
+_NAMES_A_THING = re.compile(r"\b(?:in|with|about|for)\s+(?:the\s+|her\s+|his\s+|their\s+)?(?!him\b|her\b|them\b|"
+                            r"this\b|the\s+patient\b|patient\b)[a-z]", re.I)
+
+
 def _lookup(msg, raw=""):
     """Question about this chart -> [lookup_chart] (answered by the gateway from the chart), else None."""
     low = msg.lower().strip()
     question = raw.rstrip().endswith("?") or (re.match(r"^(?:last|latest|recent|previous|current)\b", low)
                                               and not re.search(r"\d", low)) or _Q_START.match(msg) or re.search(r"\b(?:kya|kitna|kitni|kab|konsi|kaunsi)\b", low)
-    if not question:
+    since = bool(_CHANGED.search(msg) and _SINCE_VISIT.search(msg))  # "anything new since the last visit, labs..."
+    if not question and not since:
         return None
+    if _CHANGED.search(msg) and (_SINCE_VISIT.search(msg) or (len(low.split()) <= 7 and not _NAMES_A_THING.search(msg))):
+        return [{"tool": "lookup_chart", "args": {"topic": "changes"}}]
     if re.search(r"\ballerg", low):
         m = _ALLERGIC_TO.search(msg)
         term = (m.group(1) or m.group(2)).strip() if m else None
@@ -514,6 +566,14 @@ def _chart_write(clause):
 
 
 _SEP = re.compile(r"\s*(?:;|,|\band\s+then\b|\bthen\b|\band\b|\balso\b|&)\s*", re.I)
+
+
+def note_dictation(message):
+    """TASK-0018: the dictated text when the whole message is a note ("note: ...", "write a note that ..."), else None.
+    Everything after the prefix is the note's words (data), never further requests."""
+    msg = _clean(message or "")
+    m = _NOTE.match(msg) if msg else None
+    return m.group(1).strip() or None if m else None
 
 
 def parse(message):

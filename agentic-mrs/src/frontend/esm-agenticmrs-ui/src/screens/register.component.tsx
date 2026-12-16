@@ -5,7 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -19,6 +19,7 @@ import { Button, Card, kitStyles } from '../kit/primitives.component';
 import { Field, List, ListRow, Section, Segmented, Skeleton } from '../kit/collections.component';
 import { showToast } from '../kit/overlays.component';
 import { useOnline } from '../hooks/useOnline';
+import { exitFormTo } from '../hooks/useLeaveGuard';
 import AppShell from '../shell/app-shell.component';
 import { useShowButton } from '../shell/buttons';
 import { rememberPatient } from '../resources/patients.resource';
@@ -28,7 +29,8 @@ import {
   type PossibleMatch,
   type RegistrationInput,
   type Sex,
-  registerPatient,
+  createPatient,
+  reserveIdentifier,
   updatePersonDetails,
   useAutoIdOption,
   usePersonDetails,
@@ -36,6 +38,9 @@ import {
 } from '../resources/registration.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { httpStatus } from '../utils/errors';
+import { isSaveConflict, saveOnce } from '../utils/client-uuid';
+import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
+import { verifyPatient } from '../resources/verify.resource';
 import { useRevalidatePatient } from '../resources/revalidate';
 
 type DobMode = 'date' | 'age';
@@ -94,7 +99,7 @@ export function RegisterView({
   const [country, setCountry] = useState('');
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<'failed' | 'forbidden' | null>(null);
+  const [saveError, setSaveError] = useState<'failed' | 'forbidden' | 'conflict' | null>(null);
   const possible = matches(edit ? '' : given, edit ? '' : family);
 
   const today = dayjs(now).format('YYYY-MM-DD');
@@ -146,7 +151,7 @@ export function RegisterView({
         address: { address1, cityVillage: city, stateProvince: state, country },
       });
     } catch (err) {
-      setSaveError(httpStatus(err) === 403 ? 'forbidden' : 'failed');
+      setSaveError(httpStatus(err) === 403 ? 'forbidden' : isSaveConflict(err) ? 'conflict' : 'failed');
       setSaving(false);
     }
   };
@@ -370,7 +375,7 @@ export function RegisterView({
       }
       actionBar={
         <BottomActionBar note={reason} noteLevel="info">
-          <Button variant="ghost" onClick={() => navigate(backTo)} disabled={saving}>
+          <Button variant="ghost" onClick={() => exitFormTo(navigate, backTo)} disabled={saving}>
             {t('cancel', 'Cancel')}
           </Button>
           <Button variant="primary" onClick={submit} disabled={saving || !ready || (!entered && !touched)}>
@@ -390,7 +395,12 @@ export function RegisterView({
           level="critical"
           role="alert"
           title={
-            saveError === 'forbidden'
+            saveError === 'conflict'
+              ? t(
+                  'registerConflict',
+                  'Patient not registered. The server could not confirm it, so it was not sent again. Search for the patient first, then tap Register patient to try once more.',
+                )
+              : saveError === 'forbidden'
               ? edit
                 ? t(
                     'noEditPatientAccess',
@@ -428,6 +438,12 @@ export default function RegisterScreen() {
   const typeUuid = config.registration?.identifierTypeUuid ?? '';
   const auto = useAutoIdOption(typeUuid);
   const location = session?.sessionLocation?.uuid;
+  // TASK-0052 (ADR 0014): one patient uuid (= person uuid) per registration, and the ID idgen gave on the first try, kept
+  // for every retry (each idgen ask uses a number up). The uuid is renewed after a confirmed save or a conflict; the ID
+  // only after a confirmed save.
+  const [patientUuid, renewUuid, uuids] = useClientUuid();
+  const reservedId = useRef<string | undefined>(undefined);
+  const outcome = useSaveOutcomeCopy();
   if (!show('patient.register')) {
     return (
       <AppShell
@@ -453,25 +469,66 @@ export default function RegisterScreen() {
       initialName={params.get('name') ?? undefined}
       matches={usePossibleMatches}
       onRegister={async (input) => {
-        const p = await registerPatient({
+        const edited = uuids.editedSinceFirstTry(input);
+        reservedId.current ??= await reserveIdentifier(auto.data!);
+        const identifier = reservedId.current;
+        const args = {
           input,
           auto: auto.data!,
           locationUuid: location!,
           phoneAttributeTypeUuid: config.patientDetails?.phoneAttributeTypeUuid ?? '',
-        });
-        rememberPatient({
-          uuid: p.uuid,
-          name: `${input.givenName} ${input.familyName}`.trim(),
-          gender: input.sex,
-          identifier: p.identifier,
-        });
-        showToast(
-          t('patientRegistered', 'Patient registered: {{id}}', {
-            id: p.identifier,
-            interpolation: { escapeValue: false },
-          }),
-        );
-        navigate(`/patient/${p.uuid}/summary`);
+          identifier,
+          uuid: patientUuid,
+        };
+        let result: Awaited<ReturnType<typeof saveOnce>>;
+        try {
+          result = await saveOnce({
+            uuid: patientUuid,
+            post: () => createPatient(args),
+            verify: verifyPatient,
+            // the read-back must carry the ID this form reserved: else the uuid belongs to someone else
+            sameRecord: (r) => Boolean(r?.identifiers?.some((i) => i.identifier === identifier)),
+          });
+        } catch (e) {
+          if (isSaveConflict(e)) {
+            renewUuid(); // the reserved ID is still unused: kept for the next tap
+          }
+          throw e;
+        }
+        renewUuid();
+        reservedId.current = undefined;
+        const p = { uuid: patientUuid, identifier };
+        if (!(result.outcome === 'already-saved' && edited)) {
+          // (after an edit the server has the first version's name: the recent list reads it from the chart instead)
+          rememberPatient({
+            uuid: p.uuid,
+            name: `${input.givenName} ${input.familyName}`.trim(),
+            gender: input.sex,
+            identifier: p.identifier,
+          });
+        }
+        // TASK-0052: an earlier try that reached the server is the same registration (same ID); if the form was edited
+        // since, only the first version is on the server: say so; the summary below is that saved record
+        // BUG-0099: an unedited retry that found the first save says so (copy guide §3.1) and keeps the ID in view
+        if (result.outcome === 'already-saved' && !edited) {
+          showToast(
+            t('registeredFirstTry', 'Saved. It reached the server the first time. ID {{id}}', {
+              id: p.identifier,
+              interpolation: { escapeValue: false },
+            }),
+          );
+        } else {
+          outcome.announce(
+            result.outcome === 'already-saved' && edited ? 'already-saved' : 'saved',
+            edited,
+            t('patientRegistered', 'Patient registered: {{id}}', {
+              id: p.identifier,
+              interpolation: { escapeValue: false },
+            }),
+          );
+        }
+        // BUG-0075: replace the register form's entry, so Back never reopens an empty form (a duplicate registration)
+        navigate(`/patient/${p.uuid}/summary`, { replace: true });
       }}
     />
   );
@@ -544,7 +601,8 @@ export function EditPatientScreen({ patientUuid }: { patientUuid: string }) {
         const writes = await updatePersonDetails(details.data!, input);
         void revalidate(patientUuid);
         showToast(writes ? t('patientDetailsSaved', 'Patient details saved.') : t('noChanges', 'No changes to save.'));
-        navigate(summary);
+        // BUG-0075: step back over the edit form's entry (Back must not reopen the form)
+        exitFormTo(navigate, summary);
       }}
     />
   );

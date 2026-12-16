@@ -83,7 +83,9 @@ describe('Assistant sheet', () => {
   it('patient context: patient name as context and patient chips; "Add a note…" fills the input', async () => {
     const dialog = await setup({ client: client({ source: 'llm', reply: '', actions: [] }) }, `/patient/${P1}/summary`);
     expect(within(dialog).getByText('Asha Example')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Record BP 120/80, pulse 72' })).toBeInTheDocument();
+    // TASK-0038 #2: no numbers in any chip; "Record vitals" opens the form
+    expect(within(dialog).getByRole('button', { name: 'Record vitals' })).toBeInTheDocument();
+    expect(within(dialog).getAllByRole('button').filter((b) => b.className.includes('chip') && /\d/.test(b.textContent ?? ''))).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add a note…' }));
     expect(within(dialog).getByLabelText('Ask the assistant')).toHaveValue('Add a note: ');
   });
@@ -136,7 +138,7 @@ describe('Assistant sheet', () => {
     await userEvent.type(within(dialog).getByLabelText('Ask the assistant'), 'bp 120/80{Enter}');
     const card = await within(dialog).findByRole('group', { name: 'Record vitals (review): BP 120/80' });
     expect(card).toHaveAttribute('data-tier', 'review');
-    expect(within(card).getByText('Draft · you review and save')).toBeInTheDocument();
+    expect(within(card).getByText('Draft · opens for review')).toBeInTheDocument();
     await userEvent.click(within(card).getByRole('button', { name: 'Review vitals' }));
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(`/patient/${P1}/vitals`));
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);

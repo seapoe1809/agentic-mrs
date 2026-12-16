@@ -5,7 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useLocation, useNavigate } from 'react-router-dom';
 import classNames from 'classnames';
@@ -14,12 +14,13 @@ import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Button, initials, kitStyles } from '../kit/primitives.component';
 import { SwitchRow } from '../kit/collections.component';
-import { GlassMenu, MenuItem, MenuSeparator, ToastHost } from '../kit/overlays.component';
+import { GlassMenu, MenuItem, MenuNote, MenuSeparator, SheetSkeleton, ToastHost } from '../kit/overlays.component';
 import OfflineBanner from '../components/offline-banner.component';
+import { SectionError } from '../components/section.component';
 import { useOnline } from '../hooks/useOnline';
-import AssistantSheet from '../assistant/assistant-sheet.component';
 import { uiStore, useUiStore } from '../assistant/assistant-store';
-import { contextFromPath } from '../assistant/contract';
+import { lazyPart, prefetchPartWhenIdle } from './lazy-part';
+import { contextFromPath } from '../assistant/screens';
 import {
   AssistantIcon,
   BackIcon,
@@ -29,6 +30,7 @@ import {
   NotesIcon,
   OrdersIcon,
   PatientsIcon,
+  QueueIcon,
   ResultsIcon,
   SummaryIcon,
   TasksIcon,
@@ -39,11 +41,13 @@ import NavDrawer from './nav-drawer.component';
 import { openFullSystem } from './desktop-links';
 import { hasMessagingKey, useUnreadCount } from '../messages/unread';
 import { useShellPath } from './shell-path';
+import { goUpTo, useHistoryTrail } from '../hooks/useLeaveGuard';
 import { applyTheme, useThemePreference } from './theme';
 import styles from './shell.scss';
 import { useShowButton } from './buttons';
+import { useAppAccess, useEntryLabel } from './app-access';
 
-export type TabKey = 'today' | 'patients' | 'tasks' | 'more';
+export type TabKey = 'today' | 'patients' | 'queue' | 'tasks' | 'more';
 
 interface AppShellProps {
   title: string;
@@ -63,6 +67,29 @@ interface AppShellProps {
   /** Replaces the default offline banner (e.g. with "showing data saved at 09:42"). */
   offlineBanner?: React.ReactNode;
   children: React.ReactNode;
+}
+
+/**
+ * TASK-0038 #4: a screen that shows the patient banner registers it here; the app bar then drops its `crumb` (the
+ * banner is the identity line: no second, cut-off copy of the name above the title). One rule for every chart screen.
+ */
+const BannerContext = createContext<(delta: number) => void>(() => undefined);
+export function usePatientBannerPresent() {
+  const register = useContext(BannerContext);
+  useLayoutEffect(() => {
+    register(1);
+    return () => register(-1);
+  }, [register]);
+}
+
+/** Large text (TASK-0038 #3): ResizeObserver when there is one (not in jsdom). */
+function observe(els: Array<Element | null | undefined>, cb: () => void): () => void {
+  if (typeof ResizeObserver === 'undefined') {
+    return () => undefined;
+  }
+  const ro = new ResizeObserver(() => cb());
+  els.forEach((el) => el && ro.observe(el));
+  return () => ro.disconnect();
 }
 
 /** Keeps <html> marked while the shell is mounted, and the O3 nav height in a CSS var (0 on phones). */
@@ -98,7 +125,7 @@ function MenuButton() {
       type="button"
       className={styles.me}
       aria-label={
-        unread ? t('openMenuUnread', 'Menu, {{count}} unread messages', { count: unread }) : t('openMenu', 'Menu')
+        unread ? t('openMenuUnread', 'Menu, {{count}} unread messages', { defaultValue_one: 'Menu, {{count}} unread message', count: unread }) : t('openMenu', 'Menu')
       }
       aria-haspopup="dialog"
       aria-expanded={drawerOpen}
@@ -128,6 +155,46 @@ function Messaging() {
 }
 
 /**
+ * TASK-0056: the assistant sheet's code (the sheet, local rules, chart context, its medicine and list helpers) was in
+ * the chunk every phone screen downloads first (~1/3 of it). Now it comes when the assistant is first opened, or in
+ * idle time ASSISTANT_PREFETCH_MS after the shell mounts (and with the chart screens' prefetch once a chart has loaded,
+ * root.component.tsx), so a first tap rarely waits. While it downloads the sheet's frame shows, busy.
+ */
+export const assistantPart = lazyPart(() => import('../assistant/assistant-sheet.component'));
+export const ASSISTANT_PREFETCH_MS = 15000;
+function LazyAssistantSheet() {
+  const { t } = useTranslation();
+  const { assistantOpen } = useUiStore();
+  // mounted from its first opening on (the sheet keeps its own state between openings, as before)
+  const [wanted, setWanted] = useState(assistantOpen);
+  if (assistantOpen && !wanted) {
+    setWanted(true);
+  }
+  useEffect(() => prefetchPartWhenIdle(assistantPart, ASSISTANT_PREFETCH_MS), []);
+  if (!wanted) {
+    return null;
+  }
+  const frame = (failed?: React.ReactNode) =>
+    assistantOpen ? (
+      <SheetSkeleton
+        onClose={() => uiStore.closeAssistant()}
+        full
+        // not the real sheet's name: "Assistant" (screen readers and tests) is the sheet that can be used
+        title={t('assistOpening', 'Opening the assistant…')}
+        label={t('assistLoading', 'Opening the assistant')}
+        failed={failed}
+      />
+    ) : null;
+  return (
+    <assistantPart.Part
+      props={{}}
+      loading={frame()}
+      failed={(retry) => frame(<SectionError message={t('assistLoadFailed', "The assistant didn't open. Check your connection and try again.")} onRetry={retry} />)}
+    />
+  );
+}
+
+/**
  * Glass app bar. App screens: [Menu] title [Account]. Patient screens keep Back on the left (thumb-reach
  * "up" stays where people expect it) and the Menu takes the account avatar's place on the right; the
  * account items (theme, settings) are in the menu and on More (docs/design/screens/navigation.md).
@@ -143,6 +210,10 @@ export function AppBar({ title, crumb, back }: Pick<AppShellProps, 'title' | 'cr
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-color-scheme: dark)').matches);
   const person = session?.user?.person?.display ?? session?.user?.display ?? '';
+  const access = useAppAccess();
+  // BUG-0044: O3's desktop sends a session without user.person to its sign-in page (the role can't read People, so
+  // the session leaves the person out). In limited mode that is a dead end: no "Full system", one plain line instead.
+  const desktopBlocked = access.mode === 'limited' && Boolean(session?.authenticated) && !session?.user?.person;
   return (
     <header className={classNames(styles.appbar, styles.appbarLead)}>
       {back ? (
@@ -154,8 +225,11 @@ export function AppBar({ title, crumb, back }: Pick<AppShellProps, 'title' | 'cr
               back.onBack();
             } else if (back.to === -1 && window.history.state?.idx > 0) {
               navigate(-1);
+            } else if (back.to === -1) {
+              navigate(back.fallback ?? '/today');
             } else {
-              navigate(back.to === -1 ? (back.fallback ?? '/today') : back.to);
+              // BUG-0083: "Back to <parent>" steps back when the parent is the previous entry (no push)
+              goUpTo(navigate, back.to);
             }
           }}
           aria-label={back.label}
@@ -167,6 +241,7 @@ export function AppBar({ title, crumb, back }: Pick<AppShellProps, 'title' | 'cr
       )}
       <div className={styles.titles}>
         {crumb ? <span className={styles.crumb}>{crumb}</span> : null}
+        {/* TASK-0038 #3: the title wraps to 2 lines at large text instead of ending in "…" */}
         <h1>{title}</h1>
       </div>
       {back ? (
@@ -204,18 +279,27 @@ export function AppBar({ title, crumb, back }: Pick<AppShellProps, 'title' | 'cr
                 {t('settingsAndAccount', 'Settings and account')}
               </MenuItem>
               {/* TASK-0028: the one way from the phone to the desktop (top-right menu). */}
-              <MenuItem
-                onClick={() => {
-                  close();
-                  openFullSystem();
-                }}
-              >
-                {t('fullSystem', 'Full system')}
-                <span className={styles.menuItemEnd} aria-hidden="true">
-                  <ExternalIcon />
-                </span>
-                <span className={kitStyles.srOnly}>{t('opensDesktopShort', '(full desktop view)')}</span>
-              </MenuItem>
+              {desktopBlocked ? (
+                <MenuNote>
+                  {t(
+                    'fullSystemNeedsProfile',
+                    'Full system needs a staff profile on your account. Ask your clinic admin.',
+                  )}
+                </MenuNote>
+              ) : (
+                <MenuItem
+                  onClick={() => {
+                    close();
+                    openFullSystem();
+                  }}
+                >
+                  {t('fullSystem', 'Full system')}
+                  <span className={styles.menuItemEnd} aria-hidden="true">
+                    <ExternalIcon />
+                  </span>
+                  <span className={kitStyles.srOnly}>{t('opensDesktopShort', '(full desktop view)')}</span>
+                </MenuItem>
+              )}
             </>
           )}
         </GlassMenu>
@@ -227,6 +311,8 @@ export function AppBar({ title, crumb, back }: Pick<AppShellProps, 'title' | 'cr
 const TABS: Array<{ key: TabKey; path: string; Icon: React.ComponentType }> = [
   { key: 'today', path: '/today', Icon: TodayIcon },
   { key: 'patients', path: '/patients', Icon: PatientsIcon },
+  // BUG-0079: the nurse's and physician's worklist on the bar (thumb zone): Queue -> Call in = 2 taps, no top-left menu
+  { key: 'queue', path: '/queue', Icon: QueueIcon },
   { key: 'tasks', path: '/tasks', Icon: TasksIcon },
   { key: 'more', path: '/more', Icon: MoreIcon },
 ];
@@ -255,7 +341,7 @@ interface BarItem {
 
 /**
  * Glass segmented bottom bar with a sliding indicator (Smoother .seg). Two sets (TASK-0013):
- * app screens  Today · Patients · [Assistant] · Tasks · More
+ * app screens  Today · Patients · Queue · [Assistant] · Tasks · More (Queue: button queue.callIn, BUG-0079)
  * patient      Summary · Vitals · Results · [Assistant] · Orders · Notes (TASK-0022; Bill is in the menu)
  * The Assistant is the centre terracotta pill and opens the chat sheet; the rest are links.
  */
@@ -269,17 +355,31 @@ export function TabBar() {
   const [ind, setInd] = useState<{ x: number; w: number } | null>(null);
   const { patientUuid } = contextFromPath(pathname);
   const showButton = useShowButton();
-  const withAssistant = config?.assistant?.enabled !== false && showButton('assistant.open');
+  const access = useAppAccess();
+  const entryLabel = useEntryLabel();
+  const limited = access.mode === 'limited' ? access.entry : undefined;
+  // L-12: limited mode has no Assistant (its tools read patients the user cannot read)
+  const withAssistant = !limited && config?.assistant?.enabled !== false && showButton('assistant.open');
 
+  // BUG-0097: bottom-navigation labels are short single words that always show (Material 3 navigation bar, Apple HIG
+  // tab bars). "Assistant" did not fit a 54-56 px slot in the six-item bars, so the visible word is "Ask"; the button's
+  // accessible name starts with it ("Ask the assistant", WCAG 2.5.3 label in name). Owner review: DEFERRED.md.
   const assistant: BarItem = {
     key: 'assistant',
-    label: t('assistant', 'Assistant'),
+    label: t('tabAsk', 'Ask'),
     Icon: AssistantIcon,
     assistant: true,
   };
   let items: Array<BarItem>;
   let current: string | null;
-  if (patientUuid) {
+  if (limited) {
+    // L-12 limited mode (e.g. pharmacist): the entry screen + More, nothing that needs patient read access
+    items = [
+      { key: limited.key, label: entryLabel(limited.key), path: limited.path, Icon: OrdersIcon },
+      { key: 'more', label: t('tabMore', 'More'), path: '/more', Icon: MoreIcon },
+    ];
+    current = items.find((x) => pathname === x.path || pathname.startsWith(`${x.path}/`))?.key ?? null;
+  } else if (patientUuid) {
     const labels: Record<PatientTab, string> = {
       summary: t('tabSummary', 'Summary'),
       vitals: t('tabVitals', 'Vitals'),
@@ -297,10 +397,16 @@ export function TabBar() {
     const labels: Record<TabKey, string> = {
       today: t('tabToday', 'Today'),
       patients: t('tabPatients', 'Patients'),
+      queue: t('queueTitle', 'Queue'),
       tasks: t('tabTasks', 'Tasks'),
       more: t('tabMore', 'More'),
     };
-    items = TABS.map(({ key, path, Icon }) => ({ key, label: labels[key], path, Icon }));
+    items = TABS.filter(({ key }) => key !== 'queue' || showButton('queue.callIn')).map(({ key, path, Icon }) => ({
+      key,
+      label: labels[key],
+      path,
+      Icon,
+    }));
     current = activeTab(pathname);
   }
   if (withAssistant) {
@@ -308,22 +414,42 @@ export function TabBar() {
     items = [...items.slice(0, mid), assistant, ...items.slice(mid)];
   }
 
+  // TASK-0038 #3: when any label is wider than its slot (large text / text zoom), the bar shows icons only and keeps
+  // the words as the links' accessible names (iOS/Android large-text tab bar pattern); the screen title says where you are.
+  const [iconsOnly, setIconsOnly] = useState(false);
   useLayoutEffect(() => {
-    const place = () => {
-      const el = seg.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    const root = seg.current;
+    if (!root) {
+      return;
+    }
+    const measure = () => {
+      const btns = Array.from(root.querySelectorAll<HTMLElement>('[data-seg-item]'));
+      const over = btns.some((b) => {
+        const label = b.querySelector<HTMLElement>('[data-seg-label]');
+        return label ? label.scrollWidth > b.clientWidth - 2 : false;
+      });
+      setIconsOnly(over);
+      const el = root.querySelector<HTMLElement>('[aria-current="page"]');
       setInd(el ? { x: el.offsetLeft, w: el.offsetWidth } : null);
     };
-    place();
-    window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
-  }, [current, patientUuid]);
+    measure();
+    const stop = observe([root, ...Array.from(root.querySelectorAll('[data-seg-label]'))], measure);
+    window.addEventListener('resize', measure);
+    return () => {
+      stop();
+      window.removeEventListener('resize', measure);
+    };
+  }, [current, patientUuid, items.length]);
 
   const base = `${window.getOpenmrsSpaBase()}agenticmrs`;
   return (
     <nav
-      className={styles.tabbar}
-      aria-label={patientUuid ? t('patientNavigation', 'Patient navigation') : t('mainNavigation', 'Main navigation')}
-      data-variant={patientUuid ? 'patient' : 'app'}
+      className={classNames(styles.tabbar, { [styles.tabbarCompact]: items.length > 5 })}
+      aria-label={
+        patientUuid && !limited ? t('patientNavigation', 'Patient navigation') : t('mainNavigation', 'Main navigation')
+      }
+      data-variant={patientUuid && !limited ? 'patient' : limited ? 'limited' : 'app'}
+      data-fit={iconsOnly ? 'icons' : undefined}
     >
       <div className={classNames(styles.seg, { [styles.segCompact]: items.length > 5 })} ref={seg}>
         <span
@@ -337,14 +463,19 @@ export function TabBar() {
               key={key}
               type="button"
               className={classNames(styles.segBtn, styles.segAssist)}
+              aria-label={t('askAssistant', 'Ask the assistant')}
               aria-haspopup="dialog"
               aria-expanded={assistantOpen}
               onClick={() => uiStore.openAssistant()}
+              data-seg-item=""
             >
+              {/* TASK-0038 #9: accent icon only; the pill fills only while the assistant sheet is open */}
               <span className={styles.assistPill} aria-hidden="true">
                 <Icon />
               </span>
-              {label}
+              <span className={styles.segLabel} data-seg-label="">
+                {label}
+              </span>
             </button>
           ) : (
             <a
@@ -356,9 +487,12 @@ export function TabBar() {
                 e.preventDefault();
                 navigate(path!);
               }}
+              data-seg-item=""
             >
               <Icon />
-              {label}
+              <span className={styles.segLabel} data-seg-label="">
+                {label}
+              </span>
             </a>
           ),
         )}
@@ -370,8 +504,77 @@ export function TabBar() {
 /** Phone app shell: glass app bar, content, FAB, glass tab bar or action bar, toasts. */
 export default function AppShell({ title, crumb, back, fab, dock, actionBar, offlineBanner, children }: AppShellProps) {
   useShellChrome();
+  useHistoryTrail(useLocation().pathname);
   const online = useOnline();
   const main = useRef<HTMLElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const fabRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const [banners, setBanners] = useState(0);
+  const registerBanner = useCallback((d: number) => setBanners((n) => Math.max(0, n + d)), []);
+  // TASK-0038 #3: the content keeps clear of what is really there: app bar (title may wrap), bottom bar (may grow
+  // at large text) and FAB (bigger at large text); measured, so nothing ends up under them at scroll end.
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    const m = main.current;
+    if (!shell || !m) {
+      return;
+    }
+    const bar = shell.querySelector<HTMLElement>('header');
+    const bottom = shell.querySelector<HTMLElement>(':scope > nav, :scope > [data-testid="bottom-action-bar"]');
+    const measure = () => {
+      const base = parseFloat(getComputedStyle(shell).getPropertyValue('--appbar-h')) || 56;
+      const h = bar ? Math.ceil(bar.getBoundingClientRect().height) : 0;
+      if (h > base + 1) {
+        m.style.setProperty('--appbar-h', `${h}px`);
+      } else {
+        m.style.removeProperty('--appbar-h');
+      }
+      const bh = bottom ? Math.ceil(bottom.getBoundingClientRect().height) : 0;
+      if (bh) {
+        shell.style.setProperty('--amrs-bottom-real', `${bh}px`);
+      }
+      const fh = fabRef.current ? Math.ceil(fabRef.current.getBoundingClientRect().height) : 0;
+      if (fh) {
+        shell.style.setProperty('--amrs-fab-space', `${Math.max(104, fh + 56)}px`);
+      } else {
+        shell.style.removeProperty('--amrs-fab-space');
+      }
+      // BUG-0079: a dock of action buttons can wrap to 2-3 lines at large text; the last row stays clear of it
+      const dh = dockRef.current ? Math.ceil(dockRef.current.getBoundingClientRect().height) : 0;
+      if (dh) {
+        shell.style.setProperty('--amrs-dock-space', `${Math.max(120, dh + 40)}px`);
+      } else {
+        shell.style.removeProperty('--amrs-dock-space');
+      }
+    };
+    measure();
+    const stop = observe([bar, bottom, fabRef.current, dockRef.current], measure);
+    return () => {
+      stop();
+      m.style.removeProperty('--appbar-h');
+    };
+  }, [Boolean(fab), Boolean(actionBar), Boolean(dock)]);
+  // TASK-0038 #3: the extended FAB shrinks to its icon while scrolling down (Material extended-FAB pattern) and grows
+  // back on scroll up or near the top; the words stay its accessible name.
+  const [fabSmall, setFabSmall] = useState(false);
+  useEffect(() => {
+    if (!fab) {
+      return;
+    }
+    let last = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      if (y < 48 || y < last - 4) {
+        setFabSmall(false);
+      } else if (y > last + 4) {
+        setFabSmall(true);
+      }
+      last = y;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [Boolean(fab)]);
   const { pathname } = useLocation();
   useEffect(() => {
     window.scrollTo?.(0, 0);
@@ -390,27 +593,37 @@ export default function AppShell({ title, crumb, back, fab, dock, actionBar, off
   }, [inChart]);
   return (
     <>
-      <div className={styles.shell} data-amrs-shell-root="" data-amrs-chart={inChart ? '' : undefined}>
-        <AppBar title={title} crumb={crumb} back={back} />
-        <main
-          ref={main}
-          className={classNames(styles.screen, {
-            [styles.screenNoFab]: !fab && !dock && !actionBar,
-            [styles.screenDock]: dock,
-          })}
-          id="amrs-main"
-          tabIndex={-1}
-        >
-          {!online ? (offlineBanner ?? <OfflineBanner />) : null}
-          {children}
-        </main>
-        {fab ? <div className={styles.fab}>{fab}</div> : null}
-        {dock ? <div className={styles.dock}>{dock}</div> : null}
-        {actionBar ?? <TabBar />}
-      </div>
+      <BannerContext.Provider value={registerBanner}>
+        <div className={styles.shell} data-amrs-shell-root="" data-amrs-chart={inChart ? '' : undefined} ref={shellRef}>
+          <AppBar title={title} crumb={banners > 0 ? undefined : crumb} back={back} />
+          <main
+            ref={main}
+            className={classNames(styles.screen, {
+              [styles.screenNoFab]: !fab && !dock && !actionBar,
+              [styles.screenDock]: dock,
+            })}
+            id="amrs-main"
+            tabIndex={-1}
+          >
+            {!online ? (offlineBanner ?? <OfflineBanner />) : null}
+            {children}
+          </main>
+          {fab ? (
+            <div className={styles.fab} ref={fabRef} data-small={fabSmall ? '' : undefined}>
+              {fab}
+            </div>
+          ) : null}
+          {dock ? (
+            <div className={styles.dock} ref={dockRef}>
+              {dock}
+            </div>
+          ) : null}
+          {actionBar ?? <TabBar />}
+        </div>
+      </BannerContext.Provider>
       <NavDrawer />
       <Messaging />
-      <AssistantSheet />
+      <LazyAssistantSheet />
       <ToastHost />
     </>
   );

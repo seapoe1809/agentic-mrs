@@ -49,7 +49,7 @@ describe('Today', () => {
     expect(screen.getByRole('region', { name: 'Patients today' })).toHaveTextContent('7');
     expect(screen.getByRole('img', { name: /Visits per day, last 7 days/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '2 waiting. Show waiting patients.' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '1 critical results in the last 72 h. Open tasks.' })).toHaveTextContent(
+    expect(screen.getByRole('button', { name: '1 critical result in the last 72 h. Open tasks.' })).toHaveTextContent(
       '1 patient',
     );
     expect(screen.getAllByRole('listitem')).toHaveLength(7);

@@ -22,20 +22,46 @@
  * Every selector starts with :root so the O3 build's CarbonCssGuard accepts it.
  */
 
+/* TASK-0056: each family is split by script (unicode-range): a phone downloads the Latin file only, and the
+   Latin-extended one only when a name with such a letter is on screen. Axes cut to what the CSS uses
+   (fonts/README.md, tools/subset-fonts.py): Fraunces 500-600, opsz 24-72, SOFT 100; Inter 400-700 at text opsz.
+   Devanagari and other Indic scripts are not in these files: they use the system fonts in --font-sans. */
 @font-face {
   font-family: 'Fraunces';
-  src: url('./fonts/Fraunces-VF.woff2') format('woff2-variations'), url('./fonts/Fraunces-VF.woff2') format('woff2');
-  font-weight: 400 700;
+  src: url('./fonts/Fraunces-latin.woff2') format('woff2-variations'), url('./fonts/Fraunces-latin.woff2') format('woff2');
+  font-weight: 500 600;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2070-209F, U+20A0-20CF,
+    U+2122, U+2190-2199, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Fraunces';
+  src: url('./fonts/Fraunces-latin-ext.woff2') format('woff2-variations'), url('./fonts/Fraunces-latin-ext.woff2') format('woff2');
+  font-weight: 500 600;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-024F, U+1E00-1EFF;
 }
 
 @font-face {
   font-family: 'Inter';
-  src: url('./fonts/Inter-VF.woff2') format('woff2-variations'), url('./fonts/Inter-VF.woff2') format('woff2');
-  font-weight: 100 900;
+  src: url('./fonts/Inter-latin.woff2') format('woff2-variations'), url('./fonts/Inter-latin.woff2') format('woff2');
+  font-weight: 400 700;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2070-209F, U+20A0-20CF,
+    U+2122, U+2190-2199, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('./fonts/Inter-latin-ext.woff2') format('woff2-variations'), url('./fonts/Inter-latin-ext.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-024F, U+1E00-1EFF;
 }
 
 :root {

@@ -1,0 +1,91 @@
+--- a/gen_catalog.py	2026-12-15 19:32:04.267132457 -0500
++++ b/gen_catalog.py	2026-12-15 19:32:04.277256366 -0500
+@@ -45,7 +45,8 @@
+     ap.add_argument("--container", default="agenticmrs-db-1")
+     ap.add_argument("--schema", default="openmrs")
+     a = ap.parse_args()
+-    seed = yaml.safe_load(open(os.path.join(HERE, "seed-tables.yaml")))["tables"]
++    seed_doc = yaml.safe_load(open(os.path.join(HERE, "seed-tables.yaml")))
++    seed, policy, review = seed_doc["tables"], seed_doc.get("retention_policy") or {}, seed_doc.get("review") or {}
+     names = ",".join("'%s'" % t for t in seed)
+     s = a.schema
+     cols = query(a.container, f"select table_name, column_name, column_type, is_nullable, column_key from information_schema.columns "
+@@ -54,7 +55,7 @@
+                              f"where table_schema='{s}' and table_name in ({names}) and referenced_table_name is not null")
+     idx = query(a.container, f"select table_name, index_name, column_name from information_schema.statistics "
+                              f"where table_schema='{s}' and table_name in ({names}) order by table_name, index_name, seq_in_index")
+-    rows = dict(query(a.container, f"select table_name, table_rows from information_schema.tables where table_schema='{s}' and table_name in ({names})"))
++    rows = {t: (0 if r == "NULL" else r) for t, r in query(a.container, f"select table_name, table_rows from information_schema.tables where table_schema='{s}' and table_name in ({names})")}
+     fk = {(t, c): f"{rt}.{rc}" for t, c, rt, rc in fks}
+     ix = {}
+     for t, i, c in idx:
+@@ -63,6 +64,7 @@
+     for t, c, typ, nul, key in cols:
+         by_table.setdefault(t, []).append((c, typ, nul, key))
+     missing = [t for t in seed if t not in by_table]
++    bad_overrides, n_reviewed = [], 0
+     tables = []
+     for t in sorted(seed):
+         if t not in by_table:
+@@ -74,14 +76,19 @@
+             "owning_module": ann["module"],
+             "classification": cls,
+             "source_system": ann.get("source", "openmrs"),
+-            "retention": "TBD (TASK-0003, per policy)",
++            "retention": ann.get("retention") or (policy.get("class_default") or {}).get(cls, "TBD (TASK-0003, per policy)"),
+             "migration_id": ann.get("migration") or ("core liquibase" if ann["module"] == "openmrs-core" else f"{ann['module']} module liquibase"),
+             "status": "seeded",  # seeded = generated + table-level classification (TASK-0014); reviewed = TASK-0003 per-column sign-off
+             "approx_rows_dev": int(rows.get(t, 0) or 0),
+             "relationships": sorted({fk[(t, c)].split(".")[0] for c, *_ in by_table[t] if (t, c) in fk}),
+         }
++        overrides = ann.get("columns") or {}
++        if cls in (review.get("classes") or []) or overrides:
++            entry["status"], entry["review"] = "reviewed", review.get("by", "TASK-0003")
++            n_reviewed += 1
+         if ann.get("notes"):
+             entry["notes"] = ann["notes"]
++        bad_overrides += [f"{t}.{c}" for c in overrides if c not in {r[0] for r in by_table[t]}]
+         entry["columns"] = []
+         for c, typ, nul, key in by_table[t]:
+             col = FlowCol({"column": c, "type": typ, "pk": key == "PRI", "nullable": nul == "YES"})
+@@ -89,7 +96,11 @@
+                 col["fk"] = fk[(t, c)]
+             if (t, c) in ix:
+                 col["indexes"] = ix[(t, c)]
+-            if c in AUDIT_COLS:
++            if c in overrides:
++                col["classification"], col["classified_by"] = overrides[c]["class"], "review:TASK-0003"
++                if overrides[c].get("note"):
++                    col["notes"] = overrides[c]["note"]
++            elif c in AUDIT_COLS:
+                 col["classification"], col["classified_by"] = "OPERATIONAL", "rule:audit-column"
+             else:
+                 col["classification"], col["classified_by"] = cls, "table-default"
+@@ -100,21 +111,24 @@
+         "# information_schema + docs/schema/tools/seed-tables.yaml. Do not hand-edit columns; edit the seed and regenerate.\n"
+         "# classification: PHI | PII | FINANCIAL | REFERENCE | OPERATIONAL\n"
+         "# status: seeded = columns generated + table-level classification (TASK-0014); reviewed = per-column human review (TASK-0003)\n"
+-        "# Coverage: only the tables touched by docs/schema/connections.yaml so far; the remaining tables are TASK-0003.\n"
++        "# Coverage: every base table in the dev DB (TASK-0003). retention = DRAFT code, defined in retention_policy (ADR 0011).\n"
+     )
+     doc = {
+         "version": 1,
+         "generated": datetime.date.today().isoformat(),
+         "source": {"db": f"{s} (dev, MariaDB, synthetic data)", "generator": "docs/schema/tools/gen_catalog.py"},
+-        "coverage": {"tables_catalogued": len(tables), "status_seeded": len(tables), "status_reviewed": 0,
++        "coverage": {"tables_catalogued": len(tables), "status_seeded": len(tables) - n_reviewed, "status_reviewed": n_reviewed,
+                      "tables_in_db": int(query(a.container, f"select count(*) from information_schema.tables where table_schema='{s}'")[0][0])},
++        "retention_policy": policy,
+         "tables": tables,
+     }
+     with open(CATALOG, "w", encoding="utf-8") as f:
+         f.write(header)
+         yaml.dump(doc, f, Dumper=Dumper, sort_keys=False, allow_unicode=True, width=400)
+     print(f"catalog: {len(tables)} tables written; not in DB: {missing or 'none'}")
+-    return 1 if missing else 0
++    if bad_overrides:
++        print(f"column overrides not in DB: {bad_overrides}")
++    return 1 if missing or bad_overrides else 0
+ 
+ 
+ if __name__ == "__main__":

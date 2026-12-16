@@ -21,6 +21,12 @@
   padding: 6px;
 }
 
+// BUG-0087: loading placeholder = three rows of the real row geometry (same gap as the card)
+.skeletonRows {
+  display: grid;
+  gap: 6px;
+}
+
 .subheading {
   @include t.amrs-body-clinical;
   font-weight: 600;
@@ -116,7 +122,9 @@
   @include t.amrs-label;
   color: var(--row-ink);
   font-weight: 700;
-  line-height: 18px;
+  // BUG-0098: 18 px at default size (12 px font), grows with the text (was a fixed 18 px: the "ALLERGY ALERT" kicker's
+  // lines touched at 200 %)
+  line-height: max(18px, 1.5em);
 }
 .rowAction {
   align-self: start;
@@ -144,4 +152,18 @@
 }
 .reactions {
   color: var(--ink);
+}
+
+/* TASK-0039 #5: Acknowledge on a critical row, acknowledged lines */
+.ackAction {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.ackedList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
 }

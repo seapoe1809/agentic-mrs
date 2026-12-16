@@ -114,8 +114,9 @@ describe('Wards and beds (TASK-0026 P8)', () => {
     expect(beds.map((b) => b.number)).toEqual(['2', '10']);
     expect(inpatients[1]).toMatchObject({ patientName: 'Ben Example', patientId: 'TEST-2', request: { type: 'TRANSFER', to: 'Ward 2' } });
     expect(requests[0]).toMatchObject({ type: 'ADMIT', fromName: 'Outpatient Clinic', toUuid: 'w1', requestedBy: 'Dr Test', visitUuid: 'v3' });
-    expect(adtSupport(config)).toEqual({ admit: true, discharge: true, transfer: true });
-    expect(adtSupport(mapEmrConfig({ admissionEncounterType: { uuid: 'a' } }))).toEqual({ admit: false, discharge: false, transfer: false });
+    // TASK-0042 #7: `request` (admission request from the chart) needs admissionLocationConcept, absent in this fixture
+    expect(adtSupport(config)).toEqual({ admit: true, discharge: true, transfer: true, request: false });
+    expect(adtSupport(mapEmrConfig({ admissionEncounterType: { uuid: 'a' } }))).toEqual({ admit: false, discharge: false, transfer: false, request: false });
     expect(buildAdmitBody(requests[0], 'w1', config, { providerUuid: 'prov' })).toEqual({
       patient: 'p3',
       encounterType: 'adm',

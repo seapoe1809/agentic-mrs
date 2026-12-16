@@ -5,8 +5,13 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { saveOnceAndRenew } from '../utils/client-uuid';
+import { useKeyedClientUuids, useSaveOutcomeCopy } from '../hooks/useClientUuid';
+import { ownedBy, verifyEnrolment } from '../resources/verify.resource';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
+import { useConfig } from '@openmrs/esm-framework';
+import type { AgenticConfig } from '../config-schema';
 import { usePatient, useSession } from '../utils/server-text';
 import { AlertBadge } from '../components/alert.component';
 import type { BannerPatient } from '../components/patient-banner-compact.component';
@@ -31,6 +36,7 @@ import {
   changeProgramState,
   completeEnrolment,
   enrolInProgram,
+  hiddenProgramUuids,
   nextStates,
   usePatientEnrolments,
   usePrograms,
@@ -45,9 +51,10 @@ import {
   toSaveError,
 } from '../patient-summary/edit-common';
 import { formatDisplayDate } from '../utils/format';
+import { formatCalendarDate } from '../utils/calendar-date';
 import editStyles from '../patient-summary/summary-edit.scss';
 
-const day = (iso: string | undefined) => formatDisplayDate(datePart(iso));
+const day = (iso: string | undefined) => formatCalendarDate(iso);
 
 function useDateWords() {
   const { t } = useTranslation();
@@ -94,6 +101,7 @@ export function EnrolSheet({
   locationName,
   onEnrol,
   now,
+  hidden = [],
 }: {
   open: boolean;
   onClose: () => void;
@@ -103,6 +111,8 @@ export function EnrolSheet({
   locationName?: string;
   onEnrol: (i: EnrolInput) => Promise<void>;
   now?: Date;
+  /** TASK-0041 #10: program uuids never offered (episode / care-plan programs + config programs.hidden). */
+  hidden?: Array<string>;
 }) {
   const { t } = useTranslation();
   const words = useDateWords();
@@ -123,7 +133,7 @@ export function EnrolSheet({
     }
   }, [open, today, setError]);
 
-  const options = programs.data ? availablePrograms(programs.data, enrolments) : undefined;
+  const options = programs.data ? availablePrograms(programs.data, enrolments, hidden) : undefined;
   const program = options?.find((p) => p.uuid === programUuid);
   const dp = dateProblem(date, { max: today });
   const submit = () => {
@@ -420,6 +430,8 @@ export interface ProgramsViewProps {
   onComplete: (e: EnrolmentRow, date: string) => Promise<void>;
   onChangeState: (e: EnrolmentRow, stateUuid: string, date: string) => Promise<void>;
   now?: Date;
+  /** TASK-0041 #10: programs hidden from Enrol. */
+  hiddenPrograms?: Array<string>;
 }
 
 /**
@@ -440,6 +452,7 @@ export function ProgramsView({
   onComplete,
   onChangeState,
   now,
+  hiddenPrograms,
 }: ProgramsViewProps) {
   const { t } = useTranslation();
   const [enrolling, setEnrolling] = useState(false);
@@ -571,6 +584,7 @@ export function ProgramsView({
         locationName={locationName}
         onEnrol={onEnrol}
         now={now}
+        hidden={hiddenPrograms}
       />
       <CompleteSheet enrolment={completing} onClose={() => setCompleting(null)} online={online} onComplete={onComplete} now={now} />
       <StateSheet enrolment={changing} onClose={() => setChanging(null)} online={online} onChange={onChangeState} now={now} />
@@ -582,10 +596,14 @@ export default function ProgramsScreen({ patientUuid }: { patientUuid: string })
   const { t } = useTranslation();
   const { patient, isLoading } = usePatient(patientUuid);
   const session = useSession();
+  const config = useConfig<AgenticConfig>();
   const online = useOnline();
   const show = useShowButton();
   const revalidate = useRevalidatePatient();
   const enrolments = usePatientEnrolments(patientUuid);
+  // TASK-0052 (ADR 0014): one enrolment uuid per program being enrolled in, the same on every retry
+  const enrolIds = useKeyedClientUuids(patientUuid);
+  const outcome = useSaveOutcomeCopy();
   const after = async (msg: string) => {
     await revalidate(patientUuid);
     showToast(msg);
@@ -598,12 +616,20 @@ export default function ProgramsScreen({ patientUuid }: { patientUuid: string })
       activeVisit={useActiveVisit(patientUuid).data}
       enrolments={enrolments}
       usePrograms={usePrograms}
+      hiddenPrograms={hiddenProgramUuids(config)}
       online={online}
       locationName={session?.sessionLocation?.display}
       can={{ enrol: show('program.enrol'), complete: show('program.complete'), changeState: show('program.changeState') }}
       onEnrol={async (i) => {
-        await enrolInProgram(patientUuid, { ...i, locationUuid: session?.sessionLocation?.uuid });
-        await after(t('enrolledToast', 'Enrolled.'));
+        const uuid = enrolIds.get(i.programUuid);
+        const res = await saveOnceAndRenew(() => enrolIds.renew(i.programUuid), {
+          uuid,
+          post: () => enrolInProgram(patientUuid, { ...i, locationUuid: session?.sessionLocation?.uuid, uuid }),
+          verify: verifyEnrolment,
+          sameRecord: ownedBy(patientUuid),
+        });
+        await revalidate(patientUuid);
+        outcome.announce(res.outcome, false, t('enrolledToast', 'Enrolled.'));
       }}
       onComplete={async (e, date) => {
         await completeEnrolment(e.uuid, date);

@@ -149,6 +149,8 @@ test.describe('ui-tester TASK-0036 Lane A + follow-ups @uitester @t36a', () => {
         const allergy = [...(safety?.querySelectorAll('h3, li') ?? [])].find((e) => /allerg/i.test(e.textContent ?? ''));
         return {
           headerH: card ? Math.round(card.getBoundingClientRect().height) : -1,
+          // TASK-0041 #4/#10: one 48 px "Problems" / "Programs" line per kind in the header card (by design)
+          headLines: card ? card.querySelectorAll('[aria-label^="Problems:"], [aria-label^="Programs:"]').length : 0,
           tabTop: tab ? Math.round(tab.top) : window.innerHeight,
           safetyBottom: safety ? Math.round(safety.getBoundingClientRect().bottom) : -1,
           allergyText: allergy?.textContent?.trim().slice(0, 80) ?? null,
@@ -165,7 +167,7 @@ test.describe('ui-tester TASK-0036 Lane A + follow-ups @uitester @t36a', () => {
       note(`fold-${key}`, JSON.stringify(m));
       await app.shot(`ut36a-fold-${key}-${info.project.name}`);
       expect(m.scrollY).toBe(0);
-      if (key !== 'B') expect.soft(m.headerH, `${key}: header <= 170 px`).toBeLessThanOrEqual(170);
+      if (key !== 'B') expect.soft(m.headerH, `${key}: header <= 170 px + 52 px per Problems/Programs line`).toBeLessThanOrEqual(170 + 52 * m.headLines);
       expect.soft(m.allergyText, `${key}: allergy state shown`).not.toBeNull();
       expect.soft(m.allergyBottom, `${key}: allergy state above the tab bar`).toBeLessThanOrEqual(m.tabTop);
       expect.soft(m.critText, `${key}: critical-results line`).not.toBeNull();
@@ -447,6 +449,17 @@ test.describe('ui-tester TASK-0036 Lane A + follow-ups @uitester @t36a', () => {
     await app.shot(`ut36a-stale-vitals-${info.project.name}`);
     await axe(page, 'summary C (stale vitals)');
     await app.goto(`/patient/${C.uuid}/vitals`);
+    // TASK-0038 #10: the record screen collapses Latest to one line; the Old badge + age lead it, Show expands the card
+    const line = page.getByTestId('latest-vitals-line');
+    await expect(line).toContainText('Old');
+    await expect.soft(line).toContainText(/months? ago|a year ago|years? ago/);
+    // C has no visit: the Start-visit sheet opens over the form; close it without starting one, then expand Latest
+    const visitSheet = page.getByRole('dialog', { name: /Start a visit/ });
+    if (await visitSheet.isVisible().catch(() => false)) {
+      await visitSheet.getByRole('button', { name: /^(Cancel|Not now|Close)$/ }).first().click();
+      await expect(visitSheet).toBeHidden();
+    }
+    await app.tap(line.getByRole('button', { name: 'Show latest vitals' }));
     await expect(page.getByTestId('vitals-stale').first()).toBeVisible();
     const fresh = await api.post(`${REST}/encounter`, {
       data: { patient: A.uuid, encounterType: VITALS_TYPE, visit, location: LOCATION, encounterProviders: [{ provider, encounterRole: CLINICIAN }], obs: [{ concept: WEIGHT, value: 61.5 }] },
@@ -469,7 +482,7 @@ test.describe('ui-tester TASK-0036 Lane A + follow-ups @uitester @t36a', () => {
     const noteEnc = (await enc.json()).uuid as string;
     cleanup.push(() => api.delete(`${REST}/encounter/${noteEnc}?reason=ui-tester-t36a`));
     cleanup.push(async () => {
-      const all = ((await (await api.get(`${LINK}?patient=${A.uuid}&v=custom:(uuid,encounter:(uuid))`)).json()).results ?? []).filter(
+      const all = ((await (await api.get(`${LINK}?patient=${A.uuid}&includeAll=true&v=custom:(uuid,voided,encounter:(uuid))`)).json()).results ?? []).filter(
         (l: { encounter: { uuid: string } }) => l.encounter.uuid === noteEnc,
       );
       // the link resource does not support purge (400); DELETE voids it
@@ -597,11 +610,9 @@ test.describe('ui-tester TASK-0036 Lane A + follow-ups @uitester @t36a', () => {
     await axe(page, 'menu');
     await app.tap(menu.getByRole('link', { name: /^Immunizations/ }).first());
     await page.waitForTimeout(1_500);
-    const imm = await page.locator('#amrs-immunizations').boundingBox();
-    note('immunizations-top', JSON.stringify(imm));
-    expect(imm).not.toBeNull();
-    expect.soft(imm!.y, 'Immunizations scrolled into view').toBeLessThan(page.viewportSize()!.height / 2);
-    expect.soft(imm!.y, 'Immunizations not under the bar').toBeGreaterThanOrEqual(40);
+    // TASK-0039 #6: Immunizations is its own phone screen now (schedule + every dose), no longer a summary anchor
+    await expect(page).toHaveURL(/\/immunizations$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Immunizations' })).toBeVisible();
 
     // BUG-0033: "View all n problems" + banner back-link stay in the phone app
     // > 5 active problems on A so "View all n problems" shows (synthetic, deleted in cleanup)

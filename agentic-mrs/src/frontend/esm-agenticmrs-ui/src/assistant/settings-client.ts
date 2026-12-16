@@ -44,7 +44,8 @@ export interface EngineSettings {
 
 const engineId = (v: unknown): EngineId | undefined => ENGINE_IDS.find((e) => e === v);
 const short = (v: unknown, max = 80): string | null => (typeof v === 'string' && v.length <= max ? v : null);
-const ms = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : undefined);
+const ms = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : undefined;
 
 /** Validate a /v1/settings body. Throws when it is not the contract. */
 export function parseEngineSettings(raw: unknown): EngineSettings {
@@ -78,7 +79,16 @@ export function parseEngineSettings(raw: unknown): EngineSettings {
       devOnly: x.devOnly === true,
       status: STATUSES.find((s) => s === x.status) ?? 'unknown',
       ...(ms(x.latencyMs) !== undefined ? { latencyMs: ms(x.latencyMs) } : {}),
-      ...(last ? { lastCall: { ok: last.ok === true, reason: short(last.reason, 30) ?? undefined, latencyMs: ms(last.latencyMs), at: short(last.at, 40) ?? undefined } } : {}),
+      ...(last
+        ? {
+            lastCall: {
+              ok: last.ok === true,
+              reason: short(last.reason, 30) ?? undefined,
+              latencyMs: ms(last.latencyMs),
+              at: short(last.at, 40) ?? undefined,
+            },
+          }
+        : {}),
     });
   }
   return {

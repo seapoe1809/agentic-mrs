@@ -47,5 +47,8 @@ export function lockToPatient(res: AssistResponse, patientUuid?: string): Locked
     return { res, refused: 0 };
   }
   const kept = res.actions.filter((a) => chartAllows(a, patientUuid));
-  return { res: kept.length === res.actions.length ? res : { ...res, actions: kept }, refused: res.actions.length - kept.length };
+  return {
+    res: kept.length === res.actions.length ? res : { ...res, actions: kept },
+    refused: res.actions.length - kept.length,
+  };
 }

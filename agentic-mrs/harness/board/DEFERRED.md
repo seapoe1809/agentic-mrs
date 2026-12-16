@@ -165,6 +165,7 @@ Owner: "remove the blocked. work off what we have. it is in dev phase." None of 
     likely land on "You don't have access to prescriptions" until the owner picks a pharmacist role (option (b)
     recommended).
   - Sources were cited from the published standard texts without fetching them again (no web tool in this session).
+- 2026-12-09 · TASK-0035 L-12 built (humanizer) · decided by best guess, owner may override: limited mode is keyed on the existing privilege `Task: stockmanagement.stockItems.dispense` (verified live on role Inventory Dispensing; a stock privilege, not a prescription one, SEC-0961). Limited mode = Dispensing + More/Settings, no Assistant, no recent patients, "Full system" kept in the account menu. FHIR "Privileges required" 500s are shown as "You don't have access to prescriptions." (no retry). The pharmacist still cannot see prescriptions until the owner picks a role (option (b), `Organizational: Pharmacist`).
 - 2026-12-06 · BUG-0027 (schema) · decided by best guess (orchestrator), owner may override: `agenticmrsepisodes.singleOpenProgramUuids` setting row missing → the three default programs (rule on); row present with an empty (stored as null), blank or comma-only value → no rule; `,` keeps working. The code now matches the GP description ("Empty = no rule"); the description states both cases. Note: the module re-creates a deleted row with the defaults at its next start. Alternative (keep the code, document "set to `,`") rejected: an admin clearing the field expects the rule off.
 - 2026-12-07 · TASK-0036 (phone chart audit + build plan, humanizer) · decided by best guess (industry practice), owner may override:
   - Renew a medicine = the O3 desktop pattern: an order with action RENEW, `previousOrder` = the active order, same drug, dose, route, frequency and duration, placed through the normal basket → Review → Sign (one confirm). "Order again" on a stopped/expired med = a NEW order with the same fields. Change dose = action REVISE (the old order stops when the new one starts), as O3 "Modify". No new permissions: reuses `order.new` / `order.sign` buttons and the existing order privileges.
@@ -217,3 +218,530 @@ Owner: "remove the blocked. work off what we have. it is in dev phase." None of 
   - A highlighted row (assistant target) = accent ring + "From Assistant" badge, static (no pulse animation).
   - BUG-0035: compact banner name / ID wrap; the allergy chip drops under the name when both do not fit (name keeps
     at least ~11 em). Banner can grow beyond 64 px (2-3 lines at 200 % text).
+
+- 2026-12-09 · BUG-0036 / BUG-0037 (ai-gateway chart assistant) · best guesses, owner may override:
+  - Chart prompt bumped to `prompts/assistant-chart.v3.md` (adds `add_to_queue`; v1/v2 kept); `config.yaml`
+    `features.assistant.chart_prompt` points at v3. Engine default unchanged (claude-code in dev).
+  - `add_to_queue` in a chart needs the user's own queue word (queue / line / waiting / triage / token); queue name and
+    priority come only from the user's words; the patient is always the open chart's. "add Ravi to the queue" /
+    "Ravi ko queue mein daal do" in another patient's chart = refused by the server lock (backstop extended).
+  - Reply wording names the real button per action (industry pattern: confirmation text names the exact control,
+    e.g. Apple HIG / Material "use the button label"): "Tap the button to open the Stop confirm. Nothing is stopped until
+    you tap Stop medicine." etc. Add to queue says "until you confirm there" because its button reads "Add to queue"
+    or "Start visit and add" depending on the visit. Several kinds of write in one plan = the generic "open the form"
+    text. Review tier uses the same per-button text with "Prefilled for your review." in front.
+
+- 2026-12-09 · TASK-0038 Lane B (humanizer-B, chart) · best guesses, owner may override:
+  - #1 Objective facts: vitals older than `staleVitalsHours` (24 h) and flagged labs older than the Results "New" window
+    OR older than 30 days (`LAB_FACT_DAYS`, a patient seen rarely would otherwise carry a year-old result as "since the
+    last visit") start UNTICKED with "Old · N months ago"; the clinician can tick them. Fact dates in the saved note are
+    always "13 Jan 2026 04:40" (never "Today"). Display default, not a clinical rule.
+  - #18 No visit: the composer is usable at once; the Save button reads "Start visit and save" and the bar says which
+    visit it creates ("a new Facility Visit at Outpatient Clinic": config default visit type, else the only type; session
+    location). One human tap starts the visit, then saves the note (the established EHR pattern of "save creates the
+    encounter"). No default type or no visit.start button = the old gate (Start visit first).
+  - #6 "What changed since the last visit?" (and short "what's new" / "any changes" / "kya badla") in a chart is answered
+    ON THE PHONE from the chart lists (results, notes, orders placed since the start of the previous visit; same window
+    as Results "New"), with links; no AI call. A question naming one thing ("what changed in her potassium") still goes
+    to the assistant. The "New since the last visit" chip keeps opening Results (ui-tester-t36b relies on it).
+  - #7 Card tier words: "Opens when you tap" (reads), "Opens for review" (one-tap writes), "Draft · opens for review"
+    (review tier). Medicine cards show the order's dosing line (Now / New for a dose change) and the chart's allergens
+    as a chip when the gateway sent no allergy alert. BUG-0036 handoff: every tool has a button label (Open Add to
+    queue / Open Start visit / Open End visit / Open appointments / Open Book appointment / Open the queue).
+  - #8 Orders + Medicines: medicine rows = Renew + ⋮ (Change dose, Stop) using the summary's sheet; lab / other orders
+    keep a direct Stop (one action, no menu). Status (Active, STAT) leads the meta line. This replaces TASK-0037's inline
+    Stop on Medicines (Stop is now 2 taps: ⋮, Stop; the assistant's "stop X" still opens the confirm directly).
+  - #15 "For the patient": active medicines only (what the patient takes home now), "New today" marked; tablet count =
+    dose ÷ the drug's own strength only when it is a whole or half tablet/capsule of the same unit, else the dose as
+    ordered; frequency/route words from a small fixed map (twice daily -> "2 times a day", oral -> "by mouth"), unknown
+    words shown as stored. Print = the WebView print of a self-contained A5 page ("Save as PDF" in the print dialog);
+    Share = the phone's share sheet with plain text (WhatsApp/SMS are the India norm), clipboard fallback. English only
+    for now (Hindi etc. via translations later). **Patient-facing wording needs clinical sign-off** (`rx*` keys in
+    `translations/en.json`, `chart/patient-instructions.component.tsx`). SEC-0960 (PHI to the share sheet). Capacitor
+    print plugin may be needed in the native app (window.print in Android WebView is a no-op).
+  - #16 Move history: the UI asks for `includeAll=true` with the void fields; the API ignores it today (voided links are
+    never returned), so nothing is shown. Move = a voided link + a link to the same note created within 5 min.
+  - #12 Unit display: "10^3/uL" -> "×10³/µL", "uL" -> "µL", "umol" -> "µmol"; screen readers get words ("thousand per
+    microlitre"). Stored units/values untouched. Note fact text keeps the server's unit (it is copied into the record).
+
+- 2026-12-09 · TASK-0038 Lane A (humanizer) · best guesses, owner may override:
+  - **#5 WHO growth tables (licence, human review):** `knowledgebase/clinical/growth-who.json` (status draft) holds WHO
+    L/M/S rows for weight-, length/height-, BMI- and head circumference-for-age, imported by
+    `knowledgebase/sync/growth_import.py` from the WHO "expanded tables" (Child Growth Standards 0-5 y, 2006; Growth
+    reference 5-19 y, 2007; URLs in the file). Assumption: WHO publishes these for free reuse with attribution (WHO
+    content is usually CC BY-NC-SA 3.0 IGO); the non-commercial clause must be checked against MPL distribution and any
+    paid deployment before production. The app shows "WHO Child Growth Standards ... WHO 2007 reference" under the card.
+  - **#5 method (industry standard):** WHO LMS z-scores, WHO "restricted" rule beyond ±3 SD for weight and BMI only
+    (WHO 2006 Methods ch. 7; same as WHO Anthro / AnthroPlus). Rows: weekly to 13 weeks, then month points (day =
+    round(month x 30.4375)); L, M, S interpolated linearly (difference from the daily tables is negligible). Length
+    under 730 days, height after (as in the WHO table). Display cut-offs in the knowledgebase: words "Below 3rd centile",
+    "Above 97th centile", "Below −3 SD"/"Above +3 SD" (warning badge, never colour alone); chart band z ±2. No
+    diagnosis words (no "stunted", "wasted"): that is a clinical decision for the owner. Shown under 18 y (knowledgebase
+    `show_under_years`); weight-for-age stops at 10 y as WHO does. BMI-for-age uses the recorded BMI obs (the vitals form
+    computes and saves it); the vitals form shows BMI-for-age live for children.
+  - **#5 head circumference:** no concept on the dev server (CIEL 5314 missing). The card shows it only when readings
+    exist (concept uuid in the knowledgebase file); handoff to schema (Initializer concept + a vitals field for under-2s).
+  - **#5 delivery:** the tables are bundled from the knowledgebase as a lazy chunk (only children's charts load it);
+    a table change needs `make ui-reload` (not only kb-sync). No new frontend config key.
+  - **#10:** the vitals section button opens the section and focuses its first field; it does not add a field. So it
+    reads **"Record"** (aria "Record Vital signs"), not "Add field" as the audit proposed (that would mislabel it).
+    Latest vitals on the record screen = one line ("Old · Last set …, 8 months ago · Show"); flagged values stay on the
+    line as badges (safety facts never behind the tap).
+  - **#3 (large text, industry pattern: iOS/Android tab bars do not scale labels; iOS shows a large-content viewer):**
+    when any tab label is wider than its slot the bar shows icons only (26 px), labels stay as the links' accessible
+    names; the title wraps to 2 lines; content padding follows the measured app bar / bottom bar / FAB; the extended FAB
+    shrinks to its icon while scrolling down (Material extended FAB). No new ADR: the tab-bar pattern is unchanged at
+    normal sizes.
+  - **#9:** current tab = moss pill + bold label + aria-current; Assistant = accent icon, filled only while its sheet is open.
+  - **#11:** "Upcoming orders" = active orders not yet done, minus drug orders (they are in Active medicines). Future-dated
+    (scheduled) orders only would need `scheduledDate` in the order rep (resources file); not needed for the audit case.
+  - **#17:** allergen category chips Medicine · Food · Environment · Other (FHIR/O3 allergen types; `OTHER` added to the
+    phone's type list). Coded allergens preselect their list's type; free text starts with none and Save asks
+    "Choose a category." The assistant draft's `category` is read when the gateway sends it (handoff, optional).
+  - **#19:** Sign out moved from the sticky drawer footer to the account line at the top (still asks first) on every
+    screen, not only patient screens (one place to learn).
+- **2026-12-09 · schema · TASK-0038 items 5 + 16 (best guesses, owner may change):**
+  - **#5 head circumference concept:** added as CIEL 5314 with the CIEL uuid `5314AAAA…` (so a later CIEL/OCL import
+    matches, no duplicate) via Initializer `docker/initializer/concepts/agenticmrs-growth.csv`: Finding/Numeric, units cm,
+    decimals allowed, precision 1, mappings CIEL:5314 + LOINC 9843-4 (head occipital-frontal circumference). Absolute
+    range 10-100 cm (entry plausibility only, like CIEL Height 10-272); no normal/critical range because normal is
+    age-specific (the growth card uses WHO z-scores). Clinical content: owner may tighten the absolute range.
+  - **#5 vitals form field:** NOT added. The Record vitals form reads its fields from
+    `knowledgebase/clinical/flowsheet-fields.json` (not owned by schema; clinical content), and it has no "show only
+    under age N" rule, so an under-2s field needs a small UI change. Handoff in TASK-0038.
+  - **#16 move history:** standard OpenMRS REST `includeAll=true` on `/agenticmrs/episodeencounter` search; same
+    privileges as the default search (no new privilege; roles/privileges are an owner decision, SEC-0761 stays).
+    Ordering with includeAll: encounter date desc, then dateCreated desc (`?encounter=`: dateCreated desc).
+- **2026-12-09 · humanizer · TASK-0038 items 5 + 16 follow-up (best guesses, owner may change):**
+  - **#5 head circumference age limit:** shown on Record vitals only under 24 months (`maxAgeMonths: 24` on the
+    `headCircumference` flowsheet field; WHO HC-for-age tables run to 5 y, routine plotting is 0-2 y). Unknown birth
+    date = field hidden. Entry limits 10-100 cm = the concept's absolute range. Field `status: draft`: clinical sign-off
+    needed (age limit, limits). Older children's readings still plot on the Growth card if any exist.
+  - **#16 move line wording:** "Moved from <episode> to <episode> on 5 Dec 2026 by <name>" (one quiet line, latest
+    move only, "· n earlier moves" when more). Void reason sent: `moved to <episode title>` (title only, max 200
+    chars); taking a note out of all episodes keeps "Removed from episode".
+- **2026-12-09 · humanizer · BUG-0040..0043 (best guesses, owner may change):**
+  - **BUG-0040 large-text row:** kit lists are a CSS container; when a list is narrower than 22 of its own em (352 px
+    at 16 px text) the row's end text ("Started 5 Dec 2026") moves under the title and actions stay under that. Phones
+    at 100 % never hit it; ~130 % text on a 360 px phone and 200 % on any phone do. Applies to every kit list.
+  - **BUG-0041 queue times:** start/transition/end times are sent in whole seconds (floor), and "Done" sends at least
+    start + 1 s; on the server's "endedAt before startedAt" 400 the phone reads the stored start and retries once. A
+    remaining 4xx says "The queue didn't accept the change. Wait a few seconds and try again." (not "check your
+    connection"). Server-side fix (store with ms or truncate) not requested: queue module is upstream.
+  - **BUG-0043 sheet focus:** sheets/drawers move focus in after 30 ms only if focus is not already inside them.
+- **2026-12-09 · ai-gateway · TASK-0038 items 6 + 17 (best guesses, owner may change):**
+  - **TASK-0038 #17 allergy category (ai-gateway):** word lists (foods, environmental, drug endings) live in
+    `docker/ai-gateway/app/chart_agent.py`, not the knowledgebase (lookup vocabulary like LAB_TERMS, no clinical rule);
+    deterministic words beat the model's category. Move to the knowledgebase if clinicians want to edit them.
+  - **TASK-0038 #6 changes in chart context (ai-gateway):** `context.chart.changes` shape chosen by the gateway (rows with
+    dates, or the phone's counts); the phone does not send it yet (UI handoff). Window = the phone's.
+- **2026-12-09 · humanizer · BUG-0044 (best guess, owner may change):**
+  - Limited mode (pharmacist) + session without `user.person`: the account menu shows no "Full system"; one plain,
+    non-focusable line in its place: "Full system needs a staff profile on your account. Ask your clinic admin."
+    Chosen over a "Full system" item that opens an explanation sheet: a sheet would be a tap into a dead end, and the
+    Smoother menu already uses plain rows; the reason stays visible where people look for the item (0 extra taps).
+    Kit component `MenuNote`. Full-mode users and limited users whose session has a person keep "Full system".
+  - Seed data unchanged: `persona-pharmacist` already HAS a person ("Test Pharmacist Persona"); the session leaves it
+    out because role Inventory Dispensing lacks 'Get People'. Only a role/privilege change (owner, TASK-0035 option
+    (a)/(b)) makes the desktop work for the pharmacist; when it does, the menu shows "Full system" again by itself.
+- 2026-12-09 · TASK-0039 item 5 (schema, critical-result acknowledgement; ADR 0009 amendment) · best guesses, owner may override:
+  - Storage = new table `agenticmrs_critical_result_ack` (module agenticmrsepisodes 1.1.0), not an obs or FHIR Flag/Task
+    (reasons in ADR 0009). Who = logged-in user, when = server time; one row per obs + user (several clinicians may each
+    acknowledge; the result counts as acknowledged once anyone has).
+  - Action words (documentation categories): REVIEWED (default) · ACTION_TAKEN · PATIENT_INFORMED · NO_ACTION_NEEDED, plus an
+    optional note ≤ 1024 chars. Clinical sign-off may rename or extend them (config change in code: `CriticalResultAck.ACTIONS`).
+  - BUG-0005 rule kept: a later normal result never closes a critical (returned as `laterObs`). The list default is
+    "unacknowledged in the last 72 h" (global property `agenticmrsepisodes.criticalWindowHours`); `windowHours=0` gives
+    "open until acknowledged" regardless of age (research §6 step 3). Switch the default to 0 once the UI ships the
+    acknowledge action (owner / clinical call).
+  - Privilege = "Get Observations" (same as viewing results, per task). Here the Registration Clerk role has it, so front
+    desk can acknowledge (SEC-0962). A dedicated privilege is a roles/privileges decision (human).
+  - Only the acknowledger may edit or undo their ack (others get 403). Purge is not offered; undo = void.
+  - Critical = core interpretation HH/LL/AA for any concept, so BMI 30.9 "CRITICALLY_HIGH" (CIEL range) is listed too;
+    item 14 says BMI is never "Critical" in the UI, so Lane A filters BMI (or the BMI critical range is fixed in the
+    knowledgebase/concept, clinical sign-off).
+  - Module version bumped 1.0.0 → 1.1.0 (core skips Liquibase for an unchanged version); Makefile `EPISODES_OMOD` and the
+    compose mount renamed accordingly (setup-owned lines; setup informed via TASK-0039 Handoffs). Backend recreated.
+
+- **2026-12-09 · humanizer · TASK-0039 Lane A (best guesses, owner may change):**
+  - **#1 drug–allergy override:** the manual order form uses the assistant's draft class list (same-class only, no
+    penicillin→cephalosporin rule). A hit never blocks; Sign needs one reason per medicine: "Has taken it before without a
+    reaction" · "Benefit outweighs the risk" · "Not a true allergy (intolerance or side effect)" · "Will give with
+    monitoring" · "Other" (typed). Industry pattern: EHR override-reason lists (Epic/Cerner; Slight et al., JAMIA 2019).
+    Stored as `commentToFulfiller` "Allergy alert overridden (<allergens>): <reason>" so the pharmacist sees it.
+    Clinical sign-off: class list + reasons.
+  - **#5 acknowledgement:** one Acknowledge per test acknowledges every critical value of that test in the window (one
+    POST each). Acknowledged tests leave the safety fold (one quiet line stays) and stay in Results. Joint Commission
+    NPSG.02.03.01 (documented, timely communication of critical results). BMI is filtered out of critical results.
+  - **#11 Rx header:** prescriber = the signed-in clinician who prints and signs it (per-line "Prescribed by" only when a
+    line's orderer differs). Fields per IMC Regulations 2002 §1.4.2/§1.5, NMC RMP Regulations 2023, Drugs and Cosmetics
+    Rules 1945 r.65: name, qualification, registration no. + council, date, patient age/sex, diagnosis, generic names in
+    capitals (drug concept name), signature. Pack units (Box/Pack/Strip) printed as written, flagged for the clinician.
+  - **#12 lab names:** short names = `test` of the approved `labs/reference-ranges.json`; those tests rank first among
+    word-start matches. Unit-duplicate concepts are still listed (needs kb aliases).
+  - **#16 eGFR:** CKD-EPI 2021 creatinine equation without race (Inker et al., NEJM 2021; NKF-ASN 2021; KDIGO 2024), adults
+    ≥ 18 only, µmol/L ÷ 88.42; shown "calculated" with the KDIGO G stage; never stored or flagged. Config `egfr.show`
+    (default on in dev). Clinical sign-off pending.
+  - **#16 trend:** a "Trend" button on every numeric test with ≥ 3 results (display rule).
+  - **#17 referral:** no referral order type in this distro → a "Referral letter" visit note + printable A4 letter;
+    urgency words Routine / Urgent / Emergency. Order path waits for the order type (schema handoff).
+  - **#9 follow-up line:** the next booking from tomorrow on (today's appointment = this visit).
+
+- **2026-12-09 · humanizer · TASK-0039 Lane B (best guesses, owner may change):**
+  - **#2 vitals dates:** values more than 1 h before the newest reading count as an earlier set (one set = one encounter
+    time); the head then says "Mixed dates" and each value carries its own day; older ones say "Older · 26 Oct" (words,
+    not colour).
+  - **#3 critical vitals:** one "Check N values" sheet on Save lists every critical / off-scale / large-volume value with
+    its word ("Critical high", "Below meter range", "Out of usual range"); one tap "Values checked, save". Editing a value
+    after the check asks again. Pattern: single-attestation for a set (ISMP / AHRQ alert-fatigue guidance; fewer
+    interruptive alerts). The confirmation is not stored separately (the server's interpretation flags stay the record).
+  - **#4 hand-off:** "Send to…" = queue module transition (newQueue + newStatus Waiting + newPriority + optional reason
+    as `newPriorityComment`). Default next queue from config `queue.handOff` (Triage → Consultation), else the first other
+    queue. Priority kept by name; "Urgent" (config `queue.urgentPriorityNames`) is suggested only when a vital with a
+    critical server flag was recorded in this visit, never lowers Emergency. Visibility reuses button `queue.callIn`
+    (a `queue.send` id needs a buttons.json change = gate/owner). On the Queue screen it is offered on "With staff" rows
+    (the nurse calls the patient in, then hands off); the chart offers it in any status. No Undo in the toast (the module
+    supports DELETE /queue-entry/transition; the kit toast has no action slot yet).
+  - **#6 immunizations:** schedule = MoHFW National Immunization Schedule (UIP) by default, CDC 2025 for US
+    (`immunizations.schedule`); draft knowledgebase file, clinical + licence sign-off pending. Overdue = after the
+    recommended window (`due_until`) or 4 weeks after the due date, whichever is later (common UIP field practice;
+    best guess). Pentavalent shown as "Pentavalent-n (DPT after 1 year)" and recorded on DPT (CIEL 781) until a
+    pentavalent concept exists. JE / Varicella / Hep A have no vaccine concept on this server: listed, not recordable.
+    Doses are matched to the schedule in date order (dose numbers on old records are not trusted). Nothing is
+    preselected in "Give vaccines" (the clinician ticks what was given). Remove = FHIR DELETE (voids, audit kept), for
+    entries in error only.
+  - **#7 booking:** quick picks 2 weeks / 1 month / 3 months / 6 months (config `appointments.followUpPicks`); future days
+    default to the first slot 09:00, after 17:00 Today is not offered (`firstSlotTime` / `lastSlotTime`, Indian OPD hours
+    best guess). Provider = the signed-in provider or "Any provider" (a full provider picker is a later item). Sundays
+    are not skipped (clinic days not in config yet; the date is shown with its weekday).
+  - **#10 visits:** "results" = top-level obs in encounters that are not vitals or notes; note section obs are hidden.
+- **TASK-0039 ai-gateway items 8/13 (2026-12-09, best guesses, owner review):** chart prompt v5 (clinical wording) is
+  `status: draft`; hand-off intent words ("hand over", "to the doctor", "consultation queue", "transfer", "move her to")
+  route to Send to… / Open Queue instead of Add to queue (no queue state in the chart context); vaccine and referral
+  requests never become free-text notes unless the user says "note"; "N months" = calendar months, day clamped to month
+  end; booking proposed by the gateway when the model is silent on a clear "book … follow-up in N …"; critical = backend
+  HH/LL/AA as the phone sends it; eGFR is never calculated by the gateway.
+- **BUG-0047 (schema, 2026-12-10, best guesses, owner review):** server guard on FHIR Immunization create (agenticmrsepisodes
+  `ImmunizationPerformerGuard`) instead of auto-adding the session user's provider as Clinician (AI-assists rule: the
+  performer must be stated by the client, not inferred). Not covered: Immunization PUT/PATCH, FHIR transaction bundles,
+  CIEL:1421 groups written by forms/REST outside FHIR (repair script detects them). fhir2 reuses the visit's first
+  Immunizations encounter, so a second vaccinator on the same visit is reported as the first one (upstream item (2) in
+  BUG-0047); left to upstream.
+- **BUG-0046..0053 phone fixes + catch-up doses (humanizer, 2026-12-10, best guesses, owner/clinical review):**
+  - **Catch-up dose number (clinical sign-off):** when earlier doses of a series passed their `latest` age unrecorded,
+    the next dose is shown and RECORDED as the child's own dose number (schedule slot minus missed doses): a first fIPV
+    at 14 months = "dose 1, late (fIPV-1, fIPV-2 missed)", `protocolApplied.doseNumber` 1, not 3 (FHIR "nominal position
+    in a series" read as the patient's dose count, as IIS catch-up practice). The schedule file stays `draft`; whether
+    a late first fIPV should count toward fIPV-3, and the PCV catch-up rule, need the clinician's call.
+  - **Undo window:** action toasts last 8 s (Material snackbar 4–10 s), pause while hovered/focused (WCAG 2.2.1). Undo
+    only in the toast; no Undo/Edit on the acknowledged line afterwards (server supports edit; add if the owner wants).
+    Toasts stay at the top of the screen (existing pattern), not in the thumb zone.
+  - **Acknowledger name:** looked up per user on the phone (`user/<uuid>?v=custom:(person:(display))`) until the
+    module returns the person name (schema handoff in TASK-0039).
+  - **Lab short names:** without a knowledgebase short name, a trailing unit in brackets is dropped from concept names
+    ("Serum creatinine (umol/L)" → "Serum creatinine"); other brackets ("ALT (SGPT)") kept.
+- **BUG-0047 reopened (schema, 2026-12-10, best guess):** for a visit whose newest Immunizations encounter is voided, the
+  server guard creates a fresh Immunizations encounter (performer as Clinician) rather than refusing, so the nurse can keep
+  charting on the same visit; the voided encounter and its voided obs stay untouched (audit).
+- **BUG-0047 Fix 3 (schema, 2026-12-10):** supersedes the "fresh encounter" note above: the guard hides voided Immunizations
+  encounters from fhir2 in memory (no write) so fhir2 creates/reuses a live one; voided rows stay untouched (audit).
+- **Seed queue times + lab catalog (setup, 2026-12-10, best guesses, owner review):**
+  - Daily seed arrivals = last 3 h before the run, latest 40 min ago (was: from 08:00). Same-day re-runs move open seeded
+    queue entries older than 3 h into the window (keeps the demo queue realistic); visit start times stay put.
+  - Unit-duplicate labs: keep the concept that carries the knowledgebase range / existing results (creatinine CIEL 790
+    µmol/L, glucose 887 mg/dL), else the unit Indian/US labs report (iron µg/dL), else the older CIEL concept (PSA).
+    Open: Indian labs report creatinine and lipids in mg/dL but the dictionary/ranges use µmol/L and mmol/L: display
+    conversion vs switching concepts is a reference-data decision (human).
+  - "Diabetes review" = HbA1c, fasting glucose, creatinine (+ derived eGFR), lipid panel, urine ACR (pending concept), per
+    ADA SOC 2025 S4/S6/S10/S11 + RSSDI-ESI 2022 + KDIGO 2022; post-prandial glucose, LFTs and TSH left out (ADA Table 4.2
+    lists LFTs at initial evaluation, not every review). BUN vs urea not aliased (different analytes).
+- **2026-12-10 · schema · TASK-0040 (best guesses, owner may change):**
+  - Cross-patient critical list (Today tile) open to every "Get Observations" user, all patients, any location unless the
+    phone passes `location` (SEC-0981; same gap as SEC-0962). Default page 50; `location` includes child locations and
+    matches obs or encounter location.
+  - Vaccine list: added CIEL 1686 "DPT/HIB/HEPB vaccination" (pentavalent, CVX 102) and a LOCAL "Japanese encephalitis
+    vaccination" (CVX 129, uuid 496c0c4c-d7fb-448e-b3d6-f7fca89cf4f7) as answers of CIEL:984 (no CIEL JE concept in this
+    dictionary; swap when CIEL is updated). Not removed (additive only): "Other", "None", "Vitamin A", the 150-char MMR
+    and pentavalent brand names, and CIEL 1423 "Pentavalent pneumovax" (a pneumococcal vaccine despite the name, easy to
+    mis-pick for pentavalent). Proposal: hide these on the phone by config, and retire/hide in the set only with owner OK.
+  - Scenario child: 2 pentavalent doses (6 w, 10 w) are recorded on CIEL 781 DTP. Not rewritten. Proposal in TASK-0040.
+- **2026-12-10 · schema · TASK-0041 item 5 medicine reconciliation storage (best guesses, owner/clinical review; item was flagged "needs human approval"):**
+  - Storage = two new tables in agenticmrsepisodes 1.2.0 (`agenticmrs_med_review`, `agenticmrs_med_review_item`), not obs groups and not FHIR (fhir2 4.3.0 has no MedicationStatement). Standards: TJC NPSG.03.06.01, WHO High 5s medication accuracy at transitions, FHIR R4 MedicationStatement. ADR 0009 amendment 2026-12-10b.
+  - Code lists chosen: status TAKING / NOT_TAKING / TAKING_DIFFERENTLY / UNKNOWN; source PATIENT / CARER / PHARMACY_RECORD / OTHER (added OTHER, e.g. discharge letter, old prescription). Change = code-list edit in `MedReviewItem` (no table change).
+  - Several reviews per visit allowed (newest shown); reviews are not edited (void + new). Order lines may cite any non-voided drug order of the patient (not only active ones) so a just-stopped medicine can be reconciled.
+  - Privileges (roles/privileges = owner): existing core only, view Get Orders, record Get Orders + Add Observations, void Edit Observations. Front desk and lab roles in this distro have them (SEC-1001). Dedicated "View/Record Medication Reconciliation" privileges proposed.
+  - Desktop O3 and FHIR do not see reconciliation rows; outside medicines are not checked against allergies/interactions (no CDS; clinical decision).
+
+- **2026-12-10 · ai-gateway · TASK-0039 #4/#6 via TASK-0040 handoff (best guesses, owner may change):**
+  - Hand-off is decided by the gateway from the user's words + `context.chart.queue` (queued -> `queue_transition`
+    `action: "send"` = Send to… sheet; not queued -> `add_to_queue`); `queue` absent (older phone) keeps the dead-end text.
+    Destination words: doctor / consult* -> "Consultation", triage / nurse -> "Triage", lab, pharmacy, x-ray; else the
+    user's word before "queue"; none = the sheet's default next queue. Priority only kept or raised, never lowered.
+  - `add_immunization` ticks ONLY named vaccines (`docker/ai-gateway/app/vaccine-words.json`, alias vocabulary for the
+    CIEL:984 answers incl. pentavalent 1686 and JE); dose numbers / date only when said; future dates never prefilled;
+    questions and "give his due vaccines" get no proposal. Gated on `context.chart.immunizations` (phone capability).
+  - Privileges (roles/privileges = owner): `add_immunization` = Add Encounters + Add Observations (same as record_vitals).
+- **2026-12-10 · humanizer · TASK-0040 phone part (best guesses, owner may change):**
+  - Today "Critical results" tile and Tasks list = critical results nobody has acknowledged yet (module list, this
+    location + children, 72 h window), one row per patient + test. **Critical vital signs are left out** (pulse, temp…
+    are confirmed at entry and have no Acknowledge step; Results lists lab tests only). Proposal to schema: a
+    `category=laboratory` filter so the tile can use `totalCount` instead of reading every row. Older server (404) =
+    the FHIR scan as before. Patients/Queue row flags now follow the same unacknowledged list (any location).
+  - Acknowledge also on Results' Critical group (the tile's destination): "Not acknowledged yet" + Acknowledge, or
+    "Acknowledged by <person> · time · action". Tap budget tile → row → Acknowledge → confirm = 4.
+  - Immunization schedule (knowledgebase draft, clinical sign-off pending): `penta-dpt` counts CIEL 1686 + 781; Give
+    records pentavalent for Penta-1..3 and DTP after 1 year and for boosters (new per-dose `record` / `record_after`);
+    JE via new `uuids` field (local concept). US-CDC DTaP/Hib/HepB also count 1686 (combination doses). kb_sync does not
+    yet validate `uuids` / `record` (knowledgebase owner).
+  - Phone vaccine labels (config `immunizations.vaccineLabels`): "Pentavalent (DTP-HepB-Hib)", "JE (Japanese
+    encephalitis)", "MMR (measles, mumps, rubella)" for the long brand name; hidden in pickers (config
+    `hiddenVaccines`): None, Other, Vitamin A (still a schedule row), CIEL 1423 "Pentavalent pneumovax".
+  - Diabetes review set shown with a Draft tag; urine ACR greyed "Not orderable here yet"; a server order-set member on a
+    hidden unit-duplicate concept is ordered on the kept concept.
+  - Assistant `add_immunization` button word "Open Give vaccines"; `queue_transition` send = "Open Send to…"; the
+    display-only privilege map gets `add_immunization: Add Encounters + Add Observations` (roles unchanged).
+- **2026-12-10 · humanizer · TASK-0041 Lane B (day flow; best guesses, owner may change):**
+  - `queue.openChartOnCallIn` default **true**: Call in (row or Call next) opens the chart; the queue is one Back away.
+    Call next's confirm reads "Call in and open chart" (the confirm stays: the app picks who, W-10).
+  - Last queue remembered **per user, per device** (localStorage `agenticmrs.queue.last.<userUuid>`), not server-side
+    (no user property written). A shared clinic phone with personal logins still lands each person on their queue.
+  - After Save vitals for a patient in a queue: a "Vitals saved" screen with one-tap "Send to <next queue>" (next queue
+    from `queue.handOff`, priority = the Send to sheet's suggestion: Urgent when values were confirmed critical, never
+    lowers Emergency), "Other queue or priority…" (full sheet) and "Next patient" (Queue, first waiting Call in focused).
+    Wording "Tell the doctor now, not only through the queue." on critical values (clinical wording, review; WHO
+    Patient Safety Solution 3 / NPSG.02.03.01 timely reporting of critical results).
+  - Finish visit checklist = Note, Diagnoses, Follow-up, Prescription; **never blocks**; "Medicines reviewed" and "Print
+    visit summary" lines wait for Lane A's exports (item 5 sheet, item 8 summary). Follow-up = any upcoming appointment
+    not Cancelled / Missed / Completed.
+  - Queue module check (item 7, read-only, live 2026-12-10): the queue module **ends a visit's open queue entries when
+    the visit stops** (entry `endedAt` = visit `stopDatetime`, no phone write). The phone keeps a re-read + end as a
+    safety net for other module versions.
+  - Queue rows: "Vitals HH:mm" (vitals since local midnight, one FHIR search per 50 queue patients) and "Critical: HR 118,
+    Temp 38.7" (backend interpretation codes in `criticalInterpretationCodes`, newest value per vital). "With you" /
+    "With <name>" = the in-service entry's creator (who called the patient in); Mine / All filters With staff only.
+  - Past orders: windows 30 days → 90 days → 1 year → all ("Show older"), month sections, search from 21 rows. Live data
+    has no order ended > 30 days ago (47 orders in the DB, oldest 10 Sep, still active): jest covers it; seed handoff.
+  - 200 %: Call next docks inline above the list when text ≥ 1.5× the `--fs-sm` token (OS text zoom); Send to priority
+    chips wrap; long button labels wrap (kit additive `.btnWrap`, `.segWrap`, `.sheetFit`, Segmented `wrap` prop).
+- 2026-12-10 · humanizer · TASK-0041 Lane A (best guesses, built; clinical / owner review when convenient):
+  - Rx header = the ordering clinician(s); several orderers → one block each; the person printing only in a "Printed by"
+    footer (IMC Regulations 2002 §1.4.2, Drugs and Cosmetics Rules r.65).
+  - "Year only" onset stored as YYYY-07-01 (mid-year, max ±6 months error) and shown as the year; a true 1 July onset
+    also shows as the year until a precision flag exists (FHIR allows partial dates natively; core does not).
+  - Problem row code = first of `problems.codeSources` (default ICD-10-WHO); 3-character ICD-10 queries also look up
+    "<code>.9" (unspecified).
+  - Record type + document date as a caption prefix "[Lab report 2026-12-02] …" (types: Lab report, Referral, Discharge
+    summary, ID or insurance, Photo, Other) until a concept per type exists; Delete uses the `record.add` button id.
+  - PDF viewer: inline frame only where `navigator.pdfViewerEnabled` is true; phones get a PDF card + "Open in another
+    app" (Android Chrome / WebView cannot show PDFs inside a page).
+  - Medicine review: unmarked medicines saved as UNKNOWN ("not asked"); outside medicines from the last review prefilled;
+    "From" words stored in `prescriber` (Another doctor / Over the counter / AYUSH / free text); supply = quantity ÷
+    (dose in quantity units × frequencyPerDay) from the start date, shown only when computable.
+  - Visit / discharge summary wording (patient part in plain words, grade ≤ 6) and the SBAR hand-over template saved as
+    a visit note titled "Hand-over (SBAR)" need clinical sign-off; hand-over encounter type via Initializer later.
+  - Header "Problems" line shows nothing while loading / when empty (no extra height); "Programs" line only for active,
+    non-internal enrolments.
+
+- 2026-12-10 · setup · TASK-0041 seed: DMHTN is enrolled in the reference-distro "Outpatient Diabetes Education Program"
+  as a stand-in for the NP-NCD program (item 10, needs Initializer + clinical sign-off). Switch `DMHTN_PROGRAM` in
+  `docker/seed/seed_scenarios.py` once NP-NCD exists (old enrolment can stay, or be completed by hand).
+
+- 2026-12-10 · humanizer · TASK-0041 #17 duplicate chart reads (BUG-0054..0057 round): the two `programenrollment`
+  reads are now ONE shared SWR key (union rep in `resources/programs.resource.ts`; Programs, Episodes, Care plans read it):
+  summary 31 → 30 GETs (DMHTN), 30 → 29 (CritK, Triage). The `order` ×2 and `encounter` ×2 pairs are NOT the same read
+  (orders: all-status drug orders for Medicines vs ACTIVE all-types for the care-plan "Upcoming" list; encounters: last
+  50 of any type with providers for Care team vs last 20 visit notes with obs for Notes). Merging them would change what
+  is fetched / paged (best guess: leave them; the lever is the schema summary endpoint, handoff already in TASK-0041).
+  Also seen: Notes reads `episodeencounter` twice (with / without `includeAll`) and O3 core reads `module` twice.
+- 2026-12-10 · humanizer · BUG-0057: on the summary the medicine-review stamp is a head button ("Review" / "✓ Reviewed"
+  when reviewed today), full stamp in its spoken name and in the sheet; the full strip stays on the Medicines screen.
+  Finish visit "Medicines reviewed" = a review linked to this visit, else saved after the visit start.
+- 2026-12-10 · humanizer · TASK-0042 audit #5 (plan only; builders confirm when built). Best guesses, owner may override:
+  - Audit ran as a code-path audit: node/curl were refused in the audit session, so the six `chart-audit-5` flows were
+    written but not run; each lane runs them first and drops items the live run disproves.
+  - Discharge checklist (item 1) never blocks (same rule as Finish visit); after discharge the sheet offers Finish visit
+    (the server's discharge still does not end the visit, as desktop).
+  - Discharge summary (item 5) saved to the chart only on an explicit "Save to chart" tap, as a visit note whose first
+    line is "Discharge summary" (no new encounter type yet); "Medicines to take at home" = all active drug orders at
+    discharge. Content wording needs clinical sign-off (NABH / MoHFW elements).
+  - Critical result at the bench (item 2): until the critical-result module stores "notified", the tech's "I told Dr X
+    (read back)" goes into the order's `fulfillerComment` on the COMPLETED status call. Wording and the read-back rule
+    (CLSI GP47, JC NPSG.02.03.01) need lab-director sign-off.
+  - Admission from the phone (item 7): request = desktop's disposition obs group with the ADMIT disposition from
+    `emrapi/configuration`; "Admit now" only for users who also see `ward.admit` (button id, value 1).
+  - Ward "vitals overdue" (item 8) after 8 h by default (config `ward.vitalsDueHours`), a common ward-round interval;
+    not an early-warning score (NEWS2 needs clinical sign-off and its own concepts).
+  - Lab tech landing (item 14): limited mode keyed on an existing lab privilege (display routing only, no role change),
+    to be confirmed with the persona matrix (roles = human approval).
+  - Summary below-fold reads (item 15) load when within one screen of the viewport; the `order` / `encounter` pairs
+    stay separate queries (see the TASK-0041 #17 entry above).
+- 2026-12-10 · schema · TASK-0043 (drafts; clinical / lab / owner sign-off when convenient):
+  - **NP-NCD program** "NCD care (NP-NCD)" (`ff3f5d8a-ff54-4370-b392-2eac87b281a6`), one workflow "NCD care status", 8 states:
+    referred for confirmation, on treatment, follow-up at Ayushman Arogya Mandir (initial); referred to higher centre, lost
+    to follow-up (not terminal: people return); not confirmed, transferred out, died (terminal). Source: MoHFW NP-NCD
+    Operational Guidelines 2023-2030 (screen 30+ at AAM → confirm by MO at PHC/CHC → treat → monthly follow-up/refill at
+    AAM; referral up for uncontrolled disease). Screening cut-offs quoted in descriptions (BP ≥ 140/90, RBS ≥ 140 mg/dL)
+    are descriptive only; nothing computes them. One program for HTN + DM + cancers; the condition lives in the problem
+    list, not in separate workflows (a per-disease workflow can be added later, additive). Local concepts (no CIEL).
+  - **Urine ACR (spot)** local concept `8530eea9-f3c8-44d5-a560-b7314d878232`, LOINC 9318-7, mg/g, class Test, absolute
+    low 0, no ranges on the concept (ranges belong in the knowledgebase: proposed normal < 30 mg/g, KDIGO A1/A2/A3, no
+    critical value). Added to "Tests Orderability" and "Kidney function test set". mg/g chosen (US / LOINC 9318-7);
+    Indian labs often report mg/g too, some mg/mmol (÷ 8.84 → mg/g): conversion is a lab decision.
+  - **"Hand-over (SBAR)" encounter type** `4592c604-55b6-4bf0-b90b-edb176d3261b`, no view/edit privilege (any user who sees
+    encounters sees it; roles = owner). SBAR per WHO Patient Safety Solution 3 (2007) / IHI SBAR tool; template wording =
+    clinical sign-off.
+  - **Lab-only critical list** (`category=laboratory`): lab = concept class Test or LabSet, or the obs is the result of a
+    Test Order. Vitals/BMI (class Finding, no order) excluded. A POC glucose or other bedside test entered on a Test-class
+    concept counts as lab (it is a test result needing acknowledgement). Module 1.2.1 built, not deployed in this run
+    (backend recreate refused by the permission system; next deploy picks it up).
+- 2026-12-13 · humanizer · TASK-0042 Lane B build (best guesses, owner / lab director may override):
+  - Lab tech landing (#14): O3 has no lab privilege to key on, so the lab-only mode matches users whose job roles are
+    ALL "Application: Uses Patient Summary" (the persona matrix stand-in), checked before full mode, never for System
+    Developer (SEC-1122). Replace with the lab role's own privilege when the owner creates one (roles = human approval).
+  - Enter results from To do (#6): one Save posts the results then COMPLETED; no separate IN_PROGRESS call (OpenMRS does
+    not require it; the order history still shows who completed it and when).
+  - Critical step (#2): "I told them" needs a name (prefilled with the orderer); read-back is a tick, not required (some
+    labs record "not read back" with a reason). Message is offered next to it, never instead (CLSI GP47: verbal report).
+  - Worklist (#13): search box from 11 rows; "Show older" = one step to 30 days (config `lab.worklistDays` stays the
+    default window).
+  - Hand-over (#11): if the server rejects the "Hand-over (SBAR)" encounter type (400, TASK-0043 Initializer not live),
+    the note is saved once more as a visit note (first line "Hand-over (SBAR)", still listed as a hand-over).
+- 2026-12-13 · humanizer · TASK-0042 Lane A build (best guesses, owner / clinical lead may override):
+  - Admission request encounter type (#7): filed under emrapi's **Transfer Request** type (an ADT request, so it never
+    counts as a clinical note in Notes / Finish visit); emrapi finds the newest disposition obs of the visit whatever the
+    type. A dedicated "Admission Request" type = schema later. The obs value is the disposition **answer uuid** read from
+    the disposition concept's answers (R1.json:141), the code ("CIEL:168619") only as fallback; the same fix now applies
+    to the transfer request (the served bundle still posts "CIEL:167731", W1.json:19, until the next deploy).
+  - Patient menu "Admit to ward…" (#7) shows for users who see `ward.admit` or `ward.transfer` (button ids, value 1); it
+    is NOT hidden when the server lacks the ADMIT disposition (that would cost an emrapi config read on every drawer
+    open): the sheet says "not set up on this server" and offers no write instead.
+  - Inpatient header (#3): emrapi 3.5 has no per-patient filter on `inpatient/admission`, so the chart reuses the
+    all-wards list (same SWR key as the ward screens) and picks the patient: +1 GET on a chart open when the ward screens
+    were not open first, and the browser receives the whole census (SEC-1171). The summary fold count therefore goes
+    29 → 28 (−2 below-fold reads #15, +1 stay read), not 27; inpatients add 1 bed-layout read for the bed number.
+  - Discharge checklist (#1) rows: summary saved in THIS visit; pending = lab orders not yet resulted; critical = lab
+    criticals not acknowledged (same rule as the summary strip); medicines = a medicine review saved today. None blocks.
+  - Discharge summary re-save (#5) adds a new visit note (newest of the visit wins for prefill), no edit-in-place
+    (SEC-1172); "Save to chart" is disabled when the course is unchanged, so a reprint never duplicates the note.
+- 2026-12-15 · TASK-0046 (schema, critical-result notification record; ADR 0010) · best guesses, owner / lab director may override:
+  - Storage = obs group on the lab order's encounter (core, no table), not a new table, not columns on
+    `agenticmrs_critical_result_ack` (telling a clinician is not the clinician acknowledging; ack rows close the
+    unacknowledged list). fhir2 has no Communication resource; the obs group can be mapped to one later.
+  - Methods (draft wording): Telephone, In person, Secure message, Other. "Person told" is free text (covering staff may
+    have no account), not a provider link.
+  - Read-back: verbal methods (telephone, in person) EXPECT read-back (CAP GEN.41330, TJC NPSG.02.03.01). This changes the
+    TASK-0042 #2 guess ("a tick, not required"): the phone asks once more ("Save without read-back") but never blocks;
+    the record stores read back = false. Config `criticalNotification.readBackExpectedForVerbal` (knowledgebase
+    `labs/critical-notification.json`, status draft).
+  - No notification time limit (TJC: the organisation defines it) is configured yet; the 72 h ack window is unrelated.
+- 2026-12-15 · TASK-0045 (ai-gateway, finish-a-visit intents) · best guesses, owner may override:
+  - "discharge her" / "isko discharge kar do" (no "summary") opens the discharge summary, never End visit; the reply says
+    the discharge itself is the ward's Discharge → Confirm discharge. Rationale: the discharge checklist (TASK-0042 #1)
+    starts with the summary; the assistant never discharges.
+  - "hand-over" / "handover" / "SBAR" with no person or queue = the shift hand-over (SBAR form); "hand her over to the
+    doctor" / "hand over to the doctor" / a queue word stays TASK-0039's queue hand-off (Send to…). "handoff" alone stays
+    the queue meaning (TASK-0039); "shift handoff" / "handoff note" = SBAR.
+  - Reply wording (draft, clinical sign-off): docker/ai-gateway/app/chart_agent.py FINISH_REPLY, DISCHARGE_CMD_REPLY.
+- 2026-12-15 · TASK-0003 items 1-4 (schema; catalogue coverage, column review, retention) · best guesses, owner / legal / security may override:
+  - Retention is a DRAFT (ADR 0011, `retention_policy` in `docs/schema/tools/seed-tables.yaml`). It uses the strictest of India and US: PHI is kept 10 y after the last encounter (minors to age 28), identity/MPI tables permanently, FINANCIAL 10 y, access/security state 6 y. Nothing auto-deletes. Sources: MCI reg. 1.3.1, NABH IMS, DISHA draft, DPDP Act/Rules, HIPAA 164.316/164.530(j), CMS 482.24 / 422.504, AHIMA. Owner or counsel to confirm, especially the 10-year India term against DPDP purpose limitation.
+  - Classification of the 152 new tables uses the existing scheme. OPERATIONAL is used where the task said SYSTEM. Strictest wins: any table that can hold patient data is PHI (e.g. `outbox_event`, `clob_datatype_storage`, `notification_alert`, `hl7_in_*`, `fhir_reference`).
+  - The column review (28 overrides, incl. `patientflags_flag.criteria` = PII) was done by the schema agent and needs human sign-off. It is recorded in the seed (`columns:`).
+  - Proposed and NOT applied (code change, needs approval): a `gen_catalog.py` patch so `catalog.yaml` shows the retention codes, the column overrides and `status: reviewed`, and handles the one VIEW (`jobrunr_jobs_stats`, now left out of the seed). Also proposed (a gate change, needs owner approval): `check_drift.py` should fail on ANY uncatalogued table, not only `agenticmrs_*`.
+- 2026-12-15 · humanizer · TASK-0044 Lane A build (chart round 6; best guesses, owner / clinical lead may override):
+  - Hindi patient copy (#7) is a **draft translation** written in code (`chart/patient-language.ts`, phrase tables for
+    route / frequency / duration / tablets / "only when needed" and the visit-summary sentences). Needs a native Hindi
+    speaker + clinician review before real use; the sheet tells the clinician "Hindi wording is a draft" (never
+    printed). Drug names stay in Latin capitals; the clinician part of every print stays English; header dates stay
+    "7 Dec 2026", patient sentences use 07/12/2026. Moves to `translations/hi.json` when the staff UI is translated.
+    Devanagari font is the phone's own (Noto Sans Devanagari / Nirmala UI / Mangal); self-hosting it is the owner's
+    first-visit-size call (handoff "Speed on first visit").
+  - Large print (#7) = 20 px body / 22 px instructions on the printed page; language + large print are remembered in
+    memory for the page load only (nothing stored on a shared clinic phone).
+  - Allergy line on patient papers (#4): "No known allergies" only when patient.allergyStatus = "No known allergies"
+    AND the list is empty; anything else without a list prints "Allergies: not checked yet. Tell the doctor or
+    pharmacist about any allergy." (wording needs clinical sign-off with the other `rx*` keys).
+  - Patient text cleaning (#5): SNOMED semantic tags removed at the end of names; free-text "Other" orders print their
+    typed text (none → left out); medicines as "Generic (Product)"; BMI flags never "critical/urgent" on the visit
+    summary (same rule as TASK-0039 #14); "kg/m2" shown as "kg/m²" everywhere (display only).
+  - Paediatric dose line (#8): under 18 y; latest weight + age + dose ÷ weight for mg / mcg / g doses. **Arithmetic
+    only**: no mg/kg range, no max dose, no rounding advice (dose rules = clinical content, Lane B). "Weight is N days
+    old" after **30 days** (best guess; infants change faster: clinical lead may want 7 days under 1 y). Weights stored
+    in g are converted to kg; other units are ignored.
+  - "Your child" wording on the visit / discharge summary (#9) under **12 years** (adolescents read their own copy);
+    guardian line under 18 y from relationships whose words say parent / mother / father / guardian (no Guardian type
+    yet: Lane B B6). SEC-1191 (guardian name on the child's header, same gap as SEC-0731).
+  - Leaving unsaved work (#2): back chevron and Cancel ask "Discard …?" on note, vitals and order (basket, started
+    form, typed referral); reload / close triggers the browser's own "Leave site?" prompt (its wording can't be set).
+    Nothing is kept on the phone (offline drafts = SEC-0070, Lane B B7).
+  - Offline words (#3): the default offline banner no longer promises a sync (nothing is queued); errored sections say
+    "Not loaded before the connection dropped. It loads again when you're back online." (SWR reloads on reconnect).
+  - Screen code offline (#1): once a chart opens online, 10 chart screens' code is fetched in idle time (skipped in
+    Data Saver / offline); a failed screen load shows "This screen isn't on this phone yet…" with Try again / Back.
+    A service-worker precache of the whole module (survives a reload) is setup's (Lane B B8).
+  - Older notes (#10): +20 per "Show older notes" tap (server `limit`), rows already shown stay while loading.
+- **TASK-0048 (2026-12-15, schema: guardian relationship + guardian contact / consent; ADR 0012, draft):** built under
+  the never-wait rule from FHIR RelatedPerson / Consent, v3 RoleCode, DPDP Act 2023 s.9 + DPDP Rules 2025, HIPAA
+  164.502(g). Owner / privacy-counsel sign-off needed on all of these (PHI handling + consent model):
+  - Guardian = person A of a current **Guardian/Ward** (existing, TASK-0031) or core **Parent/Child** relationship with the
+    child as person B. Health care proxy, Grandparent and other family types are NOT guardians (a grandparent who is the
+    lawful guardian gets a Guardian/Ward link too).
+  - Child = under **18** (`child_under_years`, DPDP s.2(f); US: age of majority, 18 in most states). Adult wards (DPDP
+    s.9 lawful guardian of a person with disability) use the same Guardian/Ward type; no age rule for them.
+  - Guardian phone = the guardian person's own Telephone Number attribute; no new attribute type, nothing copied to the
+    child.
+  - Consent = person-level obs group (no encounter), one per decision and scope; scopes **care, messages, sharing,
+    research-ai**; verification methods **in person (ID seen, number not stored), existing verified record, digital token,
+    other**. Wording of all 17 concepts is draft.
+  - Reading of DPDP Rules 2025 Fourth Schedule (clinical establishments exempt from s.9(1)/(3) for the child's health
+    services) is a best guess: "care" is marked `dpdp_s9_exempt: true` and recorded for clinical practice, not as a
+    legal precondition. Counsel to confirm.
+  - Consent is advisory only (never blocks care); enforcement per scope on messaging / sharing / AI = security, SEC-1192.
+
+- **TASK-0049 (2026-12-15, chart speed on long histories):** Latest-vitals tiles (and `useLatestVitals` on Vitals, Notes,
+  Ward, assistant context) read the newest 100 vital obs; on all 3 long-history Synthea patients the last temperature
+  (2007 / 2020 / 2021) and SpO2 (2023 / 2014) fall outside those 100, so the tile says "not recorded" although a reading
+  exists. Ready fix (verified live, fhir2 supports it): `Observation/$lastn?patient&code=<vitals>&max=11&_count=100&_summary=data`
+  (latest 11 per vital, server page cap 100, 0.11-0.17 s). Not built: it changes what the clinician sees (an old reading
+  with its old flag appears, stale-marked) and TASK-0049 is "no clinical behaviour change". Owner / clinician to decide.
+  **Resolved 2026-12-15 (orchestrator decision, BUG-0072, S2 correctness):** built. Tiles read `$lastn` (max 11 per
+  vital, one 100-row page; falls back to the newest-100 search if the server rejects it). An older reading keeps its
+  date + "Older" badge and, past `staleVitalsHours` (default 24 h), its age in muted words ("19 years ago"); its old
+  flag still shows (safety info never hidden). "Not recorded" only when $lastn found none for a core vital sign
+  (BP, HR, Temp, RR, SpO2); after the fallback it says "Not in recent readings". Still welcome: clinical sign-off on
+  the "old reading" threshold (reuses staleVitalsHours = 24 h; a per-vital threshold, e.g. weight in months, is an
+  option) and on showing an old reading's original High/Low flag.
+- **TASK-0018 (2026-12-15, ai-gateway: assistant eval close-out; best guesses, owner may change):**
+  - 23 new synthetic expected outputs in `harness/evals/assistant/cases.jsonl` need human approval.
+  - Three gateway guards were added (`assistant.plain_guard`):
+    - "note: …" is dictation: no other action comes from its words.
+    - A patient named in the request is opened before the write, so the write never goes to the open chart.
+    - Drug order fields must come from the user's words (SEC-0402).
+  - In a locked chart where the phone sent no patient name, any capitalised name is refused (fail closed). Owner: confirm, or ask to match names case-insensitively against the chart.
+- **TASK-0018 (2026-12-15, humanizer): read cards are not automatic.**
+  - On the phone, reads (open patient, open screen, tasks…) open when the card is tapped. TASK-0038 #7 says "nothing on a card runs by itself".
+  - ADR 0006 v2 and the owner's 2026-12-03 ask say reads run at once.
+  - Owner: keep one tap (current, more predictable on a phone), or auto-run `auto`-tier reads when they are the only action?
+- **BUG-0074 (2026-12-15, humanizer): Hindi unit words on the "कुल" (Total) line are a draft.**
+  - `src/frontend/esm-agenticmrs-ui/src/chart/patient-language.ts` `HI_QTY_UNIT` / `hindiQuantity`: tablet गोली/गोलियाँ, capsule कैप्सूल, box डिब्बा/डिब्बे, pack/packet पैकेट, strip पत्ता/पत्ते, bottle बोतल/बोतलें, tube ट्यूब, sachet पाउच, vial शीशी/शीशियाँ, ampoule एम्प्यूल, inhaler इनहेलर, puff पफ़, drop बूँद/बूँदें, carton कार्टन, kit किट. Unknown units keep the stored English word.
+  - The Total line uses the plural ("30 गोलियाँ"); the dose line keeps the common prescription form ("2 गोली"). A Hindi-speaking pharmacist/clinician should read both. Same review as the TASK-0044 #7 Hindi draft.
+- **BUG-0076 (2026-12-16, humanizer): early safety reads now run on "2g" too (best guess, owner/security may change).**
+  - Chrome calls any line with RTT >= 1400 ms "2g" (DevTools Slow 3G too), so skipping 2g skipped the target line.
+  - Chosen: no 2g skip. The shell's reads are *held* (they don't expire) only while the loading shell is on screen.
+    The summary adopts them (normal 5 s TTL from then), or the shell's unmount drops them. No longer fixed TTL (SEC-1200).
+  - Also chosen: patient rows fetch the summary chunk in idle time (once per page load; skipped offline / Data Saver).
+  - Open for security: whether a held entry should also be dropped on a session-user change that keeps the route
+    (today the sign-in route change releases it; SEC-1200 tracks the wider clear-on-user-change).
+
+- 2026-12-15 · BUG-0081 · billing content sign-off (DRAFT, applied in dev): `knowledgebase/billing/payment-modes.json` `retire_stock` (`status: draft`) retires the billing module's stock payment modes Cash (duplicate of the knowledgebase Cash), Bank transfer and Paypal via Initializer `Void/Retire` (no deletes; 0 payments used them). Owner: approve (set `status: approved`), or move Bank transfer / Paypal into `modes` if the clinic takes them.
+
+- 2026-12-15 · BUG-0078 · clinical content sign-off (DRAFT, used in dev): `knowledgebase/clinical/order-defaults.json` (`status: draft`, cited EDQM / CIEL / ISMP). The phone's medicine form fills the route from its `form_routes` (Tablet, Capsule -> Oral) and shows its chip shortlists (dose units, routes, frequencies, 3/5/7 days). `order_sentences` is empty on purpose: `kb-check` refuses sentences until `status: approved`. Owner / clinical lead: approve the file, then add order sentences (dose + frequency per drug concept) if wanted; each one saves the dose typing + frequency tap. Chosen meanwhile: no dose or frequency is ever pre-filled; quantity is worked out (dose × frequencyPerDay × days, rounded up) only when the dose unit is the dispensing unit, shown as "Worked out … Check it." and never over a typed value.
+
+- 2026-12-16 · TASK-0052 · duplicate-safe retries (schema, ADR 0014 proposed). Chosen without owner input: the phone mints the record uuid once per save and reads by uuid before any resend; coded problems move from FHIR `POST /Condition` to REST `POST /condition` (fhir2 4.3.0 ignores client ids); immunizations, appointments and attachments use a check-before-resend read (no client id possible). Resends always need the user's tap. Upstream follow-up: fhir2 update-as-create / `If-None-Exist`. Owner / security: confirm the verify rule (SEC-1240..1242 in the TASK-0052 handoff).
+
+## 2026-12-16 orchestrator: security follow-up (from ui-tester review4)
+- A low-privilege persona (therapist) could POST a provider attribute (its own Nostr npub) on first open of Messages. Users without Manage Providers may be able to set or swap a provider's npub (related SEC-0400/SEC-0401). Tag-only per owner policy; next security lane to tag it and confirm the exact privilege. Changing privileges needs owner approval.
+
+- 2026-12-16 · BUG-0097 · humanizer · bottom-bar labels (chosen without owner input; owner may change). Industry standard: Material 3 navigation bar (https://m3.material.io/components/navigation-bar/guidelines: labels short, one word if possible, not truncated, shown under the icon; 3-5 destinations) and Apple HIG tab bars (https://developer.apple.com/design/human-interface-guidelines/tab-bars: short single-word titles, always visible; up to 5 tabs on iPhone). Chosen: labels always visible at the default text size on 360-430 px phones; the Assistant's visible word is **"Ask"** (accessible name "Ask the assistant", WCAG 2.5.3); six-item bars get 8 px insets, 4 px track padding, 11 px labels, selected item = moss pill without bold (M3 active indicator) -> 56 px slots at 360, 61 at 390. Icons-only stays only for enlarged text (TASK-0038 #3). Open for owner: both guidelines cap the bar at 5 destinations; our app bar (with Queue) and patient bar (Summary·Vitals·Results·Ask·Orders·Notes) have 6. Keep 6 (current), or move one item into the menu (e.g. Queue -> menu for clinicians, Results/Orders -> one "Chart" tab).
+
+## 2026-12-16 OWNER DECISION: narrow non-admin roles (SEC-1270/1271)
+Owner (2026-12-16, in session): admin keeps access to everything clinical and front-desk roles have. Approved: narrow doctor, nurse, therapist, front desk, cashier (and other non-admin) roles to only what their job needs, removing the inherited `Privilege Level: High`. Conditions: Initializer config, DB backup first, ui-tester re-runs every persona journey before it is kept. Lane: TASK-0057.

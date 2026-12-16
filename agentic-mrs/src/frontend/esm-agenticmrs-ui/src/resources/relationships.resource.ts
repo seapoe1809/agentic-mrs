@@ -8,6 +8,8 @@
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
 import { useTrackedSWR } from './use-tracked-swr';
+import { saveOnce } from '../utils/client-uuid';
+import { namedAs, ownedBy, verifyPerson, verifyRelationship } from './verify.resource';
 
 // Family (TASK-0029): core relationships between two patients, the same REST resource the desktop
 // @openmrs/esm-patient-chart "Relationships" widget and registration use. A relationship type reads
@@ -34,8 +36,20 @@ export interface FamilyMember {
   /** What the other person is to this patient ("Parent", "Child", "Sibling"…). */
   relation: string;
   typeUuid: string;
-  person: { uuid: string; name: string; identifier?: string; gender?: string; age?: number; dead?: boolean; isPatient: boolean };
+  person: {
+    uuid: string;
+    name: string;
+    identifier?: string;
+    gender?: string;
+    age?: number;
+    dead?: boolean;
+    isPatient: boolean;
+    /** TASK-0048: the person's own non-voided attributes (the guardian's phone). */
+    attributes?: Array<{ uuid?: string; typeUuid: string; value: string }>;
+  };
   startDate?: string;
+  /** TASK-0048: the side of the relationship type the other person is on (guardian = A). */
+  otherIs?: 'A' | 'B';
 }
 
 interface RawPerson {
@@ -45,6 +59,7 @@ interface RawPerson {
   age?: number;
   dead?: boolean;
   isPatient?: boolean;
+  attributes?: Array<{ uuid?: string; attributeType?: { uuid?: string }; value?: unknown; voided?: boolean }> | null;
 }
 
 interface RawRelationship {
@@ -57,7 +72,14 @@ interface RawRelationship {
   personB?: RawPerson;
 }
 
-const PERSON = 'uuid,display,gender,age,dead,isPatient';
+// TASK-0048: + the person's attributes (the guardian's phone), so Family and the guardian line share one request
+// SEC[P3|PHI-ACCESS|SEC-1199]: TASK-0048 widened this shared read (Family, guardian line, care team) to ALL non-voided person attributes of EVERY related person, on every chart (adults too, via useCareTeam): relatives' and PCP/proxy/specialist clinicians' phones, emails and any other attribute types reach the browser and SWR cache of anyone who opens the chart, although only a child's guardian phone is shown. Data minimisation: fetch attributes only for guardian links of a child (separate read filtered to guardian.phoneAttributeType) (owner: humanizer)
+const PERSON = 'uuid,display,gender,age,dead,isPatient,attributes:(uuid,attributeType:(uuid),value,voided)';
+
+const personAttributes = (p: RawPerson) =>
+  (p.attributes ?? [])
+    .filter((a) => !a.voided && a.attributeType?.uuid && typeof a.value === 'string' && a.value)
+    .map((a) => ({ ...(a.uuid ? { uuid: a.uuid } : {}), typeUuid: a.attributeType!.uuid!, value: a.value as string }));
 export const RELATIONSHIP_REP = `custom:(uuid,startDate,endDate,voided,relationshipType:(uuid,aIsToB,bIsToA),personA:(${PERSON}),personB:(${PERSON}))`;
 
 /** "10005EX - Asha Example" -> name + identifier (patient display carries the identifier first). */
@@ -83,8 +105,18 @@ export function mapFamily(raw: { results?: Array<RawRelationship> } | undefined,
         uuid: r.uuid,
         relation,
         typeUuid: r.relationshipType?.uuid ?? '',
-        person: { uuid: other.uuid, name, identifier, gender: other.gender, age: other.age, dead: other.dead, isPatient: Boolean(other.isPatient) },
+        person: {
+          uuid: other.uuid,
+          name,
+          identifier,
+          gender: other.gender,
+          age: other.age,
+          dead: other.dead,
+          isPatient: Boolean(other.isPatient),
+          ...(other.attributes?.length ? { attributes: personAttributes(other) } : {}),
+        },
         startDate: r.startDate ?? undefined,
+        otherIs: meIsA ? ('B' as const) : ('A' as const),
       };
     })
     .filter((m) => m.person.uuid && m.person.uuid !== patientUuid)
@@ -195,14 +227,20 @@ export function usePersonSearch(q: string) {
  * Set "A is <role> to the patient" (PCP, proxy, specialist). For a single-holder role (PCP, proxy) the current link is
  * ended today first (TASK-0031 H4: POST endDate, history kept), so there is one at a time. Only from the Save tap.
  */
-export async function setCareTeamLink(args: { patientUuid: string; personUuid: string; typeUuid: string; replace?: string; startDate: string }) {
+export async function setCareTeamLink(args: { patientUuid: string; personUuid: string; typeUuid: string; replace?: string; startDate: string; uuid?: string }) {
   if (args.replace) {
     await openmrsFetch(`${restBaseUrl}/relationship/${args.replace}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { endDate: args.startDate } });
   }
   return openmrsFetch(`${restBaseUrl}/relationship`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: { personA: args.personUuid, personB: args.patientUuid, relationshipType: args.typeUuid, startDate: args.startDate },
+    body: {
+      ...(args.uuid ? { uuid: args.uuid } : {}), // TASK-0052: client uuid (ADR 0014)
+      personA: args.personUuid,
+      personB: args.patientUuid,
+      relationshipType: args.typeUuid,
+      startDate: args.startDate,
+    },
   });
 }
 
@@ -242,11 +280,12 @@ export function buildRelationshipPayload(patientUuid: string, otherUuid: string,
 
 /** ONE POST /relationship, only from the "Link" tap. The caller revalidates both charts (useRevalidatePatient). */
 // SEC[P3|AUTHZ|SEC-0732]: linking two patients relies on the server's "Edit Relationships" privilege only; no second check that the clinician knows both people, and a wrong link shows a stranger's chart under Family — review with the persona matrix before production
-export async function addRelationship(patientUuid: string, otherUuid: string, opt: RelationOption, startDate: string) {
+export async function addRelationship(patientUuid: string, otherUuid: string, opt: RelationOption, startDate: string, uuid?: string) {
+  const body = buildRelationshipPayload(patientUuid, otherUuid, opt, startDate);
   return openmrsFetch(`${restBaseUrl}/relationship`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: buildRelationshipPayload(patientUuid, otherUuid, opt, startDate),
+    body: uuid ? { uuid, ...body } : body, // TASK-0052: client uuid (ADR 0014)
   });
 }
 
@@ -321,16 +360,50 @@ export function buildPersonPayload(input: NewPersonInput, phoneAttributeTypeUuid
 
 /** ONE POST /person, only from the sheet's "Add and save/link" tap. Returns the new person (to link next). */
 // SEC[P3|PHI-ACCESS|SEC-0842]: anyone who can set a PCP/proxy or link family can create person records (server "Add People" only); no duplicate check against existing non-patient persons and no audit beyond core created-by — add duplicate search and review with the persona matrix before production
-export async function createPerson(input: NewPersonInput, phoneAttributeTypeUuid: string | undefined, now = new Date()): Promise<{ uuid: string; name: string }> {
+export async function createPerson(
+  input: NewPersonInput,
+  phoneAttributeTypeUuid: string | undefined,
+  now = new Date(),
+  uuid?: string, // TASK-0052: client uuid (ADR 0014)
+): Promise<{ uuid: string; name: string }> {
+  const body = buildPersonPayload(input, phoneAttributeTypeUuid, now);
   const res = await openmrsFetch<{ uuid: string }>(`${restBaseUrl}/person`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: buildPersonPayload(input, phoneAttributeTypeUuid, now),
+    body: uuid ? { uuid, ...body } : body,
   });
-  return { uuid: res.data.uuid, name: newPersonName(input) };
+  return { uuid: res.data?.uuid ?? uuid ?? '', name: newPersonName(input) };
 }
 
 /** Unlink = void the relationship (DELETE without purge), only from the confirm tap. */
 export async function removeRelationship(uuid: string) {
   return openmrsFetch(`${restBaseUrl}/relationship/${uuid}`, { method: 'DELETE' });
+}
+
+// ---------------- TASK-0052 (ADR 0014): the same writes with client uuids, read back by uuid after a lost reply ----------------
+
+/** createPerson with its client uuid; a lost reply is found by uuid (and the name this form sent). */
+export async function createPersonOnce(input: NewPersonInput, phoneAttributeTypeUuid: string | undefined, uuid: string) {
+  await saveOnce({
+    uuid,
+    post: () => createPerson(input, phoneAttributeTypeUuid, new Date(), uuid),
+    verify: verifyPerson,
+    sameRecord: namedAs(input.givenName, input.familyName),
+  });
+  return { uuid, name: newPersonName(input) };
+}
+
+/** setCareTeamLink with its client uuid (ending the replaced link again on a retry resends the same date: harmless). */
+export async function setCareTeamLinkOnce(args: Parameters<typeof setCareTeamLink>[0] & { uuid: string }) {
+  return saveOnce({ uuid: args.uuid, post: () => setCareTeamLink(args), verify: verifyRelationship(args.patientUuid), sameRecord: ownedBy(args.patientUuid) });
+}
+
+/** addRelationship with its client uuid. */
+export async function addRelationshipOnce(patientUuid: string, otherUuid: string, opt: RelationOption, startDate: string, uuid: string) {
+  return saveOnce({
+    uuid,
+    post: () => addRelationship(patientUuid, otherUuid, opt, startDate, uuid),
+    verify: verifyRelationship(patientUuid),
+    sameRecord: ownedBy(patientUuid),
+  });
 }

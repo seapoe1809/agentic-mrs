@@ -298,3 +298,43 @@ describe('Dispensing (TASK-0026 P7)', () => {
     expect(props.onDispense).not.toHaveBeenCalled();
   });
 });
+
+describe('L-12 forbidden states (TASK-0035)', () => {
+  const fhirForbidden = <T,>() => {
+    const r = failed<T>(500);
+    Object.assign(r.error as object, { responseBody: { issue: [{ diagnostics: 'Privileges required: Get Encounters' }] } });
+    return r;
+  };
+
+  it('worklist refused by the server (FHIR 500 "Privileges required"): plain access message, no Try again, no chips', () => {
+    setup({ worklist: { ...fhirForbidden<Array<never>>(), page: undefined } as unknown as DispensingViewProps['worklist'] });
+    expect(screen.getByRole('heading', { level: 1, name: 'Dispensing' })).toBeInTheDocument();
+    expect(screen.getByText("You don't have access to prescriptions.")).toBeInTheDocument();
+    expect(screen.getByText('Ask your clinic admin if you need it.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/didn't load/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Prescription status' })).not.toBeInTheDocument();
+  });
+
+  it('worklist REST 403 too; any other error keeps "didn\'t load" with Try again', () => {
+    const { unmount } = setup({ worklist: { ...failed(403), page: undefined } as unknown as DispensingViewProps['worklist'] });
+    expect(screen.getByText("You don't have access to prescriptions.")).toBeInTheDocument();
+    unmount();
+    setup({ worklist: { ...failed(500), page: undefined } as unknown as DispensingViewProps['worklist'] });
+    expect(screen.getByText("Prescriptions didn't load. Try again.")).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('allergies refused: safety warning without retry; patient name missing: plain words; no Open patient in limited mode', async () => {
+    const noName = rows.map((r) => (r.uuid === '1' ? { ...r, patientName: '', patientId: undefined } : r));
+    setup({ worklist: ok(noName), canOpenPatient: false }, failed(403));
+    const row = screen.getByRole('button', { name: 'Open Amlodipine 5mg for Patient details not available' });
+    expect(row).toHaveTextContent('Patient details not available');
+    await userEvent.click(row);
+    const sheet = screen.getByRole('dialog', { name: 'Amlodipine 5mg' });
+    expect(within(sheet).getByText("You can't see this patient's allergies. Check them before you dispense.")).toBeInTheDocument();
+    expect(within(sheet).queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    expect(within(sheet).queryByRole('button', { name: 'Open patient' })).not.toBeInTheDocument();
+    expect(within(sheet).getByRole('button', { name: 'Dispense' })).toBeInTheDocument();
+  });
+});

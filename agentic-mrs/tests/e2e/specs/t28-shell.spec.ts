@@ -164,11 +164,11 @@ test.describe('TASK-0028 Add to queue from the patient @t28', () => {
     const r = await (await api.get(`${REST}/queue-entry?isEnded=false&patient=${target!.uuid}&v=custom:(uuid)`)).json();
     expect(r.results).toHaveLength(1);
 
-    // Chart menu: Add to queue now says where the patient is (no second entry possible from here).
+    // Chart menu: already queued -> the hand-off sheet (TASK-0039 #4) says where the patient is; no second entry.
     await app.goto(`/patient/${target!.uuid}/vitals`);
     const menu = await app.openMenu();
     await app.tap(menu.getByRole('link', { name: /^Add to queue/ }));
-    await expect(page.getByText(/^Already in .+: Waiting\./)).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Send to another queue' }).getByText(/^Now: .+ · Waiting/)).toBeVisible();
     expect(app.writesTo(/\/visit-queue-entry$/)).toHaveLength(1);
   });
 });
@@ -224,7 +224,7 @@ test.describe('TASK-0028 chart background, desktop links, chart assistant @t28',
     await app.openAssistant('patient');
     await expect(page.getByTestId('assistant-scope')).toContainText('while this chart is open');
     await page.getByLabel('Ask the assistant').fill('open Other Patient 9 and bp 118');
-    await app.tap(page.getByRole('button', { name: 'Send' }));
+    await app.tap(page.getByRole('button', { name: 'Send', exact: true }));
     await expect(page.getByText(/In this chart I only work on/)).toBeVisible();
     expect(sent?.context?.patientUuid).toBe(p.uuid);
     await expect(page.getByRole('group', { name: 'Record vitals (review): BP 118' })).toBeVisible();

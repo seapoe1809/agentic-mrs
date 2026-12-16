@@ -7,7 +7,7 @@
  */
 import React from 'react';
 import { screen, waitFor, within } from '@testing-library/react';
-import { renderInApp } from '../test-utils/render';
+import { findDockButton, renderInApp } from '../test-utils/render';
 import userEvent from '@testing-library/user-event';
 import { openmrsFetch, useConfig, usePatient } from '@openmrs/esm-framework';
 import PatientSummary from './patient-summary.component';
@@ -94,26 +94,26 @@ describe('PatientSummary', () => {
     expect(screen.getByTestId('location')).toHaveTextContent(`/patient/${PATIENT_UUID}/vitals`);
   });
 
-  it('W-08: End visit needs a confirm; nothing is written until "End visit" in the sheet', async () => {
+  it('W-08: Finish visit (was End visit) needs a confirm; nothing is written until "Finish visit" in the sheet', async () => {
     const fetchMock = openmrsFetch as jest.Mock;
     fetchMock.mockReset();
     fetchMock.mockResolvedValue({ data: { results: [] } });
     renderInApp(<PatientSummary patientUuid={PATIENT_UUID} />, `/patient/${PATIENT_UUID}/summary`);
-    await userEvent.click(screen.getByRole('button', { name: 'End visit' }));
-    const dialog = screen.getByRole('dialog', { name: 'End this visit?' });
+    await userEvent.click(await findDockButton('Finish visit')); // TASK-0041 #7 header rename; BUG-0087 dock settles first
+    const dialog = screen.getByRole('dialog', { name: 'Finish visit' }); // TASK-0041 #7 (was "End this visit?")
     expect(dialog).toHaveTextContent('OPD visit, started');
     expect(fetchMock.mock.calls.some(([u, o]) => isWrite(u, o))).toBe(false);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Keep visit open' }));
     expect(fetchMock.mock.calls.some(([u, o]) => isWrite(u, o))).toBe(false);
-    await userEvent.click(screen.getByRole('button', { name: 'End visit' }));
-    await userEvent.click(within(screen.getByRole('dialog', { name: 'End this visit?' })).getByRole('button', { name: 'End visit' }));
+    await userEvent.click(await findDockButton('Finish visit'));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Finish visit' })).getByRole('button', { name: 'Finish visit' }));
     expect(fetchMock).toHaveBeenCalledWith('/ws/rest/v1/visit/v', expect.objectContaining({ method: 'POST', body: { stopDatetime: expect.any(String) } }));
   });
 
   it('W-08: no active visit -> "Start visit" opens the picker sheet', async () => {
     mocked.useActiveVisit.mockReturnValue(tracked({ data: null }));
     renderInApp(<PatientSummary patientUuid={PATIENT_UUID} />, `/patient/${PATIENT_UUID}/summary`);
-    await userEvent.click(screen.getByRole('button', { name: 'Start visit' }));
+    await userEvent.click(await findDockButton('Start visit'));
     expect(screen.getByRole('dialog', { name: 'Start a visit?' })).toBeInTheDocument();
   });
 
@@ -193,6 +193,7 @@ describe('PatientSummary', () => {
         allergen: { allergenType: 'DRUG', codedAllergen: { uuid: 'a1' } },
         severity: { uuid: '1500AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' },
         reactions: [],
+        uuid: expect.stringMatching(/^[0-9a-f-]{36}$/), // TASK-0052: client uuid, minted when the summary opened
       });
     });
 

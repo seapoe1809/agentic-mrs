@@ -124,8 +124,10 @@ describe('BUG-0005: "Flagged only" includes a test whose earlier result was crit
     renderInApp(<ResultsView {...common} dashboard="results" criticalCodes={['HH', 'LL']} results={pages} />);
     await userEvent.click(screen.getByRole('button', { name: /Flagged only/ }));
     const row = screen.getByRole('button', { name: /^Serum potassium/ });
-    // TASK-0027: the critical value and its time stay in view next to the later normal result
-    expect(within(row).getByText(/^Earlier result critical: 7\.3 mmol\/L · /)).toBeInTheDocument();
+    // TASK-0027: the critical value and its time stay in view next to the later normal result. TASK-0039 #5: in the
+    // Critical group the critical value is the headline and the later normal result is the "repeat" line.
+    expect(within(row).getByText('7.3 mmol/L')).toBeInTheDocument();
+    expect(within(row).getByText(/repeat 4\.7 mmol\/L \(Normal\)/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Serum sodium/ })).not.toBeInTheDocument();
   });
 

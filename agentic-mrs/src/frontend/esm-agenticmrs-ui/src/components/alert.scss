@@ -59,7 +59,7 @@
 .word {
   @include t.amrs-label;
   color: var(--alert-ink);
-  line-height: 22px; // aligns the word with the 20 px icon
+  line-height: max(22px, 1.83em); // aligns the word with the 20 px icon; BUG-0098: grows with large text
 }
 
 .critical .word {

@@ -92,6 +92,24 @@ export const configSchema = {
       _description:
         'Show "Appointments today" (check-in) on the Today screen. The persona matrix may turn it off for clinical roles.',
     },
+    firstSlotTime: {
+      _type: Type.String,
+      _default: '09:00',
+      _description:
+        'TASK-0039 #7: default time (HH:mm, clinic local time) for a new booking on a future day: the clinic\'s first slot. Today keeps the next quarter hour.',
+    },
+    lastSlotTime: {
+      _type: Type.String,
+      _default: '17:00',
+      _description: 'TASK-0039 #7: a booking for today after this time defaults to the next clinic day at firstSlotTime.',
+    },
+    followUpPicks: {
+      _type: Type.Array,
+      _elements: { _type: Type.String },
+      _default: ['2w', '1m', '3m', '6m'],
+      _description:
+        'TASK-0039 #7: follow-up quick picks on the booking sheet: number + unit (d days, w weeks, m months), e.g. "2w", "3m".',
+    },
   },
   patientsDefaultList: {
     _type: Type.String,
@@ -104,7 +122,46 @@ export const configSchema = {
       _type: Type.String,
       _default: '',
       _description:
-        'Queue shown first on the Queue screen and pre-selected in "Add to queue" (W-10). Empty = the first queue at the session location. Persona matrix may set it per role.',
+        'Queue shown first on the Queue screen and pre-selected in "Add to queue" (W-10). Empty = the first queue at the session location. On the Queue screen a matching defaultQueueByRole rule wins over this.',
+    },
+    defaultQueueByRole: {
+      _type: Type.Array,
+      _elements: {
+        _type: Type.Object,
+        _elements: {
+          roles: { _type: Type.Array, _elements: { _type: Type.String } },
+          queue: { _type: Type.String },
+        },
+      },
+      _default: [
+        // O3 reference metadata queue names (a uuid works too); role names are existing O3 roles (docs/personas)
+        { roles: ['Organizational: Doctor'], queue: 'Outpatient Consultation' },
+        { roles: ['Organizational: Nurse'], queue: 'Outpatient Triage' },
+      ],
+      _description:
+        'BUG-0085: the queue the Queue screen opens on for a user who has not picked one on this device yet, by role: [{ roles: [O3 role names], queue: queue uuid or name }]. First rule with one of the user\'s roles and a queue at the session location wins; none = defaultQueueUuid. Once the user taps a queue chip, the last-used queue wins. Display only.',
+    },
+    handOff: {
+      _type: Type.Object,
+      _default: {
+        // O3 reference metadata: Outpatient Triage -> Outpatient Consultation
+        'd692a223-e140-11ee-bad2-0242ac120002': '13b656d3-e141-11ee-bad2-0242ac120002',
+      },
+      _description:
+        'TASK-0039 #4: "Send to" default next queue, as { fromQueueUuid: toQueueUuid }. A queue not listed defaults to the first other queue at the location.',
+    },
+    urgentPriorityNames: {
+      _type: Type.Array,
+      _elements: { _type: Type.String },
+      _default: ['Urgent'],
+      _description:
+        'TASK-0039 #4: priority (queue module metadata name) suggested on "Send to" when this visit has critical vitals. Shown as a suggestion; the user can change it.',
+    },
+    openChartOnCallIn: {
+      _type: Type.Boolean,
+      _default: true,
+      _description:
+        'TASK-0041 #6/#7: "Call in" (row or Call next) also opens the patient\'s chart (one tap instead of two). false = stay on the Queue screen.',
     },
   },
   orders: {
@@ -270,6 +327,14 @@ export const configSchema = {
       _description:
         'Where staff take payment: the existing @openmrs/esm-billing-app flow. This module never submits payments.',
     },
+    dockCheckoutRoles: {
+      _type: Type.Array,
+      _elements: { _type: Type.String },
+      // existing O3 role names (docs/personas; tests/e2e/personas: the cashier stand-in is Registration Clerk, O3 has no biller role)
+      _default: ['Organizational: Registration Clerk'],
+      _description:
+        'BUG-0095: users with one of these EXISTING O3 roles also get "Checkout" as the primary of the patient summary\'s Visit actions dock while a visit is open (pay before or during the visit; J5.1 = 1 tap). Everyone gets it with no open visit. Still needs button checkout.takePayment. Display only: nothing is granted; the server checks every request.',
+    },
   },
   unitLabels: {
     _type: Type.Object,
@@ -323,6 +388,33 @@ export const configSchema = {
       _default: ['Get Patients'],
       _description:
         'L-12: EXISTING O3 privileges a signed-in user needs before the phone app shows its screens; without them the user sees "You don\'t have access to this app" + Sign out. Display only: nothing is granted or removed; the server checks every request. "System Developer" always passes.',
+    },
+    limitedEntries: {
+      _type: Type.Array,
+      _elements: { _type: Type.Object },
+      // SEC[P3|AUTHZ|SEC-0961]: limited-mode entries are display routing only, keyed on an existing stock-management privilege ('Task: stockmanagement.stockItems.dispense', held by role Inventory Dispensing) that is not a prescription-dispensing privilege; review against the persona matrix and switch to the pharmacist role's own privilege once the owner picks one (TASK-0035), before production
+      _default: [
+        {
+          key: 'dispensing',
+          path: '/dispensing',
+          routes: ['/dispensing'],
+          privileges: ['Task: stockmanagement.stockItems.dispense'],
+          roles: [],
+        },
+        // TASK-0042 #14 (Lane B): lab technician = the persona matrix stand-in (only "Uses Patient Summary"; O3 has no lab
+        // role): lands on the Laboratory worklist; results of a patient and Messages (critical value) stay reachable.
+        // SEC-1122 (shell/app-access.ts).
+        {
+          key: 'lab',
+          path: '/lab',
+          routes: ['/lab', '/patient/*/results', '/messages'],
+          privileges: [],
+          roles: ['Application: Uses Patient Summary'],
+          onlyRoles: true,
+        },
+      ],
+      _description:
+        'L-12 (TASK-0035): users WITHOUT access.requiredPrivileges who match one of these entries get a limited phone app instead of "You don\'t have access to this app": only the entry\'s routes plus More/Settings, bottom bar = the entry + More, no Assistant. First match wins. An entry matches with every listed EXISTING privilege and (no roles, or any listed role). Display routing only: nothing is granted; the server checks every request. Each item: { key, path, routes: [path prefixes], privileges: [...], roles: [...] }. Empty = no limited mode.',
     },
   },
   flowsheet: {
@@ -682,12 +774,13 @@ export const configSchema = {
         book_appointment: ['Manage Appointments'],
         add_to_queue: ['Manage Queue Entries'],
         queue_transition: ['Manage Queue Entries'],
+        add_immunization: ['Add Encounters', 'Add Observations'],
         review_labs: ['Get Observations'],
         draft_clinical_note: ['Add Encounters', 'Add Observations'],
         draft_order: ['Add Encounters', 'Add Orders'],
       },
       _description:
-        'Existing O3 privileges (all required) the signed-in user needs before an assistant write card offers "Confirm & save" (TASK-0018). Display only: it does not grant or change any privilege, and the server still checks every request. Keep in step with docs/personas/matrix.md (TASK-0017).',
+        'Existing O3 privileges (all required) the signed-in user needs before an assistant write card offers its button (it opens the screen whose own Save / Sign order / Stop medicine tap writes; TASK-0018, BUG-0037). Display only: it does not grant or change any privilege, and the server still checks every request. Keep in step with docs/personas/matrix.md (TASK-0017).',
     },
   },
   messaging: {
@@ -759,6 +852,36 @@ export const configSchema = {
       _description: 'TASK-0022: notes shown in the summary timeline before "All notes".',
     },
   },
+  immunizations: {
+    schedule: {
+      _type: Type.String,
+      _default: 'IN-UIP',
+      _description:
+        'TASK-0039 #6: childhood schedule for due / overdue on the Immunizations screen: a key of knowledgebase/clinical/immunization-schedule.json "schedules" ("IN-UIP" India, "US-CDC" US). Unknown = the file\'s default_schedule.',
+    },
+    vaccineLabels: {
+      _type: Type.Object,
+      _default: {
+        '1686AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA': 'Pentavalent (DTP-HepB-Hib)',
+        '496c0c4c-d7fb-448e-b3d6-f7fca89cf4f7': 'JE (Japanese encephalitis)',
+        '159701AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA': 'MMR (measles, mumps, rubella)',
+      },
+      _description:
+        'TASK-0040: vaccine concept uuid -> phone label (pickers, history). The dictionary concept is not renamed; the server name stays in the record. Pentavalent = CIEL 1686 "DPT/HIB/HEPB vaccination" (CVX 102); JE = local concept mapped SAME-AS CVX 129.',
+    },
+    hiddenVaccines: {
+      _type: Type.Array,
+      _elements: { _type: Type.String },
+      _default: [
+        '1107AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+        '5622AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+        '86339AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+        '1423AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      ],
+      _description:
+        'TASK-0040: answers of CIEL:984 not offered in the vaccine pickers: None, Other, Vitamin A (not a vaccine; still in the UIP schedule rows), CIEL 1423 "Pentavalent pneumovax" (pneumococcal, misleading name). Hidden ones still count for the schedule.',
+    },
+  },
   queueStatus: {
     waiting: {
       _type: Type.Array,
@@ -772,6 +895,131 @@ export const configSchema = {
       _default: ['In Service'],
       _description: 'Queue status names shown as "In consult" on Today.',
     },
+  },
+  // ---- TASK-0039 Lane A (orders, results, notes, take-home) ----
+  allergyClasses: {
+    _type: Type.Array,
+    _elements: { _type: Type.Object },
+    _default: [],
+    _description:
+      'TASK-0039 #1: drug classes for the order form allergy check, {name, aliases, members, active}. Written by tools/kb-frontend-config.mjs from knowledgebase/clinical/allergy-cross-reactivity.json (the same list the chart assistant uses). Empty = same-name matching only. Never edit drug names here.',
+  },
+  prescription: {
+    qualificationAttributeTypeUuid: {
+      _type: Type.String,
+      _default: '',
+      _description: 'TASK-0039 #11: provider attribute type "Qualification" (knowledgebase/credentialing/attribute-types.json key qualification; filled by kb-frontend-config).',
+    },
+    registrationAttributeTypeUuid: {
+      _type: Type.String,
+      _default: '',
+      _description: 'TASK-0039 #11: provider attribute type "Registration/Licence No." (knowledgebase key license_number).',
+    },
+    registrationAuthorityAttributeTypeUuid: {
+      _type: Type.String,
+      _default: '',
+      _description: 'TASK-0039 #11: provider attribute type "Registration Authority" (knowledgebase key license_authority).',
+    },
+  },
+  criticalNotification: {
+    _type: Type.Object,
+    _default: {},
+    _description:
+      'TASK-0046 / ADR 0010: how the lab records that a critical result was told to a clinician (one obs group on the lab order). Served by make kb-sync from knowledgebase/labs/critical-notification.json: {status, groupConcept, personConcept, methodConcept, readBackConcept, noteConcept, methods:[{id,uuid,label,verbal}], defaultMethod, readBackExpectedForVerbal}. Empty = the critical step says recording is not set up.',
+  },
+  criticalAck: {
+    path: {
+      _type: Type.String,
+      _default: '',
+      _description:
+        'TASK-0039 #5: REST resource (under /ws/rest/v1) that stores critical-result acknowledgements (schema handoff in TASK-0039). Empty = no Acknowledge button (critical results stay in the fold for the window).',
+    },
+  },
+  referral: {
+    orderTypeUuid: {
+      _type: Type.String,
+      _default: '',
+      _description:
+        'TASK-0039 #17: order type for referrals (core org.openmrs.ReferralOrder). Empty = the referral is saved as a referral letter (visit note) instead of an order.',
+    },
+    conceptUuid: {
+      _type: Type.String,
+      _default: '',
+      _description: 'TASK-0039 #17: orderable concept for a referral order (e.g. CIEL 1272 "Referral to"). Needed only with orderTypeUuid.',
+    },
+  },
+  labAliases: {
+    _type: Type.Object,
+    _default: {},
+    _description:
+      'TASK-0040: unit-duplicate lab concepts, hidden uuid -> kept uuid (e.g. "Serum creatinine (mg/dL)" -> "(umol/L)"). Served by make kb-sync from knowledgebase/labs/lab-catalog.json. Hidden tests leave lab search and order sets (a set member on a hidden uuid is ordered on the kept one); results recorded on them still show.',
+  },
+  labSets: {
+    _type: Type.Array,
+    _default: [],
+    _elements: { _type: Type.Object },
+    _description:
+      'TASK-0040: quick-order lab sets from knowledgebase/labs/lab-catalog.json (make kb-sync): {id, uuid, name, status, tests:[{uuid,label,panel?}], derived:[{label,fromUuid}], missing:[{label}]}. Shown with the server order sets; status "draft" shows a Draft tag; derived = calculated, not ordered; missing = shown greyed, not orderable.',
+  },
+  labDisplayNames: {
+    _type: Type.Object,
+    _default: {},
+    _description:
+      'TASK-0039 #12: concept uuid -> short lab name ("HbA1c"), written by tools/kb-frontend-config.mjs from knowledgebase/labs/reference-ranges.json (approved). Shown in order search, basket and Results; the full concept name stays as a sub-line.',
+  },
+  egfr: {
+    show: {
+      _type: Type.Boolean,
+      _default: true,
+      _description:
+        'TASK-0039 #16: show eGFR (CKD-EPI 2021, race-free) as a labelled, calculated value under serum creatinine (adults only). Clinical sign-off pending; false hides it.',
+    },
+    creatinineConceptUuids: {
+      _type: Type.Array,
+      _elements: { _type: Type.String },
+      _default: ['790AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'],
+      _description: 'TASK-0039 #16: serum creatinine concepts eGFR is calculated from (CIEL 790). The value is read in its own unit: µmol/L is divided by 88.42 to mg/dL; any other unit = no eGFR.',
+    },
+  },
+  problems: {
+    codeSources: {
+      _type: Type.Array,
+      _elements: { _type: Type.String },
+      _default: ['ICD-10-WHO'],
+      _description:
+        'TASK-0041 #3: concept reference sources whose code is shown on problem rows ("E11.9 · Since 10 Dec 2020") and searched when a code is typed in Add diagnoses (first match wins on the row). SNOMED CT is shown on the detail sheet.',
+    },
+  },
+  programs: {
+    hidden: {
+      _type: Type.Array,
+      _elements: { _type: Type.String },
+      _default: [],
+      _description:
+        'TASK-0041 #10: program uuids never offered in Enrol (in addition to patientChart.episodeProgramUuid and patientChart.carePlanProgramUuids, which are always hidden there).',
+    },
+  },
+  ward: {
+    vitalsDueHours: {
+      _type: Type.Number,
+      _default: 8,
+      _description:
+        'TASK-0042 #8 (Lane A): a ward row says "Vitals due" when the last vitals are older than this many hours (default 8 h = once per nursing shift; clinical best guess, DEFERRED 2026-12-10). Display only; no task or alert is created.',
+    },
+  },
+  handover: {
+    encounterTypeUuid: {
+      _type: Type.String,
+      _default: '4592c604-55b6-4bf0-b90b-edb176d3261b',
+      _description:
+        'TASK-0042 #11 (Lane B): encounter type of a hand-over (SBAR) note ("Hand-over (SBAR)", Initializer, TASK-0043). Notes lists read it next to visit notes; the text is the visit-note text concept. Empty = hand-overs are saved as visit notes (first line "Hand-over (SBAR)"), as before.',
+    },
+  },
+  guardian: {
+    _type: Type.Object,
+    _default: {},
+    _description:
+      'TASK-0048 / ADR 0012: a child\'s parent or guardian, their phone and their consent. Served by make kb-sync from knowledgebase/clinical/guardian-consent.json: {status, childUnderYears, relationshipTypes:[{id,uuid,guardianSide,label}], phoneAttributeType, consent:{groupConcept, decisionConcept, scopeConcept, givenByConcept, verificationConcept, noteConcept, decisions, scopes, verificationMethods, defaultVerification}}. Read through normaliseGuardian (resources/guardian.resource.ts); empty or malformed parts fall back to the same values built in. status "draft" shows a Draft tag on the consent record.',
   },
 };
 
@@ -795,6 +1043,28 @@ export interface DesktopLinkConfig {
   module?: string;
 }
 
+/** L-12 limited-mode entry (config access.limitedEntries). */
+export interface AccessEntry {
+  key: string;
+  path: string;
+  routes: Array<string>;
+  privileges?: Array<string>;
+  roles?: Array<string>;
+  /** TASK-0042 #14: match only users whose job roles are ALL in `roles`; such an entry is checked before full mode. */
+  onlyRoles?: boolean;
+}
+
+/** TASK-0040: one quick-order lab set from knowledgebase/labs/lab-catalog.json. */
+export interface LabSetConfig {
+  id: string;
+  uuid: string;
+  name: string;
+  status?: string;
+  tests: Array<{ uuid: string; label: string; panel?: boolean }>;
+  derived?: Array<{ label: string; fromUuid: string }>;
+  missing?: Array<{ label: string }>;
+}
+
 export interface AgenticConfig {
   vitals: VitalsConceptConfig;
   staleVitalsHours: number;
@@ -803,9 +1073,21 @@ export interface AgenticConfig {
   paging: { criticalResultsMaxPages: number; listMaxPages: number };
   listScope: { defaultToSessionLocation: boolean };
   visit: { defaultVisitTypeUuid: string };
-  appointments: { defaultDurationMins: number; showOnToday: boolean };
+  appointments: {
+    defaultDurationMins: number;
+    showOnToday: boolean;
+    firstSlotTime?: string;
+    lastSlotTime?: string;
+    followUpPicks?: Array<string>;
+  };
   patientsDefaultList: 'visits' | 'appointments';
-  queue: { defaultQueueUuid: string };
+  queue: {
+    defaultQueueUuid: string;
+    defaultQueueByRole?: Array<{ roles: Array<string>; queue: string }>;
+    handOff?: Record<string, string>;
+    urgentPriorityNames?: Array<string>;
+    openChartOnCallIn?: boolean;
+  };
   orders: {
     careSettingUuid: string;
     chartDashboard: string;
@@ -832,13 +1114,14 @@ export interface AgenticConfig {
     modifierCodes: Array<string>;
     numberLocale: string;
     paymentHandoffPath: string;
+    dockCheckoutRoles?: Array<string>;
   };
   unitLabels: Record<string, string>;
   vitalsForm: { encounterTypeUuid: string; formUuid: string };
   /** Raw knowledgebase output; read through useShowButton (shell/buttons.ts). */
   buttons?: unknown;
   registration?: { identifierTypeUuid: string; maxAgeYears: number };
-  access: { requiredPrivileges: Array<string> };
+  access: { requiredPrivileges: Array<string>; limitedEntries?: Array<AccessEntry> };
   /** Raw knowledgebase output; read through normalizeFlowsheet (resources/flowsheet.resource.ts). */
   flowsheet?: unknown;
   /** TASK-0030: custom vitals metrics (concept set members). */
@@ -891,6 +1174,7 @@ export interface AgenticConfig {
   };
   messaging: { enabled: boolean; relayUrl: string; nostrAttributeTypeUuid: string };
   queueStatus: { waiting: Array<string>; consult: Array<string> };
+  immunizations?: { schedule: string; vaccineLabels?: Record<string, string>; hiddenVaccines?: Array<string> };
   summaryEditing: {
     diagnosisConceptClassUuid: string;
     allergenConceptSets: Record<'DRUG' | 'FOOD' | 'ENVIRONMENT', string>;
@@ -900,4 +1184,32 @@ export interface AgenticConfig {
     vaccinesConceptReference: string;
     notesShown: number;
   };
+  /** TASK-0039 #1: raw knowledgebase classes; read through normaliseAllergyClasses (utils/allergy-match.ts). */
+  allergyClasses?: unknown;
+  /** TASK-0039 #11: provider attribute types for the printed prescription header. */
+  prescription?: { qualificationAttributeTypeUuid: string; registrationAttributeTypeUuid: string; registrationAuthorityAttributeTypeUuid: string };
+  /** TASK-0039 #5: acknowledgement storage (REST path); empty = no Acknowledge. */
+  criticalAck?: { path: string };
+  /** TASK-0039 #17: referral order type; empty = referral letter as a visit note. */
+  referral?: { orderTypeUuid: string; conceptUuid: string };
+  /** TASK-0039 #12: short lab names by concept uuid (knowledgebase). */
+  labDisplayNames?: Record<string, string>;
+  /** TASK-0040: hidden lab concept uuid -> kept uuid (knowledgebase lab catalog). */
+  labAliases?: Record<string, string>;
+  /** TASK-0040: quick-order lab sets (knowledgebase lab catalog). */
+  labSets?: Array<LabSetConfig>;
+  /** TASK-0039 #16: eGFR under creatinine. */
+  egfr?: { show: boolean; creatinineConceptUuids: Array<string> };
+  /** TASK-0041 #3: code sources shown / searched on the problem list. */
+  problems?: { codeSources: Array<string> };
+  /** TASK-0041 #10: programs hidden from Enrol. */
+  programs?: { hidden: Array<string> };
+  /** TASK-0042 #8 (Lane A): ward rows say "Vitals due" after this many hours. */
+  ward?: { vitalsDueHours: number };
+  /** TASK-0042 #11 (Lane B): hand-over (SBAR) encounter type; empty = saved as a visit note. */
+  handover?: { encounterTypeUuid: string };
+  /** TASK-0046: raw served config; read through normaliseCriticalNotification (resources/lab-worklist.resource.ts). */
+  criticalNotification?: unknown;
+  /** TASK-0048: raw served config; read through normaliseGuardian (resources/guardian.resource.ts). */
+  guardian?: unknown;
 }

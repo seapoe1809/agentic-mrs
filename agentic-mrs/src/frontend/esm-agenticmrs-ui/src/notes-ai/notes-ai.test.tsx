@@ -175,7 +175,7 @@ describe('Draft with AI in the clinician note', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Draft with AI' }));
     expect(client.chartAssist).toHaveBeenCalledWith('cough 3d, worse at night, on lisinopril', FACTS, expect.anything());
     expect(await screen.findByText('AI draft (MedGemma): check every line before saving')).toBeInTheDocument();
-    expect(screen.getByText(/1 sentence\(s\) were left out/)).toBeInTheDocument();
+    expect(screen.getByText(/1 sentence was left out because it named/)).toBeInTheDocument();
     expect(screen.getByLabelText('Subjective')).toHaveValue(DRAFT.sections!.subjective);
     expect(screen.getByLabelText('Assessment')).toHaveValue('Likely ACE inhibitor cough.');
     expect(screen.getByLabelText('Plan')).toHaveValue('Review in 2 weeks.'); // typed text kept
@@ -348,7 +348,7 @@ describe('Scanned records (attachments)', () => {
     expect(url).toBe('/ws/rest/v1/attachment');
     expect(init.method).toBe('POST');
     const form = init.body as FormData;
-    expect([form.get('fileCaption'), form.get('patient'), form.get('visit'), (form.get('file') as File).name]).toEqual(['Wound photo', P1, 'v1', 'photo.png']);
+    expect([form.get('fileCaption'), form.get('patient'), form.get('visit'), (form.get('file') as File).name]).toEqual(['[Lab report] Wound photo', P1, 'v1', 'photo.png']); // TASK-0041 #9: type prefix (default Lab report)
   });
 
   it('list: image thumbnails and PDF tiles open the file; empty and error states', async () => {
@@ -361,7 +361,11 @@ describe('Scanned records (attachments)', () => {
       />,
     );
     const list = screen.getByRole('list', { name: 'Records' });
-    expect(within(list).getByRole('link', { name: 'Open ECG' })).toHaveAttribute('href', '/openmrs/ws/rest/v1/attachment/a/bytes');
+    // TASK-0041 #9: tiles open the in-app viewer (no new tab)
+    expect(list.querySelector('a[target="_blank"]')).toBeNull();
+    await userEvent.click(within(list).getByRole('button', { name: /^Open ECG/ }));
+    expect(screen.getByTestId('record-open-other')).toHaveAttribute('href', '/openmrs/ws/rest/v1/attachment/a/bytes');
+    expect(screen.getByRole('img', { name: 'ECG' })).toHaveAttribute('src', '/openmrs/ws/rest/v1/attachment/a/bytes');
     expect(within(list).getByText('PDF')).toBeInTheDocument();
     rerender(<AttachmentList result={ok([])} />);
     expect(screen.getByText('No scanned records or photos yet.')).toBeInTheDocument();

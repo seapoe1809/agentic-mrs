@@ -2,3 +2,4 @@ Uuid,Void/Retire,Name,Description,Program concept,Outcomes concept
 b6a91e34-324c-4a29-b525-438fc91530c9,,Episode of care,"AgenticMRS episode of care (TASK-0031, ADR 0009): groups encounters, tests and notes; FHIR EpisodeOfCare.",93160f55-a374-477e-9379-c74349e4f58a,
 45c64aec-068c-472c-b023-0182ef898c0a,,General care plan,"AgenticMRS care plan header (TASK-0031, ADR 0009); FHIR CarePlan.",2e090013-fd22-4686-810c-e392766988dd,
 d15aba8b-07e5-41a1-a3ff-f920549481fb,,Oncology care plan,"AgenticMRS care plan header (TASK-0031, ADR 0009); FHIR CarePlan.",06b9ba8e-bd1a-4b33-a758-c8b8650f1a59,
+ff3f5d8a-ff54-4370-b392-2eac87b281a6,,NCD care (NP-NCD),"India National Programme for Prevention and Control of Non-Communicable Diseases (MoHFW NP-NCD Operational Guidelines 2023-2030): hypertension, diabetes and common cancers; screen, confirm, treat, follow up at Ayushman Arogya Mandir. AgenticMRS TASK-0043, DRAFT (clinical sign-off pending).",2be6ef29-5a74-4907-8fc0-2e39f1a44520,
