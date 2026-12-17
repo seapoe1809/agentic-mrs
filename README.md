@@ -4,6 +4,12 @@
 > [`agentic-mrs/`](agentic-mrs/README.md); the rest of this repository is the unchanged upstream OpenMRS distro.
 > The AI assistant needs [Ollama](https://ollama.com/download) with the MedGemma 2 model (`ollama pull medgemma2`);
 > setup steps are in [`agentic-mrs/README.md`](agentic-mrs/README.md#ai-assistant-ollama--medgemma-2).
+>
+> | Today | Patient summary | Chart assistant | Dark theme |
+> |---|---|---|---|
+> | <img src="agentic-mrs/docs/screenshots/light-01-today.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-10-summary.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-11b-chart-assistant.png" width="190"> | <img src="agentic-mrs/docs/screenshots/dark-01-today.png" width="190"> |
+>
+> Phone screens on synthetic (Synthea) patients. More in the [screenshot gallery](agentic-mrs/README.md#screenshots-phone).
 
 This project holds the build configuration for the OpenMRS 3.0 reference application, found on
 https://dev3.openmrs.org and https://o3.openmrs.org.

@@ -12,7 +12,7 @@
  * - axe colour-contrast passes (light and dark).
  * Read only: nothing is written (asserted).
  *
- * Screenshots: set SCREENS_DIR (e.g. docs/design/screens/2026-12-05) to save one PNG per screen per project, and an
+ * Screenshots: set SCREENS_DIR (e.g. docs/design/screens/2026-12-17) to save one PNG per screen per project, and an
  * audit JSON (every finding, also ellipsis-truncated text) next to them. Synthea data only.
  */
 import * as fs from 'fs';
@@ -157,6 +157,8 @@ const SCREENS: Array<Shot> = [
     name: '02b-patients-queue',
     path: () => '/patients',
     then: async (page) => {
+      // The queue button sits on search results only (no recent list in a fresh browser): search the scenario patients.
+      await page.getByRole('searchbox', { name: 'Search name or ID' }).fill('Scenario');
       await page.getByRole('button', { name: /^Add .+ to queue$/ }).first().click();
       await expect(page.getByRole('dialog', { name: 'Add to queue' })).toBeVisible();
     },
@@ -236,7 +238,8 @@ const SCREENS: Array<Shot> = [
     path: () => '/today',
     then: async (page) => {
       await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Assistant' }).click();
-      await expect(page.getByLabel('Ask the assistant')).toBeVisible();
+      // The shell's Assistant button shares the name "Ask the assistant" (WCAG 2.5.3): target the textbox.
+      await expect(page.getByRole('textbox', { name: 'Ask the assistant' })).toBeVisible();
     },
   },
   // TASK-0029: chart header photo/details sheet, episode of care, care plan Add, family link (no writes: sheets only)

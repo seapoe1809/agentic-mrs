@@ -7,6 +7,31 @@ agents: `CLAUDE.md`.
 > **Under development.** Not ready for clinical use: synthetic test data only, development logins, security
 > hardening still to do. The in-app AI assistant needs **Ollama** with the **MedGemma 2** model (see below).
 
+## Screenshots (phone)
+
+Phone app on Synthea synthetic patients (no real data), captured 2026-12-17 by `tests/e2e/specs/18-screens.spec.ts`
+at 390×844 (light) and 360×800 (dark). Full-length captures of all 49 screens per theme, with touch-target/contrast
+audits: `docs/design/screens/2026-12-17/`.
+
+| Today | Patients | Queue | Patient summary |
+|---|---|---|---|
+| <img src="docs/screenshots/light-01-today.png" width="200"> | <img src="docs/screenshots/light-02-patients.png" width="200"> | <img src="docs/screenshots/light-04-queue.png" width="200"> | <img src="docs/screenshots/light-10-summary.png" width="200"> |
+| **Chart assistant** | **Vitals** | **Vitals history** | **Results** |
+| <img src="docs/screenshots/light-11b-chart-assistant.png" width="200"> | <img src="docs/screenshots/light-12-vitals.png" width="200"> | <img src="docs/screenshots/light-26-vitals-history.png" width="200"> | <img src="docs/screenshots/light-13-results.png" width="200"> |
+| **New order** | **New note** | **Checkout** | **Lab** |
+| <img src="docs/screenshots/light-15-orders-new.png" width="200"> | <img src="docs/screenshots/light-17-notes-new.png" width="200"> | <img src="docs/screenshots/light-25-checkout.png" width="200"> | <img src="docs/screenshots/light-09-lab.png" width="200"> |
+| **Dispensing** | **Ward** | **Assistant** | **Sign in** |
+| <img src="docs/screenshots/light-30-dispensing.png" width="200"> | <img src="docs/screenshots/light-33-ward.png" width="200"> | <img src="docs/screenshots/light-27-assistant.png" width="200"> | <img src="docs/screenshots/light-00-login.png" width="200"> |
+
+Dark theme:
+
+| Today | Queue | Patient summary | Chart assistant |
+|---|---|---|---|
+| <img src="docs/screenshots/dark-01-today.png" width="200"> | <img src="docs/screenshots/dark-04-queue.png" width="200"> | <img src="docs/screenshots/dark-10-summary.png" width="200"> | <img src="docs/screenshots/dark-11b-chart-assistant.png" width="200"> |
+
+Refresh after UI changes: `SCREENS_DIR=docs/design/screens/<date>` with the screens spec (phone projects only), then
+re-crop the gallery images in `docs/screenshots/`.
+
 ## How it sits on the upstream distro
 
 The repository this folder ships in is an **unmodified clone of the upstream O3 reference distro**
