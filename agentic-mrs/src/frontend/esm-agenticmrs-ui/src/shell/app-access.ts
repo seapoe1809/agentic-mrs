@@ -11,6 +11,7 @@ import { useSession } from '../utils/server-text';
 import { useTranslation } from '../utils/i18n';
 import type { AccessEntry, AgenticConfig } from '../config-schema';
 import { type SessionUserLike, userHasPrivileges } from '../assistant/privileges';
+import { type ButtonId, useShowButton } from './buttons';
 
 /**
  * L-12 (TASK-0035, docs/design/persona-matrix-proposal.md §4). Which part of the phone app a signed-in user sees:
@@ -27,7 +28,31 @@ export interface AppAccess {
   entry?: AccessEntry;
   /** May the shell show this path? Always true in full mode. */
   allowed: (path: string) => boolean;
+  /**
+   * BUG-0173: may the Assistant open in this mode? Full mode: yes (the assistant.open switch still decides). Limited
+   * mode: only for a job entry with `personaScreens` whose persona shows assistant.open; never for a fallback entry.
+   */
+  assistant?: boolean;
+  /** BUG-0173: the persona screens this limited entry opened (PERSONA_SCREENS keys), for the bottom bar and the menu. */
+  screens?: Array<PersonaScreen['key']>;
 }
+
+/**
+ * BUG-0173 (orchestrator decision 2026-12-18: the persona file is the spec). A job entry (`onlyRoles`, e.g. the lab
+ * technician) with `personaScreens: true` keeps its focused landing, and also opens each screen below whose switches the
+ * persona's `show` turns on (useShowButton: persona show + privilege map + order policy), plus the Assistant when it
+ * shows assistant.open. No per-persona list: change the 1/0 in knowledgebase/ui/<persona>.json, `make kb-sync`.
+ * Messages has no switch of its own on the menu (buttons.json nav.menuApp): its menu entry follows the route.
+ */
+export interface PersonaScreen {
+  key: 'queue' | 'messages';
+  path: string;
+  switches: ReadonlyArray<ButtonId>;
+}
+export const PERSONA_SCREENS: ReadonlyArray<PersonaScreen> = [
+  { key: 'queue', path: '/queue', switches: ['queue.callIn', 'queue.callNext', 'queue.done'] },
+  { key: 'messages', path: '/messages', switches: ['message.new', 'message.send'] },
+];
 
 /** Paths every limited user keeps: account, theme, settings, sign-in. */
 export const ALWAYS_ALLOWED = ['/more', '/settings', '/login'];
@@ -59,39 +84,50 @@ export function entryMatches(user: SessionUserLike | undefined | null, entry: Ac
     return false; // an entry with no condition would open the app to everyone: never match
   }
   if (entry.onlyRoles) {
-    // TASK-0042 #14: the user's job roles are ALL in the list (e.g. only "Uses Patient Summary" = the lab stand-in)
+    // TASK-0042 #14: the user's job roles are ALL in the list (e.g. only "Organizational: Lab Technician" = a lab tech)
     const mine = roleNames(user);
     return userHasPrivileges(user, privileges) && mine.length > 0 && mine.every((r) => roles.includes(r));
   }
   return userHasPrivileges(user, privileges) && (!roles.length || hasAnyRole(user, roles));
 }
 
-const limited = (entry: AccessEntry): AppAccess => {
-  const routes = [...(entry.routes?.length ? entry.routes : [entry.path]), ...ALWAYS_ALLOWED];
-  return { mode: 'limited', entry, allowed: (path: string) => routes.some((r) => under(path, r)) };
+// SEC[P3|AUTHZ|SEC-1350]: lab-only mode now opens Queue (call in / call next / done) and the Assistant when the lab_tech persona file shows them (BUG-0173). Display routing only: the queue transitions need Manage Queue Entries on the server, and the assistant's read tools call the same REST/FHIR endpoints, so a lab role that can read charts through them is a roles question (TASK-0057 v3, SEC-1271), not this gate (refs SEC-0483, SEC-0484)
+const limited = (entry: AccessEntry, show?: (id: ButtonId) => boolean): AppAccess => {
+  const own = entry.routes?.length ? entry.routes : [entry.path];
+  const persona = entry.personaScreens && show ? PERSONA_SCREENS.filter((p) => p.switches.some((id) => show(id))) : [];
+  const routes = [...own, ...persona.map((p) => p.path), ...ALWAYS_ALLOWED];
+  const allowed = (path: string) => routes.some((r) => under(path, r));
+  return {
+    mode: 'limited',
+    entry,
+    allowed,
+    assistant: Boolean(entry.personaScreens && show?.('assistant.open')),
+    screens: PERSONA_SCREENS.filter((p) => allowed(p.path)).map((p) => p.key),
+  };
 };
 
 export function appAccess(
   user: SessionUserLike | undefined | null,
   access: { requiredPrivileges?: Array<string>; limitedEntries?: Array<AccessEntry> } | undefined,
+  show?: (id: ButtonId) => boolean,
 ): AppAccess {
   // TASK-0042 #14: an `onlyRoles` entry describes a whole job (e.g. lab technician) and wins over full mode, so that user
   // lands on their worklist instead of the clinician's Today. Never for System Developer (the superuser sees everything).
-  // SEC[P3|AUTHZ|SEC-1122]: the lab-only phone mode is display routing keyed on the persona matrix's stand-in role set (only "Application: Uses Patient Summary"; O3 has no lab-technician role); a real clinic user with that single role also gets the lab-only screens. Replace with the lab role's own privilege once the owner creates one (persona matrix, DEFERRED 2026-12-10), before production
+  // TASK-0057: the lab entry is keyed on the real lab role + Edit Orders (config-schema.ts), no longer on a stand-in role.
   if (!hasAnyRole(user ?? {}, ['System Developer'])) {
     const job = (access?.limitedEntries ?? []).find((e) => e.onlyRoles && entryMatches(user, e));
     if (job) {
-      return limited(job);
+      return limited(job, show);
     }
   }
   if (userHasPrivileges(user, access?.requiredPrivileges)) {
-    return { mode: 'full', allowed: () => true };
+    return { mode: 'full', allowed: () => true, assistant: true };
   }
   const entry = (access?.limitedEntries ?? []).find((e) => !e.onlyRoles && entryMatches(user, e));
   if (!entry) {
     return { mode: 'none', allowed: () => false };
   }
-  return limited(entry);
+  return limited(entry, show);
 }
 
 /** The signed-in user's access; signed out = full (the login screen is never gated). */
@@ -100,9 +136,10 @@ export function useAppAccess(): AppAccess {
   const config = useConfig<AgenticConfig>();
   const user = session?.user as SessionUserLike | undefined;
   const signedIn = Boolean(session?.authenticated && user);
+  const show = useShowButton();
   return useMemo(
-    () => (signedIn ? appAccess(user, config?.access) : { mode: 'full' as const, allowed: () => true }),
-    [signedIn, user, config?.access],
+    () => (signedIn ? appAccess(user, config?.access, show) : { mode: 'full' as const, allowed: () => true, assistant: true }),
+    [signedIn, user, config?.access, show],
   );
 }
 

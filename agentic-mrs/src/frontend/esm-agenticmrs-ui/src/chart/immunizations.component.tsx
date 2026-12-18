@@ -46,7 +46,7 @@ import {
   useVaccineOptions,
 } from '../resources/immunizations.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { httpStatus } from '../utils/errors';
+import { isPermissionDenied } from '../utils/errors';
 import { useAssistantDraftEvent } from '../assistant/use-assistant-draft';
 import { formatDisplayDate } from '../utils/format';
 import styles from './chart.scss';
@@ -205,7 +205,7 @@ export function GiveVaccinesSheet({ open, onClose, online, hasVisit, hasProvider
         onClose();
       }
     } catch (e) {
-      setForbidden(httpStatus(e) === 403);
+      setForbidden(isPermissionDenied(e));
       setFailed(chosen.map((c) => c.key));
     } finally {
       setSaving(false);
@@ -418,7 +418,7 @@ export function EditDoseSheet({
       await fn();
       onClose();
     } catch (e) {
-      setError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setError(isPermissionDenied(e) ? 'forbidden' : 'failed');
     } finally {
       setBusy(false);
     }
@@ -812,7 +812,7 @@ export default function ImmunizationsScreen({ patientUuid }: { patientUuid: stri
               }
             } catch (e) {
               failed.push(item.key);
-              if (httpStatus(e) === 403) {
+              if (isPermissionDenied(e)) {
                 forbidden = e;
               }
             }

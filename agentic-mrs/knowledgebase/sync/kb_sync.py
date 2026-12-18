@@ -17,7 +17,9 @@ import base64, csv, datetime, io, json, os, re, sys, urllib.error, urllib.reques
 
 KB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(KB)
-OUT = os.path.join(KB, "sync", "generated")
+# TASK-0062: KB_SYNC_OUT writes the generated files somewhere else (e.g. a temp dir for `make gates` while the live stack
+# must not change: generated/frontend/agenticmrs-config.json is bind-mounted into the running frontend).
+OUT = os.environ.get("KB_SYNC_OUT") or os.path.join(KB, "sync", "generated")
 NS = uuid.UUID("a9e1c0ff-0000-4000-8000-000000000000")
 UUID_RX = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 DATATYPES = {"FreeText": "org.openmrs.customdatatype.datatype.FreeTextDatatype",
@@ -231,27 +233,204 @@ def check_lab_units(labs):
 # ---- Owner request 2026-12-04: per-persona button visibility (ui/buttons.json) -> frontend config `buttons` ----
 BTN_RX = re.compile(r"^[a-z][A-Za-z]*\.[a-z][A-Za-z]*$")
 
-def check_buttons(b):
+# TASK-0060: button catalogue. Every entry (buttons = persona switches, catalogue = no switch yet, nav = navigation only)
+# carries these fields, so the owner can design persona access from screen / location / function.
+BTN_FIELDS = ("id", "label", "screen", "route", "location", "function", "writes", "endpoint", "privileges", "gated", "sources")
+NAV_FIELDS = ("id", "label", "screen", "route", "location", "function", "writes", "sources")
+UI_SRC = os.path.join(REPO, "src", "frontend", "esm-agenticmrs-ui", "src")
+BUTTONS_TS = os.path.join(UI_SRC, "shell", "buttons.ts")
+
+def code_button_ids(path=BUTTONS_TS):
+    """BUTTON_IDS from shell/buttons.ts (the ids the phone gates with useShowButton), or None if the file is absent."""
+    try:
+        with open(path, encoding="utf-8") as f: src = f.read()
+    except OSError:
+        return None
+    m = re.search(r"BUTTON_IDS\s*=\s*\[(.*?)\]\s*as\s+const", src, re.S)
+    if not m: return None
+    body = re.sub(r"//[^\n]*", "", m.group(1))
+    return re.findall(r"'([^']+)'", body)
+
+def code_button_privileges(path=os.path.join(UI_SRC, "shell", "button-privileges.ts")):
+    """BUTTON_PRIVILEGES from shell/button-privileges.ts as {id: [[priv, ...], ...]}, or None if absent/unparsable."""
+    try:
+        with open(path, encoding="utf-8") as f: src = f.read()
+    except OSError:
+        return None
+    consts = {m.group(1): m.group(2) for m in re.finditer(r"const\s+([A-Z_]+)\s*=\s*(\[[^\]]*\]);", src)}
+    m = re.search(r"BUTTON_PRIVILEGES[^=]*=\s*\{(.*?)\n\};", src, re.S)
+    if not m: return None
+    out = {}
+    for line in re.sub(r"//[^\n]*", "", m.group(1)).splitlines():
+        hit = re.match(r"\s*'([^']+)':\s*(\[.*\]),?\s*$", line)
+        if not hit: continue
+        val = hit.group(2)
+        for k, v in consts.items(): val = re.sub(rf"\b{k}\b", v, val)
+        try: out[hit.group(1)] = json.loads(val.replace("'", '"'))
+        except ValueError: return None
+    return out
+
+def check_button_entry(rel, e, fields, gated):
+    w = f"{rel}: {e.get('id')!r}"
+    for k in fields:
+        v = e.get(k)
+        if v is None or (isinstance(v, str) and not v.strip()) or (k == "sources" and not v):
+            errors.append(f"{w}: missing '{k}'")
+    if "gated" in fields and e.get("gated") is not gated:
+        errors.append(f"{w}: gated must be {str(gated).lower()} in '{rel.split('.')[-1]}'")
+    pr = e.get("privileges", [])
+    if not isinstance(pr, list) or not all(isinstance(a, list) and a and all(isinstance(p, str) and p.strip() for p in a) for a in pr):
+        errors.append(f"{w}: privileges must be a list of alternatives, each a non-empty list of privilege names")
+    if not isinstance(e.get("sources", []), list) or not all(isinstance(s, str) for s in e.get("sources", [])):
+        errors.append(f"{w}: sources must be a list of file paths")
+    elif os.path.isdir(UI_SRC):
+        gone = [s for s in e.get("sources", []) if not os.path.exists(os.path.join(UI_SRC, s))]
+        if gone: warnings.append(f"{w}: source file(s) not found {gone} (moved? update the catalogue)")
+
+def check_buttons(b, code_ids=None):
     rel = "buttons.json"
     ids = [x.get("id") for x in b.get("buttons", [])]
-    for i in ids:
+    cat = [x.get("id") for x in b.get("catalogue", [])]
+    nav = [x.get("id") for x in b.get("nav", [])]
+    for i in ids + cat + nav:
         if not BTN_RX.match(str(i)): errors.append(f"{rel}: bad button id {i!r} (area.action)")
     if len(set(ids)) != len(ids): errors.append(f"{rel}: duplicate button ids")
+    every = ids + cat + nav
+    dups = sorted({i for i in every if every.count(i) > 1})
+    if dups: errors.append(f"{rel}: ids used more than once across buttons / catalogue / nav: {dups}")
+    for e in b.get("buttons", []): check_button_entry(f"{rel} buttons", e, BTN_FIELDS, True)
+    for e in b.get("catalogue", []):
+        check_button_entry(f"{rel} catalogue", e, BTN_FIELDS, False)
+        if e.get("gated_by") is not None and e["gated_by"] not in ids:
+            errors.append(f"{rel}: catalogue {e.get('id')!r} gated_by {e['gated_by']!r} is not a persona switch in 'buttons'")
+    for e in b.get("nav", []): check_button_entry(f"{rel} nav", e, NAV_FIELDS, False)
+    # every id the phone gates (BUTTON_IDS) must be catalogued as a switch; a switch the code does not gate yet is a warning
+    code = code_button_ids() if code_ids is None else code_ids
+    if code is None:
+        warnings.append(f"{rel}: shell/buttons.ts not found, BUTTON_IDS not compared")
+    else:
+        lost = sorted(set(code) - set(ids))
+        if lost: errors.append(f"{rel}: BUTTON_IDS in shell/buttons.ts missing from 'buttons' (gated switches): {lost}")
+        ahead = sorted(set(ids) - set(code))
+        if ahead: warnings.append(f"{rel}: switches not in BUTTON_IDS yet (code to follow): {ahead}")
+    # privileges of a switch should say what shell/button-privileges.ts hides it on (drift = warning; the code decides)
+    cp = code_button_privileges() if code_ids is None else None
+    norm = lambda p: sorted(sorted(a) for a in p or [])
+    for e in b.get("buttons", []) if cp is not None else []:
+        if e.get("id") in cp and isinstance(e.get("privileges"), list) and norm(e["privileges"]) != norm(cp[e["id"]]):
+            warnings.append(f"{rel}: {e['id']!r} privileges {e['privileges']} differ from shell/button-privileges.ts {cp[e['id']]}")
     if b.get("default") not in (0, 1): errors.append(f"{rel}: default must be 0 or 1")
-    pids = set()
-    for p in b.get("personas", []):
-        w = f"{rel}: persona {p.get('id')!r}"
-        if not ID_RX.match(str(p.get("id"))) or p.get("id") in pids: errors.append(f"{w}: bad or duplicate id")
-        pids.add(p.get("id"))
-        if not p.get("roles") or not all(isinstance(r, str) and r.strip() for r in p["roles"]): errors.append(f"{w}: roles (existing O3 role names) required")
-        show = p.get("show") or {}
-        if set(show) - set(ids): errors.append(f"{w}: unknown buttons {sorted(set(show) - set(ids))}")
-        if set(ids) - set(show): errors.append(f"{w}: missing 1/0 for {sorted(set(ids) - set(show))}")
-        if any(v not in (0, 1) or isinstance(v, bool) for v in show.values()): errors.append(f"{w}: every button must be 1 or 0")
+    for e in b.get("buttons", []):  # TASK-0059: optional per-switch default (0 = hidden for users matching no persona)
+        if "default" in e and (e["default"] not in (0, 1) or isinstance(e["default"], bool)):
+            errors.append(f"{rel}: {e.get('id')!r} default must be 0 or 1")
+    if "personas" in b:  # TASK-0062: one source: the persona files next to buttons.json
+        errors.append(f"{rel}: inline 'personas' array: remove it; personas come from knowledgebase/ui/<persona>.json (one per file)")
 
-def buttons_config(b):
+# ---- TASK-0062: persona files (knowledgebase/ui/<persona>.json, PERSONAS.md) -> buttons config `personas` ----
+# Not personas: the catalogue, the proposed (not built) buttons, the owner's upload.
+PERSONA_SKIP = ("buttons.json", "proposed-buttons.json")
+PERSONA_ID_RX = re.compile(r"^[a-z][A-Za-z0-9_]{1,40}$")
+SIGN_MODES = ("direct", "cosign", "none")            # PERSONAS.md 2.5: direct > cosign > none
+COSIGN_MODES = ("hold_until_cosigned",)               # PERSONAS.md 5 / 12 (active-then-cosign needs the owner's say-so)
+ORDER_TYPES = ("lab", "order_set", "drug", "other", "referral", "consult")
+NOTE_TYPES = ("visit", "progress", "hand-over", "consult", "referral", "discharge", "nursing", "pharmacy", "admin", "all")
+# TASK-0066: the server scopes of /agenticmrs/orderack (episodes module 1.3.0 OrderAck.SCOPES). The persona file says
+# which ones the persona acknowledges in (`acknowledge_scope_keys`, next to the free-text `acknowledge_scope`), so the
+# phone holds no persona -> scope map. nurse = any order at the work location; pharmacist = drug orders (verification);
+# lab = test orders (received); clerk = referral / follow-up orders (ready to book).
+ACK_SCOPE_KEYS = ("nurse", "pharmacist", "lab", "clerk")
+
+def persona_files(ui_dir=os.path.join(KB, "ui")):
+    """ui/*.json except the catalogue files, in PERSONAS.md order (unknown files after, by name). Paths relative to KB."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from gen_button_catalogue import persona_file_names  # noqa: E402
+    return ["ui/" + f for f in persona_file_names(ui_dir)]
+
+def load_personas():
+    return [dict(load(rel), _file=rel) for rel in persona_files()]
+
+def proposed_ids():
+    """ids in ui/proposed-buttons.json (status 'proposed', so not read through load())."""
+    try:
+        with open(os.path.join(KB, "ui", "proposed-buttons.json"), encoding="utf-8") as f:
+            return [e.get("id") for e in json.load(f).get("buttons", [])]
+    except (OSError, ValueError) as e:
+        errors.append(f"ui/proposed-buttons.json: cannot read ({e})"); return []
+
+def _str_list(v): return isinstance(v, list) and all(isinstance(x, str) and x.strip() for x in v)
+
+def check_personas(b, personas, proposed, code_ids=None):
+    """PERSONAS.md 2-3: show == every switch (and BUTTON_IDS), 1/0 only, unique ids, roles, proposed_show, policy enums."""
+    ids = [x.get("id") for x in b.get("buttons", [])]
+    code = code_button_ids() if code_ids is None else code_ids
+    every_id = set(ids) | set(code or [])
+    pids = [p.get("id") for p in personas]
+    if set(proposed) & set(ids): errors.append(f"ui/proposed-buttons.json: already switches in buttons.json, delete here: {sorted(set(proposed) & set(ids))}")
+    by_role = {}
+    for p in personas:
+        w = f"{p.get('_file', 'ui/?.json')}: persona {p.get('id')!r}"
+        if not PERSONA_ID_RX.match(str(p.get("id"))) or pids.count(p.get("id")) > 1: errors.append(f"{w}: bad or duplicate id")
+        if not p.get("roles") or not _str_list(p["roles"]): errors.append(f"{w}: roles (existing O3 role names) required")
+        if len(set(p.get("roles") or [])) != len(p.get("roles") or []): errors.append(f"{w}: duplicate role names")
+        if "roles_note" in p and not (isinstance(p["roles_note"], str) and p["roles_note"].strip()): errors.append(f"{w}: roles_note must be text")
+        for r in p.get("roles") or []: by_role.setdefault(r, []).append(p.get("id"))
+        show = p.get("show") if isinstance(p.get("show"), dict) else {}
+        if not show: errors.append(f"{w}: show (1/0 per button id) required")
+        if set(show) - every_id: errors.append(f"{w}: show has ids that are not buttons / BUTTON_IDS {sorted(set(show) - every_id)}")
+        if every_id - set(show): errors.append(f"{w}: show is missing 1/0 for {sorted(every_id - set(show))}")
+        if any(v not in (0, 1) or isinstance(v, bool) for v in show.values()): errors.append(f"{w}: every show value must be 1 or 0")
+        ps = p.get("proposed_show", {})
+        if not isinstance(ps, dict): errors.append(f"{w}: proposed_show must be an object"); ps = {}
+        if set(ps) - set(proposed): errors.append(f"{w}: proposed_show ids not in proposed-buttons.json {sorted(set(ps) - set(proposed))}")
+        if set(proposed) - set(ps): errors.append(f"{w}: proposed_show is missing 1/0 for {sorted(set(proposed) - set(ps))}")
+        if any(v not in (0, 1) or isinstance(v, bool) for v in ps.values()): errors.append(f"{w}: every proposed_show value must be 1 or 0")
+        op = p.get("order_policy")
+        if not isinstance(op, dict): errors.append(f"{w}: order_policy required"); op = {}
+        if op.get("sign") not in SIGN_MODES: errors.append(f"{w}: order_policy.sign must be one of {'/'.join(SIGN_MODES)}")
+        ot = op.get("order_types", [])
+        if not isinstance(ot, list) or set(ot) - set(ORDER_TYPES): errors.append(f"{w}: order_policy.order_types must be from {ORDER_TYPES}")
+        if op.get("sign") == "none" and ot: errors.append(f"{w}: order_policy.sign none with order_types {ot}")
+        if op.get("sign") == "cosign" and not op.get("cosigners"): errors.append(f"{w}: order_policy.sign cosign needs cosigners (persona ids)")
+        if "cosign_mode" in op and op["cosign_mode"] not in COSIGN_MODES: errors.append(f"{w}: order_policy.cosign_mode must be one of {COSIGN_MODES}")
+        for k in ("can_cosign_for", "cosigners", "supervises", "supervisor_personas"):
+            if k in op and (not isinstance(op[k], list) or set(op[k]) - set(pids)): errors.append(f"{w}: order_policy.{k} must list persona ids {sorted(pids)}")
+        if not isinstance(op.get("requires_supervisor", False), bool): errors.append(f"{w}: order_policy.requires_supervisor must be true/false")
+        if op.get("requires_supervisor") and not op.get("supervisor_personas"): errors.append(f"{w}: requires_supervisor needs supervisor_personas")
+        np_ = p.get("note_policy")
+        if not isinstance(np_, dict): errors.append(f"{w}: note_policy required"); np_ = {}
+        nt = np_.get("note_types")
+        if not isinstance(nt, list) or set(nt) - set(NOTE_TYPES): errors.append(f"{w}: note_policy.note_types must be from {NOTE_TYPES}")
+        if not isinstance(np_.get("visit_diagnoses"), bool): errors.append(f"{w}: note_policy.visit_diagnoses must be true/false")
+        ack = p.get("acknowledge_scope")
+        if not isinstance(ack, list) or (ack and not _str_list(ack)): errors.append(f"{w}: acknowledge_scope must be a list of text")
+        keys = p.get("acknowledge_scope_keys")
+        if not isinstance(keys, list) or any(k not in ACK_SCOPE_KEYS for k in keys) or len(set(keys)) != len(keys):
+            errors.append(f"{w}: acknowledge_scope_keys must be a list of distinct scope keys from {ACK_SCOPE_KEYS}"); keys = []
+        if show.get("order.acknowledge") == 1 and not keys:
+            errors.append(f"{w}: show order.acknowledge is 1, so acknowledge_scope_keys must name its scope(s) from {ACK_SCOPE_KEYS}")
+        if show.get("order.acknowledge") == 0 and keys:  # kept for later (e.g. clerk, SEC-REVIEW-2026-12-18 R1); unused while 0
+            warnings.append(f"{w}: acknowledge_scope_keys {keys} kept but unused while show order.acknowledge is 0")
+        if keys and isinstance(ack, list) and not ack: errors.append(f"{w}: acknowledge_scope_keys set but acknowledge_scope (what it means) is empty")
+        # derived.catalogue_via_gates is a reference for the owner; drift = warning (PERSONAS.md 1: regenerate)
+        via = [c["id"] for c in b.get("catalogue", []) if c.get("gated_by") and show.get(c["gated_by"]) == 1]
+        have = (p.get("derived") or {}).get("catalogue_via_gates")
+        if have is not None and sorted(have) != sorted(via):
+            warnings.append(f"{w}: derived.catalogue_via_gates out of date (+{sorted(set(via) - set(have))} -{sorted(set(have) - set(via))})")
+    for r, who in sorted(by_role.items()):
+        if len(who) > 1: warnings.append(f"ui personas {who} share role {r!r}: a user with it gets the merge of both (PERSONAS.md 2.4 / 2.5)")
+
+def persona_config(p):
+    """One persona as the phone reads it (shell/buttons.ts, shell/persona-policy.ts). Display only."""
+    return {"id": p["id"], "label": p.get("label", p["id"]), "roles": p["roles"], "show": p["show"],
+            "order_policy": p.get("order_policy", {}), "note_policy": p.get("note_policy", {}),
+            "acknowledge_scope": p.get("acknowledge_scope", []),
+            "acknowledge_scope_keys": p.get("acknowledge_scope_keys", [])}
+
+def buttons_config(b, personas=None):
+    personas = b.get("personas", []) if personas is None else personas
     return {"default": b.get("default", 1), "ids": [x["id"] for x in b.get("buttons", [])],
-            "personas": [{"id": p["id"], "roles": p["roles"], "show": p["show"]} for p in b.get("personas", [])]}
+            "defaults": {x["id"]: x["default"] for x in b.get("buttons", []) if x.get("default") in (0, 1)},
+            "personas": [persona_config(p) for p in personas]}
 
 # ---- TASK-0038 #5: WHO growth LMS tables (clinical/growth-who.json) -> bundled by the phone UI (lazy chunk) ----
 def check_growth(g):
@@ -536,6 +715,18 @@ def main(check_only):
     check_flowsheet(fs)
     btn = load("ui/buttons.json")
     check_buttons(btn)
+    # TASK-0062: the personas come from ui/<persona>.json (one per file); `btn` below = catalogue + those personas
+    personas = load_personas()
+    check_personas(btn, personas, proposed_ids())
+    btn = dict(btn, personas=personas)
+    # TASK-0060: readable view docs/design/button-catalogue.md (written by kb-sync below; a drifted page is a warning)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import gen_button_catalogue as btn_doc  # noqa: E402
+    try:
+        btn_current = btn_doc.is_current(btn)
+    except Exception as e:  # noqa: BLE001
+        btn_current = True; errors.append(f"buttons.json: cannot render docs/design/button-catalogue.md ({e!r})")
+    if check_only and not btn_current: warnings.append("buttons.json: docs/design/button-catalogue.md is out of date (run make kb-sync)")
     check_growth(load("clinical/growth-who.json"))
     check_immunizations(load("clinical/immunization-schedule.json"))
     check_order_defaults(load("clinical/order-defaults.json"))
@@ -668,10 +859,12 @@ def main(check_only):
             open(path, "w", encoding="utf-8").write(text); print("wrote  ", os.path.relpath(path, KB))
         else:
             print("same   ", os.path.relpath(path, KB))
+    print(("wrote  " if btn_doc.write(btn) else "same   "), os.path.relpath(btn_doc.OUT, KB))
     print(f"kb-sync: {len(services)} services x {sum(1 for m in pm['modes'] if m.get('active', True))} payment modes @ {rate} {cur}/unit, "
           f"{len(lab_rows)} lab ranges, {len(att['types'])} credential fields, "
           f"{sum(len(g['fields']) for g in flowsheet_config(fs)['groups'])} flowsheet fields, "
-          f"{len(btn.get('buttons', []))} buttons x {len(btn.get('personas', []))} personas")
+          f"{len(btn.get('buttons', []))} buttons x {len(btn.get('personas', []))} personas "
+          f"(+ {len(btn.get('catalogue', []))} catalogued without a switch, {len(btn.get('nav', []))} navigation)")
     return 0
 
 if __name__ == "__main__":

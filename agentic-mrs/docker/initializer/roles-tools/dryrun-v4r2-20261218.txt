@@ -1,0 +1,50 @@
+pending privileges not on the server yet: ['AgenticMRS: Acknowledge Orders']
+login        roles after                              before after  buttons  result
+doctor       Organizational: Doctor                      307    96  43/43    OK
+   removed vs today: 211
+nurse        Organizational: Nurse                       307    85  30/30    OK
+   EXCEPTION ['Add Orders'] (cycle 4: remove with Send for cosign, SEC-1354)
+   PENDING ['AgenticMRS: Acknowledge Orders'] (exists after agenticmrs-episodes 1.3.x deploy)
+   removed vs today: 223
+midlevel     Organizational: Mid-level Provider          307    96  43/43    OK
+   removed vs today: 211
+pharmacist   Organizational: Pharmacist                  311    74  17/17    OK
+   EXCEPTION ['Add Orders'] (cycle 4: remove with Send for cosign, SEC-1354)
+   PENDING ['AgenticMRS: Acknowledge Orders'] (exists after agenticmrs-episodes 1.3.x deploy)
+   removed vs today: 238
+lab_tech     Organizational: Lab Technician              305    70   8/8     OK
+   PENDING ['AgenticMRS: Acknowledge Orders'] (exists after agenticmrs-episodes 1.3.x deploy)
+   removed vs today: 236
+clerk        Organizational: Registration Clerk          306    45  19/19    OK
+   INFO persona baseline_read not held: ['Get Observations', 'Get Orders', 'Get Allergies', 'Get Conditions', 'Get Patient Programs']
+   removed vs today: 261
+super_admin  System Developer, Organizational: System Administrator    306   307  64/64    OK (superuser: System Developer holds every privilege)
+   PENDING ['AgenticMRS: Acknowledge Orders'] (exists after agenticmrs-episodes 1.3.x deploy)
+--- other persona-* test users, same roles as today (informational)
+   persona-physician      Organizational: Doctor                                   307 ->   96
+   persona-nurse          Organizational: Nurse                                    307 ->   85
+   persona-therapist      Application: Uses Patient Summary, Application: Writes Clinical Notes  305 ->   73
+   persona-frontdesk      Organizational: Registration Clerk                       306 ->   45
+   persona-cashier        Organizational: Registration Clerk                       306 ->   45
+   persona-labtech        Application: Uses Patient Summary                        305 ->   61
+   persona-pharmacist     Inventory Dispensing                                       9 ->    9
+   persona-clinicadmin    Organizational: System Administrator                     306 ->  307
+   persona-noaccess       -                                                          0 ->    0
+   test-clinician-a       Organizational: Doctor                                   307 ->   96
+   test-clinician-b       Organizational: Doctor                                   307 ->   96
+--- CSV roles reaching Privilege Level: High after apply
+   Application: Uses Patient Summary          no  effective 61
+   Application: Writes Clinical Notes         no  effective 12
+   Application: Records Allergies             no  effective 2
+   Application: Enters ADT Events             no  effective 8
+   Application: Enters Vitals                 no  effective 4
+   Application: Edits Existing Encounters     no  effective 3
+   Application: Registers Patients            no  effective 38
+   Organizational: Doctor                     no  effective 96
+   Organizational: Mid-level Provider         no  effective 96
+   Organizational: Nurse                      no  effective 85
+   Organizational: Pharmacist                 no  effective 74
+   Organizational: Lab Technician             no  effective 70
+   Organizational: Registration Clerk         no  effective 45
+   Organizational: System Administrator       High via Application: Configures Forms > Privilege Level: High > Application: Configures Metadata  effective 307
+RESULT OK

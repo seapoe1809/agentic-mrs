@@ -216,7 +216,9 @@ describe('BUG-0092: a deep link scrolls to its target only after the content und
     Element.prototype.scrollIntoView = original;
   });
 
-  it('#meds: no scroll while held (problems loading), one scroll to the medicines once everything shows', async () => {
+  // BUG-0142 (2026-12-18): a #section link holds the slots down to its own target only (then scrolls); the slots under
+  // it show in order afterwards (they appear below the target, so the target does not move)
+  it('#meds: scrolls to the medicines once their slot is ready; problems still loading do not hold it, they show later', async () => {
     const scrolled: Array<string> = [];
     Element.prototype.scrollIntoView = jest.fn(function (this: Element) {
       scrolled.push(this.id);
@@ -224,16 +226,32 @@ describe('BUG-0092: a deep link scrolls to its target only after the content und
     mocked.useConditions.mockReturnValue(tracked({ isLoading: true }));
     const route = `/patient/${PATIENT_UUID}/summary#meds`;
     const view = render(summary(route));
+    await waitFor(() => expect(scrolled).toContain('amrs-meds'));
+    expect(held('meds')).toBe(false);
+    expect(held('lists')).toBe(true);
+    mocked.useConditions.mockReturnValue(tracked(CONDITIONS));
+    view.rerender(summary(route));
+    await waitFor(() => expect(held('lists')).toBe(false));
+  });
+
+  it('#vitals: no scroll and nothing shown while the vitals are loading; medicines + vitals appear together, then scroll', async () => {
+    const scrolled: Array<string> = [];
+    Element.prototype.scrollIntoView = jest.fn(function (this: Element) {
+      scrolled.push(this.id);
+    });
+    mocked.useLatestVitals.mockReturnValue(tracked({ isLoading: true }));
+    const route = `/patient/${PATIENT_UUID}/summary#vitals`;
+    const view = render(summary(route));
     await act(async () => {
       await new Promise((r) => setTimeout(r, 350));
     });
-    // medicines are ready but a deep link is not shown in parts, and nothing scrolls yet
+    // medicines are ready, but the target (vitals) is not: nothing above it may show yet
     expect(held('meds')).toBe(true);
     expect(scrolled).toEqual([]);
-    mocked.useConditions.mockReturnValue(tracked(CONDITIONS));
+    mocked.useLatestVitals.mockReturnValue(tracked(VITALS));
     view.rerender(summary(route));
-    await waitFor(() => expect(screen.getByTestId('summary-below')).not.toHaveAttribute('data-held'));
-    await waitFor(() => expect(scrolled).toContain('amrs-meds'));
+    await waitFor(() => expect(scrolled).toContain('amrs-vitals'));
     expect(held('meds')).toBe(false);
+    expect(held('vitals')).toBe(false);
   });
 });

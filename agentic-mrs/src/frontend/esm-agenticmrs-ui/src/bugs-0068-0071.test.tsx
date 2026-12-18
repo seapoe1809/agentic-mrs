@@ -232,7 +232,8 @@ describe('BUG-0069 loading and "not on this phone yet" keep the app shell', () =
   it('route titles come from the screens’ own words', () => {
     const t = (_k: string, d: string) => d;
     expect(routeTitle(`/patient/${P1}/programs`, t)).toBe('Programs');
-    expect(routeTitle(`/patient/${P1}/notes/new`, t)).toBe('New visit note');
+    // BUG-0171: neutral while loading (the note's own title follows the persona's note type)
+    expect(routeTitle(`/patient/${P1}/notes/new`, t)).toBe('New note');
     expect(routeTitle(`/patient/${P1}/forms/f1`, t)).toBe('Clinical forms');
     expect(routeTitle(`/patient/${P1}/unknown`, t)).toBe('Patient');
     expect(routeTitle('/queue', t)).toBe('Queue');

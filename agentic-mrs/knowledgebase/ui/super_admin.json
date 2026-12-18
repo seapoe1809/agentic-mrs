@@ -1,0 +1,278 @@
+{
+  "version": 1,
+  "status": "draft",
+  "id": "admin",
+  "label": "Super admin",
+  "summary": "Every button, including queue admin, locations and custom vitals metrics.",
+  "roles": [
+    "System Developer",
+    "Organizational: System Administrator"
+  ],
+  "roles_note": "Same id 'admin' as the existing persona in buttons.json, so nothing that reads 'admin' breaks. This file replaces that entry.",
+  "show": {
+    "patient.register": 1,
+    "patient.edit": 1,
+    "visit.start": 1,
+    "visit.end": 1,
+    "queue.add": 1,
+    "queue.callIn": 1,
+    "queue.callNext": 1,
+    "queue.done": 1,
+    "allergy.add": 1,
+    "diagnosis.add": 1,
+    "immunization.add": 1,
+    "medicine.add": 1,
+    "medicine.stop": 1,
+    "contact.edit": 1,
+    "record.add": 1,
+    "record.delete": 1,
+    "vitals.record": 1,
+    "vitals.save": 1,
+    "note.write": 1,
+    "note.save": 1,
+    "note.aiDraft": 1,
+    "note.dictate": 1,
+    "order.new": 1,
+    "order.sign": 1,
+    "order.stop": 1,
+    "appointment.book": 1,
+    "appointment.checkIn": 1,
+    "checkout.takePayment": 1,
+    "checkout.addItem": 1,
+    "message.new": 1,
+    "message.send": 1,
+    "assistant.open": 1,
+    "assistant.voice": 1,
+    "program.enrol": 1,
+    "program.complete": 1,
+    "program.changeState": 1,
+    "lab.start": 1,
+    "lab.decline": 1,
+    "lab.enterResults": 1,
+    "allergy.edit": 1,
+    "allergy.delete": 1,
+    "condition.edit": 1,
+    "condition.delete": 1,
+    "form.fill": 1,
+    "dispense.dispense": 1,
+    "dispense.pause": 1,
+    "dispense.close": 1,
+    "dispense.substitute": 1,
+    "ward.admit": 1,
+    "ward.transfer": 1,
+    "ward.discharge": 1,
+    "patient.photo": 1,
+    "pcp.edit": 1,
+    "proxy.edit": 1,
+    "careTeam.add": 1,
+    "family.link": 1,
+    "family.unlink": 1,
+    "episode.start": 1,
+    "episode.end": 1,
+    "carePlan.add": 1,
+    "carePlan.aiSummary": 1,
+    "vitals.addMetric": 1,
+    "result.add": 1,
+    "location.add": 1,
+    "queue.create": 1,
+    "queue.edit": 1,
+    "queue.retire": 1,
+    "referral.save": 1,
+    "order.acknowledge": 1
+  },
+  "proposed_show": {
+    "order.complete": 1,
+    "medicine.administer": 1,
+    "order.submitForCosign": 0,
+    "order.cosign": 1,
+    "nav.cosignInbox": 1,
+    "supervisor.select": 0,
+    "consult.request": 1,
+    "consult.respond": 1
+  },
+  "order_policy": {
+    "sign": "direct",
+    "order_types": [
+      "lab",
+      "order_set",
+      "drug",
+      "other",
+      "referral",
+      "consult"
+    ],
+    "can_cosign_for": [
+      "nurse",
+      "pharmacist"
+    ],
+    "requires_supervisor": false,
+    "cosign_note": "Admin sees Cosign, but the server must only accept a cosign from a user who is also a provider with the doctor persona."
+  },
+  "note_policy": {
+    "note_types": [
+      "all"
+    ],
+    "visit_diagnoses": true
+  },
+  "acknowledge_scope": [
+    "all"
+  ],
+  "acknowledge_scope_keys": [
+    "nurse",
+    "pharmacist",
+    "lab",
+    "clerk"
+  ],
+  "privileges": {
+    "note": "Derived from buttons.json and proposed-buttons.json for the buttons this persona shows. Display config only: roles and privileges are set on the server by an admin, never by this file.",
+    "for_shown_buttons": [
+      "Add Allergies",
+      "Add Encounters",
+      "Add Observations",
+      "Add Orders",
+      "Add Patient Programs",
+      "Add Patients",
+      "Add Relationships",
+      "Add Visits",
+      "AgenticMRS: Acknowledge Orders",
+      "Create Attachments",
+      "Edit Allergies",
+      "Edit Conditions",
+      "Edit Encounters",
+      "Edit Orders",
+      "Edit Patient Programs",
+      "Edit People",
+      "Edit Relationships",
+      "Edit Visits",
+      "Get Orders",
+      "Manage Appointments",
+      "Manage Cashier Bills",
+      "Manage Concepts",
+      "Manage Locations",
+      "Manage Queue Entries",
+      "Manage Queues",
+      "Remove Allergies",
+      "Task: stockmanagement.stockItems.dispense"
+    ],
+    "alternatives": {
+      "appointment.book": [
+        [
+          "Manage Appointments"
+        ],
+        [
+          "Manage Own Appointments"
+        ]
+      ],
+      "appointment.checkIn": [
+        [
+          "Manage Appointments"
+        ],
+        [
+          "Manage Own Appointments"
+        ]
+      ],
+      "dispense.dispense": [
+        [
+          "Task: stockmanagement.stockItems.dispense"
+        ],
+        [
+          "Edit Medication Dispense"
+        ]
+      ],
+      "dispense.pause": [
+        [
+          "Task: stockmanagement.stockItems.dispense"
+        ],
+        [
+          "Edit Medication Dispense"
+        ]
+      ],
+      "dispense.close": [
+        [
+          "Task: stockmanagement.stockItems.dispense"
+        ],
+        [
+          "Edit Medication Dispense"
+        ]
+      ],
+      "dispense.substitute": [
+        [
+          "Task: stockmanagement.stockItems.dispense"
+        ],
+        [
+          "Edit Medication Dispense"
+        ]
+      ]
+    },
+    "for_proposed_buttons": [
+      "Add Encounters",
+      "Add Observations",
+      "Add Orders",
+      "AgenticMRS: Cosign Orders",
+      "AgenticMRS: Request Consults",
+      "AgenticMRS: Respond To Consults",
+      "Edit Orders",
+      "Get Orders"
+    ],
+    "baseline_read": [
+      "Get Patients",
+      "Get People",
+      "Get Visits",
+      "Get Encounters",
+      "Get Observations",
+      "Get Orders",
+      "Get Allergies",
+      "Get Conditions",
+      "Get Concepts",
+      "Get Locations",
+      "Get Providers",
+      "Get Patient Programs",
+      "Get Relationships"
+    ]
+  },
+  "derived": {
+    "note": "Regenerate when buttons.json changes. Catalogue actions this persona sees because their gated_by switch is 1. Catalogue actions with no gated_by are seen by everyone.",
+    "catalogue_via_gates": [
+      "medicine.renew",
+      "medicine.changeDose",
+      "medicine.review",
+      "carePlan.complete",
+      "guardian.phone",
+      "guardian.consent",
+      "order.again",
+      "order.review",
+      "referral.print",
+      "note.move",
+      "immunization.edit",
+      "immunization.remove",
+      "queue.sendTo",
+      "queue.undoSend",
+      "lab.markDone",
+      "lab.notifyCritical",
+      "dispense.retryStatus",
+      "assistant.send",
+      "assistant.openPatient",
+      "assistant.searchByPhone",
+      "assistant.openScreen",
+      "assistant.showTasks",
+      "assistant.openCheckout",
+      "assistant.recordVitals",
+      "assistant.draftNote",
+      "assistant.draftClinicalNote",
+      "assistant.draftOrder",
+      "assistant.changeMedication",
+      "assistant.addAllergy",
+      "assistant.startEpisode",
+      "assistant.endEpisode",
+      "assistant.startVisit",
+      "assistant.endVisit",
+      "assistant.addToQueue",
+      "assistant.queueTransition",
+      "assistant.checkInAppointment",
+      "assistant.bookAppointment",
+      "assistant.addImmunization",
+      "assistant.reviewLabs",
+      "assistant.sendMessage"
+    ],
+    "review_flags": []
+  }
+}

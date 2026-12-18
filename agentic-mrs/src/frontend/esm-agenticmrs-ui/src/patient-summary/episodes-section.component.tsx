@@ -8,7 +8,8 @@
 import React, { useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { AlertBadge } from '../components/alert.component';
-import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { EmptyNote, Section, SectionError, SectionNoAccess, SectionSkeleton } from '../components/section.component';
+import { isPermissionDenied } from '../utils/errors';
 import { List, ListRow } from '../kit/collections.component';
 import { Button } from '../kit/primitives.component';
 import type { EncounterLite } from '../resources/care-team.resource';
@@ -97,7 +98,9 @@ export default function EpisodesSection({
 
   let content: React.ReactNode;
   let bare = false;
-  if (episodes.error && !list) {
+  if (episodes.error && !list && isPermissionDenied(episodes.error)) {
+    content = <SectionNoAccess />; // TASK-0057: refused for this role, not a load error
+  } else if (episodes.error && !list) {
     content = <SectionError message={t('episodesFailed', "Episodes didn't load. Try again.")} onRetry={episodes.retry} />;
   } else if (!list) {
     content = <SectionSkeleton lines={2} label={t('loadingEpisodes', 'Loading episodes')} />;

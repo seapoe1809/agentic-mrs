@@ -21,7 +21,7 @@ import PatientHeader from '../screens/patient-header.component';
 import { type ActiveVisit, useActiveVisit } from '../resources/patient-summary.resource';
 import type { PagedResult } from '../resources/paging';
 import { type MedicineRow, collapseRepeats, useMedicineHistory } from '../resources/medicines-history.resource';
-import { useKeyedClientUuids } from '../hooks/useClientUuid';
+import { useKeyedClientUuids, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { type PrefillMode, discontinueOrderOnce, dosingLine, prefillPath, tidyOrderText } from '../resources/orders.resource';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { Button } from '../kit/primitives.component';
@@ -331,6 +331,7 @@ export default function MedicinesScreen({ patientUuid }: { patientUuid: string }
   const providerUuid = session?.currentProvider?.uuid;
   const orderBlocked = useOrderBlocker(visit.data === undefined ? undefined : (visit.data?.uuid ?? null), providerUuid);
   const stopIds = useKeyedClientUuids(patientUuid); // TASK-0052: per medicine being stopped
+  const saveOutcome = useSaveOutcomeCopy();
   const p = patient as { deceasedBoolean?: boolean; deceasedDateTime?: string } | undefined;
   const deceased = Boolean(p?.deceasedBoolean || p?.deceasedDateTime);
   const canOrder = show('order.new') && !deceased;
@@ -350,14 +351,15 @@ export default function MedicinesScreen({ patientUuid }: { patientUuid: string }
           : async (m, reason) => {
               // same discontinue flow as the summary's Stop (TASK-0022): ONE encounter, from the confirm tap only
               // TASK-0052: the stop's encounter + DISCONTINUE order uuids, the same on every retry of this stop
-              await discontinueOrderOnce(
+              const res = await discontinueOrderOnce(
                 { patientUuid, visitUuid: visit.data!.uuid, providerUuid: providerUuid!, locationUuid: session?.sessionLocation?.uuid, cfg: config.orders },
                 m.uuid,
                 reason,
                 { encounterUuid: stopIds.get(m.uuid, 'enc'), orderUuid: stopIds.get(m.uuid, 'order'), renew: () => stopIds.renew(m.uuid) },
               );
               await revalidate(patientUuid);
-              showToast(t('medicineStopped', 'Medicine stopped.'));
+              // S4 copy (VERIFY14): a retry whose first try had reached the server says so (copy guide §3.1)
+              saveOutcome.announce(res?.outcome ?? 'saved', false, t('medicineStopped', 'Medicine stopped.'));
             }
       }
       stopBlocked={!online ? t('offlineStop', 'Offline. Connect to stop an order.') : orderBlocked}

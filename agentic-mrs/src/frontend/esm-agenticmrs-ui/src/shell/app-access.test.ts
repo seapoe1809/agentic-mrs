@@ -18,9 +18,11 @@ const labEntry = {
   key: 'lab',
   path: '/lab',
   routes: ['/lab', '/patient/*/results', '/messages'],
-  privileges: [],
-  roles: ['Application: Uses Patient Summary'],
+  privileges: ['Edit Orders'],
+  roles: ['Organizational: Lab Technician', 'Application: Enters Lab Results', 'Application: Uses Patient Summary'],
   onlyRoles: true,
+  // BUG-0173: plus the screens the lab_tech persona file turns on
+  personaScreens: true,
 };
 const user = (privileges: Array<string>, roles: Array<string> = []) => ({
   privileges: privileges.map((display) => ({ display })),
@@ -73,9 +75,9 @@ describe('L-12 appAccess (display routing only)', () => {
     expect(d.limitedEntries).toEqual([entry, labEntry]);
   });
 
-  it('TASK-0042 #14 lab: only "Uses Patient Summary" (the lab stand-in) lands on Laboratory even with Get Patients', () => {
+  it('TASK-0057 lab: "Organizational: Lab Technician" (+ Edit Orders) lands on Laboratory even with Get Patients', () => {
     const d = (getDefaultsFromConfigSchema(configSchema) as AgenticConfig).access;
-    const labtech = user(['Get Patients', 'Get Orders'], ['Application: Uses Patient Summary', 'Authenticated']);
+    const labtech = user(['Get Patients', 'Get Orders', 'Edit Orders'], ['Organizational: Lab Technician', 'Authenticated']);
     const a = appAccess(labtech, d);
     expect(a.mode).toBe('limited');
     expect(a.entry?.path).toBe('/lab');
@@ -93,6 +95,20 @@ describe('L-12 appAccess (display routing only)', () => {
     expect(appAccess(user(['Get Patients'], ['Authenticated']), d).mode).toBe('full');
     // the pharmacist still gets Dispensing
     expect(appAccess(pharmacist, d).entry?.key).toBe('dispensing');
+  });
+
+  it('TASK-0057 lab: the two lab Application roles assigned directly also land on Laboratory', () => {
+    const d = (getDefaultsFromConfigSchema(configSchema) as AgenticConfig).access;
+    const roles = ['Application: Uses Patient Summary', 'Application: Enters Lab Results'];
+    expect(appAccess(user(['Get Patients', 'Edit Orders'], roles), d).entry?.key).toBe('lab');
+  });
+
+  it('SEC-1122 retired: only "Uses Patient Summary" (read-only chart, no Edit Orders) is NOT taken for a lab tech', () => {
+    const d = (getDefaultsFromConfigSchema(configSchema) as AgenticConfig).access;
+    const reader = user(['Get Patients', 'Get Orders'], ['Application: Uses Patient Summary']);
+    expect(appAccess(reader, d).mode).toBe('full');
+    // a doctor holds Edit Orders too, but has another job role: full
+    expect(appAccess(user(['Get Patients', 'Edit Orders'], ['Organizational: Doctor', 'Application: Uses Patient Summary']), d).mode).toBe('full');
   });
 
   it('isForbidden: REST 401/403 and the FHIR "Privileges required" 500, not other errors', () => {

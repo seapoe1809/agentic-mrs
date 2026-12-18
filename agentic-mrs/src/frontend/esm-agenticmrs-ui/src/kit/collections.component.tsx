@@ -414,6 +414,46 @@ export function Skeleton({ width = '100%', height = 14, radius }: { width?: numb
   return <span className={styles.skel} style={{ width, height, borderRadius: radius }} />;
 }
 
+/**
+ * BUG-0161: loading rows with ChoiceList geometry (same `.choiceList` / `.choice` boxes, a one-line label, the empty
+ * check mark), so a picker that lands with `rows` one-line options moves nothing. Busy, with a spoken label.
+ */
+export function ChoiceListSkeleton({ rows = 2, label }: { rows?: number; label: string }) {
+  return (
+    <div className={styles.choiceList} aria-busy="true" aria-label={label} role="status" data-testid="choice-skeleton">
+      {Array.from({ length: Math.max(1, rows) }, (_, i) => (
+        <div key={i} className={styles.choice}>
+          <span className={styles.choiceText}>
+            {/* one text line (the real label's line box), the bar drawn over it */}
+            <span style={{ position: 'relative' }}>
+              {'\u00a0'}
+              <span style={{ position: 'absolute', left: 0, right: 0, top: '50%', transform: 'translateY(-50%)' }}>
+                <Skeleton width={`${62 - (i % 3) * 12}%`} height={14} />
+              </span>
+            </span>
+          </span>
+          <span className={styles.choiceMark} aria-hidden="true" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** BUG-0161: a one-row Segmented while its options load (same `.segBox` / `.segmented` / `.segOption` boxes). */
+export function SegmentedSkeleton({ count = 3 }: { count?: number }) {
+  return (
+    <div className={styles.segBox} aria-hidden="true" data-testid="segmented-skeleton">
+      <div className={styles.segmented}>
+        {Array.from({ length: Math.max(1, count) }, (_, i) => (
+          <span key={i} className={styles.segOption} style={{ display: 'grid', placeItems: 'center' }}>
+            {'\u00a0'}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Loading rows that match ListRow geometry (no layout jump when data lands). */
 export function SkeletonList({ rows = 4, label }: { rows?: number; label: string }) {
   return (

@@ -7,7 +7,7 @@
 """Verify the running OpenMRS matches the knowledgebase (via REST).
 
 Checks: payment modes, billable services, prices (= units x rate), lab concepts exist / are numeric / units match,
-provider attribute types, providers. Exit 1 on mismatch; unit mismatches are reported for human review.
+provider attribute types, providers, persona role names (TASK-0062: knowledgebase/ui/<persona>.json `roles`). Exit 1 on mismatch; unit mismatches are reported for human review.
 """
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -69,6 +69,16 @@ def main():
         # SEC[P4|INPUT|SEC-0015]: identifier interpolated into query string without urlencode (load_providers.py encodes it) — encode
         hits = [x for x in api("GET", f"/provider?q={p['identifier']}")["results"] if p["identifier"] in x.get("display", "")]
         if not hits: notes.append(f"provider not loaded yet: {p['identifier']} (run make seed)")
+    # TASK-0062: persona roles are existing role names; a persona none of whose roles exists matches nobody (FAIL), an
+    # intended role not created yet (e.g. Organizational: Pharmacist until cycle 2) is a NOTE
+    from gen_button_catalogue import persona_file_names  # noqa: E402
+    live_roles = {r.get("display") for r in (api("GET", "/role?v=custom:(display)&limit=100") or {}).get("results", [])}
+    for f in persona_file_names():
+        pr = kb(f"ui/{f}")
+        have = [r for r in pr.get("roles", []) if r in live_roles]
+        if not have: bad.append(f"persona {pr.get('id')}: none of its roles exist on the server {pr.get('roles')}")
+        for r in pr.get("roles", []):
+            if r not in live_roles: notes.append(f"persona {pr.get('id')}: role {r!r} not on the server yet (matches via {have})")
     for n in notes: print("NOTE", n)
     for b in bad: print("FAIL", b, file=sys.stderr)
     print(f"kb-verify: {len(services)} services @ {rate} {cur}/unit, {len(bad)} failures, {len(notes)} notes")

@@ -401,20 +401,24 @@ export const configSchema = {
           privileges: ['Task: stockmanagement.stockItems.dispense'],
           roles: [],
         },
-        // TASK-0042 #14 (Lane B): lab technician = the persona matrix stand-in (only "Uses Patient Summary"; O3 has no lab
-        // role): lands on the Laboratory worklist; results of a patient and Messages (critical value) stay reachable.
-        // SEC-1122 (shell/app-access.ts).
+        // TASK-0042 #14 / TASK-0057: lab technician lands on the Laboratory worklist; results of a patient and Messages
+        // (critical value) stay reachable. Keyed on the real lab role (TASK-0057 "Organizational: Lab Technician", or its
+        // two Application roles assigned directly) AND the lab's own write privilege (Edit Orders = fulfiller status), so
+        // a user with only "Uses Patient Summary" (read-only chart) is no longer taken for a lab tech, and a doctor or a
+        // nurse (other job roles) keeps the full app.
         {
           key: 'lab',
           path: '/lab',
           routes: ['/lab', '/patient/*/results', '/messages'],
-          privileges: [],
-          roles: ['Application: Uses Patient Summary'],
+          privileges: ['Edit Orders'],
+          roles: ['Organizational: Lab Technician', 'Application: Enters Lab Results', 'Application: Uses Patient Summary'],
           onlyRoles: true,
+          // BUG-0173: also Queue / Assistant / Messages when the lab_tech persona file shows them (shell/app-access.ts)
+          personaScreens: true,
         },
       ],
       _description:
-        'L-12 (TASK-0035): users WITHOUT access.requiredPrivileges who match one of these entries get a limited phone app instead of "You don\'t have access to this app": only the entry\'s routes plus More/Settings, bottom bar = the entry + More, no Assistant. First match wins. An entry matches with every listed EXISTING privilege and (no roles, or any listed role). Display routing only: nothing is granted; the server checks every request. Each item: { key, path, routes: [path prefixes], privileges: [...], roles: [...] }. Empty = no limited mode.',
+        'L-12 (TASK-0035): users WITHOUT access.requiredPrivileges who match one of these entries get a limited phone app instead of "You don\'t have access to this app": only the entry\'s routes plus More/Settings, bottom bar = the entry + More, no Assistant (BUG-0173: an entry with personaScreens: true also opens Queue, Messages and the Assistant when the persona\'s show turns them on). First match wins. An entry matches with every listed EXISTING privilege and (no roles, or any listed role). Display routing only: nothing is granted; the server checks every request. Each item: { key, path, routes: [path prefixes], privileges: [...], roles: [...] }. Empty = no limited mode.',
     },
   },
   flowsheet: {
@@ -1052,6 +1056,8 @@ export interface AccessEntry {
   roles?: Array<string>;
   /** TASK-0042 #14: match only users whose job roles are ALL in `roles`; such an entry is checked before full mode. */
   onlyRoles?: boolean;
+  /** BUG-0173: also open the screens (Queue, Messages) and the Assistant the persona's `show` turns on (PERSONA_SCREENS). */
+  personaScreens?: boolean;
 }
 
 /** TASK-0040: one quick-order lab set from knowledgebase/labs/lab-catalog.json. */

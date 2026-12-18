@@ -12,7 +12,7 @@
   <version>${project.parent.version}</version>
   <package>org.openmrs.module.agenticmrsepisodes</package>
   <author>AgenticMRS contributors</author>
-  <description>Links encounters to episodes of care (patient programs); REST /agenticmrs/episodeencounter. Critical-result acknowledgement; REST /agenticmrs/criticalresult, /agenticmrs/criticalresultack (TASK-0039). Medicine reconciliation; REST /agenticmrs/medreview (TASK-0041). TASK-0031, ADR 0009.</description>
+  <description>Links encounters to episodes of care (patient programs); REST /agenticmrs/episodeencounter. Critical-result acknowledgement; REST /agenticmrs/criticalresult, /agenticmrs/criticalresultack (TASK-0039). Medicine reconciliation; REST /agenticmrs/medreview (TASK-0041). Own settings; REST /agenticmrs/me/userproperty, /agenticmrs/me/npub (TASK-0058). Order acknowledgement; REST /agenticmrs/orderack, /agenticmrs/orderack/pending (TASK-0065). TASK-0031, ADR 0009.</description>
   <activator>org.openmrs.module.agenticmrsepisodes.EpisodesActivator</activator>
   <require_version>2.8.0</require_version>
   <require_modules>
@@ -28,10 +28,25 @@
     <defaultValue>72</defaultValue>
     <description>Default rolling window (hours) for GET /agenticmrs/criticalresult: unacknowledged critical results newer than this are listed (BUG-0005, research 2026-12-06 §6). 0 = no age limit (open until acknowledged). A request's windowHours overrides it. TASK-0039 item 5.</description>
   </globalProperty>
+  <globalProperty>
+    <property>agenticmrsepisodes.nostrAttributeTypeUuid</property>
+    <defaultValue>a9e1c021-0000-4000-8000-000000000001</defaultValue>
+    <description>Provider attribute type ("Nostr public key", npub) that POST /agenticmrs/me/npub writes on the signed-in user's own provider record(s). Must match the phone config messaging.nostrAttributeTypeUuid and make seed-nostr (TASK-0058, SEC-1270).</description>
+  </globalProperty>
+  <globalProperty>
+    <property>agenticmrsepisodes.orderAck.clerkOrderTypeUuids</property>
+    <defaultValue></defaultValue>
+    <description>Comma-separated order type uuids that the clerk scope of order acknowledgement also lists and accepts (follow-up orders), besides every order type whose java class is org.openmrs.ReferralOrder. Empty = referral orders only (TASK-0065).</description>
+  </globalProperty>
+  <privilege>
+    <name>AgenticMRS: Acknowledge Orders</name>
+    <description>Acknowledge an order ("seen, will act": nurse / pharmacist verification / lab received / clerk ready to book) and see the pending list per scope; REST /agenticmrs/orderack. Used together with Get Orders. Never changes the order (TASK-0065, PERSONAS.md §7).</description>
+  </privilege>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.EpisodeEncounter</mappedClass>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.CriticalResultAck</mappedClass>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.MedReview</mappedClass>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.MedReviewItem</mappedClass>
+  <mappedClass>org.openmrs.module.agenticmrsepisodes.OrderAck</mappedClass>
   <messages>
     <lang>en</lang>
     <file>messages.properties</file>

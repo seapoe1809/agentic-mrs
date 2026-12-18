@@ -29,10 +29,13 @@ const NoteComposeScreen = lazyScreen(() =>
   import('./screens/notes.component').then((m) => ({ default: m.NoteComposeScreen })),
 );
 const QueueScreen = lazyScreen(() => import('./queue/queue.component'));
+const ManageQueuesScreen = lazyScreen(() => import('./queue/manage-queues.component'));
 const PatientAppointments = lazyScreen(() => import('./appointments/appointments.component'));
 const OrdersScreen = lazyScreen(() => import('./chart/chart-lists.component').then((m) => ({ default: m.OrdersScreen })));
 const ResultsScreen = lazyScreen(() => import('./chart/chart-lists.component').then((m) => ({ default: m.ResultsScreen })));
 import AccessGate from './shell/access-gate.component';
+// BUG-0170: hidden-entry routes (New order, New note, Register, Edit patient, Fill form) follow the persona switches
+import RoleGate from './shell/role-gate.component';
 import ReauthSheet from './components/reauth-sheet.component';
 const EditPatientScreen = lazyScreen(() =>
   import('./screens/register.component').then((m) => ({ default: m.EditPatientScreen })),
@@ -129,6 +132,7 @@ export default function Root() {
             <Route path="patients" element={<PatientsScreen />} />
             <Route path="tasks" element={<TasksScreen />} />
             <Route path="queue" element={<QueueScreen />} />
+            <Route path="queue/manage" element={<ManageQueuesScreen />} />
             <Route path="more" element={<MoreScreen />} />
             <Route path="settings" element={<SettingsScreen />} />
             <Route path="login" element={<LoginScreen />} />
@@ -152,7 +156,7 @@ export default function Root() {
             />
             <Route
               path="patient/:patientUuid/notes/new"
-              element={<WithPatient render={(u) => <NoteComposeScreen patientUuid={u} />} />}
+              element={<RoleGate screen="newNote"><WithPatient render={(u) => <NoteComposeScreen patientUuid={u} />} /></RoleGate>}
             />
             <Route
               path="patient/:patientUuid/appointments"
@@ -164,13 +168,13 @@ export default function Root() {
             />
             <Route
               path="patient/:patientUuid/orders/new"
-              element={<WithPatient render={(u) => <NewOrderScreen patientUuid={u} />} />}
+              element={<RoleGate screen="newOrder"><WithPatient render={(u) => <NewOrderScreen patientUuid={u} />} /></RoleGate>}
             />
             <Route
               path="patient/:patientUuid/edit"
-              element={<WithPatient render={(u) => <EditPatientScreen patientUuid={u} />} />}
+              element={<RoleGate screen="editPatient"><WithPatient render={(u) => <EditPatientScreen patientUuid={u} />} /></RoleGate>}
             />
-            <Route path="register" element={<RegisterScreen />} />
+            <Route path="register" element={<RoleGate screen="register"><RegisterScreen /></RoleGate>} />
             <Route path="lab" element={<LabScreen />} />
             <Route path="dispensing" element={<DispensingScreen />} />
             <Route path="ward" element={<WardsScreen />} />
@@ -192,7 +196,7 @@ export default function Root() {
               path="patient/:patientUuid/forms"
               element={<WithPatient render={(u) => <FormsScreen patientUuid={u} />} />}
             />
-            <Route path="patient/:patientUuid/forms/:formUuid" element={<WithFormFill />} />
+            <Route path="patient/:patientUuid/forms/:formUuid" element={<RoleGate screen="formFill"><WithFormFill /></RoleGate>} />
             <Route
               path="patient/:patientUuid/allergies"
               element={<WithPatient render={(u) => <AllergiesScreen patientUuid={u} />} />}

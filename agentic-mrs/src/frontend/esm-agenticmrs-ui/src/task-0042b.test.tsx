@@ -31,15 +31,19 @@ beforeEach(() => {
 });
 
 describe('#12 record.delete button id', () => {
-  it('own id: hiding Delete leaves Add alone; every persona in the knowledgebase has it = 1', () => {
+  it('own id: hiding Delete leaves Add alone; every persona file in the knowledgebase has a 1/0 for it', () => {
     expect(BUTTON_IDS).toContain('record.delete');
     const cfg = { personas: [{ id: 'x', roles: ['R'], show: { 'record.add': 1, 'record.delete': 0 } }] };
     expect(buttonVisible(cfg, ['R'], 'record.delete')).toBe(false);
     expect(buttonVisible(cfg, ['R'], 'record.add')).toBe(true);
     const kb = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../../knowledgebase/ui/buttons.json'), 'utf8'));
     expect(kb.buttons.map((b: { id: string }) => b.id)).toContain('record.delete');
-    for (const p of kb.personas) {
-      expect(p.show['record.delete']).toBe(1);
+    expect(kb.personas).toBeUndefined(); // TASK-0062: personas are one file each (knowledgebase/ui/<persona>.json)
+    for (const f of ['doctor', 'nurse', 'midlevel', 'pharmacist', 'lab_tech', 'clerk', 'super_admin']) {
+      const p = JSON.parse(fs.readFileSync(path.join(__dirname, `../../../../knowledgebase/ui/${f}.json`), 'utf8'));
+      expect([0, 1]).toContain(p.show['record.delete']);
+      // the owner's persona files: whoever adds records may delete them only where the file says so
+      expect(p.show['record.delete']).toBe(['doctor', 'midlevel', 'super_admin'].includes(f) ? 1 : 0);
     }
     // the records screen asks for the new id
     const src = fs.readFileSync(path.join(__dirname, 'chart/records.component.tsx'), 'utf8');

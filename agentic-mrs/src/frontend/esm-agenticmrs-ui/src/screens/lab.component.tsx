@@ -56,6 +56,19 @@ import { formatClinicalDateTime } from '../utils/format';
 import { entryFlagLevel, interpretLabValue } from '../resources/lab-flags';
 import { LabTrendPanel, TrendFlagButton } from '../components/lab-trend.component';
 import editStyles from '../patient-summary/summary-edit.scss';
+import { type OrderAckFeature, OrderAckControl, useOrderAckFeature } from '../components/order-ack.component';
+import { usePendingSet } from '../resources/order-ack.resource';
+
+/**
+ * TASK-0066: Acknowledge on lab requests (lab scope = "request / specimen received"; separate from Start test). Rows get
+ * the button from the lab pending list (one request); the request sheet reads who acknowledged it.
+ */
+export interface LabAck {
+  feature: OrderAckFeature;
+  /** Order uuids nobody has acknowledged in the lab scope yet (undefined = not known yet). */
+  pending?: Set<string>;
+}
+const ackable = (status: LabStatus) => status === 'todo' || status === 'inProgress';
 
 type Def = { data?: LabTestDefinition; error?: Error; isLoading: boolean; retry: () => void };
 
@@ -313,7 +326,9 @@ function RequestSheet({
   notification = null,
   useNotices = noNotices,
   now,
+  ack,
 }: {
+  ack?: LabAck;
   /** TASK-0046: who was told about a critical value (obs groups on this order). */
   notification?: CriticalNotificationConfig | null;
   useNotices?: (patientUuid: string | undefined) => NoticesResult;
@@ -455,6 +470,9 @@ function RequestSheet({
             )}
             {row(t('labNoteRow', 'Lab note'), r.status === 'done' && !isLegacyCriticalNote(r.fulfillerComment) ? r.fulfillerComment : undefined)}
           </dl>
+          {ack && ackable(r.status) ? (
+            <OrderAckControl feature={ack.feature} orderUuid={r.uuid} name={r.test} scope="lab" online={online} mode="lines" now={now} />
+          ) : null}
           {notices.error ? (
             <SectionError message={t('labToldFailed', "Couldn't check who was told about a critical value. Try again.")} onRetry={notices.retry} />
           ) : null}
@@ -537,6 +555,8 @@ export interface LabViewProps {
   /** TASK-0042 #13: "Show older (N days)"; absent = no button (already the longer window). */
   onShowOlder?: () => void;
   olderDays?: number;
+  /** TASK-0066: Acknowledge (lab scope); absent = feature off. */
+  ack?: LabAck;
 }
 
 /** TASK-0042 #13: the search box appears when the list is longer than this. */
@@ -567,6 +587,7 @@ export function LabView({
   canOpenPatient = true,
   onShowOlder,
   olderDays,
+  ack,
 }: LabViewProps) {
   const { t } = useTranslation();
   const statusWord = useLabStatusWord();
@@ -628,6 +649,11 @@ export function LabView({
               end={formatClinicalDateTime(r.ordered, t, now)}
               extra={r.urgency === 'STAT' ? <AlertBadge level="warning">{t('stat', 'STAT')}</AlertBadge> : undefined}
               onClick={() => setOpen(r)}
+              trailing={
+                ack && ackable(r.status) && ack.pending?.has(r.uuid) ? (
+                  <OrderAckControl feature={ack.feature} orderUuid={r.uuid} name={r.test} scope="lab" online={online} mode="pending" pending />
+                ) : undefined
+              }
               ariaLabel={t('openLabRequest', 'Open {{test}} for {{patient}}', { test: r.test, patient: r.patientName, interpolation: { escapeValue: false } })}
             />
           ))}
@@ -676,6 +702,7 @@ export function LabView({
         notification={notification}
         useNotices={useNotices}
         now={now}
+        ack={ack}
         onStart={onStart}
         onDecline={onDecline}
         onEnterResults={(r) => {
@@ -757,6 +784,9 @@ export default function LabScreen() {
   const resultIds = useKeyedClientUuids();
   const noticeIds = useKeyedClientUuids();
   const outcome = useSaveOutcomeCopy();
+  const ackFeature = useOrderAckFeature();
+  const labAck = ackFeature.on && ackFeature.keys.includes('lab');
+  const pendingLab = usePendingSet(ackFeature.path, 'lab', labAck);
   const refresh = async (patientUuid: string, msg: string) => {
     await revalidate((key) => keyMentions(key, '/order?') || keyMentions(key, patientUuid));
     showToast(msg);
@@ -797,6 +827,7 @@ export default function LabScreen() {
       }}
       onShowOlder={!older && baseDays < LAB_OLDER_DAYS ? () => setOlder(true) : undefined}
       olderDays={LAB_OLDER_DAYS}
+      ack={labAck ? { feature: ackFeature, pending: pendingLab.data?.ids } : undefined}
       canOpenPatient={access.allowed('/patient/x/summary')}
       notification={notification}
       useNotices={useLabNotices}

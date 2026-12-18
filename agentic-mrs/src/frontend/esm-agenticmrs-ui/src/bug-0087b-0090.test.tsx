@@ -133,6 +133,8 @@ describe('BUG-0087: nothing under the safety strip is in the layout until the st
     await act(async () => undefined);
     expect(screen.getByTestId('summary-slot-meds')).toHaveAttribute('data-held', 'true');
     mocked.useConditions.mockReturnValue(tracked({ data: { active: [], everRecorded: false } as never }));
+    // BUG-0142: a deep link loads steps 2-3 once step 1 (flags included) has answered, as a normal open does
+    mocked.usePatientFlags.mockReturnValue(tracked({ data: [] }));
     view.rerender(summary(`/patient/${PATIENT_UUID}/summary#immunizations`));
     await waitFor(() => expect(below()).not.toHaveAttribute('data-held'));
   });

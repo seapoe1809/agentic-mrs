@@ -37,6 +37,9 @@ import PatientRow from './patient-row.component';
 import ScopeChips from '../components/scope-chips.component';
 import { useListScope } from '../resources/scope';
 import { SafetyFlagsProvider } from '../resources/safety-flags.resource';
+import { useOnline } from '../hooks/useOnline';
+import { useOrderAckFeature } from '../components/order-ack.component';
+import OrdersToAcknowledge from './orders-to-acknowledge.component';
 
 
 export interface TasksViewProps {
@@ -50,13 +53,15 @@ export interface TasksViewProps {
   locationName?: string;
   now?: Date;
   scopeChips?: React.ReactNode;
+  /** TASK-0066: "Orders to acknowledge" (after the critical results; absent = not shown). */
+  ordersToAck?: React.ReactNode;
 }
 
 /**
  * Tasks: the shift's work list, read-only, from backend lists. Safety first: critical results, then
  * patients waiting in a queue, then bills ready for payment (handed to esm-billing).
  */
-export function TasksView({ critical, criticalSource, queue, bills, criticalCodes, waitingNames, locationName, now = new Date(), scopeChips }: TasksViewProps) {
+export function TasksView({ critical, criticalSource, queue, bills, criticalCodes, waitingNames, locationName, now = new Date(), scopeChips, ordersToAck }: TasksViewProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { hash } = useLocation();
@@ -154,6 +159,8 @@ export function TasksView({ critical, criticalSource, queue, bills, criticalCode
         </Section>
       </div>
 
+      {ordersToAck ? <div id="amrs-orderack">{ordersToAck}</div> : null}
+
       <div id="amrs-queue">
         <Section title={t('waitingInQueue', 'Waiting in queue')} meta={queue.data ? `${waiting.length}${queue.page && !queue.page.complete ? '+' : ''}` : undefined}>
           {httpStatus(queue.error) === 404 ? (
@@ -230,6 +237,8 @@ export default function TasksScreen() {
   const critical = useCriticalWorklist({ location: scope.location });
   const queue = useQueueEntries({ location: scope.location, maxPages });
   const bills = usePendingBills({ maxPages });
+  const online = useOnline();
+  const ack = useOrderAckFeature();
   const uuids = [...(queue.data ?? []).map((q) => q.patient.uuid), ...(bills.data ?? []).map((b) => b.patient.uuid)];
   return (
     <SafetyFlagsProvider uuids={uuids} critical={critical.data} ready={Boolean((queue.data || queue.error) && (bills.data || bills.error))}>
@@ -241,6 +250,17 @@ export default function TasksScreen() {
         criticalCodes={config.criticalInterpretationCodes}
         waitingNames={config.queueStatus.waiting}
         locationName={scope.scope === 'all' ? t('allLocations', 'All locations') : sessionLoc?.display}
+        ordersToAck={
+          ack.on ? (
+            <OrdersToAcknowledge
+              feature={ack}
+              online={online}
+              locationUuid={sessionLoc?.uuid}
+              locationName={sessionLoc?.display}
+              referralOrdersSetUp={Boolean(config.referral?.orderTypeUuid)}
+            />
+          ) : undefined
+        }
         scopeChips={<ScopeChips scope={scope.scope} onChange={scope.setScope} canScope={scope.canScope} locationName={sessionLoc?.display} />}
       />
     </SafetyFlagsProvider>

@@ -1,0 +1,27 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+
+// TASK-0059 Manage queues: only spacing; every control is a kit component (48 px rows, fields, chips, buttons).
+
+.form {
+  display: grid;
+  gap: 16px;
+}
+.group {
+  display: grid;
+  gap: 8px;
+}
+// Retire sits at the end of the edit sheet body, apart from Save (footer), so it is never the thumb's first target
+.retire {
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+.manage {
+  margin-top: 16px;
+}

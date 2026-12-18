@@ -325,12 +325,14 @@ export function NewOrderView({
   allergyClasses = [],
   labDisplayNames,
   drafts,
-  onSaveReferral,
+  onSaveReferral: onSaveReferralProp,
   useLastResults,
   orderDefaults,
   frequencyPerDay,
 }: NewOrderViewProps) {
   const showButton = useShowButton();
+  // TASK-0062: Save referral has its own switch (doctor, mid-level, admin); no switch = no Refer tab, so Print goes too
+  const onSaveReferral = showButton('referral.save') ? onSaveReferralProp : undefined;
   const { t } = useTranslation();
   const navigate = useNavigate();
   // TASK-0039 #12: the knowledgebase's short names ("HbA1c") in search, basket and review; the long name as a sub-line
@@ -343,7 +345,7 @@ export function NewOrderView({
   );
   const name = patient ? displayName(patient) : '';
   const listPath = `/patient/${encodeURIComponent(patientUuid)}/orders`;
-  const [kind, setKind] = useState<Kind>(draft?.kind ?? initialKind ?? 'lab');
+  const [kind, setKind] = useState<Kind>(draft?.kind ?? (initialKind === 'referral' && !onSaveReferral ? undefined : initialKind) ?? 'lab');
   const [query, setQuery] = useState(draft?.name ?? '');
   const [test, setTest] = useState<LabTest | null>(null);
   const [drug, setDrug] = useState<DrugItem | null>(null);

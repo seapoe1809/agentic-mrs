@@ -48,6 +48,7 @@ import {
   type ConditionInput,
   type ConditionRecord,
   addConditions,
+  conditionsOutcome,
   deleteCondition,
   problemCode,
   setConditionStatus,
@@ -138,6 +139,8 @@ export interface AllergiesViewProps extends ChartScreenBase {
   allergyStatus?: AllergyStatus;
   /** TASK-0037: the chart assistant's add_allergy draft: Add allergy opens prefilled; only its Save tap writes. */
   assistantDraft?: AllergyPrefill & { seq: number };
+  /** BUG-0120: the uuid the Add sheet's Save sends (a record with it is that sheet's own lost-reply try, not a duplicate). */
+  pendingAllergyUuid?: string;
 }
 
 const asItems = (rs: Array<AllergyRecord>): Array<AllergyItem> =>
@@ -161,6 +164,7 @@ export function AllergiesView({
   onDelete,
   allergyStatus,
   assistantDraft,
+  pendingAllergyUuid,
 }: AllergiesViewProps) {
   const { t } = useTranslation();
   const typeWord = useAllergenTypeWord();
@@ -354,6 +358,7 @@ export function AllergiesView({
         reactions={options.reactions}
         initial={editing ? recordToDraft(editing) : undefined}
         prefill={editing ? undefined : prefill}
+        pendingUuid={editing ? undefined : pendingAllergyUuid}
         onSave={(d) => (editing ? onUpdate(editing, d) : onAdd(d))}
       />
     </AppShell>
@@ -389,6 +394,7 @@ export function AllergiesScreen({ patientUuid }: { patientUuid: string }) {
       activeVisit={useActiveVisit(patientUuid).data}
       online={online}
       records={records}
+      pendingAllergyUuid={allergyUuid}
       allergyStatus={allergyStatus.data}
       can={{ add: show('allergy.add'), edit: show('allergy.edit'), delete: show('allergy.delete') }}
       useOptions={useOptions}
@@ -809,6 +815,7 @@ export function ProblemsScreen({ patientUuid }: { patientUuid: string }) {
   const procedures = useProcedures(patientUuid);
   const [adding, setAdding] = useState(false);
   const useSearch = (q: string) => useDiagnosisSearch(q, config.summaryEditing?.diagnosisConceptClassUuid);
+  const saveOutcome = useSaveOutcomeCopy();
   const done = async (msg: string) => {
     await revalidate(patientUuid);
     showToast(msg);
@@ -851,7 +858,11 @@ export function ProblemsScreen({ patientUuid }: { patientUuid: string }) {
         onSave={async (items: Array<ConditionInput>): Promise<AddConditionsResult> => {
           const res = await addConditions(patientUuid, items, { recorderProviderUuid: session?.currentProvider?.uuid });
           if (res.saved.length) {
-            await done(
+            await revalidate(patientUuid);
+            // S4 copy (VERIFY14): a retry whose first try had reached the server says so (copy guide §3.1)
+            saveOutcome.announce(
+              conditionsOutcome(res),
+              false,
               res.saved.length === 1 ? t('diagnosisSaved', 'Diagnosis saved.') : t('diagnosesSaved', '{{count}} diagnoses saved.', { defaultValue_one: '{{count}} diagnosis saved.', count: res.saved.length }),
             );
           }

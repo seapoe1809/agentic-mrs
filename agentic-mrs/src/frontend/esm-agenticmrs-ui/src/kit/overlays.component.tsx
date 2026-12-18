@@ -44,6 +44,14 @@ interface SheetProps {
    * `onClose` instead of leaving the screen (see `registerBackClose`). Placeholders count as routed.
    */
   routed?: boolean;
+  /**
+   * BUG-0191 / BUG-0161 (2026-12-18d): false while what the sheet shows is still loading (its options, its checklist).
+   * A sheet that opens before then keeps one fixed height for that opening (`sheetHeld`: its top and its footer never
+   * move; a longer body scrolls inside), and its body is drawn anew once, when the content arrives, so nothing in it
+   * moves either. A real sheet that replaces a held placeholder (`SheetSkeleton hold`) keeps the same height. Undefined
+   * (most sheets): no hold, as before.
+   */
+  ready?: boolean;
 }
 
 /**
@@ -120,7 +128,9 @@ function focusInto(el: HTMLElement | null) {
  * page), and a placeholder that nobody replaces gives focus back itself one task later.
  */
 let placeholdersOpen = 0;
-let focusHandoff: { el: HTMLElement | null; timer: ReturnType<typeof setTimeout> } | null = null;
+/** BUG-0191: held placeholders on screen (a sheet replacing one keeps its height). */
+let heldPlaceholdersOpen = 0;
+let focusHandoff: { el: HTMLElement | null; timer: ReturnType<typeof setTimeout>; held?: boolean } | null = null;
 
 function takeFocusHandoff(): { el: HTMLElement | null } | null {
   const h = focusHandoff;
@@ -135,7 +145,7 @@ function takeFocusHandoff(): { el: HTMLElement | null } | null {
  * Bottom sheet (Smoother .sheet): glass, drag the head down to close, Escape closes, focus moves in and
  * back. Rendered in a portal so it sits above the tab bar. The page behind is inert while open.
  */
-export function Sheet({ open, onClose, title, kicker, lead, children, footer, full, bodyRef, placeholder, routed }: SheetProps) {
+export function Sheet({ open, onClose, title, kicker, lead, children, footer, full, bodyRef, placeholder, routed, ready }: SheetProps) {
   const { t } = useTranslation();
   useBackCloses(open && !routed && !placeholder, onClose);
   const ref = useRef<HTMLDivElement>(null);
@@ -147,10 +157,18 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
   // scrim fade. Decided when `open` turns true (a sheet instance may be mounted closed long before).
   const wasOpen = useRef(false);
   const still = useRef(false);
+  // BUG-0191: held for this opening (latched when `open` turns true); `arrived`: its content has come (latched too)
+  const held = useRef(false);
+  const arrived = useRef(false);
   if (open && !wasOpen.current) {
     still.current = placeholdersOpen > 0 || focusHandoff !== null;
+    held.current = !full && (ready === false || (still.current && (heldPlaceholdersOpen > 0 || Boolean(focusHandoff?.held))));
+    arrived.current = false;
   }
   wasOpen.current = open;
+  if (open && ready !== false) {
+    arrived.current = true;
+  }
 
   useEffect(() => {
     if (!open) {
@@ -161,8 +179,12 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
     const shell = document.querySelector<HTMLElement>('[data-amrs-shell-root]');
     shell?.setAttribute('inert', '');
     const unlock = lockPageScroll();
+    const wasHeld = Boolean(placeholder) && held.current;
     if (placeholder) {
       placeholdersOpen += 1;
+    }
+    if (wasHeld) {
+      heldPlaceholdersOpen += 1;
     }
     const id = window.setTimeout(() => focusInto(ref.current), handoff ? 0 : 30);
     return () => {
@@ -171,10 +193,14 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
       shell?.removeAttribute('inert');
       if (placeholder) {
         placeholdersOpen = Math.max(0, placeholdersOpen - 1);
+        if (wasHeld) {
+          heldPlaceholdersOpen = Math.max(0, heldPlaceholdersOpen - 1);
+        }
         // a real sheet opening in the same commit takes `last` over; otherwise focus goes back one task later
         takeFocusHandoff();
         focusHandoff = {
           el: last,
+          held: wasHeld,
           timer: setTimeout(() => {
             focusHandoff = null;
             last?.focus?.();
@@ -212,9 +238,10 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
     setDragging(false);
     if (d > (ref.current?.offsetHeight ?? 400) * 0.25 || v > 0.5) {
       onClose();
-    } else {
-      setDy(0);
     }
+    // BUG-0123: always spring back. A guarded sheet ("Discard what you entered?" -> Keep editing) stays open, and was
+    // left where the finger let go with its Save / Cancel dock below the screen. A sheet that does close unmounts.
+    setDy(0);
   };
 
   if (!open) {
@@ -227,8 +254,10 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
         ref={ref}
         className={classNames(styles.sheet, styles.glassStrong, dragging ? styles.sheetDragging : styles.sheetSettling, {
           [styles.sheetFull]: full,
+          [styles.sheetHeld]: held.current,
           [styles.still]: still.current,
         })}
+        data-held={held.current ? 'true' : undefined}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -258,6 +287,9 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
         {/* BUG-0052: a full sheet's body scrolls on its own; keyboard and switch users must be able to reach it
             (axe scrollable-region-focusable), so it is a named, focusable region. */}
         <div
+          // BUG-0191: a held sheet draws its body anew once, when its content arrives (old rows go, new rows come:
+          // nothing that stays on screen moves)
+          key={held.current ? (arrived.current ? 'arrived' : 'waiting') : 'body'}
           ref={bodyRef}
           className={classNames(styles.stack, { [styles.sheetBody]: full })}
           {...(full ? { role: 'region', 'aria-labelledby': titleId, tabIndex: 0 } : {})}
@@ -308,6 +340,8 @@ interface SheetSkeletonProps {
   full?: boolean;
   /** Skeleton rows in the body (match the real sheet's own loading body). */
   rows?: number;
+  /** BUG-0161: a body with the real content's shape instead of the rows (hidden from assistive tech, as the rows are). */
+  body?: React.ReactNode;
   /** The real sheet's footer button labels, shown disabled (the last is the primary). */
   footer?: string[];
   /**
@@ -315,6 +349,11 @@ interface SheetSkeletonProps {
    * same frame, so nothing moves; the sheet is no longer busy.
    */
   failed?: React.ReactNode;
+  /**
+   * BUG-0191 / BUG-0161 (2026-12-18d): the real sheet's size is not known yet (a dock sheet tapped before its options
+   * have loaded): hold one fixed height (see `Sheet` `ready`); the real sheet that replaces it keeps that height.
+   */
+  hold?: boolean;
 }
 
 /**
@@ -323,11 +362,12 @@ interface SheetSkeletonProps {
  * a skeleton body, `aria-busy`, a polite "Loading …". The sheet is `position: fixed`, so nothing on the page moves;
  * the real sheet takes its place without sliding in again. Close works (the link is dropped, nothing loads into view).
  */
-export function SheetSkeleton({ onClose, title, kicker, label, full, rows = 3, footer, failed }: SheetSkeletonProps) {
+export function SheetSkeleton({ onClose, title, kicker, label, full, rows = 3, body, footer, failed, hold }: SheetSkeletonProps) {
   return (
     <Sheet
       open
       routed
+      ready={hold ? false : undefined}
       onClose={onClose}
       title={title}
       // an empty patient line keeps its height, so the head does not grow when the name arrives
@@ -349,8 +389,8 @@ export function SheetSkeleton({ onClose, title, kicker, label, full, rows = 3, f
       {failed ? (
         <div data-testid="sheet-failed">{failed}</div>
       ) : (
-        <div aria-hidden="true" data-testid="sheet-skeleton">
-          <SkeletonList rows={rows} label={label} />
+        <div aria-hidden="true" data-testid="sheet-skeleton" className={body ? styles.stack : undefined}>
+          {body ?? <SkeletonList rows={rows} label={label} />}
         </div>
       )}
     </Sheet>

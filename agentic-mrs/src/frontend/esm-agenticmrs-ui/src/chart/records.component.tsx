@@ -120,7 +120,7 @@ export default function RecordsScreen({ patientUuid }: { patientUuid: string }) 
       activeVisit={visit.data}
       records={records}
       online={online}
-      // Delete has its own button id record.delete (TASK-0042 #12; knowledgebase/ui/buttons.json, 1 for every persona)
+      // Delete has its own button id record.delete (TASK-0042 #12; 1/0 per persona in knowledgebase/ui/<persona>.json)
       can={{ add: !deceased && show('record.add'), delete: show('record.delete') }}
       onDelete={async (a) => {
         await deleteAttachment(a.uuid);

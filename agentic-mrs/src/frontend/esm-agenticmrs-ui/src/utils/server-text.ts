@@ -13,6 +13,13 @@ import {
   useSession as frameworkUseSession,
 } from '@openmrs/esm-framework';
 import { decodeEntities } from './format';
+import { installAuthGuard } from './auth-guard';
+
+// BUG-0103: every app read and write goes through this module, so the 401 guard is in place before the first one
+// (also installed by index.ts startupApp; idempotent)
+if (typeof window !== 'undefined') {
+  installAuthGuard();
+}
 
 /**
  * TASK-0034 / BUG-0022: the server's XSS filter (legacyui, TASK-0031 H12) stores every REST/FHIR write with `&`, `<`,

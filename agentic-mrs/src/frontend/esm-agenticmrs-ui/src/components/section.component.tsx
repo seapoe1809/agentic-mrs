@@ -85,6 +85,16 @@ export function SectionError({ message, onRetry, blocking = false }: { message: 
   );
 }
 
+/**
+ * TASK-0057: the server refused this section's read for the user's role (utils/errors.ts isPermissionDenied), e.g.
+ * front desk on clinical sections. One grey line in place of the content, no Try again (retrying cannot help), and the
+ * section head stays so nobody reads a missing section as "nothing recorded".
+ */
+export function SectionNoAccess() {
+  const { t } = useTranslation();
+  return <EmptyNote>{t('notForYourRole', 'Not available for your role.')}</EmptyNote>;
+}
+
 /** Empty state: why it is empty, plus the next action when there is one (neutral alert). */
 export function EmptyLine({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
   return <Alert level="neutral" title={children} actions={action} />;

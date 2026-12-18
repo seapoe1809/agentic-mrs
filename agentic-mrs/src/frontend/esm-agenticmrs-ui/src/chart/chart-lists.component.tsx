@@ -71,6 +71,8 @@ import { inWindow } from '../resources/lab-flags';
 import { ageAt, egfrCkdEpi2021, kdigoStage } from '../utils/egfr';
 import { ForThePatientButton, PatientInstructionsSheet } from './patient-instructions.component';
 import { useShowButton } from '../shell/buttons';
+import { type OrderAckFeature, OrderAckControl, useOrderAckFeature } from '../components/order-ack.component';
+import { scopeForOrder } from '../resources/order-ack.resource';
 import vs from '../screens/vitals.scss';
 import secStyles from './vitals-sections.scss';
 import { ResultsSheet } from '../screens/lab.component';
@@ -208,6 +210,8 @@ export interface OrdersViewProps extends CommonProps {
   onSegmentChange?: (s: OrdersSegment) => void;
   /** TASK-0041 #12: widen the Past window (30 days -> 90 days -> 1 year -> all). Absent = no "Show older". */
   onShowOlder?: () => void;
+  /** TASK-0066: Acknowledge order on active rows the user's scope covers (absent = feature off). */
+  ack?: OrderAckFeature;
 }
 
 export type OrdersSegment = 'active' | 'past';
@@ -299,6 +303,7 @@ export function OrdersView({
   onOrderAgain,
   onSegmentChange,
   onShowOlder,
+  ack,
   ...c
 }: OrdersViewProps) {
   const { t } = useTranslation();
@@ -473,7 +478,13 @@ export function OrdersView({
                     ) : null}
                   </>
                 );
-                const hasActions = Boolean((med && (onRenew || menu)) || (!med && onStop && !stoppedHere));
+                // TASK-0066: Acknowledge (1 tap, Undo in the toast) + "Acknowledged by …" on rows the user's scope covers
+                const ackScope = ack?.on && !stoppedHere ? scopeForOrder(o.orderTypeUuid, ack.keys, ack.types) : undefined;
+                const ackControl =
+                  ack && ackScope ? (
+                    <OrderAckControl feature={ack} orderUuid={o.uuid} name={titleOf(o)} scope={ackScope} online={online} mode="lines" />
+                  ) : null;
+                const hasActions = Boolean((med && (onRenew || menu)) || (!med && onStop && !stoppedHere) || ackControl);
                 return (
                   <ListRow
                     key={o.uuid}
@@ -499,7 +510,14 @@ export function OrdersView({
                         ? t('untilDate', 'until {{date}}', { date: dayjs(o.expires).format('D MMM') })
                         : undefined
                     }
-                    extra={hasActions ? actions : undefined}
+                    extra={
+                      hasActions ? (
+                        <>
+                          {actions}
+                          {ackControl}
+                        </>
+                      ) : undefined
+                    }
                     ariaLabel={[
                       titleOf(o),
                       text.line,
@@ -783,9 +801,11 @@ export function OrdersScreen({ patientUuid }: { patientUuid: string }) {
     config.paging?.listMaxPages,
   );
   const canOrder = showButton('order.new');
+  const ack = useOrderAckFeature();
   const open = (mode: PrefillMode) => (o: OrderItem) => navigate(prefillPath(patientUuid, mode, o.uuid));
   return (
     <OrdersView
+      ack={ack.on ? ack : undefined}
       meds={meds}
       past={past}
       pastDays={pastDays}

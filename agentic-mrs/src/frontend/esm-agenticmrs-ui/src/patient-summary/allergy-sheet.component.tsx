@@ -46,6 +46,12 @@ export interface AllergySheetProps {
    * with them filled in, matched to the server's own allergen and reaction lists; it never saves by itself.
    */
   prefill?: AllergyPrefill;
+  /**
+   * BUG-0120 (as BUG-0104): the record uuid this sheet's Save sends (TASK-0052). An allergy on the server with this uuid
+   * is this sheet's own earlier try whose reply was lost (e.g. the sign-in ended mid-save), not a duplicate: the
+   * "already recorded" check leaves it out, so Save stays enabled and the next tap finds it ("reached the server").
+   */
+  pendingUuid?: string;
 }
 
 export interface AllergyPrefill {
@@ -98,7 +104,7 @@ export function useAllergenTypeWord() {
     ({ DRUG: t('allergenDrug', 'Medicine'), FOOD: t('allergenFood', 'Food'), ENVIRONMENT: t('allergenEnvironment', 'Environment'), OTHER: t('allergenOther', 'Other') })[k];
 }
 
-export default function AllergySheet({ open, onClose, online, existing, allergens, reactions, onSave, initial, prefill: prefillProp }: AllergySheetProps) {
+export default function AllergySheet({ open, onClose, online, existing, allergens, reactions, onSave, initial, prefill: prefillProp, pendingUuid }: AllergySheetProps) {
   const { t } = useTranslation();
   const typeWord = useAllergenTypeWord();
   const [d, setD] = useState<AllergyDraft>(EMPTY);
@@ -144,7 +150,9 @@ export default function AllergySheet({ open, onClose, online, existing, allergen
   const q = query.trim().toLowerCase();
   const matches = useMemo(() => (q.length >= 2 ? (allergens.data ?? []).filter((a) => a.display.toLowerCase().includes(q)).slice(0, 30) : []), [q, allergens.data]);
   const chosenName = d.allergen?.display ?? d.freeText?.trim() ?? '';
-  const duplicate = chosenName ? existing.find((a) => a.allergen.trim().toLowerCase() === chosenName.toLowerCase()) : undefined;
+  const duplicate = chosenName
+    ? existing.find((a) => a.allergen.trim().toLowerCase() === chosenName.toLowerCase() && !(pendingUuid && a.id === pendingUuid))
+    : undefined;
   // TASK-0038 #17: free text has no category until the clinician (or the draft) gives one: it drives drug-allergy checks
   const categoryMissing = Boolean(d.freeText?.trim()) && !d.freeTextType;
   const errors = allergyDraftErrors(d);

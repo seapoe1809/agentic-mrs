@@ -1028,8 +1028,9 @@ export function WardScreen() {
       }}
       onDischarge={async (p, bed) => {
         const key = `discharge:${p.patientUuid}`;
+        let res: Awaited<ReturnType<typeof discharge>>;
         try {
-          await renewAfter(() => adtIds.renew(key), discharge(p, wardUuid!, c, who, bed?.id, (step) => adtIds.get(key, step)));
+          res = await renewAfter(() => adtIds.renew(key), discharge(p, wardUuid!, c, who, bed?.id, (step) => adtIds.get(key, step)));
         } catch (e) {
           if (e instanceof BedNotFreed) {
             adtIds.renew(key); // the discharge is saved; only the bed is left
@@ -1037,6 +1038,12 @@ export function WardScreen() {
             return;
           }
           throw e;
+        }
+        if (res === 'already-saved') {
+          // BUG-0131: a retry that found the first discharge says so (copy guide §3.1), as Admit and Transfer
+          await refresh(p.patientUuid, '');
+          outcome.announce(res, false, '');
+          return;
         }
         await refresh(p.patientUuid, t('wardDischargedToast', '{{name}} discharged.', { name: p.patientName, interpolation: { escapeValue: false } }));
       }}

@@ -67,9 +67,13 @@ collapsed "Details" line for support. Never show stack traces, SQL, or patient d
 | Save failed (server) | "Vitals not saved. The server did not respond. Your entries are kept. Try again." | — |
 | Retry found the first save (TASK-0052, toast) | "Saved. It reached the server the first time." | — |
 | Retry found the first save, form edited since (toast, warning; the saved record opens) | "The first version was saved. Your later changes were not saved. Check it and add the changes if needed." | — |
+| Retry found the first save, made by ANOTHER user before "Sign in again" (BUG-0150; notes; toast, info, 8 s; the session's provider / location are not "edits") | "Saved. It reached the server the first time. It is saved under {{name}}, who was signed in then." (name unknown: "… saved under the user who was signed in then."). Edited since: "The first version was saved under {{name}}, who was signed in then. Your later changes were not saved. Check it and add the changes if needed." (warning) | — |
 | Save could not be confirmed (TASK-0052 conflict; nothing resent) | "Not saved. The server could not confirm this save, so it was not sent again. Check the chart, then tap Save to try once more." | — |
 | Registration retry found the first save (BUG-0099, toast; the ID stays in view) | "Saved. It reached the server the first time. ID 1000EUU" | — |
 | Save check needs a new sign-in (TASK-0052, read-back 401; sheet over the form, entries kept, same record id on the next Save) | Title "Sign in again to save". Body "Your sign-in ended, so the app could not check whether your last save reached the server. Sign in, then tap Save again. Your entries are kept." Buttons "Not now" / "Sign in". After: "Signed in. Tap Save again. It is sent once, so it will not be saved twice." | — |
+| Sign-in ended while the app is open (BUG-0103; any read or write got 401; sheet over the current screen, nothing navigates; not over the sign-in page; after "Not now" failing reads stay quiet 2 min, a save still asks) | Title "Sign in again". Body "Your sign-in ended. Sign in to carry on. What you entered is kept." Buttons "Not now" / "Sign in". After: "Signed in. You can carry on." (the screen's reads load again) | — |
+| Work location after "Sign in again" (BUG-0121/0130; same user: the earlier location is put back silently, nothing shown; another user, or the server refuses it: a location step in the same sheet) | Title "Where are you working?". Body "Signed in. Choose where you are working. Before, it was {{name}}." (no earlier name: "Signed in. Choose where you are working."). Button "Not now" -> warning toast "Signed in, but no work location was chosen. Check it on More before you save." | — |
+| App opened with no sign-in at all (BUG-0122: new phone, or the session ended before the app opened) | No sheet: the normal sign-in page (username, password, "Where are you working?"), then back to the page that was opened (`returnToUrl`) | — |
 | Leaving a sheet with entries (TASK-0051 / TASK-0052; X, scrim, drag-down, Escape, system Back, Cancel) | Title "Discard what you entered?" Body "What you entered is not saved." Buttons "Keep editing" / "Discard" | — |
 | Session expired | "You were signed out for safety. Unlock to continue. Nothing you entered is lost." | "You were signed out. Sign in again to continue." |
 | Payment failed | "UPI payment not received. Ask the patient to check their UPI app, then tap Check again." | "We did not get your payment. Please check your UPI app." |
@@ -121,6 +125,10 @@ Uses O3 connectivity state (`useConnectivity()` from `@openmrs/esm-framework`).
 
 Use a short toast (`showSnackbar`, 4 s, also announced through `aria-live="polite"`): "Vitals saved." / "Payment of ₹{amount} received."
 Money and chart writes **also** change the screen state (receipt shown, values in the list), so the toast is never the only proof.
+Pattern: **[Thing] [past-tense verb].** ("Diagnosis saved.", "2 diagnoses saved.", "Medicine stopped.", "Immunization saved.").
+When a Try again finds that the first try had already reached the server (TASK-0052), every such toast is replaced by the
+§3.1 retry line "Saved. It reached the server the first time." (or the "first version" warning), never the plain success
+text, so the user knows the earlier tap counted (VERIFY14: Add diagnoses and Stop medicine fixed 2026-12-17).
 
 ### 3.6 Critical and safety messages
 
@@ -132,6 +140,12 @@ Money and chart writes **also** change the screen state (receipt shown, values i
 
 "You don't have access to {area}. Ask your clinic admin if you need it." Hide actions the user can never do. Show (disabled, with
 the reason) actions they could do in another state (e.g. "Sign" disabled until required fields are filled, with the reason shown).
+
+TASK-0057: "can never do" is decided by ONE map, `src/frontend/esm-agenticmrs-ui/src/shell/button-privileges.ts` (button id →
+server privileges its write needs), read from the session's privileges, on top of the persona button matrix. A read the role
+may not do shows "Not available for your role." in place of the content (no Try again). A save refused with 403 (or FHIR
+"Privileges required") keeps the typed entries and shows the "You don't have access to …" line; a 401 is an ended sign-in,
+never "ask your admin".
 
 ---
 

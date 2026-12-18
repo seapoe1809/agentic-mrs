@@ -9,9 +9,9 @@ agents: `CLAUDE.md`.
 
 ## Screenshots (phone)
 
-Phone app on Synthea synthetic patients (no real data), captured 2026-12-17 by `tests/e2e/specs/18-screens.spec.ts`
+Phone app on Synthea synthetic patients (no real data), captured 2026-12-18 by `tests/e2e/specs/18-screens.spec.ts`
 at 390×844 (light) and 360×800 (dark). Full-length captures of all 49 screens per theme, with touch-target/contrast
-audits: `docs/design/screens/2026-12-17/`.
+audits: `docs/design/screens/2026-12-18/`. Persona shots: `tests/e2e/specs/ui-tester-screens-personas.spec.ts`.
 
 | Today | Patients | Queue | Patient summary |
 |---|---|---|---|
@@ -22,6 +22,13 @@ audits: `docs/design/screens/2026-12-17/`.
 | <img src="docs/screenshots/light-15-orders-new.png" width="200"> | <img src="docs/screenshots/light-17-notes-new.png" width="200"> | <img src="docs/screenshots/light-25-checkout.png" width="200"> | <img src="docs/screenshots/light-09-lab.png" width="200"> |
 | **Dispensing** | **Ward** | **Assistant** | **Sign in** |
 | <img src="docs/screenshots/light-30-dispensing.png" width="200"> | <img src="docs/screenshots/light-33-ward.png" width="200"> | <img src="docs/screenshots/light-27-assistant.png" width="200"> | <img src="docs/screenshots/light-00-login.png" width="200"> |
+
+Personas (each signed in as that role):
+
+| Manage queues | Admin note | Lab bar | Role gate |
+|---|---|---|---|
+| <img src="docs/screenshots/light-12-manage-queues.png" width="200"> | <img src="docs/screenshots/light-13-clerk-note.png" width="200"> | <img src="docs/screenshots/light-14-lab-tech-bar.png" width="200"> | <img src="docs/screenshots/light-15-role-gate.png" width="200"> |
+| super_admin: Queue → Manage queues | clerk: desk note, no clinical fields | lab_tech: Laboratory · Queue · Ask | clerk opens New order by link: "Not available for your role." |
 
 Dark theme:
 

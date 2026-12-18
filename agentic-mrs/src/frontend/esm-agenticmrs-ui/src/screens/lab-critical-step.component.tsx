@@ -171,7 +171,8 @@ export function LabCriticalStep({
   const savedAfterAll = Boolean(error && request && firstTap.current && alreadyRecorded(notices.data, request.uuid, firstTap.current));
   useEffect(() => {
     if (savedAfterAll) {
-      showToast(t('labCriticalRecorded', 'Recorded: critical value told.'));
+      // BUG-0131: the retry's re-read found the first record (copy guide §3.1)
+      showToast(t('savedFirstTry', 'Saved. It reached the server the first time.'));
       onClose();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -357,7 +358,8 @@ export function LabCriticalStep({
           )}
           {!online ? <OfflineNote text={t('offlineLab', 'Offline. Connect to update lab requests.')} /> : null}
           <SaveErrorAlert
-            error={error}
+            // BUG-0131: once the re-read shows the first record, no "Not saved" line (it flipped to "told someone else")
+            error={savedAfterAll ? null : error}
             forbidden={t('noLabAccess', "You don't have access to update lab requests. Ask your clinic admin if you need it.")}
             failed={
               recorded.length || again

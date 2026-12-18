@@ -21,7 +21,7 @@ import { fakePatient, testConfig } from './test-utils/fixtures';
 import { renderInApp } from './test-utils/render';
 import PatientSummary from './patient-summary/patient-summary.component';
 import { EARLY_TTL_MS, holdEarly, resetEarlyForTests, startEarly, takeEarly } from './resources/early-fetch';
-import { safetyReadsToStart } from './patient-summary/summary-load-phase';
+import { safetyReadsToStart, stepOneReadsToStart } from './patient-summary/summary-load-phase';
 import { patientQueueEntriesUrl } from './resources/queue.resource';
 import { ScreenFallbackShell } from './shell/screen-frame.component';
 import {
@@ -276,8 +276,10 @@ describe('BUG-0076: held early reads (loading shell) live while the chunk loads,
         </SWRConfig>,
         `/patient/${uuid}/summary`,
       );
-      // BUG-0093: the 8 safety reads, then the dock's queue read
-      const stepOne = [...safety, patientQueueEntriesUrl(uuid)];
+      // BUG-0093: the 8 safety reads (+ the critical-result acks after the medicines, CritK), then the dock's queue read
+      const stepOne = stepOneReadsToStart(uuid, cfg, () => true);
+      expect(stepOne).toHaveLength(safety.length + 2);
+      expect(stepOne[stepOne.length - 1]).toBe(patientQueueEntriesUrl(uuid));
       await waitFor(() => expect(calls().length).toBeGreaterThanOrEqual(stepOne.length));
       expect(calls()).toEqual(stepOne);
       // the summary chunk takes longer than the early-response lifetime

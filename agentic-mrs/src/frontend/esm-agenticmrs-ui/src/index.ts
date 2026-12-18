@@ -9,6 +9,8 @@ import { defineConfigSchema, getAsyncLifecycle } from '@openmrs/esm-framework';
 import { configSchema } from './config-schema';
 import { applyTheme } from './shell/theme';
 import { preloadChartPatient } from './resources/patient-preload';
+import { installAuthGuard } from './utils/auth-guard';
+import { startSessionMemory } from './utils/session-memory';
 
 const moduleName = '@agenticmrs/esm-agenticmrs-ui';
 const options = { featureName: 'agenticmrs-mobile', moduleName };
@@ -17,6 +19,10 @@ export const importTranslation = require.context('../translations', false, /.jso
 
 export function startupApp() {
   defineConfigSchema(moduleName, configSchema);
+  // BUG-0103: a 401 inside the phone app opens "Sign in again" over the screen instead of O3's redirect to login
+  installAuthGuard();
+  // BUG-0121 / BUG-0122: remember (in memory) whether and where the user was signed in, for "Sign in again"
+  startSessionMemory();
   // Smoother tokens (ADR 0004). The frontend container links them into index.html, so the shell and
   // every O3 screen get them before first paint. Only a standalone dev server lacks that link.
   if (!getComputedStyle(document.documentElement).getPropertyValue('--amrs-smoother').trim()) {

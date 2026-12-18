@@ -6,8 +6,21 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { restBaseUrl } from '@openmrs/esm-framework';
 import type { AgenticConfig } from '../config-schema';
-import { deferOtherReads, deferWindow, endDeferOtherReads } from '../resources/early-fetch';
+import {
+  deferOtherReads,
+  deferWindow,
+  endDeferOtherReads,
+  heldSafetyFetch,
+  holdLowReadsUntil,
+  lineIsMultiplexed,
+  peekEarly,
+  staggeredSafetyFetch,
+  startEarly,
+} from '../resources/early-fetch';
+import { preloadPatientRead } from '../resources/patient-preload';
+import { criticalAcksUrl } from '../resources/results.resource';
 import { allergyStatusUrl } from '../resources/allergies.resource';
 import { conditionListUrl } from '../resources/conditions.resource';
 import { pagedKey } from '../resources/paging';
@@ -117,17 +130,53 @@ export function useAfterMs(key: string, ms: number): boolean {
   return done;
 }
 
-/** How many slots a page may show now: ready ones in order (normal), all or none (deep link). */
-export function slotsToShow(ready: Record<BelowSlot, boolean>, all: boolean): number {
-  const firstNotReady = BELOW_SLOTS.findIndex((s) => !ready[s]);
-  const prefix = firstNotReady === -1 ? BELOW_SLOTS.length : firstNotReady;
-  return all ? (prefix === BELOW_SLOTS.length ? prefix : 0) : prefix;
+/**
+ * BUG-0142: the slot a `#section` deep link points into. A deep link holds the slots down to and including that one
+ * and shows them together (then scrolls); the slots under the target then show in order as on a normal open (they
+ * appear below the target, so nothing it shows moves). Unknown sections, `?open=` sheets: 'rest' (all at once).
+ */
+export function deepLinkSlot(hash: string): BelowSlot {
+  const key = decodeURIComponent(hash.replace(/^#/, ''));
+  if (key === 'meds') {
+    return 'meds';
+  }
+  if (key === 'vitals') {
+    return 'vitals';
+  }
+  if (key === 'labs' || key === 'conditions' || key === 'growth') {
+    return 'lists';
+  }
+  return 'rest';
 }
 
-/** Number of slots shown (0..BELOW_SLOTS.length), latched per patient; all after HOLD_BELOW_MAX_MS. */
-export function useBelowStripSlots(patientUuid: string, ready: Record<BelowSlot, boolean>, all: boolean): number {
+/**
+ * How many slots a page may show now: ready ones in order (normal). Deep link (`all` = true, or the target's slot):
+ * none until every slot down to the target is ready, then those together, then the rest in order.
+ */
+export function slotsToShow(ready: Record<BelowSlot, boolean>, all: boolean | BelowSlot): number {
+  const firstNotReady = BELOW_SLOTS.findIndex((s) => !ready[s]);
+  const prefix = firstNotReady === -1 ? BELOW_SLOTS.length : firstNotReady;
+  if (!all) {
+    return prefix;
+  }
+  const need = all === true ? BELOW_SLOTS.length : BELOW_SLOTS.indexOf(all) + 1;
+  return prefix >= need ? prefix : 0;
+}
+
+/**
+ * Number of slots shown (0..BELOW_SLOTS.length), latched per patient; all after HOLD_BELOW_MAX_MS.
+ * BUG-0160 (2026-12-18d): `capPaused` (a sheet opened by `?open=` covers the page): the cap does not show slots whose
+ * reads are still out. Shown at the cap, such a slot changed height under the sheet when its read answered (in-app
+ * `?open=visit-summary` on :80: CLS 0.15-0.17). Once the sheet is closed the cap applies again (at once if it passed).
+ */
+export function useBelowStripSlots(
+  patientUuid: string,
+  ready: Record<BelowSlot, boolean>,
+  all: boolean | BelowSlot,
+  capPaused = false,
+): number {
   const [kept, setKept] = useState<{ for: string; n: number }>({ for: patientUuid, n: 0 });
-  const timedOut = useAfterMs(patientUuid, HOLD_BELOW_MAX_MS);
+  const timedOut = useAfterMs(patientUuid, HOLD_BELOW_MAX_MS) && !capPaused;
   const before = kept.for === patientUuid ? kept.n : 0;
   const n = timedOut ? BELOW_SLOTS.length : Math.max(before, slotsToShow(ready, all));
   useEffect(() => {
@@ -239,12 +288,159 @@ export function safetyReadsToStart(
  */
 export function stepOneReadsToStart(
   patientUuid: string,
-  config: Pick<AgenticConfig, 'criticalResultsLookbackCount' | 'vitals' | 'paging'>,
+  config: Pick<AgenticConfig, 'criticalResultsLookbackCount' | 'vitals' | 'paging'> & Partial<Pick<AgenticConfig, 'criticalAck'>>,
   isCold: (swrKey: unknown) => boolean,
+  opts: StepOneOptions = {},
 ): Array<string> {
   if (!patientUuid) {
     return [];
   }
   const queue = patientQueueEntriesUrl(patientUuid);
-  return [...safetyReadsToStart(patientUuid, config, isCold), ...(isCold(queue) ? [queue] : [])];
+  const plain = safetyReadsToStart(patientUuid, config, isCold);
+  // BUG-0160: a visit / discharge summary opened by ?open= needs the active visit before it can send its own reads, so
+  // that read goes right after the strip's (allergies, critical results, medicines, acks): never ahead of a strip read
+  const visitUrl = activeVisitUrl(patientUuid);
+  const safety = opts.visitEarly && plain.includes(visitUrl) ? plain.filter((u) => u !== visitUrl) : plain;
+  // VERIFY12 CritK / BUG-0106: the critical-result acknowledgements decide what the strip shows for a patient with a
+  // critical result, and the medicines slot waits for the strip, so they are a safety read too: sent high, right after
+  // the medicines (on HTTP/1.1 still in the first 6 with the Patient read, allergies + status, critical results, medicines)
+  const acks = criticalAcksUrl(patientUuid, config.criticalAck?.path);
+  const afterMeds = safety.indexOf(activeMedicationsUrl(patientUuid)) + 1 || Math.min(safety.length, 3);
+  const withAcks = acks && isCold(acks) ? [...safety.slice(0, afterMeds), acks, ...safety.slice(afterMeds)] : safety;
+  const visitAt = withAcks.indexOf(acks ?? '') + 1 || afterMeds;
+  const ordered = safety === plain ? withAcks : [...withAcks.slice(0, visitAt), visitUrl, ...withAcks.slice(visitAt)];
+  return [...ordered, ...(isCold(queue) ? [queue] : [])];
+}
+
+/** How step 1 is ordered for this open. */
+export interface StepOneOptions {
+  /** BUG-0160: `?open=visit-summary` / `discharge-summary`: the active visit right after the strip's reads. */
+  visitEarly?: boolean;
+  /** The page's line is multiplexed (HTTP/2+); default `lineIsMultiplexed()`. Tests set it. */
+  multiplexed?: boolean;
+}
+
+/**
+ * BUG-0160 (2026-12-18d): on HTTP/1.x (6 connections per host) a visit / discharge summary link holds the rest of
+ * step 1 (vitals, problems, the dock's queue read, the flowsheet tiles) and every `low` read of the summary until the
+ * sheet has sent its own reads (`releaseSheetFirst`), at most this long. The strip's reads (patient, allergies + status,
+ * critical results + acks, medicines), the patient flags and the active visit are never held. Without it the held reads
+ * took the connections the strip's reads freed (~4.3 s on slow 3G), so the sheet's 3 reads waited for the next round
+ * (sent 4.8 s, answered 8.4-8.7 s; VERIFY22). With it they go out on free connections as soon as the visit is known.
+ */
+export const SHEET_FIRST_MAX_MS = SECONDARY_AFTER_MS;
+
+let sheetFirst: { owner: string; ready: Promise<void>; release: () => void } | null = null;
+
+function holdForSheet(owner: string, maxMs: number): Promise<void> {
+  sheetFirst?.release();
+  let resolve: () => void = () => undefined;
+  const ready = new Promise<void>((r) => {
+    resolve = r;
+  });
+  const gate = {
+    owner,
+    ready,
+    release: () => {
+      clearTimeout(id);
+      if (sheetFirst === gate) {
+        sheetFirst = null;
+      }
+      resolve();
+    },
+  };
+  const id = setTimeout(gate.release, maxMs);
+  sheetFirst = gate;
+  return ready;
+}
+
+/** BUG-0160: the sheet has sent its own reads (or will not come): what step 1 held for `owner` goes out now. */
+export function releaseSheetFirst(owner: string): void {
+  if (sheetFirst && sheetFirst.owner === owner) {
+    sheetFirst.release();
+  }
+}
+
+/** BUG-0160: is step 1 holding reads for an `?open=` sheet now (tests, diagnostics)? */
+export function sheetFirstHeld(owner?: string): boolean {
+  return Boolean(sheetFirst && (owner === undefined || sheetFirst.owner === owner));
+}
+
+/** BUG-0160: the `?open=` sheets that wait for the active visit before they can send their own reads. */
+export function openNeedsVisitEarly(open: string | null | undefined): boolean {
+  return open === 'visit-summary' || open === 'discharge-summary';
+}
+
+/**
+ * BUG-0160: the reads a visit / discharge summary sends when it mounts (the visit document and its diagnoses, both
+ * `visit/<uuid>?…`, and the signed-in prescriber's provider record), as URL prefixes for `preferHighReads`.
+ */
+export function openSheetReadPrefixes(visitUuid: string | undefined, providerUuid: string | undefined): Array<string> {
+  return [visitUuid ? `${restBaseUrl}/visit/${visitUuid}?` : '', providerUuid ? `${restBaseUrl}/provider/${providerUuid}?` : ''].filter(Boolean);
+}
+
+/**
+ * The reads the strip (and so the medicines slot) waits for: patient, allergies + status, critical results + acks,
+ * medicines. BUG-0106: the summary's deferred reads wait for these (holdLowReadsUntil).
+ */
+export function stripReadUrls(
+  patientUuid: string,
+  config: Pick<AgenticConfig, 'criticalResultsLookbackCount'> & Partial<Pick<AgenticConfig, 'criticalAck'>>,
+): Array<string> {
+  if (!patientUuid) {
+    return [];
+  }
+  return [
+    allergiesUrl(patientUuid),
+    allergyStatusUrl(patientUuid),
+    criticalResultsUrl(patientUuid, config.criticalResultsLookbackCount),
+    criticalAcksUrl(patientUuid, config.criticalAck?.path),
+    activeMedicationsUrl(patientUuid),
+  ].filter((u): u is string => Boolean(u));
+}
+
+/**
+ * The summary's step 1, sent during its first render for a patient (before any section's effect):
+ *  1. BUG-0105: the Patient read (in-app open; a cold link already sent it at module load), when not cached / in flight;
+ *  2. the safety reads + acks + the dock's queue read (`startEarly`, high);
+ *  3. BUG-0106: the deferred (`low`) reads wait for the strip's reads, at most LOW_GATE_MAX_MS (HTTP/2 only).
+ */
+export function startStepOne(
+  patientUuid: string,
+  config: Pick<AgenticConfig, 'criticalResultsLookbackCount' | 'vitals' | 'paging'> & Partial<Pick<AgenticConfig, 'criticalAck'>>,
+  isCold: (swrKey: unknown) => boolean,
+  extra: Array<string | null | undefined> = [],
+  opts: StepOneOptions = {},
+): void {
+  if (!patientUuid) {
+    return;
+  }
+  const patientReq = isCold(['patient', patientUuid]) ? preloadPatientRead(patientUuid) : undefined;
+  // BUG-0140: `extra` = the flowsheet tiles' read (same card as the vitals, whose slot waits for it), sent with step 1
+  // instead of with the deferred reads (on HTTP/2 those wait for the strip, which put the vitals card ~2 s later)
+  const extraCold = extra.filter((u): u is string => Boolean(u && isCold(u)));
+  const multiplexed = opts.multiplexed ?? lineIsMultiplexed();
+  // BUG-0160 (2026-12-18d): HTTP/1.x visit / discharge summary link: the sheet's reads before the rest (see SHEET_FIRST_MAX_MS)
+  const sheetReady = opts.visitEarly && !multiplexed ? holdForSheet(patientUuid, SHEET_FIRST_MAX_MS) : undefined;
+  const fetcher = sheetReady
+    ? heldSafetyFetch([...stripReadUrls(patientUuid, config), patientFlagsUrl(patientUuid), activeVisitUrl(patientUuid)], sheetReady)
+    : stepOneFetch(patientUuid, config);
+  startEarly([...stepOneReadsToStart(patientUuid, config, isCold, opts), ...extraCold], fetcher);
+  holdLowReadsUntil(patientUuid, [patientReq, ...stripReadUrls(patientUuid, config).map(peekEarly)], undefined, multiplexed);
+  if (sheetReady) {
+    // the summary's `low` reads too (Chromium hands a free HTTP/1.1 connection to a waiting `low` read at once)
+    holdLowReadsUntil(patientUuid, [sheetReady], SHEET_FIRST_MAX_MS, true);
+  }
+}
+
+/**
+ * BUG-0106 remainder: the fetcher for step 1. The strip's reads leave at once; on a slow multiplexed line the other
+ * step-1 reads leave STEP_ONE_REST_DELAY_MS later so their answers do not share the line with the strip's
+ * (early-fetch.ts `staggeredSafetyFetch`). HTTP/1.1 or a fast line: all at once, as before.
+ */
+export function stepOneFetch(
+  patientUuid: string,
+  config: Pick<AgenticConfig, 'criticalResultsLookbackCount'> & Partial<Pick<AgenticConfig, 'criticalAck'>>,
+) {
+  return staggeredSafetyFetch(stripReadUrls(patientUuid, config));
 }

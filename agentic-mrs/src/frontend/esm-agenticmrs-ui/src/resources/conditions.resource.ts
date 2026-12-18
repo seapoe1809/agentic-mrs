@@ -265,6 +265,14 @@ export async function addConditions(
   return result;
 }
 
+/**
+ * The toast outcome of an Add diagnoses save (copy guide §3.1): `already-saved` only when every saved row had reached
+ * the server on an earlier try (then "Saved. It reached the server the first time."); any new row = the usual count text.
+ */
+export function conditionsOutcome(res: Pick<AddConditionsResult, 'saved'>): 'saved' | 'already-saved' {
+  return res.saved.length > 0 && res.saved.every((s) => s.outcome === 'already-saved') ? 'already-saved' : 'saved';
+}
+
 // ---------------- read (summary) ----------------
 
 interface RestCondition {

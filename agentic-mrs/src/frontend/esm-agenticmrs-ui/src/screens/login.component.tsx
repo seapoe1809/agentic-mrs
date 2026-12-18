@@ -17,6 +17,7 @@ import BrandLogo from '../components/brand-logo.component';
 import LocationPicker from '../components/location-picker.component';
 import { useOnline } from '../hooks/useOnline';
 import { applyTheme } from '../shell/theme';
+import { refetchCurrentUser } from '@openmrs/esm-framework';
 import {
   type LoginLocation,
   type SignInResult,
@@ -194,14 +195,34 @@ export default function LoginScreen() {
   };
 
   // Already signed in with a location (e.g. came back to this URL): go straight on.
+  // BUG-0103: the cached session can still say "signed in" after the server's session ended (the app was sent here by a
+  // 401). Ask the server once before leaving: an explicit "not signed in" keeps the sign-in form (the framework store
+  // updates, so `authed` turns false); no answer keeps today's behaviour (go on; the next read asks again).
+  const [serverChecked, setServerChecked] = useState(false);
   useEffect(() => {
+    if (!authed || serverChecked) {
+      return;
+    }
+    let live = true;
+    Promise.resolve()
+      .then(() => refetchCurrentUser())
+      .catch(() => undefined)
+      .then(() => live && setServerChecked(true));
+    return () => {
+      live = false;
+    };
+  }, [authed, serverChecked]);
+  useEffect(() => {
+    if (!serverChecked) {
+      return;
+    }
     if (authed && session?.sessionLocation && step === 'credentials' && !busy) {
       done();
     } else if (authed && !session?.sessionLocation && step === 'credentials') {
       setStep('location');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authed, session?.sessionLocation]);
+  }, [authed, session?.sessionLocation, serverChecked]);
 
   // TASK-0028 (H5): the user's saved default location (user property defaultLocation); undefined = still checking.
   const [savedDefault, setSavedDefault] = useState<string | null | undefined>(undefined);
@@ -262,6 +283,7 @@ export default function LoginScreen() {
         const result = await signIn(u, p);
         setBusy(false);
         if (result === 'ok') {
+          setServerChecked(true); // the server just said "signed in": no second check
           setStep('location');
         } else {
           setError(result);

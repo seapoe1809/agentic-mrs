@@ -8,7 +8,7 @@
 import React from 'react';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { openmrsFetch, setUserProperties, useConfig, useSession } from '@openmrs/esm-framework';
+import { openmrsFetch, refetchCurrentUser, setUserProperties, useConfig, useSession } from '@openmrs/esm-framework';
 import type { NostrEvent } from 'nostr-tools/core';
 import { renderInApp } from '../test-utils/render';
 import { setOnline, testConfig, tracked } from '../test-utils/fixtures';
@@ -302,20 +302,55 @@ describe('identity + directory', () => {
     expect(list).toEqual([{ providerUuid: 'p1', personUuid: 'x1', name: 'Test Doctor-One', identifier: 'AMRS-DR-0001', category: 'Doctor', pubkey: one.pubkey, email: 'test.doctor-one@example.org' }]);
   });
 
-  it('first open without a key: generates on the phone, saves the user property (merged), publishes the npub', async () => {
-    (setUserProperties as jest.Mock).mockResolvedValue({});
-    fetchMock.mockResolvedValueOnce({ data: { attributes: [] } }).mockResolvedValueOnce({ data: {} });
+  const httpErr = (status: number) => Object.assign(new Error(`http ${status}`), { response: { status } });
+
+  it('first open without a key (TASK-0058): own-settings endpoints only: one property key, own npub; no /user or /provider call', async () => {
+    (setUserProperties as jest.Mock).mockReset();
+    (refetchCurrentUser as jest.Mock).mockReset().mockResolvedValue({});
+    fetchMock.mockResolvedValueOnce({ data: { key: 'agenticmrs.nostr.nsec', set: true } }).mockResolvedValueOnce({ data: { npub: 'x', providers: ['prov1'], updated: 1 } });
+    const r = await createMyIdentity({ uuid: 'u1', userProperties: { defaultLocale: 'en' } }, 'prov1', 'attr1');
+    expect(fetchMock).toHaveBeenNthCalledWith(1, '/ws/rest/v1/agenticmrs/me/userproperty', expect.objectContaining({ method: 'POST', body: { key: 'agenticmrs.nostr.nsec', value: r.identity.nsec } }));
+    expect(fetchMock).toHaveBeenNthCalledWith(2, '/ws/rest/v1/agenticmrs/me/npub', expect.objectContaining({ method: 'POST', body: { npub: r.identity.npub, attributeType: 'attr1' } }));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(setUserProperties).not.toHaveBeenCalled();
+    expect(refetchCurrentUser).toHaveBeenCalledWith(); // session reloaded so the next open finds the key
+    expect(r.listed).toBe(true);
+  });
+
+  it('older module (endpoints 404): falls back to the merged user-property save and the provider-attribute write (admin keeps working)', async () => {
+    (setUserProperties as jest.Mock).mockReset().mockResolvedValue({});
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('/agenticmrs/me/')) {
+        throw httpErr(404);
+      }
+      return url.includes('?v=') ? { data: { attributes: [] } } : { data: {} };
+    });
     const r = await createMyIdentity({ uuid: 'u1', userProperties: { defaultLocale: 'en' } }, 'prov1', 'attr1');
     expect(setUserProperties).toHaveBeenCalledWith('u1', { defaultLocale: 'en', 'agenticmrs.nostr.nsec': r.identity.nsec });
     expect(fetchMock).toHaveBeenLastCalledWith('/ws/rest/v1/provider/prov1/attribute', expect.objectContaining({ method: 'POST', body: { attributeType: 'attr1', value: r.identity.npub } }));
     expect(r.listed).toBe(true);
   });
 
-  it('npub publish refused (no Manage Providers): key still saved, not listed', async () => {
-    (setUserProperties as jest.Mock).mockResolvedValue({});
-    fetchMock.mockRejectedValue(Object.assign(new Error('forbidden'), { response: { status: 403 } }));
+  it('npub publish refused (403): key still saved, not listed, no fallback write to the provider record', async () => {
+    (setUserProperties as jest.Mock).mockReset();
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/agenticmrs/me/npub')) {
+        throw httpErr(403);
+      }
+      return { data: { set: true } };
+    });
     const r = await createMyIdentity({ uuid: 'u1' }, 'prov1', 'attr1');
     expect(r.listed).toBe(false);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/provider/'))).toBe(false);
+    expect(setUserProperties).not.toHaveBeenCalled();
+  });
+
+  it('key save refused (403): rejects (Messages offers "try again"); the whole property map is never re-posted', async () => {
+    (setUserProperties as jest.Mock).mockReset();
+    fetchMock.mockRejectedValue(httpErr(403));
+    await expect(createMyIdentity({ uuid: 'u1', userProperties: { defaultLocale: 'en' } }, 'prov1', 'attr1')).rejects.toThrow('http 403');
+    expect(setUserProperties).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

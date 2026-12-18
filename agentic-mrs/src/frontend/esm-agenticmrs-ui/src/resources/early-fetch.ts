@@ -133,6 +133,14 @@ export function endDeferOtherReads(owner: string) {
     lowWindow = null;
     startedHigh.clear();
   }
+  if (highPrefixes?.owner === owner) {
+    highPrefixes = null;
+  }
+  if (lowGate?.owner === owner) {
+    // BUG-0106: reads still waiting go out now (without a hint: the window is closed)
+    lowGate.release();
+    lowGate = null;
+  }
 }
 
 /** The window now: who has it and until when (null = none). */
@@ -145,7 +153,151 @@ export function readFetchInit(url: string, now: () => number = Date.now): FetchI
   if (!lowWindow || now() > lowWindow.until) {
     return undefined;
   }
-  return { ...(startedHigh.has(url) ? SAFETY_FETCH_INIT : DEFERRED_FETCH_INIT) };
+  const high = startedHigh.has(url) || (highPrefixes?.owner === lowWindow.owner && highPrefixes.prefixes.some((p) => url.startsWith(p)));
+  return { ...(high ? SAFETY_FETCH_INIT : DEFERRED_FETCH_INIT) };
+}
+
+// BUG-0160: a sheet the user was sent to (`summary?open=visit-summary`) sends its own reads when it mounts, inside the
+// summary's window, so they went `low` and, on HTTP/1.1, queued behind the summary's section reads sent at mount (the
+// sheet's content showed at ~11 s on slow 3G). Reads whose URL starts with one of these prefixes are sent `high` (and
+// never wait for the HTTP/2 gate). Same reads, same count; only their place in the browser's queue. Per owner; cleared
+// with the window.
+let highPrefixes: { owner: string; prefixes: ReadonlyArray<string> } | null = null;
+
+/** BUG-0160: inside `owner`'s window, reads under these URL prefixes ask for `priority: 'high'` (replaces the last call). */
+export function preferHighReads(owner: string, prefixes: ReadonlyArray<string>) {
+  if (!owner) {
+    return;
+  }
+  const same = highPrefixes?.owner === owner && highPrefixes.prefixes.length === prefixes.length && prefixes.every((p, i) => highPrefixes?.prefixes[i] === p);
+  if (!same) {
+    highPrefixes = prefixes.length ? { owner, prefixes: [...prefixes] } : null;
+  }
+}
+
+/** The request `startEarly` sent for this URL, if still unclaimed (not removed; for `holdLowReadsUntil`). */
+export function peekEarly(url: string | null | undefined): Promise<{ data: unknown }> | undefined {
+  return url ? early.get(url)?.req : undefined;
+}
+
+// BUG-0106: over HTTP/2 a `low` hint is not enough. Chromium only holds `low` requests back on HTTP/1.1; on one HTTP/2
+// connection the 6 reads the summary's sections send at mount (flowsheet, programs, guardian relationship, visit types,
+// queue list, ...) go out with the safety reads and share the line (nginx does not reorder HTTP/2 responses by
+// priority), so allergies showed ~0.33 s later than over HTTP/1.1. While the summary's window is open, a read that would
+// go `low` now waits until the strip's reads (patient, allergies + status, critical results + acks, medicines) have
+// answered (data or error), at most LOW_GATE_MAX_MS, and is then sent `low` as before. Same reads, same count; only
+// when they leave. HTTP/1.1 keeps the browser's own queueing (no wait added there).
+/** Longest a deferred read waits for the strip's reads (a hung safety read never holds the rest back for long). */
+export const LOW_GATE_MAX_MS = 3000;
+
+type LowGate = { owner: string; open: boolean; ready: Promise<void>; release: () => void };
+let lowGate: LowGate | null = null;
+
+/**
+ * True unless the page itself came over HTTP/1.x (`nextHopProtocol` of the navigation entry; the app and its API share
+ * the gateway). Unknown (older Safari reports '') counts as multiplexed: waiting is then the safe side for the strip.
+ */
+export function lineIsMultiplexed(): boolean {
+  try {
+    const nav = (typeof performance !== 'undefined' && performance.getEntriesByType?.('navigation')?.[0]) as
+      | { nextHopProtocol?: string }
+      | undefined;
+    return !/^http\/1/i.test(nav?.nextHopProtocol ?? '');
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Holds the window's `low` reads until every promise in `waitFor` has settled, or `maxMs`. Nothing to wait for, or an
+ * HTTP/1.x line: no gate. A new call replaces the previous gate (which is released).
+ */
+export function holdLowReadsUntil(
+  owner: string,
+  waitFor: Array<Promise<unknown> | null | undefined>,
+  maxMs: number = LOW_GATE_MAX_MS,
+  multiplexed: boolean = lineIsMultiplexed(),
+) {
+  const pending = waitFor.filter((p): p is Promise<unknown> => Boolean(p));
+  if (!owner || !pending.length || !multiplexed) {
+    return;
+  }
+  lowGate?.release();
+  let resolve: () => void = () => undefined;
+  const ready = new Promise<void>((r) => {
+    resolve = r;
+  });
+  let id: ReturnType<typeof setTimeout> | undefined;
+  const gate: LowGate = {
+    owner,
+    open: true,
+    ready,
+    release: () => {
+      gate.open = false;
+      if (id !== undefined) {
+        clearTimeout(id);
+      }
+      resolve();
+    },
+  };
+  id = setTimeout(gate.release, maxMs);
+  void Promise.all(pending.map((p) => p.then(() => undefined, () => undefined))).then(gate.release);
+  lowGate = gate;
+}
+
+// BUG-0106 remainder / BUG-0140 (2026-12-18): over HTTP/2 the other step-1 reads (flags, vitals, problems, visit, the
+// dock's queue read, the flowsheet tiles) went out with the strip's reads and shared the line, so on a slow line the
+// strip (allergies) showed ~0.15 s later than over HTTP/1.1, where those reads wait for the 2nd wave of 6. Holding them
+// until the strip answers would cost a full round trip (vitals +2 s on slow 3G, BUG-0140). Instead they leave
+// STEP_ONE_REST_DELAY_MS after the strip's reads: their answers then arrive just after the strip's instead of among
+// them. Only on a multiplexed AND slow line (Network Information API: effectiveType below '4g'); elsewhere no delay.
+/** How long the rest of step 1 waits after the strip's reads on a slow multiplexed line. */
+export const STEP_ONE_REST_DELAY_MS = 400;
+
+/** True when the browser reports a slow line (effectiveType 'slow-2g' / '2g' / '3g'). Unknown (no API): false. */
+export function lineIsSlow(): boolean {
+  try {
+    const c = typeof navigator === 'undefined' ? undefined : (navigator as Navigator & { connection?: { effectiveType?: string } }).connection;
+    return Boolean(c?.effectiveType && c.effectiveType !== '4g');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The step-1 fetcher: `first` URLs at once (high), every other URL STEP_ONE_REST_DELAY_MS later (high) when `stagger`.
+ * The request is registered at once (startEarly keeps the promise), so a hook that renders before it leaves still
+ * claims it: never a second call.
+ */
+export function staggeredSafetyFetch(
+  first: ReadonlyArray<string>,
+  delayMs: number = STEP_ONE_REST_DELAY_MS,
+  stagger: boolean = lineIsMultiplexed() && lineIsSlow(),
+): Fetch {
+  if (!stagger || delayMs <= 0) {
+    return safetyFetch;
+  }
+  const firstSet = new Set(first);
+  return (u) => (firstSet.has(u) ? safetyFetch(u) : new Promise<void>((r) => setTimeout(r, delayMs)).then(() => safetyFetch(u)));
+}
+
+/**
+ * BUG-0160 (2026-12-18d): the step-1 fetcher for a visit / discharge summary link on HTTP/1.x: `first` URLs at once
+ * (high), every other URL (high) once `until` has settled. Registered at once like `staggeredSafetyFetch`, so a hook
+ * that renders before it leaves still claims it (never a second call).
+ */
+export function heldSafetyFetch(first: ReadonlyArray<string>, until: Promise<unknown>): Fetch {
+  const firstSet = new Set(first);
+  const after = until.then(
+    () => undefined,
+    () => undefined,
+  );
+  return (u) => (firstSet.has(u) ? safetyFetch(u) : after.then(() => safetyFetch(u)));
+}
+
+/** Is a gate holding `low` reads now (tests, diagnostics)? */
+export function lowReadsHeld(): boolean {
+  return Boolean(lowGate?.open && lowWindow?.owner === lowGate.owner);
 }
 
 /** openmrsFetch that first claims a request already started by `startEarly`. */
@@ -154,13 +306,24 @@ export function fetchClaimingEarly<T = unknown>(url: string): Promise<{ data: T 
   if (claimed) {
     return claimed;
   }
-  const init = readFetchInit(url);
-  return (init ? openmrsFetch<T>(url, init) : openmrsFetch<T>(url)) as Promise<{ data: T }>;
+  const send = () => {
+    const init = readFetchInit(url);
+    return (init ? openmrsFetch<T>(url, init) : openmrsFetch<T>(url)) as Promise<{ data: T }>;
+  };
+  const gate = lowGate;
+  if (gate && lowReadsHeld() && readFetchInit(url)?.priority === 'low') {
+    // BUG-0106: sent once the strip's reads have answered (the hint is read again then: the window may have ended)
+    return gate.ready.then(send);
+  }
+  return send();
 }
 
 /** Tests only. */
 export function resetEarlyForTests() {
   early.clear();
   lowWindow = null;
+  highPrefixes = null;
   startedHigh.clear();
+  lowGate?.release();
+  lowGate = null;
 }

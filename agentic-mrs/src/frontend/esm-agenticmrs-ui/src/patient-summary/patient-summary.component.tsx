@@ -12,6 +12,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { type PatientStay, bedOfPatient, usePatientStay, useWardBeds } from '../resources/ward.resource';
 import { formatClinicalDateTime, formatDisplayDate } from '../utils/format';
 import { prefetchChartScreens } from '../shell/screen-loading.component';
+import { lineIsMultiplexed, preferHighReads } from '../resources/early-fetch';
 import { GuardianHeaderLine } from './guardian-line.component';
 import chartStyles from '../chart/chart.scss';
 import headerStyles from '../components/patient-banner-compact.scss';
@@ -36,13 +37,16 @@ import {
   useLatestVitals,
   usePatientFlags,
 } from '../resources/patient-summary.resource';
-import { startEarly } from '../resources/early-fetch';
 import {
   BELOW_SLOTS,
   type BelowSlot,
   SummaryLoadPhaseContext,
   answered,
-  stepOneReadsToStart,
+  deepLinkSlot,
+  openNeedsVisitEarly,
+  openSheetReadPrefixes,
+  releaseSheetFirst,
+  startStepOne,
   settled,
   swrCold,
   useAfterMs,
@@ -53,7 +57,7 @@ import {
 import { type SummaryOpen, SUMMARY_OPEN, loadAdmitSheet, loadVisitSummarySheet, preloadSummarySheet, summaryOpenOf } from './summary-sheets';
 import { SummarySheetSkeleton } from './summary-sheet-skeleton.component';
 import { useCloseLinkedSheet } from './close-linked-sheet';
-import { normalizeFlowsheet, useFlowsheetLatest } from '../resources/flowsheet.resource';
+import { flowsheetLatestUrl, normalizeFlowsheet, useFlowsheetLatest } from '../resources/flowsheet.resource';
 import { useCriticalAcks } from '../resources/results.resource';
 import { useFamily } from '../resources/relationships.resource';
 import { isChild, normaliseGuardian } from '../resources/guardian.resource';
@@ -73,7 +77,7 @@ import { useVisitStart } from '../components/visit-start';
 import { endVisit, useRefreshVisits } from '../resources/visit.resource';
 import { showToast } from '../kit/overlays.component';
 import { useRevalidatePatient } from '../resources/revalidate';
-import { addConditions, useDiagnosisSearch } from '../resources/conditions.resource';
+import { addConditions, conditionsOutcome, useDiagnosisSearch } from '../resources/conditions.resource';
 import { buildAllergyPayload, saveAllergy, useAllergenOptions, useAllergyStatus, useReactionOptions } from '../resources/allergies.resource';
 import { buildImmunizationPayload, findSavedImmunization, immunizationKey, saveImmunization, useImmunizations, useVaccineOptions } from '../resources/immunizations.resource';
 import { useVisitNotes } from '../resources/notes.resource';
@@ -115,13 +119,16 @@ import {
   StartVisitFrame,
   addToQueuePart,
   bookPart,
+  dockPartsMayStart,
   endVisitPart,
   growthPart,
   prefetchSummaryParts,
+  startDockParts,
   sendToPart,
   startVisitPart,
 } from './summary-parts';
 import { useBillsDuringVisit } from './checkout-dock';
+import { addToQueueShape } from '../queue/add-to-queue-skeleton.component';
 
 /**
  * TASK-0036 #13: the patient menu opens summary-only sections by anchor (`summary#immunizations` -> `amrs-immunizations`).
@@ -362,6 +369,7 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
   // only 6 requests in flight per host). Only for reads not in the SWR cache yet; the hooks below claim these responses,
   // so the number of calls is unchanged.
   const { cache: swrCache } = useSWRConfig();
+  const flowsheetConfig = useMemo(() => normalizeFlowsheet(config?.flowsheet), [config?.flowsheet]);
   const earlyFor = useRef<string | null>(null);
   // BUG-0094: a sheet asked for by ?open= gets its code first (idempotent: the loading shell may have started it), so
   // its chunks are not queued behind the summary's reads
@@ -369,8 +377,13 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
   preloadSummarySheet(openAtParse);
   if (online && patientUuid && earlyFor.current !== patientUuid) {
     earlyFor.current = patientUuid;
-    // BUG-0093: the 8 safety reads, then the dock's queue read (step 1)
-    startEarly(stepOneReadsToStart(patientUuid, config, swrCold(swrCache, unstable_serialize)));
+    // BUG-0093: the 8 safety reads, then the dock's queue read (step 1). BUG-0105: the Patient read first; BUG-0106:
+    // the critical-result acks with them, and the deferred reads wait for the strip's reads (summary-load-phase.ts)
+    // BUG-0140: the flowsheet tiles' read too (the vitals card waits for it)
+    // BUG-0160: a visit / discharge summary link gets the active visit right after the strip's reads
+    startStepOne(patientUuid, config, swrCold(swrCache, unstable_serialize), [flowsheetLatestUrl(patientUuid, flowsheetConfig)], {
+      visitEarly: openNeedsVisitEarly(openAtParse),
+    });
   }
 
   // Safety first: these three are independent requests so nothing slower can hide them.
@@ -403,23 +416,23 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
   // TASK-0051 part 2: a visit / discharge summary whose active-visit read failed is not pending either (its sheet says
   // so, with Try again), so the rest of the page does not wait for it
   const sheetPending = Boolean(openAtParse) && sheetMountedFor !== sheetKey && visit.data !== null && !(visit.error && openAtParse !== 'admit');
+  const stepOneAnswered = !patientLoading && [allergies, allergyStatus, criticalResults, flags, meds, vitals, conditions, visit].every(answered);
+  // BUG-0142: a #section link loads everything at once only after step 1 has answered (as a normal open does), so on
+  // HTTP/1.1 the 2nd wave of safety reads (vitals, problems, visit, queue) is not queued behind steps 2-3 and the chunks
   const loadPhase = useSummaryLoadSteps(
     patientUuid,
-    !sheetPending && !patientLoading && [allergies, allergyStatus, criticalResults, flags, meds, vitals, conditions, visit].every(answered),
-    Boolean(location.hash && location.hash !== '#') || (/[?&]open=/.test(location.search) && !sheetPending),
+    !sheetPending && stepOneAnswered,
+    (Boolean(location.hash && location.hash !== '#') && stepOneAnswered) || (/[?&]open=/.test(location.search) && !sheetPending),
   );
   const secondaryUuid = loadPhase.secondary ? patientUuid : '';
   const laterUuid = loadPhase.later ? patientUuid : '';
   // TASK-0044 #1: fetch the other chart screens' code in idle time while online (once per page load). TASK-0049: after
   // the summary's own reads have started, so the code download does not queue ahead of them on a slow line.
-  useEffect(() => {
-    if (online && loadPhase.later) {
-      prefetchChartScreens();
-    }
-  }, [online, loadPhase.later]);
   // TASK-0056 part 2 (BUG-0091/0093 dock timing): the dock's sheets (then booking, medicine review) in idle time once
   // step 3 has started, so a tap on the dock opens the real sheet at once; before that a tap shows its frame at once
-  useEffect(() => (loadPhase.later ? prefetchSummaryParts() : undefined), [loadPhase.later]);
+  // BUG-0141: the chart screens' code (TASK-0044 #1, ~20 chunks) only after the dock's sheets, so on HTTP/1.1 an early
+  // dock tap's chunk is not queued behind them
+  // BUG-0190: the step-3 prefetch and the dock code wait for dockPartsMayStart (below, once every step-1 read is known)
   // TASK-0041 #10: enrolled programs on the header line (internal episode / care-plan programs left out)
   const enrolments = usePatientEnrolments(patientUuid);
   const hiddenPrograms = hiddenProgramUuids(config);
@@ -435,6 +448,11 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
   const [queueAssist, setQueueAssist] = useState<{ queue?: string; priority?: 'normal' | 'urgent' | 'emergency' } | undefined>();
   const [sendAssist, setSendAssist] = useState<{ queue?: string; priority?: 'normal' | 'urgent' | 'emergency' } | undefined>();
   const session = useSession();
+  // BUG-0160: once the active visit is known, the reads a visit / discharge summary link's sheet sends at mount go high
+  // (in render: the sheet mounts in this commit and sends them from its effects)
+  if (openNeedsVisitEarly(openAtParse) && visit.data?.uuid) {
+    preferHighReads(patientUuid, openSheetReadPrefixes(visit.data.uuid, session?.currentProvider?.uuid));
+  }
   // BUG-0093: step 1 (the dock's "Send to…" / "Add to queue" depend on it), started early with the safety reads
   const queueEntries = useLastAnswered(usePatientQueueEntries(patientUuid), patientUuid);
   const queues = useQueues(session?.sessionLocation?.uuid);
@@ -498,7 +516,6 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
   // once and only then scrolls to its target. Same SWR keys as the sections' own reads (no extra requests): a child's
   // guardian line (GuardianHeaderLine), the flowsheet tiles in the vitals card (FlowsheetTiles).
   const childFamily = useFamily(isChild((patient as BannerPatient | undefined)?.birthDate, normaliseGuardian(config.guardian).childUnderYears) ? patientUuid : '');
-  const flowsheetConfig = useMemo(() => normalizeFlowsheet(config?.flowsheet), [config?.flowsheet]);
   const flowsheet = useFlowsheetLatest(patientUuid, flowsheetConfig);
   const deepLink = Boolean(location.hash && location.hash !== '#') || /[?&]open=/.test(location.search);
   const stripDecided =
@@ -517,21 +534,78 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
       [enrolments, episodes, childFamily, queueEntries].every(settled) &&
       (stay.data !== undefined || Boolean(stay.error)),
   };
-  const slotsShown = useBelowStripSlots(patientUuid, slotReady, deepLink);
+  // BUG-0142: a #section link holds the slots down to its own (not all of them), then the rest show in order below it.
+  // BUG-0160 (2026-12-18d): an ?open= sheet covers the page: the slots show in order as on a normal open (nothing to
+  // scroll to), and while the sheet is open the cap does not show a slot whose reads are still out (it changed height
+  // under the sheet when they answered: CLS 0.15-0.17)
+  const hashLink = Boolean(location.hash && location.hash !== '#');
+  const deepTarget: BelowSlot = deepLinkSlot(location.hash);
+  const slotsShown = useBelowStripSlots(patientUuid, slotReady, hashLink ? deepTarget : false, Boolean(openSheet));
   const slotShown = (slot: BelowSlot) => BELOW_SLOTS.indexOf(slot) < slotsShown;
   const allShown = slotsShown === BELOW_SLOTS.length;
   // BUG-0092: scroll to a #section only once everything above it is in the layout (no scroll before the release)
-  useScrollToSectionHash(location.hash, undefined, allShown);
+  useScrollToSectionHash(location.hash, undefined, slotShown(deepTarget));
   // round 3: flags are not waited for. When a slot showed while they were still loading, their reserved row stays (as
   // "No patient flags" when there are none), so the sections under the strip do not move up when they answer.
   const flagsRowKept = useRef<string | null>(null);
-  if (slotsShown > 0 && !answered(flags) && flagsRowKept.current !== patientUuid) {
+  // BUG-0124: a deep link keeps it too (its held note sat under the row and moved up 50 px when the flags answered)
+  if ((slotsShown > 0 || deepLink) && !answered(flags) && flagsRowKept.current !== patientUuid) {
     flagsRowKept.current = patientUuid;
   }
   // BUG-0091: the dock's fallback: after it, the buttons whose facts are known. BUG-0093: counted from when the last of
   // the dock's reads started (all in step 1, so normally the first render), not a fixed time from mount.
   const dockReadsStarted = Boolean(patientUuid);
   const dockTimedOut = useAfterMs(dockReadsStarted ? `dock|${patientUuid}` : '', DOCK_MAX_MS) && dockReadsStarted;
+  // BUG-0141 / BUG-0190 (2026-12-18d): the dock's sheet code (High) before step 3 (dockPartsMayStart): on HTTP/1.x once
+  // the strip's reads have answered and every step-1 read still out has a connection, on HTTP/2 once step 1 has
+  // answered, after an ?open= sheet. Once per patient. The step-3 idle prefetch (dock sheets, then the chart screens'
+  // code) waits for the same moment, so it never asks for the dock code earlier either.
+  const openLink = /[?&]open=/.test(location.search);
+  const dockCodeLate = useAfterMs(patientUuid ? `dock-code|${patientUuid}` : '', DOCK_MAX_MS);
+  const stripAnswered =
+    !patientLoading && [allergies, allergyStatus, criticalResults, meds].every(answered) && settled(acks);
+  const stepOneInFlight =
+    (patientLoading ? 1 : 0) +
+    [allergies, allergyStatus, criticalResults, meds, flags, vitals, conditions, visit].filter((r) => !answered(r)).length +
+    [acks, queueEntries, flowsheet].filter((r) => !settled(r)).length;
+  const dockMayFor = useRef<string | null>(null);
+  const dockMayNow = dockPartsMayStart({
+    multiplexed: lineIsMultiplexed(),
+    stepOneAnswered,
+    stripAnswered,
+    stepOneInFlight,
+    openLink,
+    sheetPending,
+    // a hung read: from step 2 on (an ?open= link: DOCK_MAX_MS after mount, its step 2 starts with the sheet)
+    fallback: openLink ? dockCodeLate : loadPhase.secondary,
+  });
+  // latched per patient (a revalidation that briefly un-answers a read never cancels a started prefetch)
+  if (dockMayNow && patientUuid) {
+    dockMayFor.current = patientUuid;
+  }
+  const dockMayStart = dockMayFor.current === patientUuid && Boolean(patientUuid);
+  const dockCodeFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!online || !patientUuid || dockCodeFor.current === patientUuid) {
+      return;
+    }
+    if (dockMayStart && startDockParts()) {
+      dockCodeFor.current = patientUuid;
+    }
+  }, [online, patientUuid, dockMayStart]);
+  const prefetchNow = loadPhase.later && dockMayStart;
+  useEffect(
+    () => (prefetchNow ? prefetchSummaryParts(online ? () => void prefetchChartScreens() : undefined) : undefined),
+    [online, prefetchNow],
+  );
+  // BUG-0160 (2026-12-18d): what step 1 held for an ?open= visit / discharge summary (HTTP/1.x) goes out once the sheet
+  // has sent its own reads, or will not come (no active visit, the visit read failed); and when the summary goes
+  useEffect(() => {
+    if (!sheetPending) {
+      releaseSheetFirst(patientUuid);
+    }
+  }, [sheetPending, patientUuid]);
+  useEffect(() => () => releaseSheetFirst(patientUuid), [patientUuid]);
   const pcp = { ...careTeam, data: careTeam.data === undefined ? undefined : careTeam.data.pcp ? { name: careTeam.data.pcp.person.name } : null };
 
   // TASK-0037: the chart assistant's review step for this screen (start / end visit, add to queue, start / end episode)
@@ -853,6 +927,8 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
           <AddToQueueFrame
             patientName={name}
             hasVisit={Boolean(visit.data)}
+            shape={addToQueueShape(queues.data, visitStart.visitTypes.data?.length, config.queue?.defaultQueueUuid || undefined)}
+            locationName={visitStart.locationName}
             onClose={() => {
               setQueueing(false);
               setQueueAssist(undefined);
@@ -941,14 +1017,15 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
             ? undefined
             : async (m, reason) => {
                 // TASK-0052: the stop's encounter + DISCONTINUE order uuids, the same on every retry of this stop
-                await discontinueOrderOnce(
+                const res = await discontinueOrderOnce(
                   { patientUuid, visitUuid: visit.data!.uuid, providerUuid: providerUuid!, locationUuid: session?.sessionLocation?.uuid, cfg: config.orders },
                   m.id, // FHIR MedicationRequest id = the drug order uuid
                   reason,
                   { encounterUuid: stopIds.get(m.id, 'enc'), orderUuid: stopIds.get(m.id, 'order'), renew: () => stopIds.renew(m.id) },
                 );
                 await revalidate(patientUuid);
-                showToast(t('medicineStopped', 'Medicine stopped.'));
+                // S4 copy (VERIFY14): a retry whose first try had reached the server says so (copy guide §3.1)
+                outcome.announce(res?.outcome ?? 'saved', false, t('medicineStopped', 'Medicine stopped.'));
               }
         }
         stopBlocked={!online ? t('offlineStop', 'Offline. Connect to stop an order.') : orderBlocked}
@@ -1142,6 +1219,7 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
         onClose={() => setAddingAllergy(false)}
         online={online}
         existing={allergies.data ?? []}
+        pendingUuid={allergyUuid}
         allergens={allergenOptions}
         reactions={reactionOptions}
         onSave={async (d) => {
@@ -1196,7 +1274,10 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
           const res = await addConditions(patientUuid, items, { recorderProviderUuid: providerUuid });
           if (res.saved.length) {
             await revalidate(patientUuid);
-            showToast(
+            // S4 copy (VERIFY14): a retry whose first try had reached the server says so (copy guide §3.1)
+            outcome.announce(
+              conditionsOutcome(res),
+              false,
               res.saved.length === 1 ? t('diagnosisSaved', 'Diagnosis saved.') : t('diagnosesSaved', '{{count}} diagnoses saved.', { defaultValue_one: '{{count}} diagnosis saved.', count: res.saved.length }),
             );
           }
@@ -1272,6 +1353,7 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
             setEpisodePreset(undefined);
           }}
           preset={episodePreset}
+          pendingUuid={episodeUuid}
           episodes={episodes}
           groups={episodes.data && encounters.data ? groupByEpisode(encounters.data, episodes.data, episodeLinks.data ?? []) : undefined}
           online={online}

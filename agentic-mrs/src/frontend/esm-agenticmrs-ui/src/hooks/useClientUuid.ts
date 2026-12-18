@@ -21,6 +21,61 @@ export interface ClientUuidTools {
 }
 
 /**
+ * BUG-0121: the top-level work location of a save body (`location` / `locationUuid`) comes from the session, not from
+ * what the user typed, so it is not an "edit": a retry after a re-sign-in with another session location must not say
+ * "your later changes were not saved". BUG-0150: the same for the top-level `encounterProviders` (every builder fills it
+ * from the session's provider; a re-sign-in as another user changes it). Everything else in the body still counts.
+ */
+export function withoutSessionContext(body: unknown): unknown {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return body;
+  }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { location, locationUuid, encounterProviders, ...rest } = body as Record<string, unknown>;
+  return rest;
+}
+
+/** BUG-0150: who is signed in, as far as "whose record is this" goes. */
+export interface SignedInAs {
+  /** User uuid (else the provider uuid): compared between the first try and the retry. */
+  id?: string;
+  /** Person name as the notes list shows it ("Super User"). */
+  name?: string;
+}
+
+/** BUG-0150: the signed-in user of a framework session (user uuid, else provider uuid; person name). */
+export function signedInAs(
+  session: { user?: { uuid?: string; display?: string; person?: { display?: string } }; currentProvider?: { uuid?: string } } | null | undefined,
+): SignedInAs {
+  return { id: session?.user?.uuid ?? session?.currentProvider?.uuid, name: session?.user?.person?.display ?? session?.user?.display };
+}
+
+/**
+ * BUG-0150: remembers who was signed in at a record's FIRST try (per record uuid). After "Sign in again" as another
+ * user, a retry that finds the first save must say the record is filed under that earlier user, not the one signed in
+ * now. `filedUnder()` = that user's name ('' when unknown) when the user changed, else undefined.
+ */
+// SEC[P3|AUTHN|SEC-1309]: a different user may finish another user's save after the in-place re-sign-in (SEC-1290); this only says so in the toast and the record stays under the first user. Whether the re-sign-in must be the same user (e-signature / shared-device policy SEC-0320) is still open before production
+export function useFirstTryBy(recordUuid: string, now: SignedInAs) {
+  const first = useRef<{ record: string; by: SignedInAs } | null>(null);
+  return {
+    /** Call just before each try. */
+    mark: () => {
+      if (first.current?.record !== recordUuid) {
+        first.current = { record: recordUuid, by: now };
+      }
+    },
+    filedUnder: (): string | undefined => {
+      const f = first.current;
+      if (!f || f.record !== recordUuid || !f.by.id || !now.id || f.by.id === now.id) {
+        return undefined;
+      }
+      return f.by.name ?? '';
+    },
+  };
+}
+
+/**
  * TASK-0052 / ADR 0014: one record uuid per user intent. Minted when the form or sheet mounts (lazy useState), the
  * same across re-renders and every retry. Call renew() only after `saved` / `already-saved`, after a `conflict`
  * (before the next tap), or when the user starts a different item: pass `resetKey` (e.g. the patient uuid) and a
@@ -65,7 +120,7 @@ export function useClientUuid(resetKey?: string, seed?: string): [string, () => 
         return u;
       },
       editedSinceFirstTry: (body) => {
-        const fp = fingerprint(body);
+        const fp = fingerprint(withoutSessionContext(body));
         if (first.current === undefined) {
           first.current = fp;
           return false;
@@ -95,9 +150,24 @@ export function useSaveOutcomeCopy() {
        * Toast after a save. `saved`: the screen's usual text. `already-saved`: the first try had reached the server;
        * if the form was edited after that try, only the FIRST version is on the server: say so (the caller opens it).
        */
-      announce: (outcome: 'saved' | 'already-saved', edited: boolean, savedText: string) => {
+      announce: (outcome: 'saved' | 'already-saved', edited: boolean, savedText: string, opts?: { filedUnder?: string }) => {
+        const under = opts?.filedUnder;
         if (outcome === 'saved') {
           showToast(savedText);
+        } else if (under !== undefined) {
+          // BUG-0150: the first try was made by another user (before "Sign in again"): the record is theirs
+          const name = { name: under, interpolation: { escapeValue: false } };
+          showToast(
+            edited
+              ? under
+                ? t('firstVersionSavedUnder', 'The first version was saved under {{name}}, who was signed in then. Your later changes were not saved. Check it and add the changes if needed.', name)
+                : t('firstVersionSavedUnderEarlier', 'The first version was saved under the user who was signed in then. Your later changes were not saved. Check it and add the changes if needed.')
+              : under
+                ? t('savedFirstTryUnder', 'Saved. It reached the server the first time. It is saved under {{name}}, who was signed in then.', name)
+                : t('savedFirstTryUnderEarlier', 'Saved. It reached the server the first time. It is saved under the user who was signed in then.'),
+            edited ? 'warning' : 'info',
+            8000,
+          );
         } else if (!edited) {
           showToast(t('savedFirstTry', 'Saved. It reached the server the first time.'));
         } else {
@@ -148,6 +218,11 @@ export function useLookBeforeResend() {
 export interface KeyedClientUuids {
   /** The uuid for one item (`key`, e.g. an order or obs uuid) and its nested parts (`part`), minted on first ask. */
   get: (key: string, part?: string) => string;
+  /**
+   * BUG-0104: the uuid already held for that item, or undefined (never mints). A record on the server with this uuid is
+   * this form's own earlier try (a lost reply), not someone else's record.
+   */
+  peek: (key: string, part?: string) => string | undefined;
   /** New uuids for that item only (after its confirmed save, or a conflict). */
   renew: (key: string) => void;
 }
@@ -175,6 +250,7 @@ export function useKeyedClientUuids(resetKey?: string): KeyedClientUuids {
         }
         return u;
       },
+      peek: (key, part = '') => map.current.get(`${key}\u0000${part}`),
       renew: (key) => {
         for (const k of Array.from(map.current.keys())) {
           if (k.startsWith(`${key}\u0000`)) {

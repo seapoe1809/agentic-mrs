@@ -8,8 +8,10 @@
 > | Today | Patient summary | Chart assistant | Dark theme |
 > |---|---|---|---|
 > | <img src="agentic-mrs/docs/screenshots/light-01-today.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-10-summary.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-11b-chart-assistant.png" width="190"> | <img src="agentic-mrs/docs/screenshots/dark-01-today.png" width="190"> |
+> | **Manage queues** (super_admin) | **Admin note** (clerk) | **Lab bar** (lab_tech) | **Role gate** (clerk) |
+> | <img src="agentic-mrs/docs/screenshots/light-12-manage-queues.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-13-clerk-note.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-14-lab-tech-bar.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-15-role-gate.png" width="190"> |
 >
-> Phone screens on synthetic (Synthea) patients. More in the [screenshot gallery](agentic-mrs/README.md#screenshots-phone).
+> Phone screens on synthetic (Synthea) patients; the persona row shows what each role sees. More in the [screenshot gallery](agentic-mrs/README.md#screenshots-phone).
 
 This project holds the build configuration for the OpenMRS 3.0 reference application, found on
 https://dev3.openmrs.org and https://o3.openmrs.org.

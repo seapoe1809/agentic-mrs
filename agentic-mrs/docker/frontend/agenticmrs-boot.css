@@ -14,6 +14,11 @@
  * #e8a07a = 8.6:1; focus ring in the text colour, 3 px). Sizes in em so 200 % text grows the button with its label;
  * the overlay scrolls if large text no longer fits.
  */
+/* BUG-0124: the UA default body margin (8px) stayed until openmrs.css landed under the loader (BODY y 8->0, CLS 0.0095);
+   zero it from the first paint, as openmrs.css does later anyway. */
+body {
+  margin: 0;
+}
 #amrs-boot {
   position: fixed;
   inset: 0;

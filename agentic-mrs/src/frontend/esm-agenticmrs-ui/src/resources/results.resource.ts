@@ -102,12 +102,17 @@ export const ackBase = (path: string | undefined) =>
  * the Acknowledge step is not available: the fold works as before (critical results stay for the window).
  */
 export function useCriticalAcks(patientUuid: string, path: string | undefined) {
-  return useTrackedSWR<{ results?: Array<RawCriticalRow> }, AckMap>(
-    patientUuid
-      ? `${ackBase(path)}/criticalresult?patient=${encodeURIComponent(patientUuid)}&status=all&windowHours=0&v=default`
-      : null,
-    mapAcks,
-  );
+  return useTrackedSWR<{ results?: Array<RawCriticalRow> }, AckMap>(criticalAcksUrl(patientUuid, path), mapAcks);
+}
+
+/**
+ * The acknowledgements read (also the SWR key). VERIFY12 / BUG-0106: it decides whether a critical result is still in
+ * the safety strip, so the summary starts it with its safety reads (high), not with the deferred ones.
+ */
+export function criticalAcksUrl(patientUuid: string, path: string | undefined): string | null {
+  return patientUuid
+    ? `${ackBase(path)}/criticalresult?patient=${encodeURIComponent(patientUuid)}&status=all&windowHours=0&v=default`
+    : null;
 }
 
 /**

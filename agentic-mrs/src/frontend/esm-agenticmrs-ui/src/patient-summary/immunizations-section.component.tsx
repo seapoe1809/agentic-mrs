@@ -15,7 +15,7 @@ import { useSchedules } from '../chart/immunization-schedules';
 import { scheduleApplies, scheduleStatus } from '../resources/immunizations.resource';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
-import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { EmptyNote, Section, SectionError, SectionNoAccess, SectionSkeleton } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { ChoiceList, Field, List, ListRow, SkeletonList } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
@@ -27,7 +27,7 @@ import {
 } from '../resources/immunizations.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { formatDisplayDate } from '../utils/format';
-import { httpStatus } from '../utils/errors';
+import { isPermissionDenied } from '../utils/errors';
 import { OfflineNote, type SaveError, SaveErrorAlert, toSaveError, todayIso } from './edit-common';
 import styles from './summary-edit.scss';
 
@@ -261,9 +261,9 @@ export default function ImmunizationsSection({ result, patientUuid, chartBasePat
   ) : undefined;
   let content: React.ReactNode;
   let bare = false;
-  if (error && httpStatus(error) === 403) {
-    // Permission denied for one section: hidden, not shown as an error (patient-summary.md).
-    return null;
+  if (error && isPermissionDenied(error)) {
+    // TASK-0057 (patient-summary.md): refused for this role = the head + "Not available for your role.", not an error
+    content = <SectionNoAccess />;
   } else if (error) {
     content = <SectionError message={t('immunizationsFailed', "Immunizations didn't load. Try again.")} onRetry={retry} />;
   } else if (isLoading || !data) {

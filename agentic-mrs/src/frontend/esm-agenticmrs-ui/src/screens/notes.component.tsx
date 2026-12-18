@@ -93,7 +93,7 @@ import { DictateButton, insertAt } from '../notes-ai/dictation.component';
 import { AttachmentList, AttachSheet } from '../notes-ai/attachments.component';
 import { httpStatus } from '../utils/errors';
 import { isSaveConflict, saveOnce, saveOnceAndRenew } from '../utils/client-uuid';
-import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
+import { signedInAs, useClientUuid, useFirstTryBy, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { ownedBy, verifyEncounter, verifyVisit } from '../resources/verify.resource';
 import { formatClinicalDateTime } from '../utils/format';
 import PatientHeader from './patient-header.component';
@@ -105,6 +105,7 @@ import {
 } from '../components/visit-sheets.component';
 import styles from './screens.scss';
 import { useShowButton } from '../shell/buttons';
+import { type NoteFraming, noteFraming, noteKindsFor, usePersonaPolicy } from '../shell/persona-policy';
 // TASK-0029: notes grouped by episode of care
 import {
   type Episode,
@@ -549,6 +550,74 @@ export function noteModeFromParam(kind: string | null | undefined): NoteMode | u
   return kind === 'handover' || kind === 'clinician' || kind === 'free' ? kind : undefined;
 }
 
+/**
+ * BUG-0171: copy per note framing (shell/persona-policy.ts noteFraming). 'visit' keeps the words used before (doctor,
+ * mid-level, admin, users matching no persona). Nursing notes are narrative (what you saw, what you did, how the
+ * patient responded: the DAR / focus layout), the admin note is plain and non-clinical.
+ */
+export function useNoteFramingCopy(f: NoteFraming) {
+  const { t } = useTranslation();
+  const structuredHint = (type: string) =>
+    t('structuredNoteHintTyped', 'Saved as one {{type}} in the current visit, under your name, with these headings. Empty sections are left out.', {
+      type,
+      interpolation: { escapeValue: false },
+    });
+  const structured = {
+    visit: {
+      title: t('newClinicianNote', 'New clinician note'),
+      tab: t('clinicianNote', 'Clinician note'),
+      hint: t('clinicianNoteHint', 'Saved as one visit note in the current visit, under your name, with these headings. Empty sections are left out.'),
+    },
+    progress: {
+      title: t('newProgressNote', 'New progress note'),
+      tab: t('progressNote', 'Progress note'),
+      hint: structuredHint(t('progressNoteLower', 'progress note')),
+    },
+    consult: {
+      title: t('newConsultNote', 'New consult note'),
+      tab: t('consultNote', 'Consult note'),
+      hint: structuredHint(t('consultNoteLower', 'consult note')),
+    },
+    discharge: {
+      title: t('newDischargeNote', 'New discharge note'),
+      tab: t('dischargeNote', 'Discharge note'),
+      hint: structuredHint(t('dischargeNoteLower', 'discharge note')),
+    },
+    referral: {
+      title: t('newReferralNote', 'New referral note'),
+      tab: t('referralNote', 'Referral note'),
+      hint: structuredHint(t('referralNoteLower', 'referral note')),
+    },
+  }[f.structured];
+  const quick = {
+    visit: {
+      title: t('newVisitNote', 'New visit note'),
+      tab: t('quickNote', 'Quick note'),
+      ph: t('notePh', 'Subjective, findings, assessment, plan…'),
+      hint: t('noteHint', 'Saved as a visit note in the current visit, under your name.'),
+    },
+    nursing: {
+      title: t('newNursingNote', 'New nursing note'),
+      tab: t('nursingNote', 'Nursing note'),
+      ph: t('nursingNotePh', 'What you saw, what you did and how the patient responded…'),
+      hint: t('nursingNoteHint', 'Saved as a nursing note in the current visit, under your name.'),
+    },
+    pharmacy: {
+      title: t('newPharmacyNote', 'New pharmacy note'),
+      tab: t('pharmacyNote', 'Pharmacy note'),
+      ph: t('pharmacyNotePh', 'Medicines reviewed, advice given, follow-up…'),
+      hint: t('pharmacyNoteHint', 'Saved as a pharmacy note in the current visit, under your name.'),
+    },
+    admin: {
+      title: t('newAdminNote', 'New admin note'),
+      tab: t('adminNote', 'Admin note'),
+      ph: t('adminNotePh', 'What happened at the desk, e.g. called to rebook…'),
+      hint: t('adminNoteHint', 'Saved as an admin note in the current visit, under your name.'),
+    },
+  }[f.quick];
+  return { structured, quick };
+}
+
 function useSectionCopy() {
   const { t } = useTranslation();
   return (k: NoteSectionKey) => {
@@ -704,10 +773,20 @@ export function NoteComposeView({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const sectionCopy = useSectionCopy();
+  // TASK-0062: the persona's note_policy: which kinds of note are offered, and whether visit diagnoses are (display only)
+  const policy = usePersonaPolicy();
+  const kinds = noteKindsFor(policy);
+  const visitDiagnoses = policy.visitDiagnoses;
+  // BUG-0171: the title, tab, placeholder and save hint name the persona's note type (clerk = admin note, nurse =
+  // nursing / progress note, pharmacist = pharmacy / consult note); what is saved does not change
+  const framing = useNoteFramingCopy(noteFraming(policy));
   // an assistant draft keeps its own kind; the kinds are offered only with the clinician note
-  const [mode, setMode] = useState<NoteMode>(
-    initialMode && onSaveClinical && !draft && !clinicalDraft ? initialMode : onSaveClinical && !draft ? 'clinician' : 'free',
-  );
+  const [mode, setMode] = useState<NoteMode>(() => {
+    const want: NoteMode =
+      initialMode && onSaveClinical && !draft && !clinicalDraft ? initialMode : onSaveClinical && !draft ? 'clinician' : 'free';
+    // a kind this persona does not write (e.g. ?kind=handover for a clerk) opens on the first kind it does write
+    return kinds.includes(want) || draft || clinicalDraft ? want : kinds.find((k) => k !== 'clinician' || onSaveClinical) ?? 'free';
+  });
   const [text, setText] = useState(draft ?? '');
   const [note, setNote] = useState<ClinicalNote>(clinicalDraft ?? {});
   // TASK-0041 #16: hand-over (SBAR)
@@ -839,7 +918,10 @@ export function NoteComposeView({
       if (handover) {
         await (onSaveHandover ?? onSave)(sbarNoteText(sbar, included));
       } else if (clinician) {
-        if (visitDx.length) {
+        if (!visitDiagnoses) {
+          // TASK-0062: no visit diagnoses for this persona (the fields are not shown; nothing diagnosis-like is sent)
+          await (ai ? onSaveClinical!(note, included, undefined, ai) : onSaveClinical!(note, included));
+        } else if (visitDx.length) {
           // TASK-0041 #13: ticked "Also add to problem list" rows join the condition writes (after the note saves)
           const adds = [...(dx.length ? toConditionInputs(dx) : []), ...problemListAdditions(visitDx)].filter(
             (c, i, all) => !c.concept || all.findIndex((x) => x.concept?.uuid === c.concept!.uuid) === i,
@@ -875,7 +957,7 @@ export function NoteComposeView({
 
   return (
     <AppShell
-      title={clinician ? t('newClinicianNote', 'New clinician note') : t('newVisitNote', 'New visit note')}
+      title={handover ? t('newHandoverNote', 'New hand-over note') : clinician ? framing.structured.title : framing.quick.title}
       crumb={name}
       // TASK-0044 #2: the back chevron asks like Cancel does (typed text was lost silently before)
       back={{ label: t('backToNotes', 'Back to notes'), to: -1 as const, fallback: listPath, ...(typed && !saving ? { onBack: () => setDiscard(true) } : {}) }}
@@ -900,16 +982,16 @@ export function NoteComposeView({
         <AllergyBadge allergies={allergies} />
       </PatientHeader>
 
-      {onSaveClinical ? (
+      {onSaveClinical && kinds.length > 1 ? (
         <Segmented<NoteMode>
           label={t('noteKind', 'Kind of note')}
           value={mode}
           onChange={setMode}
           options={[
-            { key: 'clinician', label: t('clinicianNote', 'Clinician note') },
-            { key: 'free', label: t('quickNote', 'Quick note') },
-            { key: 'handover', label: t('handoverNote', 'Hand-over') },
-          ]}
+            { key: 'clinician' as const, label: framing.structured.tab },
+            { key: 'free' as const, label: framing.quick.tab },
+            { key: 'handover' as const, label: t('handoverNote', 'Hand-over') },
+          ].filter((o) => kinds.includes(o.key))}
         />
       ) : null}
 
@@ -1028,10 +1110,10 @@ export function NoteComposeView({
               </Card>
             );
           })}
-          {aiDraft ? (
+          {aiDraft && visitDiagnoses ? (
             <DiagnosisChips suggestions={aiDraft.suggestedDiagnoses} picked={dx} onChange={setDx} disabled={saving} />
           ) : null}
-          {useDxSearch ? (
+          {useDxSearch && visitDiagnoses ? (
             <VisitDiagnosesField value={visitDx} onChange={setVisitDx} useSearch={useDxSearch} disabled={saving} activeProblems={activeProblems} />
           ) : null}
           {ai ? (
@@ -1043,10 +1125,7 @@ export function NoteComposeView({
             </p>
           ) : null}
           <p className={kitStyles.small}>
-            {t(
-              'clinicianNoteHint',
-              'Saved as one visit note in the current visit, under your name, with these headings. Empty sections are left out.',
-            )}
+            {framing.structured.hint}
           </p>
         </>
       ) : (
@@ -1069,12 +1148,12 @@ export function NoteComposeView({
             value={text}
             onChange={(e) => setText(e.target.value)}
             rows={10}
-            placeholder={t('notePh', 'Subjective, findings, assessment, plan…')}
+            placeholder={framing.quick.ph}
             disabled={saving}
             autoFocus={!fromDraft && !onSaveClinical}
           />
           <p className={kitStyles.small}>
-            {t('noteHint', 'Saved as a visit note in the current visit, under your name.')}
+            {framing.quick.hint}
           </p>
           {ai ? (
             <p className={kitStyles.small} role="note">
@@ -1374,6 +1453,8 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
   const [noteUuid, renewNote, noteIds] = useClientUuid(patientUuid, cardUuid); // a card's uuid when a card opened it
   const [newVisitUuid, renewVisit] = useClientUuid(patientUuid);
   const outcome = useSaveOutcomeCopy();
+  // BUG-0150: who made the first try (a retry after "Sign in again" as another user finds the note under them)
+  const firstBy = useFirstTryBy(noteUuid, signedInAs(session));
   const visitUuidForSave = async (): Promise<string> => {
     if (visit.data) {
       return visit.data.uuid;
@@ -1399,6 +1480,7 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
   /** One note POST with the form's uuids; a lost reply is read back by uuid (never resent by itself). */
   const saveNoteOnce = async (payload: VisitNotePayload, post: (p: VisitNotePayload) => Promise<unknown> = (p) => saveVisitNote(p)) => {
     const edited = noteIds.editedSinceFirstTry({ ...payload, visit: undefined });
+    firstBy.mark();
     const res = await saveOnceAndRenew(renewNote, {
       uuid: noteUuid,
       post: () => post(withNoteUuids(payload, noteUuid, noteIds.child)),
@@ -1406,7 +1488,7 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
       sameRecord: ownedBy(patientUuid),
     });
     renewVisit();
-    return { ...res, edited };
+    return { ...res, edited, filedUnder: res.outcome === 'already-saved' ? firstBy.filedUnder() : undefined };
   };
   const facts = useObjectiveFacts(patientUuid);
   const revalidatePatient = useRevalidatePatient();
@@ -1428,14 +1510,14 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
       await linkEncounterToEpisode(config.patientChart, openEpisode.uuid, encounterUuid).catch(() => undefined);
     }
   };
-  const done = async (res: { outcome: 'saved' | 'already-saved'; edited: boolean }) => {
+  const done = async (res: { outcome: 'saved' | 'already-saved'; edited: boolean; filedUnder?: string }) => {
     try {
       await revalidatePatient(patientUuid); // BUG-0001: the list shows the new note on arrival
     } catch {
       // the note IS saved; a failed refresh must not show "Note not saved" (the list loads again on open)
     }
     // after "the first version was saved" the notes list (opened next) shows what is on the server
-    outcome.announce(res.outcome, res.edited, t('noteSaved', 'Note saved.'));
+    outcome.announce(res.outcome, res.edited, t('noteSaved', 'Note saved.'), { filedUnder: res.filedUnder });
     // BUG-0068: back to where the clinician came from; the form entry is not left behind for the next Back
     exitForm(navigate, `/patient/${encodeURIComponent(patientUuid)}/notes`);
   };

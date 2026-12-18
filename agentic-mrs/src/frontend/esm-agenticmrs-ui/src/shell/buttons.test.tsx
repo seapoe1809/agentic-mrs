@@ -8,7 +8,17 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { BUTTON_IDS, buttonVisible } from './buttons';
-import kb from '../../../../../knowledgebase/ui/buttons.json';
+import buttonsJson from '../../../../../knowledgebase/ui/buttons.json';
+
+// TASK-0062: the personas come from one file each next to buttons.json (kb-sync builds the config `personas` from them)
+const UI = path.resolve(__dirname, '../../../../../knowledgebase/ui');
+const PERSONA_FILES = ['doctor', 'nurse', 'midlevel', 'pharmacist', 'lab_tech', 'clerk', 'super_admin'];
+const kb = {
+  ...buttonsJson,
+  personas: PERSONA_FILES.map(
+    (f) => JSON.parse(fs.readFileSync(path.join(UI, `${f}.json`), 'utf8')) as { id: string; roles: Array<string>; show: Record<string, number> },
+  ),
+};
 
 const SRC = path.resolve(__dirname, '..');
 function sources(dir: string): Array<string> {
@@ -55,5 +65,19 @@ describe('per-persona buttons (1 shown / 0 hidden)', () => {
     expect(buttonVisible(cfg, ['Some other role'], 'order.sign')).toBe(true);
     expect(buttonVisible({ ...cfg, default: 0 }, ['Some other role'], 'order.sign')).toBe(false);
     expect(buttonVisible(undefined, [], 'order.sign')).toBe(true);
+  });
+
+  it('TASK-0059: a switch with its own default 0 is hidden for users matching no persona; admin still sees it', () => {
+    for (const id of ['queue.create', 'queue.edit', 'queue.retire'] as const) {
+      expect(buttonVisible(kb, ['Organizational: Nurse'], id)).toBe(false);
+      expect(buttonVisible(kb, [], id)).toBe(false);
+      expect(buttonVisible(kb, ['System Developer'], id)).toBe(true);
+      // kb-sync output shape (`defaults` map) behaves the same
+      expect(buttonVisible({ default: 1, defaults: { [id]: 0 }, personas: [] }, ['Organizational: Nurse'], id)).toBe(false);
+    }
+    expect(buttonVisible(kb, ['Organizational: Nurse'], 'queue.add')).toBe(true);
+    const cfg = { default: 1, defaults: { 'queue.create': 0 }, personas: [{ id: 'n', roles: ['N'], show: {} }] };
+    expect(buttonVisible(cfg, ['N'], 'queue.create')).toBe(false);
+    expect(buttonVisible({ ...cfg, personas: [{ id: 'n', roles: ['N'], show: { 'queue.create': 1 } }] }, ['N'], 'queue.create')).toBe(true);
   });
 });

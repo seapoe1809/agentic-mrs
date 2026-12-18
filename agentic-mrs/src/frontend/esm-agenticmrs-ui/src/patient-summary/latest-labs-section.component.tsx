@@ -11,7 +11,8 @@ import { fhirBaseUrl, useConfig } from '@openmrs/esm-framework';
 import type { AgenticConfig } from '../config-schema';
 import { useTranslation } from '../utils/i18n';
 import { FlagBadge, flagLevel, useFlagWord, type FlagLevel } from '../components/clinical-value.component';
-import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { EmptyNote, Section, SectionError, SectionNoAccess, SectionSkeleton } from '../components/section.component';
+import { isPermissionDenied } from '../utils/errors';
 import { List, ListRow } from '../kit/collections.component';
 import { Button } from '../kit/primitives.component';
 import { type Bundle, type FhirObservation, entries } from '../resources/fhir-types';
@@ -106,7 +107,9 @@ export default function LatestLabsSection({
   let bare = false;
   let action: React.ReactNode;
   let sharedTime: string | undefined;
-  if (error) {
+  if (error && isPermissionDenied(error)) {
+    content = <SectionNoAccess />; // TASK-0057: refused for this role, not a load error
+  } else if (error) {
     content = <SectionError message={t('labsFailed', "Lab results didn't load. Try again.")} onRetry={retry} />;
   } else if (isLoading || !data) {
     content = <SectionSkeleton lines={2} label={t('loadingLabs', 'Loading lab results')} />;

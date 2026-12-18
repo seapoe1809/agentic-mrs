@@ -6,8 +6,9 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useMemo } from 'react';
-import { restBaseUrl, setUserProperties, useConfig } from '@openmrs/esm-framework';
+import { refetchCurrentUser, restBaseUrl, setUserProperties, useConfig } from '@openmrs/esm-framework';
 import { openmrsFetch, useSession } from '../utils/server-text';
+import { postMine, setMyUserProperty } from '../resources/session.resource';
 import type { AgenticConfig } from '../config-schema';
 import { type TrackedResult, useTrackedSWR } from '../resources/use-tracked-swr';
 import { type Identity, identityFromNsec, newIdentity, pubkeyFromNpub } from './nostr';
@@ -17,7 +18,7 @@ import { type Identity, identityFromNsec, newIdentity, pubkeyFromNpub } from './
  * provider attribute "Nostr public key" (npub) and their email the person attribute "email" (make seed-nostr).
  */
 
-// SEC[P1|SECRETS|SEC-0401]: the nsec user property is returned by GET /ws/rest/v1/user?v=default (userProperties) to anyone with Get Users (dev DB: Inventory Provider Access, Stock Management Base Role, Privilege Level High/Full; verified 2026-12-04) — any such user can read every colleague's secret key, decrypt their DMs and send as them; production: never store the key server-side (device keystore / NIP-46)
+// SEC[P1|SECRETS|SEC-0401]: the nsec user property is returned by GET /ws/rest/v1/user?v=default (userProperties) to anyone with Get Users (TASK-0057 rolled back 2026-12-18 05:40Z: every non-admin staff role holds it again via Privilege Level: High (SEC-1271), plus all 7 upstream stock roles incl. Inventory Dispensing (persona-pharmacist GET /user/{other} = 200); narrowing roles = roles change, human approval) — any such user can read every colleague's secret key, decrypt their DMs and send as them; production: never store the key server-side (device keystore / NIP-46)
 /** User property holding the signed-in user's Nostr secret key (dev custody, see SEC-0213 in docker/seed/seed_nostr.py). */
 export const NSEC_USER_PROPERTY = 'agenticmrs.nostr.nsec';
 const STAFF_CATEGORY_ATTR = 'a9e1c005-0000-4000-8000-000000000001';
@@ -95,8 +96,9 @@ export type CreateResult = { identity: Identity; listed: boolean };
 
 /**
  * First open of Messages without a key: generate on the phone, keep the secret in the user property, publish the npub
- * on the user's provider record. Publishing needs "Manage Providers"; when that fails the key still works for reading,
- * and `make seed-nostr` copies it to the provider record (it trusts the user property).
+ * on the user's own provider record(s) via the module's own-settings endpoints (TASK-0058; older module: the generic
+ * calls, which need Edit Users / Manage Providers). When publishing fails the key still works for reading, and
+ * `make seed-nostr` copies it to the provider record (it trusts the user property).
  */
 // SEC[P1|SECRETS|SEC-0219]: the phone-generated secret key is sent to and stored by the server as a plaintext user property (same dev custody as SEC-0213) and comes back in every session response — device keystore / NIP-46 remote signer before production
 export async function createMyIdentity(
@@ -105,16 +107,26 @@ export async function createMyIdentity(
   nostrAttrUuid: string,
 ): Promise<CreateResult> {
   const identity = newIdentity();
-  // setUserProperties replaces the whole map: keep locale, login stamps, etc.
-  await setUserProperties(user.uuid, { ...(user.userProperties ?? {}), [NSEC_USER_PROPERTY]: identity.nsec });
+  // Own-property endpoint (TASK-0058): one key, no Edit Users. 403/400 throw (key not kept; Messages shows "try again").
+  if (await setMyUserProperty(NSEC_USER_PROPERTY, identity.nsec)) {
+    // the session carries userProperties: reload it so the next open finds this key (setUserProperties does the same)
+    await Promise.resolve(refetchCurrentUser()).catch(() => undefined);
+  } else {
+    // Older module without the endpoint: setUserProperties replaces the whole map: keep locale, login stamps, etc.
+    await setUserProperties(user.uuid, { ...(user.userProperties ?? {}), [NSEC_USER_PROPERTY]: identity.nsec });
+  }
   let listed = false;
   if (providerUuid) {
     try {
+      // Own provider(s) only, server-side (TASK-0058): no Manage Providers needed
+      if (await postMine('npub', { npub: identity.npub, attributeType: nostrAttrUuid })) {
+        return { identity, listed: true };
+      }
       const { data } = await openmrsFetch<{ attributes?: Array<RawAttr & { uuid: string }> }>(
         `${restBaseUrl}/provider/${providerUuid}?v=custom:(attributes:(uuid,voided,attributeType:(uuid)))`,
       );
       const cur = live(data?.attributes).find((a) => a.attributeType?.uuid === nostrAttrUuid) as (RawAttr & { uuid: string }) | undefined;
-      // SEC[P1|AUTHZ|SEC-1270]: this provider-attribute write succeeds for any user holding Manage Providers, and every reference-distro application role (e.g. the therapist persona's Uses Patient Summary + Writes Clinical Notes) inherits it through 'Privilege Level: High' (verified read-only 2026-12-16: 201 for persona-therapist) — so any clinical user can set or swap ANY provider's npub, silently re-routing a colleague's DMs (SEC-0400); same role breadth gives Get Users (SEC-0401) and Edit Users / Edit User Passwords / Manage Roles (SEC-1271). Publish the npub server-side (own provider only) or via a narrow privilege, and narrow the roles before production (owner: persona/setup; roles = human approval)
+      // SEC[P1|AUTHZ|SEC-1270]: fallback only (module endpoint /agenticmrs/me/npub missing, 404/405): this generic provider-attribute write needs Manage Providers, which can set or swap ANY provider's npub (SEC-0400). Back to P1 by security 2026-12-17 addendum: TASK-0057 roles were ROLLED BACK (2026-12-18 05:34-05:40Z), every non-admin role inherits Privilege Level: High again and so holds Manage Providers; POST /provider/{other}/attribute is no longer 403 for non-admins. The TASK-0058 own-provider endpoint (/agenticmrs/me/npub) is still deployed and live (401 unauthenticated, 05:39Z), so this phone path does not use the fallback, but any staff session can call the generic write directly over REST. Fix = least-privilege roles without Manage Providers (TASK-0057 v3, SEC-1271), then remove this dead fallback (owner: setup for roles, humanizer for the fallback)
       await openmrsFetch(`${restBaseUrl}/provider/${providerUuid}/attribute${cur ? `/${cur.uuid}` : ''}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

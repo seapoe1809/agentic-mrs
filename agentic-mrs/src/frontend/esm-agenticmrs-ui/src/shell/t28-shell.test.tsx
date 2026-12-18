@@ -182,15 +182,63 @@ describe('location dropdown', () => {
 
 // ---------------------------------------------------------------- default location (H5)
 describe('default location (user property defaultLocation)', () => {
-  it('saveDefaultLocation sends EVERY existing property back with defaultLocation changed (POST replaces the map)', async () => {
-    const props = { defaultLocale: 'en', 'agenticmrs.nostr.nsec': 'synthetic-not-a-key', defaultLocation: 'old' };
+  const httpErr = (status: number) => Object.assign(new Error(`http ${status}`), { response: { status } });
+  const props = { defaultLocale: 'en', 'agenticmrs.nostr.nsec': 'synthetic-not-a-key', defaultLocation: 'old' };
+  const posts = () => fetchMock.mock.calls.filter(([, i]) => i?.method === 'POST');
+
+  it('saveDefaultLocation (TASK-0058) posts ONE key to the own-settings endpoint; no other property is re-sent', async () => {
     fetchMock.mockImplementation(async (url: string, init?: { method?: string }) =>
-      init?.method === 'POST' ? { data: {} } : { data: { user: { uuid: 'u1', userProperties: props } } },
+      init?.method === 'POST' ? { data: { key: 'defaultLocation', set: true } } : { data: { user: { uuid: 'u1', userProperties: props } } },
     );
     await saveDefaultLocation('l9');
-    const post = fetchMock.mock.calls.find(([, i]) => i?.method === 'POST');
-    expect(post[0]).toBe(`${restBaseUrl}/user/u1`);
-    expect(post[1].body).toEqual({ userProperties: { ...props, defaultLocation: 'l9' } });
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0][0]).toBe(`${restBaseUrl}/agenticmrs/me/userproperty`);
+    expect(posts()[0][1].body).toEqual({ key: 'defaultLocation', value: 'l9' });
+  });
+
+  it('saveDefaultLocation on an older module (endpoint 404) falls back to /user with EVERY existing property (POST replaces the map)', async () => {
+    fetchMock.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (url.includes('/agenticmrs/me/')) {
+        throw httpErr(404);
+      }
+      return init?.method === 'POST' ? { data: {} } : { data: { user: { uuid: 'u1', userProperties: props } } };
+    });
+    await saveDefaultLocation('l9');
+    expect(posts()).toHaveLength(2);
+    expect(posts()[1][0]).toBe(`${restBaseUrl}/user/u1`);
+    expect(posts()[1][1].body).toEqual({ userProperties: { ...props, defaultLocation: 'l9' } });
+  });
+
+  it('saveDefaultLocation refused (403, endpoint or fallback) resolves quietly and writes nothing else', async () => {
+    fetchMock.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (init?.method === 'POST') {
+        throw httpErr(403);
+      }
+      return { data: { user: { uuid: 'u1', userProperties: props } } };
+    });
+    await expect(saveDefaultLocation('l9')).resolves.toBeUndefined();
+    expect(posts()).toHaveLength(1);
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (url.includes('/agenticmrs/me/')) {
+        throw httpErr(404);
+      }
+      if (init?.method === 'POST') {
+        throw httpErr(403);
+      }
+      return { data: { user: { uuid: 'u1', userProperties: props } } };
+    });
+    await expect(saveDefaultLocation('l9')).resolves.toBeUndefined();
+  });
+
+  it('saveDefaultLocation still reports other failures (e.g. 500) to the caller', async () => {
+    fetchMock.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (init?.method === 'POST') {
+        throw httpErr(500);
+      }
+      return { data: { user: { uuid: 'u1', userProperties: props } } };
+    });
+    await expect(saveDefaultLocation('l9')).rejects.toThrow('http 500');
   });
 
   it('saveDefaultLocation does not write when the default is already that place', async () => {
@@ -239,8 +287,8 @@ describe('default location (user property defaultLocation)', () => {
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/today'));
     expect(setSessionLocation).toHaveBeenCalledWith('l2', expect.anything());
     const post = fetchMock.mock.calls.find(([, i]) => i?.method === 'POST');
-    expect(post[0]).toBe(`${restBaseUrl}/user/u1`);
-    expect(post[1].body).toEqual({ userProperties: { defaultLocation: 'l2' } });
+    expect(post[0]).toBe(`${restBaseUrl}/agenticmrs/me/userproperty`);
+    expect(post[1].body).toEqual({ key: 'defaultLocation', value: 'l2' });
   });
 });
 

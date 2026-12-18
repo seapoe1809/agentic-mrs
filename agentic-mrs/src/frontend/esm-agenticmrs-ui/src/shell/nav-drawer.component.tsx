@@ -205,6 +205,33 @@ export default function NavDrawer() {
                 current={pathname === limited.path}
                 onSelect={() => go(limited.path)}
               />
+              {/* BUG-0173: the screens the persona file turns on (access.screens / access.assistant), same items as full mode */}
+              {access.screens?.includes('queue') ? (
+                <NavItem
+                  label={t('queueTitle', 'Queue')}
+                  icon={<QueueIcon />}
+                  href={`${base}/queue`}
+                  current={pathname === '/queue'}
+                  onSelect={() => go('/queue')}
+                />
+              ) : null}
+              {messaging && access.screens?.includes('messages') ? (
+                <NavItem
+                  label={t('messages', 'Messages')}
+                  sub={
+                    unread
+                      ? t('unreadCount', '{{count}} unread', { count: unread })
+                      : t('messagesSub', 'Texts and email to colleagues')
+                  }
+                  icon={<MessagesIcon />}
+                  href={`${base}/messages`}
+                  current={pathname === '/messages' || pathname.startsWith('/messages/')}
+                  onSelect={() => go('/messages')}
+                />
+              ) : null}
+              {access.assistant && config?.assistant?.enabled !== false && showButton('assistant.open') ? (
+                <NavItem label={t('assistant', 'Assistant')} icon={<AssistantIcon />} onSelect={() => uiStore.openAssistant()} />
+              ) : null}
               <NavItem
                 label={t('tabMore', 'More')}
                 sub={t('moreSub', 'Profile, location, theme')}
@@ -353,6 +380,16 @@ export default function NavDrawer() {
               current={pathname === '/ward' || pathname.startsWith('/ward/')}
               onSelect={() => go('/ward')}
             />
+            {/* TASK-0059: admin Manage queues (queue.create / queue.edit / queue.retire) */}
+            {showButton('queue.create') || showButton('queue.edit') || showButton('queue.retire') ? (
+              <NavItem
+                label={t('manageQueues', 'Manage queues')}
+                sub={t('manageQueuesSub', 'Add, rename or retire queues')}
+                href={`${base}/queue/manage`}
+                current={pathname === '/queue/manage'}
+                onSelect={() => go('/queue/manage')}
+              />
+            ) : null}
             {showButton('patient.register') ? (
               <NavItem
                 label={t('registerPatient', 'Register patient')}

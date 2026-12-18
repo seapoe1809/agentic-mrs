@@ -9,7 +9,7 @@ import React, { useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { AlertBadge } from '../components/alert.component';
 import { AiSignedLine } from '../components/ai-signed.component';
-import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { EmptyNote, Section, SectionError, SectionNoAccess, SectionSkeleton } from '../components/section.component';
 import { Button } from '../kit/primitives.component';
 import { List, ListRow } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
@@ -17,7 +17,7 @@ import { NOTE_SECTIONS, SECTION_HEADINGS, notePreview, parseNoteText } from '../
 import type { VisitNoteRow } from '../resources/notes.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { formatClinicalDateTime } from '../utils/format';
-import { httpStatus } from '../utils/errors';
+import { isPermissionDenied } from '../utils/errors';
 import styles from './summary-edit.scss';
 
 // Notes timeline on the summary (TASK-0022): newest first (whatever order the server sends, sorted again here),
@@ -109,8 +109,8 @@ export default function NotesTimelineSection({ result, shown = 5, savedAtStamp, 
   const { data, error, isLoading, retry } = result;
   let content: React.ReactNode;
   let bare = false;
-  if (error && httpStatus(error) === 403) {
-    return null; // no access to notes: section hidden (patient-summary.md)
+  if (error && isPermissionDenied(error)) {
+    content = <SectionNoAccess />; // TASK-0057 (patient-summary.md): refused for this role, not a load error
   } else if (error) {
     content = <SectionError message={t('notesFailed', "Notes didn't load. Try again.")} onRetry={retry} />;
   } else if (isLoading || !data) {

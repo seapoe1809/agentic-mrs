@@ -536,7 +536,8 @@ export default function AssistantSheet() {
       out.push(trend);
     }
     if (!actions.length) {
-      out.push(...deadEndLinks(message, context.patientUuid));
+      // TASK-0062: no "Write referral" chip for a persona without Save referral (it would open New order without Refer)
+      out.push(...deadEndLinks(message, context.patientUuid).filter((l) => l.key !== 'linkWriteReferral' || showButton('referral.save')));
     }
     return out.length ? { links: out.map(linkOf) } : {};
   };

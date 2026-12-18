@@ -288,9 +288,34 @@ Flow: phone (user's own O3 session) → REST `relationship` (Guardian/Ward, Pare
 | E | Any clinical/front-desk login holds admin privileges (Manage Providers, Edit Users, Edit User Passwords, Manage Roles, Manage Modules, Manage Global Properties) through `Privilege Level: High` inheritance | Least-privilege roles per persona matrix | missing (verified read-only 2026-12-16) | SEC-1271, SEC-1270, SEC-0400, SEC-0401 |
 | T | Chart-planted medicine name switches the other-patient lock off, or grounds an unsaid drug | TASK-0054 guards (fail closed for 'record BP for …'; draft_order needs a said word) | partial (generic verbs like 'order' still excuse; one said word suffices) | SEC-1273, SEC-1274, SEC-0901 |
 
+## 13g. Least-privilege roles (TASK-0057 v2), own-settings endpoint (TASK-0058), 401 guard (BUG-0103), button privilege map: added 2026-12-17 (SEC-REVIEW 2026-12-17)
+
+| STRIDE | Threat | Mitigation | Status | SEC |
+|---|---|---|---|---|
+| E | Staff login holds admin privileges via `Privilege Level: High` | Initializer CSV v2 (14 roles, own lists, no High); `gen.py` refuses forbidden privileges; `verify.py` 14/14 MATCH | **missing again**: v2 applied 2026-12-17 then ROLLED BACK 2026-12-18 05:40Z (3 × S1: visit start/end, lab result save need admission-location / bed privileges); non-admins inherit High (305-307 privileges); v3 proposed; no gate; checksum trap | SEC-1271 (P1) |
+| E | v3 proposal: Edit Admission Locations + Assign Beds on every visit-editing role so visit end passes the bed-management advice | server-side end-visit path (module/daemon) instead of granting ward-config privilege; else tag at grant | proposed | new tag when applied (security addendum 2026-12-17) |
+| E | Stock roles keep Get Users (nsec of every colleague readable; pharmacist) and Manage Scheduler (Inventory Reporting) | narrow stock roles in the CSV | missing (allow-listed in verify.py) | SEC-0401, SEC-1308 (docker/, unscanned) |
+| E / T | Role granted Add/Edit Encounters or Observations for one job writes other clinical encounter types (lab tech note/vitals/ADT; front desk any obs) | EncounterType edit privileges / module endpoints; UI hides via privilege map + persona matrix (display only) | missing | SEC-1305 (docker/, unscanned), SEC-1307 |
+| T | Self-service settings used to change another user's property or another provider's npub | No uuid in request; whitelist (3 keys) + value formats; extra fields 400; target = authenticated user / providers of own person (re-checked); value never echoed; 401 unauthenticated | present (unit-tested; live smoke on persona-nurse) | — |
+| E | Proxy privilege (Manage Providers) on the session-scoped UserContext is visible to a concurrent request of the same session | Daemon thread / module service with its own check | missing (unverified live) | SEC-1306 |
+| S | Stolen session re-keys its own npub / nsec | key-change alert, TOFU pinning; device-held keys | missing | SEC-1292, SEC-1291, SEC-0400 |
+| I | Session end no longer clears the phone screen; "Not now" shows chart and SWR cache on a shared phone | blur/clear behind the sheet; lock-on-inactivity | missing | SEC-1297 (P2), SEC-0084, SEC-1290 |
+| — | Old generic npub / user-map fallbacks | phone uses them only on 404/405 (TASK-0058 endpoint live); but after the rollback every non-admin holds Manage Providers / Edit Users, so the generic writes are open over REST | missing (P1 until roles narrowed) | SEC-1270 (P1), SEC-0801 |
+
+## 13h. Cycle-2 native roles per persona (TASK-0064 v4 draft, not applied): added 2026-12-18 (SEC-REVIEW 2026-12-18)
+
+| STRIDE | Threat | Mitigation | Status | SEC |
+|---|---|---|---|---|
+| E | Staff login holds admin privileges via `Privilege Level: High` | v4 CSV: 7 stock Application roles with own lists, no High; only the admin chain (System Administrator's 3 Application roles, Has Super User Privileges) keeps High. Recomputed independently on the live dump of 2026-12-18 (32/32 MATCH vs pre-v4) | proposed (draft; 0 non-admin roles reach High in the overlay) | SEC-1271 (P1 until applied + verified live) |
+| I / E | Pharmacist reads every colleague's nsec through Get Users (inherited: Inventory Dispensing -> Inventory Provider Access) | give Organizational: Pharmacist `Task: stockmanagement.stockItems.dispense` directly instead of inheriting Inventory Dispensing | missing in v4 (only non-admin Get Users left) | SEC-0401 (P1), SEC-1308 (docker/, unscanned) |
+| T | Front desk / therapist re-grid a ward or move any patient's bed over REST (Edit Admission Locations alone passes `setBedLayoutForAdmissionLocation`; the pair passes assign / unassign) | server-side end-visit / bed-release path; then drop the pair from Registers Patients and Writes Clinical Notes | accepted for dev only (owner) | SEC-1352 (P2), SEC-1353 (P3) (docker/, unscanned) |
+| E / R | Nurse / pharmacist place, discontinue or revise any order and name another provider as orderer (cosign cosmetic) | cycle 4 Send for cosign, then drop Add Orders; pharmacist half can go now (Edit Orders covers fulfiller PATCH) | accepted for dev only (owner) | SEC-1354 (P2) (docker/, unscanned) |
+| E | Roles-verify allow-list passes Get Users on any role, so a regression is not caught | restrict the allow-list to named stock roles; wire into `make gates-prod` | missing | SEC-1308, SEC-1271 residual |
+| D | Role reassignment by name or unknown uuid answers 200 and stores no roles (user locked out) | reassign with the seeder (resolves names to uuids, skips missing roles) and read roles back | runbook change requested | — |
+
 ## 14. Open questions (human)
 - Hosting model (single-tenant vs multi-tenant) changes isolation threats for §5/§6.
 - Accepting the dev-only P3 DB host port (SEC-0008) is a risk acceptance → human sign-off required if kept beyond Phase 0.
 - Nostr key custody (SEC-0213/0219/0401) and PHI in DMs (SEC-0216): owner must pick device keystore vs NIP-46 signer, and whether PHI is allowed in DMs at all, before any real data.
-- Server roles: replacing the `Privilege Level: High` inheritance (SEC-1271) is a roles/privileges change → owner approval.
+- Server roles: replacing the `Privilege Level: High` inheritance (SEC-1271) is a roles/privileges change → owner approval. Approved 2026-12-16, applied 2026-12-17 (TASK-0057 v2), rolled back 2026-12-18 05:40Z (3 × S1); open: v3 decision (Edit Admission Locations on visit roles, see SEC-REVIEW-2026-12-17 addendum), narrow the stock roles (SEC-0401/SEC-1308), and a roles-verify gate (gate change). 2026-12-18: v3 superseded by TASK-0064 v4 (draft, not applied); security verdict go-with-changes (SEC-REVIEW-2026-12-18); risk acceptances SEC-1352/1353/1354 need the owner's sign-off; SEC-0482 (scan docker/) still blocks these tags from the register.
 - India DPDP Act 2023 obligations alongside HIPAA (consent, breach notice) — needs a control map like `hipaa-controls.md`.

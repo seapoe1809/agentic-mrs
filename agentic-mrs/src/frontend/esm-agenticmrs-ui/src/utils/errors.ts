@@ -65,6 +65,24 @@ export function isForbidden(error: unknown): boolean {
   if (status === 401 || status === 403) {
     return true;
   }
-  const text = serverMessage(error, { raw: true }) ?? '';
-  return /Privileges? required|doesn't have the relevant privilege|not authorized|insufficient privileges/i.test(text);
+  return privilegeText(error);
+}
+
+const privilegeText = (error: unknown) =>
+  /Privileges? required|doesn't have the relevant privilege|not authorized|insufficient privileges/i.test(
+    serverMessage(error, { raw: true }) ?? '',
+  );
+
+/**
+ * TASK-0057: the server refused for lack of a PRIVILEGE (signed in, role too narrow): REST 403, or the FHIR module's
+ * "Privileges required: …" (500). NOT 401: that is an ended sign-in (the reauth sheet / "try again" path), and "Ask your
+ * clinic admin" would be the wrong advice. Saves show "You don't have access to … Ask your clinic admin" and keep the
+ * entries; summary reads show "Not available for your role." with no Try again.
+ */
+export function isPermissionDenied(error: unknown): boolean {
+  const status = httpStatus(error);
+  if (status === 403) {
+    return true;
+  }
+  return status !== 401 && privilegeText(error);
 }

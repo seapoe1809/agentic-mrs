@@ -44,6 +44,19 @@ import { formatClinicalDateTime } from '../utils/format';
 import { isForbidden } from '../utils/errors';
 import { useAppAccess } from '../shell/app-access';
 import editStyles from '../patient-summary/summary-edit.scss';
+import { DispenseAckWarning, type OrderAckFeature, OrderAckControl, useOrderAckFeature } from '../components/order-ack.component';
+import { usePendingSet } from '../resources/order-ack.resource';
+
+/**
+ * TASK-0066 (PERSONAS.md §7): pharmacist verification = Acknowledge in the pharmacist scope. Rows waiting to be dispensed
+ * get Acknowledge from the pharmacist pending list (one request); the sheet warns while the order is not verified (a
+ * warning, never a block).
+ */
+export interface DispenseAck {
+  feature: OrderAckFeature;
+  pending?: Set<string>;
+}
+const ackable = (status: DispenseStatus) => status === 'toDispense' || status === 'paused';
 
 type Loaded<T> = { data?: T; error?: Error; isLoading: boolean; retry: () => void };
 
@@ -131,7 +144,9 @@ function PrescriptionSheet({
   onStatusChange,
   onRetryStatus,
   canOpenPatient = true,
+  ack,
 }: {
+  ack?: DispenseAck;
   item: Prescription | null;
   canOpenPatient?: boolean;
   onClose: () => void;
@@ -417,6 +432,9 @@ function PrescriptionSheet({
       {p ? (
         <div className={editStyles.form}>
           <AllergyLine allergies={allergies} />
+          {ack && canDispense(p) && (mode === 'view' || mode === 'dispense') ? (
+            <DispenseAckWarning feature={ack.feature} orderUuid={p.uuid} name={p.drug} online={online} />
+          ) : null}
           {mode !== 'view' && p.dose ? <p className={kitStyles.small} style={{ margin: 0 }}>{[p.dose, p.instructions].filter(Boolean).join(' · ')}</p> : null}
           {body}
           {statusPending ? (
@@ -453,6 +471,8 @@ export interface DispensingViewProps {
   /** L-12: false in limited mode (no patient screens), so the sheet has no "Open patient". */
   canOpenPatient?: boolean;
   now?: Date;
+  /** TASK-0066: pharmacist verification (Acknowledge) + the Dispense warning; absent = feature off. */
+  ack?: DispenseAck;
 }
 
 /**
@@ -460,7 +480,7 @@ export interface DispensingViewProps {
  * To dispense → Dispense (quantity in the order's units, optional substitution) → Dispensed; Pause / Close with a
  * reason. Allergies are on every prescription sheet. One write per confirm tap.
  */
-export function DispensingView({ worklist, days, online, can, hooks, valueSets, onDispense, onStatusChange, onRetryStatus, canOpenPatient = true, now }: DispensingViewProps) {
+export function DispensingView({ worklist, days, online, can, hooks, valueSets, onDispense, onStatusChange, onRetryStatus, canOpenPatient = true, now, ack }: DispensingViewProps) {
   const { t } = useTranslation();
   const statusWord = useDispenseStatusWord();
   const [tab, setTab] = useState<DispenseStatus>('toDispense');
@@ -509,6 +529,11 @@ export function DispensingView({ worklist, days, online, can, hooks, valueSets, 
               endSub={qty(r.quantity) || undefined}
               extra={r.priority === 'stat' ? <AlertBadge level="warning">{t('stat', 'STAT')}</AlertBadge> : undefined}
               onClick={() => setOpenId(r.uuid)}
+              trailing={
+                ack && ackable(r.status) && ack.pending?.has(r.uuid) ? (
+                  <OrderAckControl feature={ack.feature} orderUuid={r.uuid} name={r.drug} scope="pharmacist" online={online} mode="pending" pending />
+                ) : undefined
+              }
               ariaLabel={t('openPrescription', 'Open {{drug}} for {{patient}}', { drug: r.drug, patient: r.patientName || t('dispPatientUnknown', 'Patient details not available'), interpolation: { escapeValue: false } })}
             />
           ))}
@@ -544,6 +569,7 @@ export function DispensingView({ worklist, days, online, can, hooks, valueSets, 
         onStatusChange={onStatusChange}
         onRetryStatus={onRetryStatus}
         canOpenPatient={canOpenPatient}
+        ack={ack}
       />
     </AppShell>
   );
@@ -567,6 +593,10 @@ export default function DispensingScreen() {
   const days = config.dispensing?.days ?? 90;
   const worklist = useDispensingWorklist(days, config.paging?.listMaxPages);
   const who = { providerUuid: session?.currentProvider?.uuid, locationUuid: session?.sessionLocation?.uuid };
+  const ackFeature = useOrderAckFeature();
+  // the Dispense warning is for anyone who dispenses with the feature on; the row button only for the pharmacist scope
+  const pharmAck = ackFeature.on && ackFeature.keys.includes('pharmacist');
+  const pendingRx = usePendingSet(ackFeature.path, 'pharmacist', pharmAck);
   const refresh = async (patientUuid: string, msg?: string) => {
     await revalidate((key) => keyMentions(key, 'encountersWithMedicationRequests') || keyMentions(key, patientUuid));
     if (msg) {
@@ -595,6 +625,7 @@ export default function DispensingScreen() {
       hooks={{ useAllergies, useValueSet, useSubstitutes }}
       valueSets={{ ...DEFAULT_VALUE_SETS, ...(config.dispensing?.valueSets ?? {}) }}
       canOpenPatient={access.allowed('/patient/x/summary')}
+      ack={ackFeature.on ? { feature: ackFeature, pending: pharmAck ? pendingRx.data?.ids : undefined } : undefined}
       onDispense={async (p, d) => {
         try {
           await saveDispense(p, d, who);

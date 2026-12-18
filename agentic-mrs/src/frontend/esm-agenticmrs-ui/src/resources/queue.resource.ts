@@ -9,8 +9,10 @@ import { useCallback } from 'react';
 import dayjs from 'dayjs';
 import useSWR, { type ScopedMutator, useSWRConfig } from 'swr';
 import { fhirBaseUrl, restBaseUrl } from '@openmrs/esm-framework';
-import { openmrsFetch } from '../utils/server-text';
+import { openmrsFetch, useSession } from '../utils/server-text';
 import { httpStatus, serverErrorCodes, serverMessage } from '../utils/errors';
+import type { SessionUserLike } from '../assistant/privileges';
+import { canLookUpUserNames } from './user-names.resource';
 import { PATIENT_LITE_REP, type QueueEntryRow, mapQueueEntry } from './today.resource';
 import type { FhirObservation } from './fhir-types';
 import { PAGE_SIZE, type PagedResult, fetchFhirPages, usePagedSWR } from './paging';
@@ -421,7 +423,9 @@ export function useQueueBoard({ location, maxPages = 5 }: { location?: string; m
 /** Person names of the users who called patients in (few distinct users; one small read each, cached). */
 export function useUserNames(userUuids: Array<string>) {
   const key = [...new Set(userUuids)].sort().join(',');
-  return useSWR<Record<string, string>>(key ? ['amrs-user-names', key] : null, async () => {
+  // TASK-0057 (SEC-1220): no "Get Users" = no lookups; the row says "with staff" without a name
+  const allowed = canLookUpUserNames(useSession()?.user as SessionUserLike | undefined);
+  return useSWR<Record<string, string>>(allowed && key ? ['amrs-user-names', key] : null, async () => {
     const out: Record<string, string> = {};
     await Promise.all(
       key.split(',').map(async (u) => {

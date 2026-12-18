@@ -133,6 +133,8 @@ export function SendToQueueSheet({
       onClose={onClose}
       kicker={entry?.patient.name}
       title={t('sendToTitle', 'Send to another queue')}
+      // BUG-0191: opened before the queue list: one height until it lands
+      ready={Boolean(queues.data || queues.error)}
       footer={
         <>
           <Button onClick={onClose} disabled={busy} className={kitStyles.btnWrap}>
@@ -266,11 +268,14 @@ export function useSendToQueue() {
       }
     };
     showToast(
-      t('sentToQueueToast', '{{name}} sent to {{queue}}{{priority}}.', {
-        name: entry.patient.name,
-        queue: queue.name,
-        priority: priority ? ` · ${priority}` : '',
-      }),
+      // BUG-0131: a retry that found the first move says so (copy guide §3.1); Undo still works on that move
+      res.outcome === 'already-saved'
+        ? t('savedFirstTry', 'Saved. It reached the server the first time.')
+        : t('sentToQueueToast', '{{name}} sent to {{queue}}{{priority}}.', {
+            name: entry.patient.name,
+            queue: queue.name,
+            priority: priority ? ` · ${priority}` : '',
+          }),
       'success',
       undefined,
       moved

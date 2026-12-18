@@ -32,6 +32,28 @@ export function chartPatientOf(pathname: string): string | null {
   }
 }
 
+/**
+ * Sends the FHIR Patient read now, `priority: 'high'`, under the framework `usePatient` SWR key (`['patient', uuid]`), so
+ * the hook takes it over. SWR's `preload` returns the request already pending for that key (never two). Returns the
+ * request (resolves to the Patient; a failure resolves the returned promise's catch only for the hook).
+ * BUG-0105: also used by the summary on an in-app open (patients list -> chart), where the module-load start below
+ * never runs: the summary calls this in render, before its safety reads, so on HTTP/1.1 the Patient read is not 10th
+ * in line for the 6 connections (it gates the medicines slot). Call only when the key is cold (no data, not in flight):
+ * an unclaimed preload would otherwise be handed to a later revalidation.
+ */
+export function preloadPatientRead(uuid: string): Promise<unknown> {
+  return preload(['patient', uuid], () => {
+    const req = Promise.resolve(
+      openmrsFetch<unknown>(`${fhirBaseUrl}/Patient/${encodeURIComponent(uuid)}`, {
+        priority: 'high' as RequestPriority,
+      }),
+    ).then((r) => r?.data);
+    // the hook handles a failure; this only keeps an unclaimed one from being an unhandled rejection
+    req.catch(() => undefined);
+    return req;
+  });
+}
+
 type SessionState = { loaded: boolean; session?: { authenticated?: boolean } | null };
 
 /**
@@ -45,14 +67,7 @@ export function preloadChartPatient(pathname: string = window.location.pathname)
     return null;
   }
   const send = () => {
-    preload(['patient', uuid], () => {
-      const req = openmrsFetch<unknown>(`${fhirBaseUrl}/Patient/${encodeURIComponent(uuid)}`, {
-        priority: 'high' as RequestPriority,
-      }).then((r) => r.data);
-      // the hook handles a failure; this only keeps an unclaimed one from being an unhandled rejection
-      req.catch(() => undefined);
-      return req;
-    });
+    void preloadPatientRead(uuid);
   };
   // Signed out (the login screen comes next): a 401 handed to the hook later would show an error, so wait for the
   // session and send only when signed in.

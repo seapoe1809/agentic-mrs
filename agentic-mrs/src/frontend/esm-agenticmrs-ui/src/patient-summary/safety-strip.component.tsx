@@ -21,6 +21,7 @@ import {
 } from '../resources/results.resource';
 import { AcknowledgeSheet, useAckWord } from '../components/critical-ack.component';
 import { SectionError } from '../components/section.component';
+import { isPermissionDenied } from '../utils/errors';
 import { Skeleton } from '../kit/collections.component';
 import { flagLevel, useFlagWord } from '../components/clinical-value.component';
 import { useSlowFlag } from '../hooks/useSlowFlag';
@@ -182,8 +183,24 @@ export default function SafetyStrip(props: SafetyStripProps) {
     flags.error && flags.retry();
   };
 
+  // TASK-0057: every failed read was refused for this role (e.g. front desk): say so plainly, no Try again. A mix with a
+  // real load failure keeps the blocking error below (something this user may see did not load).
+  const errors = [allergies.error, criticalResults.error, flags.error].filter(Boolean);
+  const noRoleAccess = errors.length > 0 && errors.every((e) => isPermissionDenied(e));
+
   let body: React.ReactNode;
-  if (failed) {
+  if (noRoleAccess) {
+    body = (
+      <SafetyRow
+        level="info"
+        title={
+          <p className={styles.okLine}>
+            {t('safetyNotForRole', 'Allergies and alerts are not available for your role. Ask a clinician if you need them.')}
+          </p>
+        }
+      />
+    );
+  } else if (failed) {
     body = (
       <SectionError
         blocking

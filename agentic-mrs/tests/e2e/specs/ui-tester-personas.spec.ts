@@ -37,7 +37,7 @@ const LOG = path.join(OUT, 'personas.jsonl');
 const RUN = process.env.UTP_RUN ?? new Date().toISOString().slice(0, 19);
 const MIN = 48;
 const THUMB_TOP = 0.4;
-const PREFIX = 'Zzpr';
+const PREFIX = process.env.UTP_PREFIX ?? 'Zzpr'; // parallel lanes: own prefix (TASK-0057 re-run: Zzps)
 const IDGEN_SOURCE = '8549f706-7e85-4c1d-9424-217d50a2988b';
 const ORDER_ET = '39da3525-afe4-45ff-8977-c53b7b359158';
 const CLINICIAN_ROLE = '240b26f9-dd88-4172-823d-4a8bfeb7841f';
@@ -651,6 +651,27 @@ test.describe('TASK-0017 per-persona write journeys @personas-write', () => {
           row.notes.push(`out-of-role write controls visible to front desk (proposal matrix = 0; owner keeps default 1, BUG-0012 deferred): orders ${w.join(',') || 'none'}; vitals ${w2.join(',') || 'none'}; summary ${w3.join(',') || 'none'}`);
           await shot(fd, 'FD6-frontdesk-orders-deeplink');
         }, { recordOnly: true });
+
+        // TASK-0057 re-run: when the front desk is blocked upstream (start visit / queue refused), env UTP_ADMIN_FALLBACK=1
+        // lets admin REST make the visit + Outpatient Triage entry, so the later personas' journeys are still measured
+        // on their own. Recorded as a row; the front desk rows keep their failure.
+        if (process.env.UTP_ADMIN_FALLBACK === '1' && patient) {
+          await step(rows, fd, 'FDX', 'admin fallback: visit + queue entry (front desk blocked)', null, async (row) => {
+            let visit = (await j(api, `${REST}/visit?patient=${patient}&includeInactive=false&v=custom:(uuid)`)).results?.[0]?.uuid as string | undefined;
+            if (!visit) {
+              const v = await api.post(`${REST}/visit`, { data: { patient, visitType: '7b0f5697-27e3-40c4-8bae-f4049abfb4ed', location: LOCATION, startDatetime: new Date(Date.now() - 60_000).toISOString().replace('Z', '+0000') } });
+              visit = (await v.json()).uuid;
+              row.notes.push(`admin made the visit (${v.status()})`);
+            }
+            const q = (await j(api, `${REST}/queue-entry?isEnded=false&patient=${patient}&v=custom:(uuid)`)).results ?? [];
+            if (!q.length) {
+              const r = await api.post(`${REST}/visit-queue-entry`, {
+                data: { visit: { uuid: visit }, queueEntry: { status: { uuid: '51ae5e4d-b72b-4912-bf31-a17efb690aeb' }, priority: { uuid: 'f4620bfa-3625-4883-bd3f-84c2cce14470' }, queue: { uuid: 'd692a223-e140-11ee-bad2-0242ac120002' }, patient: { uuid: patient }, startedAt: new Date().toISOString() } },
+              });
+              row.notes.push(`admin made the queue entry (${r.status()})`);
+            }
+          }, { recordOnly: true });
+        }
 
         // ================= NURSE =================
         const nu = await open('nurse', 'persona-nurse', 'NU0');

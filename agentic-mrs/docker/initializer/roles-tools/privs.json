@@ -1,0 +1,1049 @@
+[
+{
+"name": "Add Allergies"
+},
+{
+"name": "Add Cohorts"
+},
+{
+"name": "Add Concept Proposals"
+},
+{
+"name": "Add Encounters"
+},
+{
+"name": "Add HL7 Inbound Archive"
+},
+{
+"name": "Add HL7 Inbound Exception"
+},
+{
+"name": "Add HL7 Inbound Queue"
+},
+{
+"name": "Add HL7 Source"
+},
+{
+"name": "Add Observations"
+},
+{
+"name": "Add Orders"
+},
+{
+"name": "Add Patient Identifiers"
+},
+{
+"name": "Add Patient Programs"
+},
+{
+"name": "Add Patients"
+},
+{
+"name": "Add People"
+},
+{
+"name": "Add Problems"
+},
+{
+"name": "Add Relationships"
+},
+{
+"name": "Add Report Objects"
+},
+{
+"name": "Add Reports"
+},
+{
+"name": "Add Users"
+},
+{
+"name": "Add Visits"
+},
+{
+"name": "Adjust Cashier Bills"
+},
+{
+"name": "App: Access Cashier Tasks"
+},
+{
+"name": "App: attachments.attachments.page"
+},
+{
+"name": "App: Can generate a Patient Identity Sticker"
+},
+{
+"name": "App: Can generate a Visit Summary"
+},
+{
+"name": "App: Print encounter forms"
+},
+{
+"name": "App: Service Queues Clerk"
+},
+{
+"name": "App: Service Queues Clinic Administrator"
+},
+{
+"name": "App: Service Queues Clinician"
+},
+{
+"name": "App: stockmanagement.dashboard"
+},
+{
+"name": "App: stockmanagement.reports"
+},
+{
+"name": "App: stockmanagement.stockItems"
+},
+{
+"name": "App: stockmanagement.stockoperations"
+},
+{
+"name": "App: stockmanagement.stockOperationType"
+},
+{
+"name": "App: stockmanagement.stockSources"
+},
+{
+"name": "App: stockmanagement.userRoleScopes"
+},
+{
+"name": "App: View Cashier App"
+},
+{
+"name": "app:adt"
+},
+{
+"name": "app:appointments:manageServiceAvailability"
+},
+{
+"name": "app:appointments:manageServices"
+},
+{
+"name": "Appointments: Invite Providers"
+},
+{
+"name": "Approve Bill Discounts"
+},
+{
+"name": "Approve Bill Refunds"
+},
+{
+"name": "Assign Beds"
+},
+{
+"name": "Assign System Developer Role"
+},
+{
+"name": "Complete Bill Refunds"
+},
+{
+"name": "Configure Visits"
+},
+{
+"name": "Create Attachments"
+},
+{
+"name": "Create Teleconsultation"
+},
+{
+"name": "Delete Cohorts"
+},
+{
+"name": "Delete Concept Proposals"
+},
+{
+"name": "Delete Conditions"
+},
+{
+"name": "Delete Diagnoses"
+},
+{
+"name": "Delete Encounters"
+},
+{
+"name": "Delete HL7 Inbound Archive"
+},
+{
+"name": "Delete HL7 Inbound Exception"
+},
+{
+"name": "Delete HL7 Inbound Queue"
+},
+{
+"name": "Delete Medication Dispense"
+},
+{
+"name": "Delete Notes"
+},
+{
+"name": "Delete Observations"
+},
+{
+"name": "Delete Orders"
+},
+{
+"name": "Delete Patient Identifiers"
+},
+{
+"name": "Delete Patient Programs"
+},
+{
+"name": "Delete Patients"
+},
+{
+"name": "Delete People"
+},
+{
+"name": "Delete Relationships"
+},
+{
+"name": "Delete Report Objects"
+},
+{
+"name": "Delete Reports"
+},
+{
+"name": "Delete Tasks"
+},
+{
+"name": "Delete Users"
+},
+{
+"name": "Delete Visits"
+},
+{
+"name": "Download Metadata Export Packages"
+},
+{
+"name": "Edit Admission Locations"
+},
+{
+"name": "Edit Allergies"
+},
+{
+"name": "Edit Bed Tags"
+},
+{
+"name": "Edit Bed Type"
+},
+{
+"name": "Edit Beds"
+},
+{
+"name": "Edit Cohorts"
+},
+{
+"name": "Edit Cohorts In Cohort Module"
+},
+{
+"name": "Edit Concept Proposals"
+},
+{
+"name": "Edit Conditions"
+},
+{
+"name": "Edit Diagnoses"
+},
+{
+"name": "Edit Encounters"
+},
+{
+"name": "Edit Medication Dispense"
+},
+{
+"name": "Edit Notes"
+},
+{
+"name": "Edit Observations"
+},
+{
+"name": "Edit Orders"
+},
+{
+"name": "Edit Patient Identifiers"
+},
+{
+"name": "Edit Patient Programs"
+},
+{
+"name": "Edit Patients"
+},
+{
+"name": "Edit People"
+},
+{
+"name": "Edit Problems"
+},
+{
+"name": "Edit Relationships"
+},
+{
+"name": "Edit Report Objects"
+},
+{
+"name": "Edit Reports"
+},
+{
+"name": "Edit User Passwords"
+},
+{
+"name": "Edit Users"
+},
+{
+"name": "Edit Visits"
+},
+{
+"name": "Form Entry"
+},
+{
+"name": "Generate Batch of Identifiers"
+},
+{
+"name": "Get Admission Locations"
+},
+{
+"name": "Get Alerts"
+},
+{
+"name": "Get Allergies"
+},
+{
+"name": "Get Bed Tags"
+},
+{
+"name": "Get Bed Type"
+},
+{
+"name": "Get Beds"
+},
+{
+"name": "Get Care Settings"
+},
+{
+"name": "Get Concept Attribute Types"
+},
+{
+"name": "Get Concept Classes"
+},
+{
+"name": "Get Concept Datatypes"
+},
+{
+"name": "Get Concept Map Types"
+},
+{
+"name": "Get Concept Proposals"
+},
+{
+"name": "Get Concept Reference Terms"
+},
+{
+"name": "Get Concept Sources"
+},
+{
+"name": "Get Concepts"
+},
+{
+"name": "Get Conditions"
+},
+{
+"name": "Get Database Changes"
+},
+{
+"name": "Get Diagnoses"
+},
+{
+"name": "Get Diagnoses Attribute Types"
+},
+{
+"name": "Get Encounter Roles"
+},
+{
+"name": "Get Encounter Types"
+},
+{
+"name": "Get Encounters"
+},
+{
+"name": "Get Field Types"
+},
+{
+"name": "Get Forms"
+},
+{
+"name": "Get Global Properties"
+},
+{
+"name": "Get HL7 Inbound Archive"
+},
+{
+"name": "Get HL7 Inbound Exception"
+},
+{
+"name": "Get HL7 Inbound Queue"
+},
+{
+"name": "Get HL7 Source"
+},
+{
+"name": "Get Identifier Types"
+},
+{
+"name": "Get Location Attribute Types"
+},
+{
+"name": "Get Locations"
+},
+{
+"name": "Get Medication Dispense"
+},
+{
+"name": "Get Metadata Export Packages"
+},
+{
+"name": "Get Notes"
+},
+{
+"name": "Get Observations"
+},
+{
+"name": "Get Order Frequencies"
+},
+{
+"name": "Get Order Set Attribute Types"
+},
+{
+"name": "Get Order Sets"
+},
+{
+"name": "Get Order Types"
+},
+{
+"name": "Get Orders"
+},
+{
+"name": "Get Patient Cohorts"
+},
+{
+"name": "Get Patient Identifiers"
+},
+{
+"name": "Get Patient Programs"
+},
+{
+"name": "Get Patients"
+},
+{
+"name": "Get People"
+},
+{
+"name": "Get Person Attribute Types"
+},
+{
+"name": "Get Privileges"
+},
+{
+"name": "Get Problems"
+},
+{
+"name": "Get Procedure Types"
+},
+{
+"name": "Get Procedures"
+},
+{
+"name": "Get Programs"
+},
+{
+"name": "Get Provider Attribute Types"
+},
+{
+"name": "Get Provider Roles"
+},
+{
+"name": "Get Providers"
+},
+{
+"name": "Get Queue Entries"
+},
+{
+"name": "Get Queue Rooms"
+},
+{
+"name": "Get Queues"
+},
+{
+"name": "Get Relationship Types"
+},
+{
+"name": "Get Relationships"
+},
+{
+"name": "Get Roles"
+},
+{
+"name": "Get Users"
+},
+{
+"name": "Get Visit Attribute Types"
+},
+{
+"name": "Get Visit Types"
+},
+{
+"name": "Get Visits"
+},
+{
+"name": "Manage Address Hierarchy"
+},
+{
+"name": "Manage Address Templates"
+},
+{
+"name": "Manage Alerts"
+},
+{
+"name": "Manage Appointment Services"
+},
+{
+"name": "Manage Appointment Specialities"
+},
+{
+"name": "Manage Appointments"
+},
+{
+"name": "Manage Auto Generation Options"
+},
+{
+"name": "Manage Bill Discounts"
+},
+{
+"name": "Manage Cashier Bills"
+},
+{
+"name": "Manage Cashier Metadata"
+},
+{
+"name": "Manage Cashier Timesheets"
+},
+{
+"name": "Manage Cohort Definitions"
+},
+{
+"name": "Manage Cohorts In Cohort Module"
+},
+{
+"name": "Manage Concept Attribute Types"
+},
+{
+"name": "Manage Concept Classes"
+},
+{
+"name": "Manage Concept Datatypes"
+},
+{
+"name": "Manage Concept Map Types"
+},
+{
+"name": "Manage Concept Name tags"
+},
+{
+"name": "Manage Concept Reference Terms"
+},
+{
+"name": "Manage Concept Sources"
+},
+{
+"name": "Manage Concept Stop Words"
+},
+{
+"name": "Manage Concepts"
+},
+{
+"name": "Manage Data Set Definitions"
+},
+{
+"name": "Manage Dimension Definitions"
+},
+{
+"name": "Manage Encounter Roles"
+},
+{
+"name": "Manage Encounter Types"
+},
+{
+"name": "Manage Field Types"
+},
+{
+"name": "Manage Flags"
+},
+{
+"name": "Manage FormEntry XSN"
+},
+{
+"name": "Manage Forms"
+},
+{
+"name": "Manage Global Properties"
+},
+{
+"name": "Manage HL7 Messages"
+},
+{
+"name": "Manage Identifier Sources"
+},
+{
+"name": "Manage Identifier Types"
+},
+{
+"name": "Manage Implementation Id"
+},
+{
+"name": "Manage Indicator Definitions"
+},
+{
+"name": "Manage Location Attribute Types"
+},
+{
+"name": "Manage Location Tags"
+},
+{
+"name": "Manage Locations"
+},
+{
+"name": "Manage Metadata Export Packages"
+},
+{
+"name": "Manage Metadata Mapping"
+},
+{
+"name": "Manage Modules"
+},
+{
+"name": "Manage Order Frequencies"
+},
+{
+"name": "Manage Order Set Attribute Types"
+},
+{
+"name": "Manage Order Sets"
+},
+{
+"name": "Manage Order Types"
+},
+{
+"name": "Manage OrderTemplates"
+},
+{
+"name": "Manage OWA"
+},
+{
+"name": "Manage Own Appointments"
+},
+{
+"name": "Manage Person Attribute Types"
+},
+{
+"name": "Manage Privileges"
+},
+{
+"name": "Manage Procedure Types"
+},
+{
+"name": "Manage Procedures"
+},
+{
+"name": "Manage Programs"
+},
+{
+"name": "Manage Provider Roles"
+},
+{
+"name": "Manage Providers"
+},
+{
+"name": "Manage Queue Entries"
+},
+{
+"name": "Manage Queue Rooms"
+},
+{
+"name": "Manage Queues"
+},
+{
+"name": "Manage Relationship Types"
+},
+{
+"name": "Manage Relationships"
+},
+{
+"name": "Manage Report Definitions"
+},
+{
+"name": "Manage Report Designs"
+},
+{
+"name": "Manage Reports"
+},
+{
+"name": "Manage RESTWS"
+},
+{
+"name": "Manage Roles"
+},
+{
+"name": "Manage Scheduled Report Tasks"
+},
+{
+"name": "Manage Scheduler"
+},
+{
+"name": "Manage Search Index"
+},
+{
+"name": "Manage Tasks"
+},
+{
+"name": "Manage Token Registrations"
+},
+{
+"name": "Manage Visit Attribute Types"
+},
+{
+"name": "Manage Visit Types"
+},
+{
+"name": "O3 Implementer Tools"
+},
+{
+"name": "Patient Dashboard - View Demographics Section"
+},
+{
+"name": "Patient Dashboard - View Encounters Section"
+},
+{
+"name": "Patient Dashboard - View Forms Section"
+},
+{
+"name": "Patient Dashboard - View Graphs Section"
+},
+{
+"name": "Patient Dashboard - View Overview Section"
+},
+{
+"name": "Patient Dashboard - View Patient Summary"
+},
+{
+"name": "Patient Dashboard - View Regimen Section"
+},
+{
+"name": "Patient Overview - View Allergies"
+},
+{
+"name": "Patient Overview - View Patient Actions"
+},
+{
+"name": "Patient Overview - View Problem List"
+},
+{
+"name": "Patient Overview - View Programs"
+},
+{
+"name": "Patient Overview - View Relationships"
+},
+{
+"name": "Preview Forms"
+},
+{
+"name": "Purge Cashier Bills"
+},
+{
+"name": "Purge Cashier Metadata"
+},
+{
+"name": "Purge Cashier Timesheets"
+},
+{
+"name": "Purge Field Types"
+},
+{
+"name": "Purge Procedure Types"
+},
+{
+"name": "Purge Procedures"
+},
+{
+"name": "Purge Queue Entries"
+},
+{
+"name": "Purge Queue Rooms"
+},
+{
+"name": "Purge Queues"
+},
+{
+"name": "Refund Money"
+},
+{
+"name": "Remove Allergies"
+},
+{
+"name": "Remove Problems"
+},
+{
+"name": "Reprint Receipt"
+},
+{
+"name": "Request Bill Refunds"
+},
+{
+"name": "Reset Appointment Status"
+},
+{
+"name": "Run Reports"
+},
+{
+"name": "Set Audit Data"
+},
+{
+"name": "Share Metadata"
+},
+{
+"name": "Task: Adjust Cashier Bills"
+},
+{
+"name": "Task: Cashier Timesheets"
+},
+{
+"name": "Task: Create new bill"
+},
+{
+"name": "Task: dispensing.create.dispense"
+},
+{
+"name": "Task: dispensing.create.dispense.allowSubstitutions"
+},
+{
+"name": "Task: dispensing.delete.dispense"
+},
+{
+"name": "Task: dispensing.delete.dispense.ifCreator"
+},
+{
+"name": "Task: dispensing.edit.dispense"
+},
+{
+"name": "Task: Manage Cashier Metadata"
+},
+{
+"name": "Task: Manage Cashier Module"
+},
+{
+"name": "Task: Modify Allergies"
+},
+{
+"name": "Task: stockmanagement.party.read"
+},
+{
+"name": "Task: stockmanagement.reports.mutate"
+},
+{
+"name": "Task: stockmanagement.stockItems.dispense"
+},
+{
+"name": "Task: stockmanagement.stockItems.dispense.qty"
+},
+{
+"name": "Task: stockmanagement.stockItems.mutate"
+},
+{
+"name": "Task: stockmanagement.stockoperations.approve"
+},
+{
+"name": "Task: stockmanagement.stockoperations.mutate"
+},
+{
+"name": "Task: stockmanagement.stockoperations.receiveitems"
+},
+{
+"name": "Task: stockmanagement.stockSources.mutate"
+},
+{
+"name": "Task: stockmanagement.userRoleScopes.mutate"
+},
+{
+"name": "Task: View Cashier Reports"
+},
+{
+"name": "Test Flags"
+},
+{
+"name": "Update HL7 Inbound Archive"
+},
+{
+"name": "Update HL7 Inbound Exception"
+},
+{
+"name": "Update HL7 Inbound Queue"
+},
+{
+"name": "Update HL7 Source"
+},
+{
+"name": "Upload Batch of Identifiers"
+},
+{
+"name": "Upload XSN"
+},
+{
+"name": "View Administration Functions"
+},
+{
+"name": "View Allergies"
+},
+{
+"name": "View Appointment Services"
+},
+{
+"name": "View Appointments"
+},
+{
+"name": "View Attachments"
+},
+{
+"name": "View Bill Discounts"
+},
+{
+"name": "View Bill Refunds"
+},
+{
+"name": "View Calculations"
+},
+{
+"name": "View Cashier Bills"
+},
+{
+"name": "View Cashier Metadata"
+},
+{
+"name": "View Cashier Timesheets"
+},
+{
+"name": "View Cohorts In Cohort Module"
+},
+{
+"name": "View Concept Classes"
+},
+{
+"name": "View Concept Datatypes"
+},
+{
+"name": "View Concept Proposals"
+},
+{
+"name": "View Concept Sources"
+},
+{
+"name": "View Concepts"
+},
+{
+"name": "View Data Entry Statistics"
+},
+{
+"name": "View Encounter Types"
+},
+{
+"name": "View Encounters"
+},
+{
+"name": "View Field Types"
+},
+{
+"name": "View Forms"
+},
+{
+"name": "View Global Properties"
+},
+{
+"name": "View Identifier Types"
+},
+{
+"name": "View Locations"
+},
+{
+"name": "View Metadata Via Mapping"
+},
+{
+"name": "View Navigation Menu"
+},
+{
+"name": "View Observations"
+},
+{
+"name": "View Order Types"
+},
+{
+"name": "View Orders"
+},
+{
+"name": "View OrderTemplates"
+},
+{
+"name": "View Patient Cohorts"
+},
+{
+"name": "View Patient Identifiers"
+},
+{
+"name": "View Patient Programs"
+},
+{
+"name": "View Patients"
+},
+{
+"name": "View People"
+},
+{
+"name": "View Person Attribute Types"
+},
+{
+"name": "View Privileges"
+},
+{
+"name": "View Problems"
+},
+{
+"name": "View Programs"
+},
+{
+"name": "View Relationship Types"
+},
+{
+"name": "View Relationships"
+},
+{
+"name": "View Report Objects"
+},
+{
+"name": "View Reports"
+},
+{
+"name": "View RESTWS"
+},
+{
+"name": "View Roles"
+},
+{
+"name": "View Tasks"
+},
+{
+"name": "View Token Registrations"
+},
+{
+"name": "View Unpublished Forms"
+},
+{
+"name": "View Users"
+}
+]

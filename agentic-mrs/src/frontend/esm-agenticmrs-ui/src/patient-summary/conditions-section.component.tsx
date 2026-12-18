@@ -8,7 +8,8 @@
 import React from 'react';
 import { useTranslation } from '../utils/i18n';
 import { ConfigurableLink } from '@openmrs/esm-framework';
-import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { EmptyNote, Section, SectionError, SectionNoAccess, SectionSkeleton } from '../components/section.component';
+import { isPermissionDenied } from '../utils/errors';
 import { List, ListRow } from '../kit/collections.component';
 import type { ConditionSummary } from '../resources/patient-summary.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
@@ -40,7 +41,9 @@ export default function ConditionsSection({ result, patientUuid, chartBasePath, 
   ) : undefined;
   let content: React.ReactNode;
   let bare = false;
-  if (error) {
+  if (error && isPermissionDenied(error)) {
+    content = <SectionNoAccess />; // TASK-0057: refused for this role, not a load error
+  } else if (error) {
     content = <SectionError message={t('conditionsFailed', "Problems didn't load. Try again.")} onRetry={retry} />;
   } else if (isLoading || !data) {
     content = <SectionSkeleton label={t('loadingConditions', 'Loading problems')} />;

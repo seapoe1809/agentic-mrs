@@ -1,5 +1,5 @@
 {
-  "_comment": "TASK-0017 dev-only synthetic test users, one per persona, on EXISTING O3 roles only (no roles or privileges are created). Passwords are NOT here: env AGENTICMRS_DEV_PERSONA_PASSWORD or the untracked tests/e2e/.personas.local. Mapping rationale: docs/personas/matrix.md.",
+  "_comment": "TASK-0017 dev-only synthetic test users, one per persona, on EXISTING O3 roles only (no roles or privileges are created; TASK-0057 roles rolled back 2026-12-17). Passwords are NOT here: env AGENTICMRS_DEV_PERSONA_PASSWORD or the untracked tests/e2e/.personas.local. Mapping rationale: docs/personas/matrix.md, harness/board/TASK-0057.md role map. TASK-0063: login-* entries have username = persona id (knowledgebase/ui/*.json), same password source; role map in harness/board/TASK-0063.md.",
   "personas": [
     {"key": "physician", "label": "Physician / clinician", "username": "persona-physician", "given": "Test", "middle": "Physician", "family": "Persona",
      "roles": ["Organizational: Doctor"], "provider": true, "roleFit": "exact"},
@@ -29,6 +29,13 @@
     {"key": "clinicianA", "label": "Clinician A (clinician-day journey)", "username": "test-clinician-a", "given": "Test", "middle": "Clinician", "family": "A",
      "roles": ["Organizational: Doctor"], "provider": true, "roleFit": "exact"},
     {"key": "clinicianB", "label": "Clinician B (clinician-day journey, message peer)", "username": "test-clinician-b", "given": "Test", "middle": "Clinician", "family": "B",
-     "roles": ["Organizational: Doctor"], "provider": true, "roleFit": "exact"}
+     "roles": ["Organizational: Doctor"], "provider": true, "roleFit": "exact"},
+    {"key": "login-doctor", "personaId": "doctor", "label": "Doctor (persona file doctor.json)", "username": "doctor", "given": "Test", "middle": "Doctor", "family": "Login", "roles": ["Organizational: Doctor"], "provider": true, "roleFit": "exact"},
+    {"key": "login-nurse", "personaId": "nurse", "label": "Nurse (persona file nurse.json)", "username": "nurse", "given": "Test", "middle": "Nurse", "family": "Login", "roles": ["Organizational: Nurse"], "provider": true, "roleFit": "exact"},
+    {"key": "login-midlevel", "personaId": "midlevel", "label": "Mid-level provider (persona file midlevel.json)", "username": "midlevel", "given": "Test", "middle": "Midlevel", "family": "Login", "roles": ["Organizational: Doctor"], "provider": true, "roleFit": "closest", "gap": "No mid-level role on the server. PERSONAS.md 6: use Organizational: Doctor until Organizational: Mid-level Provider exists (cycle 2)."},
+    {"key": "login-pharmacist", "personaId": "pharmacist", "label": "Pharmacist (persona file pharmacist.json)", "username": "pharmacist", "given": "Test", "middle": "Pharmacist", "family": "Login", "roles": ["Inventory Dispensing", "Application: Uses Patient Summary"], "provider": true, "roleFit": "closest", "gap": "No Organizational: Pharmacist on the server. Closest existing: Inventory Dispensing (stock dispense task, no patient access) + Application: Uses Patient Summary (chart read). Cycle 2 proposes Organizational: Pharmacist."},
+    {"key": "login-lab_tech", "personaId": "lab_tech", "label": "Lab technician (persona file lab_tech.json)", "username": "lab_tech", "given": "Test", "middle": "Labtech", "family": "Login", "roles": ["Organizational: Lab Technician", "Application: Uses Patient Summary"], "provider": true, "roleFit": "closest", "gap": "Organizational: Lab Technician exists but is empty since the TASK-0057 rollback (no privileges, no inherited roles). Application: Uses Patient Summary added so the login can open a chart (same as persona-labtech)."},
+    {"key": "login-clerk", "personaId": "clerk", "label": "Clerk / registration (persona file clerk.json)", "username": "clerk", "given": "Test", "middle": "Clerk", "family": "Login", "roles": ["Organizational: Registration Clerk"], "provider": true, "roleFit": "exact"},
+    {"key": "login-super_admin", "personaId": "admin", "label": "Super admin (persona file super_admin.json, persona id admin)", "username": "super_admin", "given": "Test", "middle": "Superadmin", "family": "Login", "roles": ["System Developer", "Organizational: System Administrator"], "provider": true, "roleFit": "exact"}
   ]
 }

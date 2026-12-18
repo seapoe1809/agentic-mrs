@@ -56,7 +56,10 @@ import { httpStatus } from '../utils/errors';
 import PatientRow from '../screens/patient-row.component';
 import { formatWait } from '../utils/format';
 import { useShowButton } from '../shell/buttons';
+import { useAppAccess } from '../shell/app-access';
 import { SendToQueueSheet, useSendToQueue } from './send-to-queue.component';
+import { ManageQueuesLink } from './manage-queues-link.component';
+import { ADD_TO_QUEUE_GUESS, AddToQueueSkeletonBody, NoVisitPart, addToQueueShape } from './add-to-queue-skeleton.component';
 import { QueueVitalsLine, queueVitalsWords, useLargeText } from './queue-row-facts';
 
 // Queue (W-10, docs/design/screens/queue.md): one queue at a time; "With staff" then "Waiting" in the backend's
@@ -164,9 +167,20 @@ export function QueueView({
         : undefined;
   };
 
+  // BUG-0173: lab-only mode opens Queue too; its chart is Results only, so a row (or Call in and open chart) opens the
+  // first chart screen this mode allows instead of a summary that would bounce back to the worklist
+  const access = useAppAccess();
+  const chartPath = (uuid: string) =>
+    access.mode !== 'limited'
+      ? `/patient/${uuid}/summary`
+      : [`/patient/${uuid}/summary`, `/patient/${uuid}/results`].find((path) => access.allowed(path));
   const open = (p: PersonLite) => {
+    const path = chartPath(p.uuid);
+    if (!path) {
+      return;
+    }
     rememberPatient(p);
-    navigate(`/patient/${p.uuid}/summary`);
+    navigate(path);
   };
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
@@ -191,8 +205,11 @@ export function QueueView({
   } else if (!queues.data) {
     body = <SkeletonList rows={4} label={t('loadingQueue', 'Loading queue')} />;
   } else if (!list.length) {
+    // TASK-0059: an admin gets the next action (set one up here); everyone else is told who can
     body = (
-      <EmptyLine>{t('noQueuesHere', 'No queues at this location. Ask your clinic admin to set one up.')}</EmptyLine>
+      <EmptyLine action={<ManageQueuesLink variant="primary" label={t('setUpQueues', 'Set up queues')} />}>
+        {t('noQueuesHere', 'No queues at this location. Ask your clinic admin to set one up.')}
+      </EmptyLine>
     );
   } else {
     body = (
@@ -366,6 +383,7 @@ export function QueueView({
     >
       {textProbe}
       {body}
+      {list.length ? <ManageQueuesLink /> : null}
       {sendTo ? (
         <SendToQueueSheet
           open={Boolean(sending)}
@@ -563,8 +581,11 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
   const [visitType, setVisitType] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<WriteError>(null);
-  const queue = list.find((q) => q.uuid === queueUuid);
   const queueKey = list.map((q) => q.uuid).join(',');
+  // BUG-0161: until the effect below has picked it, the queue it will pick (the default, else the first) is the one
+  // shown, so the Priority row is there in the first frame with the queues (it no longer appears one frame later)
+  const firstPick = open && !queueUuid && list.length ? (list.find((q) => q.uuid === defaultQueueUuid) ?? list[0]).uuid : undefined;
+  const queue = list.find((q) => q.uuid === (queueUuid ?? firstPick));
   const typeKey = (visitTypes.data ?? []).map((v) => v.uuid).join(',');
   useEffect(() => {
     if (open) {
@@ -652,6 +673,8 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
       onClose={onClose}
       kicker={patientName}
       title={t('addToQueue', 'Add to queue')}
+      // BUG-0161 / BUG-0191: opened before the queues (or the visit types): one height until they land
+      ready={Boolean((queues.data || queues.error) && (hasVisit || visitTypes.data || visitTypes.error))}
       footer={
         <>
           <Button onClick={onClose} disabled={busy}>
@@ -684,7 +707,8 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
       {queues.error ? (
         <SectionError message={t('queuesFailed', "Queues didn't load. Try again.")} onRetry={queues.retry} />
       ) : !queues.data ? (
-        <SkeletonList rows={2} label={t('loadingQueues', 'Loading queues')} />
+        // BUG-0161: the content's shape (Queue rows + the Priority row), so nothing moves when the queues land
+        <AddToQueueSkeletonBody shape={addToQueueShape(undefined, undefined)} hasVisit label={t('loadingQueues', 'Loading queues')} />
       ) : list.length === 0 ? (
         <Alert
           level="warning"
@@ -712,16 +736,8 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
         />
       ) : null}
       {!hasVisit ? (
-        <>
-          <Alert
-            level="info"
-            title={t(
-              'noVisitQueue',
-              'No active visit. A visit starts now at {{location}}, then the patient joins the queue.',
-              { location: locationName ?? '–' },
-            )}
-          />
-          <Label as="p">{t('visitType', 'Visit type')}</Label>
+        // BUG-0161: the same part (and loading rows) as the frame's
+        <NoVisitPart locationName={locationName} rows={ADD_TO_QUEUE_GUESS.visitTypeRows}>
           {visitTypes.data ? (
             <ChoiceList
               label={t('visitType', 'Visit type')}
@@ -729,10 +745,8 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
               value={visitType}
               onChange={setVisitType}
             />
-          ) : (
-            <SkeletonList rows={2} label={t('loadingVisitTypes', 'Loading visit types')} />
-          )}
-        </>
+          ) : undefined}
+        </NoVisitPart>
       ) : null}
       {reason &&
       ![

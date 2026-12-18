@@ -1011,6 +1011,25 @@
     box-shadow: inset 0 0 0 2px var(--focus, var(--accent));
   }
 }
+// BUG-0191 / BUG-0161 (2026-12-18d): a sheet that opened before its content was known (a dock sheet tapped early) keeps
+// one height for that opening: its top (title) and its footer (Cancel / primary, thumb zone) never move when the
+// options land; the body fills the space between them and a longer body scrolls inside the sheet, as it does at
+// max-height. rem: grows with the text size (200 % text), never beyond the usual 86dvh.
+.sheetHeld {
+  height: min(86vh, 37.5rem);
+  height: min(86dvh, 37.5rem);
+  display: flex;
+  flex-direction: column;
+
+  > * {
+    flex-shrink: 0;
+  }
+
+  > .stack {
+    flex: 1 0 auto;
+    align-content: start;
+  }
+}
 .sheetDock {
   margin: 0 calc(var(--gutter) * -1);
   padding: 10px var(--gutter) calc(10px + var(--safe-b));

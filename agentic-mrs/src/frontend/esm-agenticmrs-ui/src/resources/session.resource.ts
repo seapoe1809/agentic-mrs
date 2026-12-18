@@ -7,6 +7,7 @@
  */
 import { fhirBaseUrl, refetchCurrentUser, restBaseUrl, setSessionLocation } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
+import { httpStatus } from '../utils/errors';
 import { PAGE_SIZE, usePagedSWR } from './paging';
 
 // Sign-in and location use the O3 framework's own session calls (the same ones esm-login-app uses):
@@ -48,6 +49,52 @@ export async function signIn(username: string, password: string): Promise<SignIn
   }
 }
 
+/**
+ * What "Sign in again" (components/reauth-sheet.component.tsx) did:
+ * - `ok`: signed in; the work location the user had before is set again on the new session (or there was none to keep);
+ * - `pick-location`: signed in, but the earlier work location could not be kept (another user signed in, or the server
+ *   refused it): the user chooses one before carrying on;
+ * - `wrong-credentials` / `unreachable`: not signed in.
+ */
+export type SignInAgainResult = SignInResult | 'pick-location';
+
+/**
+ * BUG-0121 / BUG-0130: sign in over the open screen and put the user's earlier work location back. A new server session
+ * starts at the server's default location (e.g. "Inpatient Ward"), so without this every later save, queue list and
+ * visit silently moved to another location. Same user only: someone else signing in on this phone chooses their own.
+ */
+export async function signInAgain(
+  username: string,
+  password: string,
+  keep: { locationUuid?: string; userUuid?: string },
+): Promise<SignInAgainResult> {
+  let state: { session?: { authenticated?: boolean; user?: { uuid?: string }; sessionLocation?: { uuid?: string } } } | undefined;
+  try {
+    state = await refetchCurrentUser(username, password);
+  } catch {
+    return 'unreachable';
+  }
+  if (!state?.session?.authenticated) {
+    return 'wrong-credentials';
+  }
+  if (!keep.locationUuid) {
+    return 'ok';
+  }
+  const who = state.session.user?.uuid;
+  if (keep.userUuid && who && who !== keep.userUuid) {
+    return 'pick-location';
+  }
+  if (state.session.sessionLocation?.uuid === keep.locationUuid) {
+    return 'ok';
+  }
+  try {
+    await setSessionLocation(keep.locationUuid, new AbortController());
+    return 'ok';
+  } catch {
+    return 'pick-location';
+  }
+}
+
 export async function chooseLocation(uuid: string) {
   await setSessionLocation(uuid, new AbortController());
 }
@@ -63,11 +110,38 @@ export async function fetchDefaultLocation(signal?: AbortSignal): Promise<string
 }
 
 /**
- * Saves `locationUuid` as the user's default (used at the next sign-in). POST /user replaces the WHOLE property
- * map (H5, verified), so the current map is read first and sent back with defaultLocation changed. Nothing here
- * logs or keeps the map: it holds other keys (e.g. the messaging key, SEC-021x).
+ * "My own settings" module endpoints (TASK-0058): change only the signed-in user's own whitelisted user property /
+ * own provider npub, so staff roles need neither Edit Users nor Manage Providers. Returns the response body, or
+ * `null` when the endpoint is not there (404/405: older module without it); then the caller uses the old call.
+ * Any other error (400, 401, 403, network) is thrown unchanged.
  */
-// SEC[P2|SECRETS|SEC-0801]: the phone reads and re-posts the user's whole userProperties map (incl. agenticmrs.nostr.nsec, lastLoginTimestamp, loginAttempts) to change one key: the secret transits the browser again and a concurrent change between the read and the write is lost (no ETag/merge). Needs a server-side "set one user property" endpoint (or the O3 user-property PATCH) before production
+export async function postMine<T = unknown>(path: 'userproperty' | 'npub', body: Record<string, string>): Promise<T | null> {
+  try {
+    const res = await openmrsFetch<T>(`${restBaseUrl}/agenticmrs/me/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+    return (res?.data ?? ({} as T)) as T;
+  } catch (e) {
+    const status = httpStatus(e);
+    if (status === 404 || status === 405) {
+      return null;
+    }
+    throw e;
+  }
+}
+
+/** Sets one of the user's own whitelisted properties (defaultLocation, defaultLocale, messaging key). false = endpoint missing. */
+export async function setMyUserProperty(key: string, value: string): Promise<boolean> {
+  return (await postMine('userproperty', { key, value })) !== null;
+}
+
+/**
+ * Saves `locationUuid` as the user's default (used at the next sign-in) through the own-property endpoint (one key,
+ * no other property is read back or re-sent). The session read (own user only, no Get Users) skips a no-op write.
+ * It is a convenience: a refusal (403) resolves quietly and changes nothing. Nothing here logs or keeps the map.
+ */
 export async function saveDefaultLocation(locationUuid: string): Promise<void> {
   const res = await openmrsFetch<{ user?: { uuid?: string; userProperties?: Record<string, string> } }>(userPropsUrl);
   const user = res.data?.user;
@@ -77,11 +151,24 @@ export async function saveDefaultLocation(locationUuid: string): Promise<void> {
   if (user.userProperties?.defaultLocation === locationUuid) {
     return;
   }
-  await openmrsFetch(`${restBaseUrl}/user/${user.uuid}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: { userProperties: { ...(user.userProperties ?? {}), defaultLocation: locationUuid } },
-  });
+  try {
+    if (await setMyUserProperty('defaultLocation', locationUuid)) {
+      return;
+    }
+    // Older module without the endpoint: POST /user replaces the WHOLE property map (H5, verified), so the current
+    // map is sent back with defaultLocation changed. Needs Edit Users (admin only since TASK-0057).
+    // SEC[P2|SECRETS|SEC-0801]: fallback only (module endpoint missing): the phone re-posts the user's whole userProperties map (incl. agenticmrs.nostr.nsec, lastLoginTimestamp, loginAttempts) to change one key: the secret transits the browser again and a concurrent change between the read and the write is lost (no ETag/merge). Remove this fallback once the TASK-0058 omod is deployed everywhere
+    await openmrsFetch(`${restBaseUrl}/user/${user.uuid}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: { userProperties: { ...(user.userProperties ?? {}), defaultLocation: locationUuid } },
+    });
+  } catch (e) {
+    if (httpStatus(e) === 403) {
+      return;
+    }
+    throw e;
+  }
 }
 
 export interface LocationTag {

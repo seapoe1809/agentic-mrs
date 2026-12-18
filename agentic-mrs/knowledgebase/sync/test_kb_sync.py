@@ -217,5 +217,222 @@ class PaymentModesRetire(unittest.TestCase):
         self.assertIn("526bf278-ba81-4436-b867-c2f6641d060a", retired)
 
 
+class ButtonCatalogue(unittest.TestCase):
+    """TASK-0060: ui/buttons.json is the full button catalogue (screen / location / function) and covers BUTTON_IDS."""
+    BTN = "ui/buttons.json"
+
+    def assert_fails(self, mutate, needle):
+        rc, errs = run_check(self.BTN, mutate)
+        self.assertEqual(rc, 1, "bad value must fail kb-check")
+        self.assertTrue(any(needle in e for e in errs), errs)
+
+    @staticmethod
+    def entry(d, bid):
+        for group in ("buttons", "catalogue", "nav"):
+            for e in d.get(group, []):
+                if e["id"] == bid:
+                    return e
+        raise AssertionError(f"{bid} not in the catalogue (test data moved?)")
+
+    def test_code_button_ids_parse(self):
+        code = kb_sync.code_button_ids()
+        self.assertIsNotNone(code, "shell/buttons.ts BUTTON_IDS not parsed")
+        self.assertIn("patient.register", code)
+        self.assertEqual(len(code), len(set(code)))
+
+    def test_every_gated_code_id_is_a_switch_in_the_json(self):
+        doc = REAL_LOAD(self.BTN)
+        switches = {e["id"] for e in doc["buttons"]}
+        self.assertEqual(sorted(set(kb_sync.code_button_ids()) - switches), [])
+        self.assertTrue(all(e["gated"] is True for e in doc["buttons"]))
+        self.assertTrue(all(e["gated"] is False for e in doc["catalogue"]))
+
+    def test_per_switch_default(self):
+        # TASK-0059: queue admin switches carry default 0 (admin-only for users matching no persona); bad values fail
+        doc = REAL_LOAD(self.BTN)
+        cfg = kb_sync.buttons_config(doc)
+        for bid in ("queue.create", "queue.edit", "queue.retire"):
+            self.assertEqual(cfg["defaults"].get(bid), 0)
+        self.assertNotIn("queue.add", cfg["defaults"])
+        self.assert_fails(lambda d: self.entry(d, "queue.create").__setitem__("default", 2), "default must be 0 or 1")
+
+    def test_gated_id_missing_from_json_fails(self):
+        # a button gated in code (BUTTON_IDS) but dropped from the JSON must fail kb-check
+        def drop(d):
+            d["buttons"] = [e for e in d["buttons"] if e["id"] != "order.sign"]
+        self.assert_fails(drop, "missing from 'buttons'")
+
+    def test_gated_id_moved_to_catalogue_fails(self):
+        def move(d):
+            e = self.entry(d, "vitals.save")
+            d["buttons"].remove(e)
+            d["catalogue"].append(dict(e, gated=False))
+        self.assert_fails(move, "missing from 'buttons'")
+
+    def test_new_code_id_without_json_entry_fails(self):
+        kb_sync.errors.clear(); kb_sync.warnings.clear()
+        kb_sync.check_buttons(REAL_LOAD(self.BTN), code_ids=kb_sync.code_button_ids() + ["lab.newThing"])
+        self.assertTrue(any("lab.newThing" in e for e in kb_sync.errors), kb_sync.errors)
+
+    def test_missing_structured_field_fails(self):
+        for field in ("screen", "location", "function", "writes", "endpoint", "privileges", "sources"):
+            with self.subTest(field=field):
+                self.assert_fails(lambda d, f=field: self.entry(d, "queue.done").pop(f), f"missing '{field}'")
+        self.assert_fails(lambda d: self.entry(d, "medicine.renew").update(function=" "), "missing 'function'")
+
+    def test_duplicate_id_across_groups_fails(self):
+        self.assert_fails(lambda d: d["catalogue"].append(dict(self.entry(d, "order.sign"), gated=False)), "more than once")
+
+    def test_wrong_gated_flag_fails(self):
+        self.assert_fails(lambda d: self.entry(d, "medicine.renew").update(gated=True), "gated must be false")
+
+    def test_gated_by_must_be_a_switch(self):
+        self.assert_fails(lambda d: self.entry(d, "medicine.renew").update(gated_by="medicine.renew"), "gated_by")
+
+    def test_privileges_shape(self):
+        self.assert_fails(lambda d: self.entry(d, "queue.done").update(privileges=["Manage Queue Entries"]), "privileges must be")
+
+    def test_queue_admin_buttons_admin_only(self):
+        doc = REAL_LOAD(self.BTN)
+        for bid in ("queue.create", "queue.edit", "queue.retire"):
+            e = self.entry(doc, bid)
+            self.assertTrue(e["gated"])
+            self.assertEqual(e["privileges"], [["Manage Queues"]])
+            for p in kb_sync.load_personas():
+                self.assertEqual(p["show"][bid], 1 if p["id"] == "admin" else 0, (p["id"], bid))
+
+    def test_markdown_view_is_current(self):
+        import gen_button_catalogue
+        self.assertTrue(gen_button_catalogue.is_current(), "docs/design/button-catalogue.md out of date: run make kb-sync")
+
+
+class PersonaFiles(unittest.TestCase):
+    """TASK-0062: ui/<persona>.json (one per file) -> buttons config `personas`; each PERSONAS.md 2-3 check fails kb-check."""
+    DOC = "ui/doctor.json"
+
+    def assert_fails(self, mutate, needle, rel=None):
+        rc, errs = run_check(rel or self.DOC, mutate)
+        self.assertEqual(rc, 1, "bad value must fail kb-check")
+        self.assertTrue(any(needle in e for e in errs), errs)
+
+    def test_files_load_in_personas_md_order(self):
+        self.assertEqual([p["id"] for p in kb_sync.load_personas()],
+                         ["doctor", "nurse", "midlevel", "pharmacist", "lab_tech", "clerk", "admin"])
+        self.assertNotIn("ui/buttons.json", kb_sync.persona_files())
+        self.assertNotIn("ui/proposed-buttons.json", kb_sync.persona_files())
+
+    def test_config_carries_policies(self):
+        cfg = kb_sync.buttons_config(REAL_LOAD("ui/buttons.json"), kb_sync.load_personas())
+        clerk = next(p for p in cfg["personas"] if p["id"] == "clerk")
+        self.assertEqual(sorted(clerk), ["acknowledge_scope", "acknowledge_scope_keys", "id", "label", "note_policy", "order_policy", "roles", "show"])
+        self.assertEqual(clerk["order_policy"]["sign"], "none")
+        self.assertEqual(clerk["note_policy"], {"note_types": ["admin"], "visit_diagnoses": False})
+        self.assertIn("referral.save", cfg["ids"])
+
+    def test_inline_personas_in_buttons_json_fail(self):
+        self.assert_fails(lambda d: d.__setitem__("personas", [{"id": "admin", "roles": ["x"], "show": {}}]),
+                          "inline 'personas'", rel="ui/buttons.json")
+
+    def test_show_key_not_a_button_fails(self):
+        self.assert_fails(lambda d: d["show"].__setitem__("order.madeUp", 1), "not buttons / BUTTON_IDS")
+
+    def test_button_missing_from_show_fails(self):
+        self.assert_fails(lambda d: d["show"].pop("vitals.save"), "missing 1/0 for ['vitals.save']")
+
+    def test_value_not_0_or_1_fails(self):
+        self.assert_fails(lambda d: d["show"].__setitem__("vitals.save", 2), "1 or 0")
+        self.assert_fails(lambda d: d["show"].__setitem__("vitals.save", True), "1 or 0")
+
+    def test_duplicate_id_fails(self):
+        self.assert_fails(lambda d: d.__setitem__("id", "nurse"), "bad or duplicate id")
+
+    def test_empty_roles_fail(self):
+        self.assert_fails(lambda d: d.__setitem__("roles", []), "roles (existing O3 role names) required")
+
+    def test_proposed_show_key_not_proposed_fails(self):
+        self.assert_fails(lambda d: d["proposed_show"].__setitem__("referral.save", 1), "not in proposed-buttons.json")
+
+    def test_proposed_show_missing_id_fails(self):
+        self.assert_fails(lambda d: d["proposed_show"].pop("order.cosign"), "proposed_show is missing")
+
+    def test_bad_sign_fails(self):
+        self.assert_fails(lambda d: d["order_policy"].__setitem__("sign", "maybe"), "order_policy.sign must be one of")
+
+    def test_bad_order_type_fails(self):
+        self.assert_fails(lambda d: d["order_policy"]["order_types"].append("imaging"), "order_types must be from")
+
+    def test_sign_none_with_order_types_fails(self):
+        self.assert_fails(lambda d: d["order_policy"]["order_types"].append("lab"), "sign none with order_types", rel="ui/clerk.json")
+
+    def test_cosign_for_unknown_persona_fails(self):
+        self.assert_fails(lambda d: d["order_policy"]["can_cosign_for"].append("porter"), "can_cosign_for must list persona ids")
+
+    def test_bad_note_type_fails(self):
+        self.assert_fails(lambda d: d["note_policy"]["note_types"].append("diary"), "note_types must be from")
+
+    def test_visit_diagnoses_must_be_bool(self):
+        self.assert_fails(lambda d: d["note_policy"].__setitem__("visit_diagnoses", "no"), "visit_diagnoses must be true/false")
+
+    def test_acknowledge_scope_must_be_text_list(self):
+        self.assert_fails(lambda d: d.__setitem__("acknowledge_scope", "all"), "acknowledge_scope must be a list")
+
+    def test_referral_save_promoted(self):
+        doc = REAL_LOAD("ui/buttons.json")
+        self.assertTrue(next(e for e in doc["buttons"] if e["id"] == "referral.save")["gated"])
+        self.assertEqual(next(e for e in doc["catalogue"] if e["id"] == "referral.print")["gated_by"], "referral.save")
+        self.assertNotIn("referral.save", kb_sync.proposed_ids())
+        self.assertEqual({p["id"]: p["show"]["referral.save"] for p in kb_sync.load_personas()},
+                         {"doctor": 1, "nurse": 0, "midlevel": 1, "pharmacist": 0, "lab_tech": 0, "clerk": 0, "admin": 1})
+
+
+class OrderAcknowledge(unittest.TestCase):
+    """TASK-0066: order.acknowledge is a switch; persona scope keys (acknowledge_scope_keys) are validated."""
+    DOC = "ui/nurse.json"
+
+    def assert_fails(self, mutate, needle, rel=None):
+        rc, errs = run_check(rel or self.DOC, mutate)
+        self.assertEqual(rc, 1, "bad value must fail kb-check")
+        self.assertTrue(any(needle in e for e in errs), errs)
+
+    def test_switch_moved_out_of_proposed(self):
+        doc = REAL_LOAD("ui/buttons.json")
+        e = next(e for e in doc["buttons"] if e["id"] == "order.acknowledge")
+        self.assertTrue(e["gated"])
+        self.assertEqual(e["privileges"], [["Get Orders", "AgenticMRS: Acknowledge Orders"]])
+        self.assertEqual(e["default"], 0)
+        self.assertNotIn("order.acknowledge", kb_sync.proposed_ids())
+        self.assertIn("order.acknowledge", kb_sync.code_button_ids())
+        self.assertEqual(kb_sync.code_button_privileges()["order.acknowledge"], [["Get Orders", "AgenticMRS: Acknowledge Orders"]])
+        ps = {p["id"]: p for p in kb_sync.load_personas()}
+        # orchestrator 2026-12-18 (SEC-REVIEW-2026-12-18 R1): clerk off until a ReferralOrder type exists; key kept
+        self.assertEqual({k: p["show"]["order.acknowledge"] for k, p in ps.items()},
+                         {"doctor": 0, "nurse": 1, "midlevel": 0, "pharmacist": 1, "lab_tech": 1, "clerk": 0, "admin": 1})
+        self.assertEqual({k: p["acknowledge_scope_keys"] for k, p in ps.items()},
+                         {"doctor": [], "nurse": ["nurse"], "midlevel": [], "pharmacist": ["pharmacist"], "lab_tech": ["lab"],
+                          "clerk": ["clerk"], "admin": ["nurse", "pharmacist", "lab", "clerk"]})
+        for p in ps.values():
+            self.assertNotIn("order.acknowledge", p["proposed_show"])
+
+    def test_config_carries_scope_keys(self):
+        cfg = kb_sync.buttons_config(REAL_LOAD("ui/buttons.json"), kb_sync.load_personas())
+        self.assertEqual(next(p for p in cfg["personas"] if p["id"] == "lab_tech")["acknowledge_scope_keys"], ["lab"])
+        self.assertEqual(cfg["defaults"]["order.acknowledge"], 0)
+
+    def test_unknown_scope_key_fails(self):
+        self.assert_fails(lambda d: d.__setitem__("acknowledge_scope_keys", ["ward"]), "acknowledge_scope_keys must be a list")
+
+    def test_duplicate_scope_key_fails(self):
+        self.assert_fails(lambda d: d.__setitem__("acknowledge_scope_keys", ["nurse", "nurse"]), "acknowledge_scope_keys must be a list")
+
+    def test_missing_scope_keys_fails(self):
+        self.assert_fails(lambda d: d.pop("acknowledge_scope_keys"), "acknowledge_scope_keys must be a list")
+
+    def test_switch_on_without_scope_fails(self):
+        self.assert_fails(lambda d: d.__setitem__("acknowledge_scope_keys", []), "acknowledge_scope_keys must name its scope")
+
+    def test_keys_without_meaning_fail(self):
+        self.assert_fails(lambda d: d.__setitem__("acknowledge_scope", []), "acknowledge_scope (what it means) is empty")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

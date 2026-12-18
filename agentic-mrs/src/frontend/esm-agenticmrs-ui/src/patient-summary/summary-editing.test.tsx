@@ -300,7 +300,10 @@ describe('Immunizations section + sheet', () => {
     rerender(<ImmunizationsSection result={tracked({ error: new Error('x') })} patientUuid={P} chartBasePath={chart} />);
     expect(screen.getByText("Immunizations didn't load. Try again.")).toBeInTheDocument();
     rerender(<ImmunizationsSection result={tracked({ error: forbidden as never })} patientUuid={P} chartBasePath={chart} />);
-    expect(container).toBeEmptyDOMElement();
+    // TASK-0057: refused for the role = head + one line, no Try again (was: hidden)
+    expect(container).not.toBeEmptyDOMElement();
+    expect(screen.getByText('Not available for your role.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
     rerender(<ImmunizationsSection result={tracked({ data: [{ id: 'i', vaccine: 'Test-HepB', date: '2026-12-03T00:00:00+00:00', dose: 2, lot: 'L1' }] })} patientUuid={P} chartBasePath={chart} />);
     expect(screen.getByText('Test-HepB')).toBeInTheDocument();
     expect(screen.getByText('Dose 2 · Lot L1')).toBeInTheDocument();
@@ -546,6 +549,9 @@ describe('Notes timeline', () => {
     rerender(<NotesTimelineSection result={tracked({ error: new Error('x') })} />);
     expect(screen.getByText("Notes didn't load. Try again.")).toBeInTheDocument();
     rerender(<NotesTimelineSection result={tracked({ error: forbidden as never })} />);
-    expect(container).toBeEmptyDOMElement();
+    // TASK-0057: refused for the role = head + one line, no Try again (was: hidden)
+    expect(container).not.toBeEmptyDOMElement();
+    expect(screen.getByText('Not available for your role.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 });

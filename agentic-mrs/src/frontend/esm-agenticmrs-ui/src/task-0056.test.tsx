@@ -27,6 +27,7 @@ import {
 import { allergyStatusUrl } from './resources/allergies.resource';
 import { conditionListUrl } from './resources/conditions.resource';
 import { patientQueueEntriesUrl } from './resources/queue.resource';
+import { criticalAcksUrl } from './resources/results.resource';
 import {
   DEFERRED_FETCH_INIT,
   SAFETY_FETCH_INIT,
@@ -175,6 +176,9 @@ describe('summary open: safety high, the rest low', () => {
       conditionListUrl(uuid),
       activeVisitUrl(uuid),
       patientQueueEntriesUrl(uuid),
+      // BUG-0105: the Patient read (in-app open); VERIFY12 CritK: the critical-result acks
+      `/ws/fhir2/R4/Patient/${uuid}`,
+      criticalAcksUrl(uuid, cfg.criticalAck?.path)!,
     ];
     const prio = (u: string) => fetchMock.mock.calls.find(([c]) => String(c) === u)?.[1]?.priority;
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(high.length));

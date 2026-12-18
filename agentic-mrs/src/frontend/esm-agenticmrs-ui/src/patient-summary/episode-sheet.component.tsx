@@ -57,16 +57,25 @@ export interface EpisodeSheetProps {
    * Start form with the name filled in, or on End for the open episode. The Start / End tap is still the only write.
    */
   preset?: { action: 'start' | 'end'; name?: string };
+  /**
+   * BUG-0104 (TASK-0052): the client uuid the Start form holds. An open episode with that uuid is this form's own start
+   * whose reply was lost: the Start form does not treat it as "still open, it ends ..." (the next tap reads it back).
+   */
+  pendingUuid?: string;
 }
 
 type Mode = 'view' | 'start' | 'end';
 
-export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart, canEnd, onStart, onChangeStart, onEnd, preset }: EpisodeSheetProps) {
+export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart, canEnd, onStart, onChangeStart, onEnd, preset, pendingUuid }: EpisodeSheetProps) {
   const { t } = useTranslation();
   // BUG-0017: every open episode is shown (core allows overlaps; made on the desktop or another phone), each with End.
   const openEps = (episodes.data ?? []).filter((e) => e.open);
   const current = openEps[0];
   const others = openEps.slice(1);
+  // BUG-0104: what the Start form must end first = the open episodes other than its own lost-reply start
+  const startOpen = pendingUuid ? openEps.filter((e) => e.uuid !== pendingUuid) : openEps;
+  const startCurrent = startOpen[0];
+  const startOthers = startOpen.slice(1);
   const past = (episodes.data ?? []).filter((e) => !e.open);
   const [mode, setMode] = useState<Mode>('view');
   const [endTarget, setEndTarget] = useState<Episode | undefined>();
@@ -129,7 +138,7 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
   const target = endTarget ?? current;
   const endBeforeStart = mode === 'end' && target ? date < target.start : false;
   // a new episode after an open one starts on or after the open one's start (it ends that day)
-  const beforeCurrent = mode === 'start' && current ? date < current.start : false;
+  const beforeCurrent = mode === 'start' && startCurrent ? date < startCurrent.start : false;
   const badStart = startDate > today;
   const inThis = current ? groups?.find((g) => g.episode?.uuid === current.uuid)?.items ?? [] : [];
 
@@ -142,11 +151,11 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
         </Button>
         <Button
           variant="primary"
-          disabled={saving || !online || !date || future || beforeCurrent || others.length > 0}
+          disabled={saving || !online || !date || future || beforeCurrent || startOthers.length > 0}
           // one open episode at a time: the caller re-reads the server, ends the open one on this date, then starts
-          onClick={() => run(() => onStart({ date, title, replacing: current }))}
+          onClick={() => run(() => onStart({ date, title, replacing: startCurrent }))}
         >
-          {saving ? t('saving', 'Saving…') : current ? t('endAndStart', 'End current and start') : t('startEpisode', 'Start episode')}
+          {saving ? t('saving', 'Saving…') : startCurrent ? t('endAndStart', 'End current and start') : t('startEpisode', 'Start episode')}
         </Button>
       </>
     );
@@ -172,7 +181,7 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
           <Alert level="info" role="status" title={t('draftFromAssistant', 'Draft from Assistant: review before saving')}>
             {mode === 'end'
               ? t('episodeEndDraftBody', 'Nothing changes until you tap End episode.')
-              : current
+              : startCurrent
                 ? t('episodeReplaceDraftBody', 'Nothing is saved until you tap End current and start.')
                 : t('episodeStartDraftBody', 'Nothing is saved until you tap Start episode.')}
           </Alert>
@@ -184,8 +193,8 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
         ) : mode === 'start' ? (
           <>
             <p className={kitStyles.small}>
-              {current
-                ? t('startNewEpisodeNote', '"{{name}}" is still open. It ends on the start date of the new one.', { name: episodeName(current, t) })
+              {startCurrent
+                ? t('startNewEpisodeNote', '"{{name}}" is still open. It ends on the start date of the new one.', { name: episodeName(startCurrent, t) })
                 : t('episodeNote', 'An episode groups the notes and tests for one problem, e.g. a pregnancy or a cancer treatment.')}
             </p>
             <Field label={t('episodeTitle', 'Name (optional)')} value={title} maxLength={255} onChange={(e) => setTitle(e.target.value)} placeholder={t('episodeTitlePh', 'e.g. Chest pain work-up')} disabled={saving} />
@@ -200,7 +209,7 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
                 future
                   ? t('noFutureDate', 'The start date cannot be in the future.')
                   : beforeCurrent
-                    ? t('newBeforeCurrent', 'Choose a date on or after {{date}}, when the open episode started.', { date: formatDisplayDate(current!.start) })
+                    ? t('newBeforeCurrent', 'Choose a date on or after {{date}}, when the open episode started.', { date: formatDisplayDate(startCurrent!.start) })
                     : undefined
               }
               disabled={saving}

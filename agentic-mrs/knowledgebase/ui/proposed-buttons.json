@@ -1,0 +1,177 @@
+{
+  "version": 1,
+  "status": "proposed",
+  "description": "New actions the persona files need that do not exist yet. Not in BUTTON_IDS. When one is built: add it to `buttons` in buttons.json (gated: true), add its id to BUTTON_IDS in shell/buttons.ts, move its 1/0 from each persona's `proposed_show` into `show`, and delete it here. Endpoints and privilege names starting 'AgenticMRS:' are proposals for the backend module.",
+  "proposed_privileges": [
+    "AgenticMRS: Acknowledge Orders",
+    "AgenticMRS: Submit Orders For Cosign",
+    "AgenticMRS: Cosign Orders",
+    "AgenticMRS: Request Consults",
+    "AgenticMRS: Respond To Consults"
+  ],
+  "buttons": [
+    {
+      "id": "order.complete",
+      "label": "Mark order done (nursing order carried out)",
+      "screen": "Patient chart \u203a Orders; Tasks",
+      "route": "/patient/:uuid/orders, /tasks",
+      "location": "Active non-drug order row \u2192 Mark done (optional note)",
+      "function": "Records that a nursing or procedure order was carried out (for example a dressing change).",
+      "writes": "Order fulfiller status COMPLETED (+ optional note obs)",
+      "endpoint": "POST /order/{uuid}/fulfillerdetails",
+      "privileges": [
+        [
+          "Edit Orders"
+        ]
+      ],
+      "personas": [
+        "nurse",
+        "admin"
+      ]
+    },
+    {
+      "id": "medicine.administer",
+      "label": "Record medicine given (administration)",
+      "screen": "Patient chart \u203a Medicines; Wards",
+      "route": "/patient/:uuid/medicines, /ward/:wardUuid",
+      "location": "Active medicine row \u2192 Given / Not given (reason) \u2192 Save",
+      "function": "Records a dose given or not given against an active medicine order (medication administration record).",
+      "writes": "Encounter with administration observations linked to the order",
+      "endpoint": "POST /encounter (encounter type 'Medication administration', to be created by an admin)",
+      "privileges": [
+        [
+          "Add Encounters",
+          "Add Observations"
+        ]
+      ],
+      "personas": [
+        "nurse",
+        "admin"
+      ],
+      "needs_design": "O3 has no administration record out of the box. Design the concepts and encounter type first; do not reuse dispense."
+    },
+    {
+      "id": "order.submitForCosign",
+      "label": "Send for cosign",
+      "screen": "Patient chart \u203a New order",
+      "route": "/patient/:uuid/orders/new",
+      "location": "Review step \u2192 Send for cosign (pick the cosigning doctor) \u2014 replaces Sign order for personas whose order_policy.sign is 'cosign'",
+      "function": "Sends the basket to a doctor to cosign. Nothing reaches the lab, pharmacy or chart order list until the doctor cosigns.",
+      "writes": "Pending order (held server-side; not an OpenMRS Order yet)",
+      "endpoint": "POST /agenticmrs/pendingorder",
+      "privileges": [
+        [
+          "AgenticMRS: Submit Orders For Cosign"
+        ]
+      ],
+      "personas": [
+        "nurse",
+        "pharmacist"
+      ]
+    },
+    {
+      "id": "order.cosign",
+      "label": "Cosign / return order",
+      "screen": "Awaiting cosign (inbox); Patient chart \u203a Orders",
+      "route": "/cosign, /patient/:uuid/orders",
+      "location": "Pending order \u2192 Cosign / Edit and cosign / Return (reason)",
+      "function": "Doctor approves a nurse's or pharmacist's pending order (it becomes a real signed order) or returns it with a reason.",
+      "writes": "Order encounter with the orders (doctor = orderer, submitter recorded); pending order status",
+      "endpoint": "POST /agenticmrs/pendingorder/{uuid}/cosign; POST /agenticmrs/pendingorder/{uuid}/return",
+      "privileges": [
+        [
+          "Add Orders",
+          "AgenticMRS: Cosign Orders"
+        ]
+      ],
+      "personas": [
+        "doctor",
+        "admin"
+      ]
+    },
+    {
+      "id": "nav.cosignInbox",
+      "kind": "nav",
+      "label": "Awaiting cosign",
+      "screen": "Today; Tasks; Menu \u2192 This app",
+      "route": "/cosign",
+      "location": "Today tile and Menu \u2192 This app",
+      "function": "Doctor: orders waiting for your cosign. Nurse / pharmacist: orders you sent and their status (waiting, cosigned, returned).",
+      "writes": "read only",
+      "endpoint": "GET /agenticmrs/pendingorder?cosigner=me | ?submitter=me",
+      "privileges": [
+        [
+          "Get Orders"
+        ]
+      ],
+      "personas": [
+        "doctor",
+        "nurse",
+        "pharmacist",
+        "admin"
+      ]
+    },
+    {
+      "id": "supervisor.select",
+      "label": "Choose supervising doctor",
+      "screen": "Sign in (after location); More",
+      "route": "/login, /more",
+      "location": "After Choose a location \u2192 Supervising doctor (also More \u2192 Supervising doctor)",
+      "function": "Mid-level only: picks the supervising doctor for this session. Every order and note they sign records that doctor. No cosign.",
+      "writes": "Session supervisor; your default-supervisor user property",
+      "endpoint": "POST /agenticmrs/me/userproperty (defaultSupervisor); supervisor sent as an encounter provider (role 'Supervising provider') on each signed encounter",
+      "privileges": [
+        [
+          "Get Providers"
+        ]
+      ],
+      "personas": [
+        "midlevel"
+      ]
+    },
+    {
+      "id": "consult.request",
+      "label": "Request a consult",
+      "screen": "Patient chart \u203a Summary; New order (Consult tab)",
+      "route": "/patient/:uuid/orders/new",
+      "location": "New order \u2192 Consult tab \u2192 service / colleague, question, urgency \u2192 Sign",
+      "function": "Asks a colleague or service inside the clinic to see the patient, with a question and an urgency.",
+      "writes": "Consult request (referral order to an internal service + consult record)",
+      "endpoint": "POST /encounter (referral order); POST /agenticmrs/consult",
+      "privileges": [
+        [
+          "Add Orders",
+          "AgenticMRS: Request Consults"
+        ]
+      ],
+      "personas": [
+        "doctor",
+        "midlevel",
+        "admin"
+      ]
+    },
+    {
+      "id": "consult.respond",
+      "label": "Answer a consult",
+      "screen": "Consults inbox; Patient chart \u203a Notes",
+      "route": "/consults, /patient/:uuid/notes/new?consult=:uuid",
+      "location": "Consult \u2192 Accept / Decline \u2192 Write consult note \u2192 Save and close consult",
+      "function": "Accepts or declines a consult, writes the consult note and closes it, telling the requester.",
+      "writes": "Consult status; encounter with the consult note",
+      "endpoint": "POST /agenticmrs/consult/{uuid}; POST /encounter",
+      "privileges": [
+        [
+          "Add Encounters",
+          "Add Observations",
+          "AgenticMRS: Respond To Consults"
+        ]
+      ],
+      "personas": [
+        "doctor",
+        "midlevel",
+        "pharmacist",
+        "admin"
+      ]
+    }
+  ]
+}

@@ -358,8 +358,9 @@ export function TabBar() {
   const access = useAppAccess();
   const entryLabel = useEntryLabel();
   const limited = access.mode === 'limited' ? access.entry : undefined;
-  // L-12: limited mode has no Assistant (its tools read patients the user cannot read)
-  const withAssistant = !limited && config?.assistant?.enabled !== false && showButton('assistant.open');
+  // L-12: limited mode has no Assistant (its tools read patients the user cannot read), except a job entry whose persona
+  // file shows assistant.open (BUG-0173, access.assistant)
+  const withAssistant = (!limited || access.assistant === true) && config?.assistant?.enabled !== false && showButton('assistant.open');
 
   // BUG-0097: bottom-navigation labels are short single words that always show (Material 3 navigation bar, Apple HIG
   // tab bars). "Assistant" did not fit a 54-56 px slot in the six-item bars, so the visible word is "Ask"; the button's
@@ -374,8 +375,10 @@ export function TabBar() {
   let current: string | null;
   if (limited) {
     // L-12 limited mode (e.g. pharmacist): the entry screen + More, nothing that needs patient read access
+    // BUG-0173: plus Queue when the persona shows its switches (access.screens); Messages stays in the menu, as in full mode
     items = [
       { key: limited.key, label: entryLabel(limited.key), path: limited.path, Icon: OrdersIcon },
+      ...(access.screens?.includes('queue') ? [{ key: 'queue', label: t('queueTitle', 'Queue'), path: '/queue', Icon: QueueIcon }] : []),
       { key: 'more', label: t('tabMore', 'More'), path: '/more', Icon: MoreIcon },
     ];
     current = items.find((x) => pathname === x.path || pathname.startsWith(`${x.path}/`))?.key ?? null;

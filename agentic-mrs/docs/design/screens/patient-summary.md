@@ -66,7 +66,7 @@ Choosing the primary action is a UI rule based on visit/queue state and privileg
 | Offline | Offline banner + "Saved at 09:42" stamp on every section (O3 offline patient data) | "Offline · showing data saved at 09:42. It may be out of date." Critical results: "Results since 09:42 are not shown." |
 | Patient not saved for offline use | Message + back | "This patient isn't saved on this phone. Connect to open the chart." |
 | Permission denied (whole chart) | Banner only + message | "You don't have access to this patient's chart. Ask your clinic admin if you need it." |
-| Permission denied (one section) | Section hidden (not shown as an error), except safety: see Handoffs | — |
+| Permission denied (one section) | TASK-0057: section head stays + one grey line, no Try again (a missing section reads as "nothing recorded"). REST 403 or FHIR "Privileges required"; a 401 is a sign-in problem and keeps the normal error. Safety strip, all reads refused: one info row | "Not available for your role." · strip: "Allergies and alerts are not available for your role. Ask a clinician if you need them." |
 | Deceased patient | Banner badge "Deceased" + date (neutral `AlertBadge`), actions limited | — |
 
 ## Accessibility
@@ -121,7 +121,7 @@ offline note + Save disabled; 403 "You don't have access to record … Ask your 
 | Notes (new section, after immunizations) | Tap a note; "All N notes" / "Open notes" → Notes tab | Newest first, first 5 (`summaryEditing.notesShown`); row = date · author + preview (Assessment first for clinician notes). Reader sheet shows the full note; structured notes by section heading. | read only | 1 to read |
 
 States per section: loading skeleton, error + Try again, empty with the Add action, offline "Saved at" stamp, 403 on read =
-section hidden. Region order is now: safety, medicines, vitals, problems, immunizations, notes, contact.
+"Not available for your role." (TASK-0057; was: section hidden). Region order is now: safety, medicines, vitals, problems, immunizations, notes, contact.
 Config: `summaryEditing.*` (concept class, allergen/reaction/severity concepts, "Other" concept, vaccine concept reference,
 notes shown). Components: `allergy-sheet`, `diagnoses-sheet`, `immunizations-section`, `notes-timeline-section`,
 `medications-section` (stop/add), `edit-common` (save errors). Shared resource for TASK-0023: `resources/conditions.resource.ts`

@@ -17,7 +17,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { AxeBuilder, REST, expect, test, type Page } from '../fixtures';
+import { AxeBuilder, REST, expect, isChartWrite, test, type Page } from '../fixtures';
 import { patientsWithActiveVisit } from '../data';
 
 const MIN = 48;
@@ -345,6 +345,11 @@ test.describe('phone screens @screens', () => {
     const forms = (await (await api.get(`${REST}/form?q=Mental%20Health%20Assessment&v=custom:(uuid,published,retired)`)).json()).results ?? [];
     auditForm = forms.find((f: { published: boolean; retired: boolean }) => f.published && !f.retired)?.uuid;
     auditWard = ((await (await api.get(`${REST}/admissionLocation?v=custom:(ward:(uuid))`)).json()).results ?? [])[0]?.ward?.uuid;
+  });
+
+  // Read only for real: any chart write a screen fires is aborted in the browser (still counted by app.writes).
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/ws/**', (route) => (isChartWrite(route.request()) ? route.abort('failed') : route.continue()));
   });
 
   for (const s of SCREENS) {

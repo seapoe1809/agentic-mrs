@@ -235,4 +235,65 @@
                              constraintName="agenticmrs_med_review_item_voided_by_fk"
                              referencedTableName="users" referencedColumnNames="user_id"/>
   </changeSet>
+
+  <!-- TASK-0065 (1.3.0): order acknowledgement (PERSONAS.md §7, order.acknowledge). Additive, idempotent; orders untouched. -->
+  <changeSet id="agenticmrsepisodes-20261218-9-create-order-ack" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_order_ack"/></not>
+    </preConditions>
+    <comment>Who acknowledged which order, in which scope (nurse / pharmacist / lab / clerk), when, with an optional note. The order row is never changed. active_key = TRUE on the active row, NULL once voided (undo). Classification: PHI.</comment>
+    <createTable tableName="agenticmrs_order_ack">
+      <column name="order_ack_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_order_ack_uuid"/></column>
+      <column name="order_id" type="int"><constraints nullable="false"/></column>
+      <column name="acknowledged_by" type="int"><constraints nullable="false"/></column>
+      <column name="provider_id" type="int"/>
+      <column name="scope" type="varchar(20)"><constraints nullable="false"/></column>
+      <column name="date_acknowledged" type="datetime"><constraints nullable="false"/></column>
+      <column name="note" type="varchar(1024)"/>
+      <column name="active_key" type="boolean"/>
+      <column name="creator" type="int"><constraints nullable="false"/></column>
+      <column name="date_created" type="datetime"><constraints nullable="false"/></column>
+      <column name="changed_by" type="int"/>
+      <column name="date_changed" type="datetime"/>
+      <column name="voided" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <column name="voided_by" type="int"/>
+      <column name="date_voided" type="datetime"/>
+      <column name="void_reason" type="varchar(255)"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261218-10-order-ack-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_order_ack" indexName="agenticmrs_order_ack_active"/></not>
+    </preConditions>
+    <comment>One ACTIVE row per (order, user, scope): voided rows have active_key NULL, and NULLs never collide in a unique index, so undo history is kept. Pending-list lookup by (order, scope); FKs to core tables (referenced only, not altered).</comment>
+    <addUniqueConstraint tableName="agenticmrs_order_ack" columnNames="order_id, acknowledged_by, scope, active_key"
+                         constraintName="agenticmrs_order_ack_active"/>
+    <createIndex tableName="agenticmrs_order_ack" indexName="agenticmrs_order_ack_order_scope_idx">
+      <column name="order_id"/>
+      <column name="scope"/>
+      <column name="voided"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_order_ack" baseColumnNames="order_id"
+                             constraintName="agenticmrs_order_ack_order_fk"
+                             referencedTableName="orders" referencedColumnNames="order_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_order_ack" baseColumnNames="acknowledged_by"
+                             constraintName="agenticmrs_order_ack_user_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_order_ack" baseColumnNames="provider_id"
+                             constraintName="agenticmrs_order_ack_provider_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_order_ack" baseColumnNames="creator"
+                             constraintName="agenticmrs_order_ack_creator_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_order_ack" baseColumnNames="changed_by"
+                             constraintName="agenticmrs_order_ack_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_order_ack" baseColumnNames="voided_by"
+                             constraintName="agenticmrs_order_ack_voided_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
 </databaseChangeLog>

@@ -32,6 +32,7 @@ import { EARLY_TTL_MS, fetchClaimingEarly, resetEarlyForTests, startEarly, takeE
 import { useVitalsHistory, vitalsHistoryUrl } from './resources/vitals-history.resource';
 import { LATER_AFTER_MS, SECONDARY_AFTER_MS, safetyReadsToStart, stepOneReadsToStart, useSummaryLoadSteps } from './patient-summary/summary-load-phase';
 import { patientQueueEntriesUrl } from './resources/queue.resource';
+import { criticalAcksUrl } from './resources/results.resource';
 import { VitalsHistoryView, type VitalsHistoryViewProps } from './chart/vitals-history.component';
 import type { VitalsConceptConfig } from './config-schema';
 import { ScreenFallbackShell } from './shell/screen-frame.component';
@@ -186,11 +187,14 @@ describe('summary open on a long history: order and dedupe', () => {
     const uuid = 'p-order-1';
     const cfg = testConfig();
     renderSummary(uuid);
+    // BUG-0105: the Patient read first (in-app open); CritK / BUG-0106: the critical-result acks after the medicines
     const safety = [
+      `/ws/fhir2/R4/Patient/${uuid}`,
       allergiesUrl(uuid),
       allergyStatusUrl(uuid),
       criticalResultsUrl(uuid, cfg.criticalResultsLookbackCount),
       activeMedicationsUrl(uuid),
+      criticalAcksUrl(uuid, cfg.criticalAck?.path)!,
       patientFlagsUrl(uuid),
       latestVitalsUrl(uuid, cfg.vitals)!,
       conditionListUrl(uuid),
@@ -208,7 +212,9 @@ describe('summary open on a long history: order and dedupe', () => {
     const cfg = testConfig();
     mockUseConfig.mockReturnValue(cfg);
     mockUsePatient.mockReturnValue({ patient: { ...fakePatient, id: uuid }, isLoading: false, error: null, patientUuid: uuid });
-    const safety = safetyReadsToStart(uuid, cfg, () => true);
+    // step 1 = the 8 safety reads with the critical-result acks after the medicines (CritK), minus the queue read
+    const safety = stepOneReadsToStart(uuid, cfg, () => true).slice(0, -1);
+    expect(safety).toHaveLength(safetyReadsToStart(uuid, cfg, () => true).length + 1);
     // one app-wide SWR provider, as in the app; Suspense swaps the loading shell for the summary when the chunk arrives
     let chunkArrived: () => void = () => undefined;
     function Route() {

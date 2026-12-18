@@ -8,7 +8,7 @@
 import React from 'react';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
-import { httpStatus, serverMessage } from '../utils/errors';
+import { isPermissionDenied, serverMessage } from '../utils/errors';
 import { isSaveConflict } from '../utils/client-uuid';
 
 // Shared bits of the summary editing sheets (TASK-0022): the same save-error and offline copy everywhere
@@ -25,7 +25,8 @@ export function toSaveError(e: unknown): SaveError {
   if (isSaveConflict(e)) {
     return { kind: 'conflict' };
   }
-  return httpStatus(e) === 403 ? { kind: 'forbidden' } : { kind: 'failed', detail: serverMessage(e) };
+  // TASK-0057: a REST 403 or FHIR "Privileges required" = forbidden; a 401 (sign-in ended) stays "failed, try again"
+  return isPermissionDenied(e) ? { kind: 'forbidden' } : { kind: 'failed', detail: serverMessage(e) };
 }
 
 /** "X not saved …" alert inside a sheet. `what` is the thing, e.g. "Allergy", "Immunization". */

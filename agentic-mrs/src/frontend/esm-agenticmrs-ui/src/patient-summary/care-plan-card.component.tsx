@@ -153,6 +153,8 @@ export default function CarePlanCard({
         onClose={() => setAddingPlan(false)}
         types={types}
         activePlans={plans.data?.filter((x) => x.active)}
+        // BUG-0104: a plan with the uuid this sheet holds is its own lost-reply save, not "already active"
+        pendingUuid={(programUuid) => planIds.peek(programUuid)}
         online={online}
         onSave={async (d) => {
           // BUG-0018: re-read the patient's plans right before the POST; an active plan of this type = nothing written

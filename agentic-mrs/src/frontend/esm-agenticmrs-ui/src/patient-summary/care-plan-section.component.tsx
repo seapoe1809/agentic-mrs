@@ -315,6 +315,7 @@ export function AddCarePlanSheet({
   onClose,
   types,
   activePlans,
+  pendingUuid,
   online,
   onSave,
 }: {
@@ -323,6 +324,12 @@ export function AddCarePlanSheet({
   types: TrackedResult<Array<CarePlanType>>;
   /** BUG-0018: the patient's active plans, so a type that is already active is marked and cannot be saved again. */
   activePlans?: Array<CarePlan>;
+  /**
+   * BUG-0104 (TASK-0052): the client uuid this sheet holds for a plan type, if a try was made. An active plan with that
+   * uuid is this sheet's own save whose reply was lost, not another plan: it does not block Save (the next tap reads it
+   * back: "Saved. It reached the server the first time.").
+   */
+  pendingUuid?: (programUuid: string) => string | undefined;
   online: boolean;
   /** The caller re-checks the server right before the POST and throws EnrollmentConflictError if that type is active. */
   onSave: (d: CarePlanDraft) => Promise<void>;
@@ -344,7 +351,8 @@ export function AddCarePlanSheet({
     }
   }, [open]);
   const future = date > todayIso();
-  const activeOf = (uuid?: string) => (activePlans ?? []).find((x) => x.active && x.programUuid === uuid);
+  const activeOf = (uuid?: string) =>
+    (activePlans ?? []).find((x) => x.active && x.programUuid === uuid && !(pendingUuid && x.uuid === pendingUuid(x.programUuid)));
   const pickedActive = activeOf(programUuid);
   const busy = useRef(false);
   const save = async () => {

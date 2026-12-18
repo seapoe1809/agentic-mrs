@@ -11,7 +11,7 @@ import { useSWRConfig, unstable_serialize } from 'swr';
 import { useConfig } from '@openmrs/esm-framework';
 import type { AgenticConfig } from '../config-schema';
 import { holdEarly } from '../resources/early-fetch';
-import { stepOneReadsToStart, swrCold } from '../patient-summary/summary-load-phase';
+import { stepOneFetch, stepOneReadsToStart, swrCold } from '../patient-summary/summary-load-phase';
 import { preloadSummarySheet, summaryOpenOf } from '../patient-summary/summary-sheets';
 import { useTranslation } from '../utils/i18n';
 import { usePatient } from '../utils/server-text';
@@ -32,7 +32,8 @@ export function routeTitle(pathname: string, t: T): string {
       [/^summary$/, () => t('patientSummary', 'Patient summary')],
       [/^vitals\/history$/, () => t('vitalsHistory', 'Vitals history')],
       [/^vitals$/, () => t('recordVitals', 'Record vitals')],
-      [/^notes\/new$/, () => t('newVisitNote', 'New visit note')],
+      // BUG-0171: the note's own title follows the persona's note type; while it loads, the neutral name
+      [/^notes\/new$/, () => t('newNote', 'New note')],
       [/^notes$/, () => t('visitNotes', 'Visit notes')],
       [/^results$/, () => t('tabResults', 'Results')],
       [/^orders\/new$/, () => t('newOrder', 'New order')],
@@ -86,7 +87,8 @@ function useEarlySafetyReads(patientUuid: string | undefined) {
     }
     // cold = no data and not already in flight (the banner above reads allergies for its chip: not asked twice)
     // BUG-0093: then the dock's queue read (step 1)
-    const { release } = holdEarly(stepOneReadsToStart(patientUuid, config, swrCold(cache, unstable_serialize)));
+    // BUG-0106 remainder: on a slow HTTP/2 line the non-strip reads leave a moment after the strip's (stepOneFetch)
+    const { release } = holdEarly(stepOneReadsToStart(patientUuid, config, swrCold(cache, unstable_serialize)), stepOneFetch(patientUuid, config));
     return release;
     // once per patient summary open; the config / cache objects don't change what is sent
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -1,0 +1,194 @@
+{
+  "version": 1,
+  "status": "draft",
+  "id": "clerk",
+  "label": "Clerk (registration / front desk)",
+  "summary": "Registration, demographics, visits, queues, appointments, billing, scanning records, admin notes, acknowledging referral / follow-up orders to book them.",
+  "roles": [
+    "Organizational: Registration Clerk"
+  ],
+  "roles_note": "Acknowledge order is off for the clerk until a ReferralOrder order type exists and the server filters the clerk scope without core Get Orders (TASK-0065 handoff; derived.review_flags).",
+  "show": {
+    "patient.register": 1,
+    "patient.edit": 1,
+    "visit.start": 1,
+    "visit.end": 1,
+    "queue.add": 1,
+    "queue.callIn": 1,
+    "queue.callNext": 1,
+    "queue.done": 1,
+    "allergy.add": 0,
+    "diagnosis.add": 0,
+    "immunization.add": 0,
+    "medicine.add": 0,
+    "medicine.stop": 0,
+    "contact.edit": 1,
+    "record.add": 1,
+    "record.delete": 0,
+    "vitals.record": 0,
+    "vitals.save": 0,
+    "note.write": 1,
+    "note.save": 1,
+    "note.aiDraft": 0,
+    "note.dictate": 0,
+    "order.new": 0,
+    "order.sign": 0,
+    "order.stop": 0,
+    "appointment.book": 1,
+    "appointment.checkIn": 1,
+    "checkout.takePayment": 1,
+    "checkout.addItem": 1,
+    "message.new": 1,
+    "message.send": 1,
+    "assistant.open": 1,
+    "assistant.voice": 1,
+    "program.enrol": 0,
+    "program.complete": 0,
+    "program.changeState": 0,
+    "lab.start": 0,
+    "lab.decline": 0,
+    "lab.enterResults": 0,
+    "allergy.edit": 0,
+    "allergy.delete": 0,
+    "condition.edit": 0,
+    "condition.delete": 0,
+    "form.fill": 0,
+    "dispense.dispense": 0,
+    "dispense.pause": 0,
+    "dispense.close": 0,
+    "dispense.substitute": 0,
+    "ward.admit": 0,
+    "ward.transfer": 0,
+    "ward.discharge": 0,
+    "patient.photo": 1,
+    "pcp.edit": 1,
+    "proxy.edit": 0,
+    "careTeam.add": 0,
+    "family.link": 1,
+    "family.unlink": 0,
+    "episode.start": 0,
+    "episode.end": 0,
+    "carePlan.add": 0,
+    "carePlan.aiSummary": 0,
+    "vitals.addMetric": 0,
+    "result.add": 0,
+    "location.add": 0,
+    "queue.create": 0,
+    "queue.edit": 0,
+    "queue.retire": 0,
+    "referral.save": 0,
+    "order.acknowledge": 0
+  },
+  "proposed_show": {
+    "order.complete": 0,
+    "medicine.administer": 0,
+    "order.submitForCosign": 0,
+    "order.cosign": 0,
+    "nav.cosignInbox": 0,
+    "supervisor.select": 0,
+    "consult.request": 0,
+    "consult.respond": 0
+  },
+  "order_policy": {
+    "sign": "none",
+    "order_types": [],
+    "can_cosign_for": [],
+    "requires_supervisor": false
+  },
+  "note_policy": {
+    "note_types": [
+      "admin"
+    ],
+    "visit_diagnoses": false
+  },
+  "acknowledge_scope": [
+    "referral and follow-up orders (acknowledge = ready to book / booked)"
+  ],
+  "acknowledge_scope_keys": [
+    "clerk"
+  ],
+  "privileges": {
+    "note": "Derived from buttons.json and proposed-buttons.json for the buttons this persona shows. Display config only: roles and privileges are set on the server by an admin, never by this file.",
+    "for_shown_buttons": [
+      "Add Encounters",
+      "Add Observations",
+      "Add Patients",
+      "Add Relationships",
+      "Add Visits",
+      "Create Attachments",
+      "Edit People",
+      "Edit Visits",
+      "Manage Appointments",
+      "Manage Cashier Bills",
+      "Manage Queue Entries"
+    ],
+    "alternatives": {
+      "appointment.book": [
+        [
+          "Manage Appointments"
+        ],
+        [
+          "Manage Own Appointments"
+        ]
+      ],
+      "appointment.checkIn": [
+        [
+          "Manage Appointments"
+        ],
+        [
+          "Manage Own Appointments"
+        ]
+      ]
+    },
+    "for_proposed_buttons": [],
+    "baseline_read": [
+      "Get Patients",
+      "Get People",
+      "Get Visits",
+      "Get Encounters",
+      "Get Observations",
+      "Get Orders",
+      "Get Allergies",
+      "Get Conditions",
+      "Get Concepts",
+      "Get Locations",
+      "Get Providers",
+      "Get Patient Programs",
+      "Get Relationships"
+    ],
+    "must_not_have": [
+      "Add Orders"
+    ]
+  },
+  "derived": {
+    "note": "Regenerate when buttons.json changes. Catalogue actions this persona sees because their gated_by switch is 1. Catalogue actions with no gated_by are seen by everyone.",
+    "catalogue_via_gates": [
+      "guardian.phone",
+      "guardian.consent",
+      "note.move",
+      "queue.sendTo",
+      "queue.undoSend",
+      "assistant.send",
+      "assistant.openPatient",
+      "assistant.searchByPhone",
+      "assistant.openScreen",
+      "assistant.showTasks",
+      "assistant.openCheckout",
+      "assistant.draftNote",
+      "assistant.draftClinicalNote",
+      "assistant.startVisit",
+      "assistant.endVisit",
+      "assistant.addToQueue",
+      "assistant.queueTransition",
+      "assistant.checkInAppointment",
+      "assistant.bookAppointment",
+      "assistant.reviewLabs",
+      "assistant.sendMessage"
+    ],
+    "review_flags": [
+      "note.save writes visit diagnoses. For the clerk, New note must offer the 'admin' note type only and hide the diagnoses part.",
+      "note.move is gated_by note.write, so the clerk would see Move note. Decide if that is wanted; if not, give note.move its own switch.",
+      "order.acknowledge = 0 for now (orchestrator, SEC-REVIEW-2026-12-18 R1): hidden until a ReferralOrder order type exists and the server filters the clerk scope without core Get Orders (TASK-0065 handoff). acknowledge_scope_keys keeps 'clerk' so it can be switched on with a 1 here."
+    ]
+  }
+}

@@ -10,7 +10,8 @@ import dayjs from 'dayjs';
 import { useTranslation } from '../utils/i18n';
 import { AlertBadge } from '../components/alert.component';
 import { alertLevelForFlag, flagLevel, useFlagWord, type FlagLevel } from '../components/clinical-value.component';
-import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { EmptyNote, Section, SectionError, SectionNoAccess, SectionSkeleton } from '../components/section.component';
+import { isPermissionDenied } from '../utils/errors';
 import { Sparkline } from '../kit/charts.component';
 import { Button, Tile, kitStyles } from '../kit/primitives.component';
 import type { VitalKey, VitalsSummary } from '../resources/patient-summary.resource';
@@ -77,7 +78,9 @@ export default function VitalsSection({ result, criticalCodes, staleHours, unitL
     </Button>
   ) : undefined;
   let action: React.ReactNode;
-  if (error) {
+  if (error && isPermissionDenied(error)) {
+    content = <SectionNoAccess />; // TASK-0057: refused for this role, not a load error
+  } else if (error) {
     content = <SectionError message={t('vitalsFailed', "Vitals didn't load. Try again.")} onRetry={retry} />;
   } else if (isLoading || !data) {
     content = <SectionSkeleton label={t('loadingVitals', 'Loading vitals')} />;

@@ -60,6 +60,23 @@
     <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
   </bean>
 
+  <!-- TASK-0065: order acknowledgement (PERSONAS.md §7) -->
+  <bean id="agenticmrsepisodes.OrderAckDao" class="org.openmrs.module.agenticmrsepisodes.api.db.OrderAckDao">
+    <property name="sessionFactory" ref="dbSessionFactory"/>
+  </bean>
+
+  <bean id="agenticmrsepisodes.OrderAckService"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+    <property name="target">
+      <bean class="org.openmrs.module.agenticmrsepisodes.api.impl.OrderAckServiceImpl">
+        <property name="dao" ref="agenticmrsepisodes.OrderAckDao"/>
+      </bean>
+    </property>
+    <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
+    <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
+  </bean>
+
   <!-- BUG-0017/0018: one open enrollment per patient for the programs in GP agenticmrsepisodes.singleOpenProgramUuids.
        Picked up by core validation (HandlerUtil finds every Validator bean whose @Handler supports PatientProgram). -->
   <bean id="agenticmrsepisodes.SingleOpenEnrollmentValidator"
@@ -93,6 +110,15 @@
       <list>
         <value>org.openmrs.module.agenticmrsepisodes.api.MedReviewService</value>
         <ref bean="agenticmrsepisodes.MedReviewService"/>
+      </list>
+    </property>
+  </bean>
+
+  <bean parent="serviceContext">
+    <property name="moduleService">
+      <list>
+        <value>org.openmrs.module.agenticmrsepisodes.api.OrderAckService</value>
+        <ref bean="agenticmrsepisodes.OrderAckService"/>
       </list>
     </property>
   </bean>

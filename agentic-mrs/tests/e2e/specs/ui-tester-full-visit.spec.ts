@@ -47,7 +47,7 @@ const MIN = 48;
 const THUMB_TOP = 0.4; // thumb zone = lower 60 % of the viewport
 const TTI_TARGET = 1000; // plan.md Phase 4 perf budget "screen < 1 s on mid-range Android"
 const CPU = Number(process.env.FV_CPU ?? '4');
-const PREFIX = 'Zzfv';
+const PREFIX = process.env.FV_PREFIX ?? 'Zzfv'; // parallel lanes: own prefix (TASK-0057 re-run: Zzps)
 
 interface Cfg {
   w: number;
@@ -551,18 +551,41 @@ test.describe('TASK-0050 one-handed full visit @full-visit', () => {
           await expect(safety).toBeVisible();
           row.notes.push(`safety strip on arrival: ${(await safety.innerText()).replace(/\s+/g, ' ').slice(0, 120)}`);
         });
-        await step(rows, fd, '03', 'start visit', 2, async (row) => {
-          const { page } = fd;
-          row.notes.push(`dock: ${(await fd.dockLabels()).join(' | ')}`);
-          await fd.tap(fd.dock().getByRole('button', { name: 'Start visit', exact: true }), 'Start visit (dock)', true);
-          const dlg = page.getByRole('dialog', { name: 'Start a visit?' });
-          await expect(dlg).toBeVisible();
-          await audit(fd, '03a-start-visit-sheet');
-          await fd.timed('confirm -> visit started', () => fd.tap(dlg.getByRole('button', { name: 'Start visit' }), 'Start visit (sheet)', true), page.getByRole('button', { name: 'Finish visit' }));
-          const v = (await (await api.get(`${REST}/visit?patient=${patient}&includeInactive=false&v=custom:(uuid,visitType:(display))`)).json()).results;
-          expect(v.length, 'one active visit').toBe(1);
-          row.notes.push(`visit ${v[0].visitType.display}`);
-        });
+        // TASK-0057 re-run: env FV_ADMIN_FALLBACK=1 = when a persona's save is refused upstream (03 start visit, 12 lab
+        // result), admin REST does that part (03) or the journey goes on (12), so the later personas are still measured.
+        // The refused step keeps its failure row.
+        const FALLBACK = process.env.FV_ADMIN_FALLBACK === '1';
+        const tolerate = async (fn: () => Promise<void>, fallback: () => Promise<void>) => {
+          try {
+            await fn();
+          } catch (e) {
+            if (!FALLBACK) throw e;
+            test.info().annotations.push({ type: 'admin-fallback', description: (e as Error).message.split('\n')[0].slice(0, 200) });
+            await fallback();
+          }
+        };
+        await tolerate(
+          () =>
+            step(rows, fd, '03', 'start visit', 2, async (row) => {
+              const { page } = fd;
+              row.notes.push(`dock: ${(await fd.dockLabels()).join(' | ')}`);
+              await fd.tap(fd.dock().getByRole('button', { name: 'Start visit', exact: true }), 'Start visit (dock)', true);
+              const dlg = page.getByRole('dialog', { name: 'Start a visit?' });
+              await expect(dlg).toBeVisible();
+              await audit(fd, '03a-start-visit-sheet');
+              await fd.timed('confirm -> visit started', () => fd.tap(dlg.getByRole('button', { name: 'Start visit' }), 'Start visit (sheet)', true), page.getByRole('button', { name: 'Finish visit' }));
+              const v = (await (await api.get(`${REST}/visit?patient=${patient}&includeInactive=false&v=custom:(uuid,visitType:(display))`)).json()).results;
+              expect(v.length, 'one active visit').toBe(1);
+              row.notes.push(`visit ${v[0].visitType.display}`);
+            }),
+          async () => {
+            const v = await api.post(`${REST}/visit`, { data: { patient, visitType: '7b0f5697-27e3-40c4-8bae-f4049abfb4ed', location: LOCATION, startDatetime: new Date(Date.now() - 60_000).toISOString().replace('Z', '+0000') } });
+            console.log(`FV admin fallback: visit by admin ${v.status()}`);
+            await fd.page.reload();
+            await expect(fd.page.getByRole('heading', { name, level: 2 })).toBeVisible({ timeout: 30_000 });
+            await fd.dock().getByRole('button', { name: 'Add to queue', exact: true }).waitFor({ timeout: 30_000 });
+          },
+        );
         await step(rows, fd, '04', 'add to queue', 2, async (row) => {
           const { page } = fd;
           row.notes.push(`dock: ${(await fd.dockLabels()).join(' | ')}`);
@@ -764,7 +787,7 @@ test.describe('TASK-0050 one-handed full visit @full-visit', () => {
 
         // ---- lab tech ----
         const lt = await open('labtech', 'persona-labtech', '00d');
-        await step(rows, lt, '12', 'lab result (labtech)', 4, async (row) => {
+        await tolerate(() => step(rows, lt, '12', 'lab result (labtech)', 4, async (row) => {
           const { page } = lt;
           if (!/\/lab$/.test(page.url())) {
             await lt.timed(
@@ -795,10 +818,12 @@ test.describe('TASK-0050 one-handed full visit @full-visit', () => {
           await audit(lt, '12c-lab-results-sheet');
           await lt.timed('Save results', () => lt.tap(rs.getByRole('button', { name: 'Save results' }), 'Save results', true), page.getByText('Results saved.', { exact: true }));
           await audit(lt, '12d-lab-saved');
+        }), async () => {
+          console.log('FV admin fallback: lab result refused, journey continues (13 is expected to fail)');
         });
 
         // ---- physician again ----
-        await step(rows, dr, '13', 'result in chart', 1, async (row) => {
+        await tolerate(() => step(rows, dr, '13', 'result in chart', 1, async (row) => {
           const { page } = dr;
           const flag = page.getByRole('button', { name: new RegExp(`^High\\. Show ${WBC} trend$`) }).first();
           // sample the screen every 100 ms from the tap until the row shows (or 10 s): did it ever say "No lab results"?
@@ -837,6 +862,9 @@ test.describe('TASK-0050 one-handed full visit @full-visit', () => {
           const latest = await page.getByRole('region', { name: 'Latest labs' }).innerText();
           row.notes.push(`summary Latest labs: ${latest.replace(/\s+/g, ' ').slice(0, 100)}`);
           expect.soft(latest, 'summary Latest labs shows the WBC result').toMatch(/12\.5/);
+        }), async () => {
+          await dr.app.goto(at('/summary'));
+          await expect(dr.page.getByRole('heading', { name, level: 2 })).toBeVisible({ timeout: 30_000 });
         });
         await step(rows, dr, '14', 'patient paper (visit summary + prescription)', 3, async (row) => {
           const { page } = dr;

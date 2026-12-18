@@ -17,7 +17,8 @@ import { dosingLine } from '../resources/orders.resource';
 import { useShowButton } from '../shell/buttons';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { Button } from '../kit/primitives.component';
-import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { EmptyNote, Section, SectionError, SectionNoAccess, SectionSkeleton } from '../components/section.component';
+import { isPermissionDenied } from '../utils/errors';
 import { breakAtSlash, Field, List, ListRow } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
 import { kitStyles } from '../kit/primitives.component';
@@ -247,7 +248,9 @@ export default function MedicationsSection({ result, patientUuid, chartBasePath,
   const title = t('activeMedicines', 'Active medicines');
   let content: React.ReactNode;
   let bare = false;
-  if (error) {
+  if (error && isPermissionDenied(error)) {
+    content = <SectionNoAccess />; // TASK-0057: refused for this role, not a load error
+  } else if (error) {
     content = <SectionError message={t('medicinesFailed', "Medicines didn't load. Try again.")} onRetry={retry} />;
   } else if (isLoading || !data) {
     content = <SectionSkeleton label={t('loadingMedicines', 'Loading medicines')} />;

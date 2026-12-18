@@ -24,6 +24,7 @@ import { httpStatus } from '../utils/errors';
 import { isSaveConflict } from '../utils/client-uuid';
 import { formatClinicalDateTime } from '../utils/format';
 import { useShowButton } from '../shell/buttons';
+import { usePersonaPolicy } from '../shell/persona-policy';
 import { useLatestMedReview } from '../resources/med-review.resource';
 import type { VisitStartProps } from './visit-start';
 
@@ -147,6 +148,8 @@ export function StartVisitSheet({
       onClose={onClose}
       kicker={patientName}
       title={title}
+      // BUG-0191: opened before the visit types: one height until they land
+      ready={Boolean(visitTypes.data || visitTypes.error)}
       footer={
         <>
           <Button onClick={onClose} disabled={busy}>
@@ -221,6 +224,10 @@ export function EndVisitSheet({
   const review = useLatestMedReview(open ? patientUuid : '');
   const reviewMissing = Boolean(review.error && httpStatus(review.error) === 404);
   const mutateQueue = useRefreshQueue();
+  // TASK-0062: no "Prescribe" link for a persona without order entry (sign = none), no "Add in note" for diagnoses when
+  // its notes carry no visit diagnoses; the row still says whether the visit has them
+  const show = useShowButton();
+  const policy = usePersonaPolicy();
   useEffect(() => {
     if (open) {
       setError(null);
@@ -262,7 +269,7 @@ export function EndVisitSheet({
     onClose();
     navigate(path);
   };
-  const items: Array<{ id: string; label: string; done?: boolean; doneText?: string; action: string; path: string }> = [
+  const items: Array<{ id: string; label: string; done?: boolean; doneText?: string; action: string; path?: string }> = [
     {
       id: 'note',
       label: t('finishNote', 'Note'),
@@ -277,7 +284,7 @@ export function EndVisitSheet({
       done: c ? c.diagnoses > 0 : undefined,
       doneText: t('finishRecordedN', '{{n}} recorded', { n: c?.diagnoses ?? 0 }),
       action: t('finishAddDiagnoses', 'Add in note'),
-      path: `${base}/notes/new`,
+      path: policy.visitDiagnoses ? `${base}/notes/new` : undefined,
     },
     {
       id: 'followup',
@@ -293,7 +300,7 @@ export function EndVisitSheet({
       done: c ? c.prescriptions > 0 : undefined,
       doneText: t('finishMedsN', '{{n}} medicines', { n: c?.prescriptions ?? 0 }),
       action: t('finishPrescribe', 'Prescribe'),
-      path: `${base}/orders/new`,
+      path: show('order.new') ? `${base}/orders/new` : undefined,
     },
     ...(reviewMissing || (review.error && httpStatus(review.error) !== 403)
       ? []
@@ -309,12 +316,18 @@ export function EndVisitSheet({
         ]),
   ];
   const missing = items.filter((i) => i.done === false).length;
+  // BUG-0161 (2026-12-18d): every row knows its answer, or a read failed (its row then says so)
+  const checklistKnown = items.every((i) => i.done !== undefined) || Boolean(checklist.error || appointments.error || review.error);
+  // BUG-0161: the line under the list: the reminder when something is missing, "All done" when every row is done
+  const hint = missing ? 'skip' : items.every((i) => i.done === true) ? 'done' : null;
   return (
     <Sheet
       open={open}
       onClose={onClose}
       kicker={patientName}
       title={t('finishVisitTitle', 'Finish visit')}
+      // BUG-0161: while the checklist is checking, one height (an answered row that wraps no longer grows the sheet)
+      ready={checklistKnown}
       footer={
         <>
           <Button variant="danger" onClick={end} disabled={busy || !online} data-testid="finish-visit">
@@ -345,29 +358,55 @@ export function EndVisitSheet({
             ) : (
               <>
                 <AlertBadge level="neutral">{t('finishNotYet', 'Not yet')}</AlertBadge>
-                <Button variant="ghost" size="sm" onClick={() => go(i.path)} aria-label={`${i.action}: ${i.label}`}>
-                  {i.action}
-                </Button>
+                {i.path ? (
+                  <Button variant="ghost" size="sm" onClick={() => go(i.path!)} aria-label={`${i.action}: ${i.label}`}>
+                    {i.action}
+                  </Button>
+                ) : null}
               </>
             )}
           </li>
         ))}
       </ul>
       {visitUuid && patientUuid ? (
-        <Suspense fallback={null}>
-          <div data-testid="finish-visit-summary">
+        // BUG-0161: while its code downloads, the same button (disabled) holds its place, so the sheet does not grow
+        <div data-testid="finish-visit-summary">
+          <Suspense
+            fallback={
+              <Button size="sm" variant="secondary" disabled data-testid="finish-visit-summary-wait">
+                {t('finishPrintSummary', 'Print visit summary')}
+              </Button>
+            }
+          >
             <VisitSummaryButton patientUuid={patientUuid} visitUuid={visitUuid} label={t('finishPrintSummary', 'Print visit summary')} />
-          </div>
-        </Suspense>
+          </Suspense>
+        </div>
       ) : null}
-      {missing ? (
-        <p className={kitStyles.small} data-testid="finish-skip">
-          {t('finishSkipOk', 'You can finish without these. They are reminders, not rules.')}
-        </p>
-      ) : null}
+      <FinishHint show={hint} />
       {!online ? <Alert level="info" role="status" title={t('offlineEndVisit', 'Offline. Connect to end the visit.')} /> : null}
       {error ? <Alert level="critical" role="alert" title={errText(error, 'end')} /> : null}
     </Sheet>
+  );
+}
+
+/**
+ * BUG-0161: the line under the Finish visit checklist. Its space is there from the first frame: both texts sit in the
+ * same grid cell and the taller one sets the height, so the sheet does not grow (or shrink) when the checklist answers.
+ * `skip` (something missing): "You can finish without these…"; `done` (every row done): "All done…"; null (still
+ * checking, or not checked): the space only.
+ */
+export function FinishHint({ show }: { show: 'skip' | 'done' | null }) {
+  const { t } = useTranslation();
+  const cell = (on: boolean): React.CSSProperties => ({ gridArea: '1 / 1', margin: 0, visibility: on ? 'visible' : 'hidden' });
+  return (
+    <div style={{ display: 'grid' }} data-testid="finish-hint">
+      <p className={kitStyles.small} style={cell(show === 'skip')} aria-hidden={show !== 'skip'} data-testid={show === 'skip' ? 'finish-skip' : undefined}>
+        {t('finishSkipOk', 'You can finish without these. They are reminders, not rules.')}
+      </p>
+      <p className={kitStyles.small} style={cell(show === 'done')} aria-hidden={show !== 'done'} data-testid={show === 'done' ? 'finish-all-done' : undefined}>
+        {t('finishAllDone', 'All done. You can finish the visit.')}
+      </p>
+    </div>
   );
 }
 

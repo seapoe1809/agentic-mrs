@@ -41,6 +41,51 @@ Button: "Add to queue", or "Start visit and add" when a visit is started in the 
 needed), then `POST /visit-queue-entry {visit:{uuid}, queueEntry:{status, priority, queue, patient, startedAt}}`.
 After it, the identity card shows a neutral badge "Waiting · Outpatient Triage".
 
+## Manage queues (TASK-0059, admin)
+**Purpose:** an admin adds, edits and retires queues on the phone, so a new clinic room needs no desktop. **Persona:**
+System Developer / Organizational: System Administrator (buttons `queue.create`, `queue.edit`, `queue.retire`, each
+needs the server privilege **Manage Queues**; hidden for everyone else). **Ways in:** "Manage queues" (ghost button
+under the Queue board), "Set up queues" (next action on the "No queues at this location" empty state), and menu item
+"Manage queues · Add, rename or retire queues". Route `/queue/manage`, back = Queue.
+
+**Screen:** sections by location (session location first, then A-Z), each row = queue name + "Service · description";
+tap a row = Edit sheet. FAB **Add queue** (thumb zone).
+
+**Add / Edit sheet:** Name (48 px field, hint 'As staff say it, for example "Triage" or "Eye clinic".') · Description
+(optional) · Service (choice rows from the queue module's service concept set, GP `queue.serviceConceptSetName`; no
+free-text uuids) · Location (the login-location dropdown, preset to the session location). Save is off until name,
+service and location are set (a line says which is missing) and, on edit, until something changed. Same name at the
+same location (case and spaces ignored): field error 'There is already a queue called "X" here. Use another name.'
+Buttons "Cancel" / "Add queue" or "Save changes". A sheet with typed text asks "Discard what you entered?" on close.
+Edit sheet ends with a danger **Retire queue…** button, apart from Save.
+
+**Retire confirm:** title "Retire {name}?", body "Staff will no longer see it in Add to queue, Send to or on the Queue
+board. Past visits keep their queue history." The phone counts open entries first; if any: warning "{n} patients are
+still in this queue. Send them on or mark them done first." and Retire stays off. Buttons "Keep queue" / "Retire queue".
+
+**Taps:** add a queue = 4 (Add queue, type name, pick service, Add queue; location preset). Rename = 3. Retire = 3
+(row, Retire queue…, Retire queue).
+
+**API (live 2026-12-18):** `POST /queue {uuid, name, description?, service, location}` (client uuid, ADR 0014: a lost
+reply reads `GET /queue/{uuid}` before Try again resends the same uuid); `POST /queue/{uuid} {name, description,
+service, location}`; `DELETE /queue/{uuid}?reason=…` (soft retire; a retry or read-back 404 = retired). After each
+write every queue list (`/queue?…`: board chips, Add to queue, Send to) revalidates, so the change shows with no reload.
+
+| State | Copy |
+|---|---|
+| Loading | skeleton "Loading queues" |
+| Empty | "No queues yet. Add one so staff can line patients up, for example Triage." + "Add the first queue" |
+| No access | "You don't have access to manage queues. Ask your system admin." |
+| List error | "Queues didn't load. Try again." + Try again |
+| No services set up | warning "No queue services are set up yet. Ask your system admin to add them (for example Triage, Consultation)." |
+| Save failed | critical "The queue wasn't saved. Check your connection and try again." (403: no-access line; conflict: copy guide 3.1) |
+| Retire failed | critical "The queue wasn't retired. Check your connection and try again." |
+| Offline | Add / Save / Retire off; info "Offline. Connect to add or change queues." |
+
+Components: `AppShell` (back + FAB), `Section`, `List`/`ListRow`, `Sheet`, `Field`, `ChoiceList`, `LocationPicker`,
+`Alert`, `EmptyLine`, `SectionError`, `useDiscardGuard`, `SaveErrorAlert`, `showToast` ("Eye clinic added. Staff can add
+patients to it now.", "Changes to … saved.", "… retired.").
+
 ## States
 | State | Copy |
 |---|---|

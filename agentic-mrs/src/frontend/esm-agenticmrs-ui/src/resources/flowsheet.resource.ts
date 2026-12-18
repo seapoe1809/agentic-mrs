@@ -719,12 +719,14 @@ export function summaryConcepts(config: FlowsheetConfig): Array<string> {
   return [...out];
 }
 
-export function useFlowsheetLatest(patientUuid: string | undefined, config: FlowsheetConfig) {
+/** The summary's flowsheet-tiles read (null = nothing to read). BUG-0140: also sent in the summary's step 1. */
+export function flowsheetLatestUrl(patientUuid: string | undefined, config: FlowsheetConfig): string | null {
   const codes = config.fallback ? [] : summaryConcepts(config);
-  return useTrackedSWR<Bundle<FhirObservation>, Array<FlowsheetTile>>(
-    patientUuid && codes.length
-      ? `${fhirBaseUrl}/Observation?patient=${patientUuid}&code=${codes.join(',')}&_sort=-date&_count=100&_summary=data`
-      : null,
-    (b) => mapFlowsheetLatest(b, config),
-  );
+  return patientUuid && codes.length
+    ? `${fhirBaseUrl}/Observation?patient=${patientUuid}&code=${codes.join(',')}&_sort=-date&_count=100&_summary=data`
+    : null;
+}
+
+export function useFlowsheetLatest(patientUuid: string | undefined, config: FlowsheetConfig) {
+  return useTrackedSWR<Bundle<FhirObservation>, Array<FlowsheetTile>>(flowsheetLatestUrl(patientUuid, config), (b) => mapFlowsheetLatest(b, config));
 }

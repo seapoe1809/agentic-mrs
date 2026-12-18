@@ -14,7 +14,11 @@ import { patientsWithActiveVisit } from '../data';
 
 const NO_APP = new Set(['noaccess']); // without 'Get Patients' (config access.requiredPrivileges) and no limited entry
 // TASK-0035 (L-12): limited mode (config access.limitedEntries) lands these on one screen instead of the no-access screen
-const LIMITED: Record<string, { path: string; heading: string }> = { pharmacist: { path: '/dispensing', heading: 'Dispensing' } };
+// TASK-0057 (roles v2, 2026-12-17): the lab tech is on Organizational: Lab Technician -> lab-only mode (/lab)
+const LIMITED: Record<string, { path: string; heading: string }> = {
+  pharmacist: { path: '/dispensing', heading: 'Dispensing' },
+  labtech: { path: '/lab', heading: 'Laboratory' },
+};
 
 for (const persona of PERSONAS) {
   test.describe(`persona ${persona.key} @persona`, () => {
@@ -38,9 +42,14 @@ for (const persona of PERSONAS) {
         await expect(page).toHaveURL(new RegExp(`/agenticmrs${limited.path}$`));
         await expect(page.getByRole('heading', { level: 1, name: limited.heading })).toBeVisible();
         // the server decides: rows (status chips) or the plain access message, never "didn't load"
-        await expect(
-          page.getByText("You don't have access to prescriptions.").or(page.getByRole('group', { name: 'Prescription status' })),
-        ).toBeVisible({ timeout: 20_000 });
+        if (persona.key === 'pharmacist') {
+          await expect(
+            page.getByText("You don't have access to prescriptions.").or(page.getByRole('group', { name: 'Prescription status' })),
+          ).toBeVisible({ timeout: 20_000 });
+        } else {
+          await app.settle();
+          await page.waitForTimeout(1500);
+        }
         row.result = `limited: ${limited.path}`;
         row.accessMessages = await page.getByText(/You don't have access to/).allTextContents();
         recordPersonaResult(row);
