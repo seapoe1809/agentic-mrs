@@ -308,7 +308,7 @@ describe('identity + directory', () => {
     (setUserProperties as jest.Mock).mockReset();
     (refetchCurrentUser as jest.Mock).mockReset().mockResolvedValue({});
     fetchMock.mockResolvedValueOnce({ data: { key: 'agenticmrs.nostr.nsec', set: true } }).mockResolvedValueOnce({ data: { npub: 'x', providers: ['prov1'], updated: 1 } });
-    const r = await createMyIdentity({ uuid: 'u1', userProperties: { defaultLocale: 'en' } }, 'prov1', 'attr1');
+    const r = await createMyIdentity('prov1', 'attr1');
     expect(fetchMock).toHaveBeenNthCalledWith(1, '/ws/rest/v1/agenticmrs/me/userproperty', expect.objectContaining({ method: 'POST', body: { key: 'agenticmrs.nostr.nsec', value: r.identity.nsec } }));
     expect(fetchMock).toHaveBeenNthCalledWith(2, '/ws/rest/v1/agenticmrs/me/npub', expect.objectContaining({ method: 'POST', body: { npub: r.identity.npub, attributeType: 'attr1' } }));
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -317,18 +317,29 @@ describe('identity + directory', () => {
     expect(r.listed).toBe(true);
   });
 
-  it('older module (endpoints 404): falls back to the merged user-property save and the provider-attribute write (admin keeps working)', async () => {
-    (setUserProperties as jest.Mock).mockReset().mockResolvedValue({});
+  it('own-settings endpoint missing (404): rejects; no whole-map /user save and no /provider write (TASK-0068: no fallback)', async () => {
+    (setUserProperties as jest.Mock).mockReset();
     fetchMock.mockImplementation(async (url: string) => {
       if (url.includes('/agenticmrs/me/')) {
         throw httpErr(404);
       }
-      return url.includes('?v=') ? { data: { attributes: [] } } : { data: {} };
+      return { data: {} };
     });
-    const r = await createMyIdentity({ uuid: 'u1', userProperties: { defaultLocale: 'en' } }, 'prov1', 'attr1');
-    expect(setUserProperties).toHaveBeenCalledWith('u1', { defaultLocale: 'en', 'agenticmrs.nostr.nsec': r.identity.nsec });
-    expect(fetchMock).toHaveBeenLastCalledWith('/ws/rest/v1/provider/prov1/attribute', expect.objectContaining({ method: 'POST', body: { attributeType: 'attr1', value: r.identity.npub } }));
-    expect(r.listed).toBe(true);
+    await expect(createMyIdentity('prov1', 'attr1')).rejects.toThrow('http 404');
+    expect(setUserProperties).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.map(([u]) => String(u))).toEqual(['/ws/rest/v1/agenticmrs/me/userproperty']);
+  });
+
+  it('npub endpoint missing (404): key saved, not listed, no /provider write', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/agenticmrs/me/npub')) {
+        throw httpErr(404);
+      }
+      return { data: { set: true } };
+    });
+    const r = await createMyIdentity('prov1', 'attr1');
+    expect(r.listed).toBe(false);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/provider/'))).toBe(false);
   });
 
   it('npub publish refused (403): key still saved, not listed, no fallback write to the provider record', async () => {
@@ -339,7 +350,7 @@ describe('identity + directory', () => {
       }
       return { data: { set: true } };
     });
-    const r = await createMyIdentity({ uuid: 'u1' }, 'prov1', 'attr1');
+    const r = await createMyIdentity('prov1', 'attr1');
     expect(r.listed).toBe(false);
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/provider/'))).toBe(false);
     expect(setUserProperties).not.toHaveBeenCalled();
@@ -348,7 +359,7 @@ describe('identity + directory', () => {
   it('key save refused (403): rejects (Messages offers "try again"); the whole property map is never re-posted', async () => {
     (setUserProperties as jest.Mock).mockReset();
     fetchMock.mockRejectedValue(httpErr(403));
-    await expect(createMyIdentity({ uuid: 'u1', userProperties: { defaultLocale: 'en' } }, 'prov1', 'attr1')).rejects.toThrow('http 403');
+    await expect(createMyIdentity('prov1', 'attr1')).rejects.toThrow('http 403');
     expect(setUserProperties).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

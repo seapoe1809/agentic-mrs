@@ -37,6 +37,7 @@ import AccessGate from './shell/access-gate.component';
 // BUG-0170: hidden-entry routes (New order, New note, Register, Edit patient, Fill form) follow the persona switches
 import RoleGate from './shell/role-gate.component';
 import ReauthSheet from './components/reauth-sheet.component';
+import { SupervisorSync } from './components/supervisor.component';
 const EditPatientScreen = lazyScreen(() =>
   import('./screens/register.component').then((m) => ({ default: m.EditPatientScreen })),
 );
@@ -49,6 +50,9 @@ const FormsScreen = lazyScreen(() => import('./chart/forms.component'));
 const FormFillScreen = lazyScreen(() => import('./chart/forms.component').then((m) => ({ default: m.FormFillScreen })));
 const LabScreen = lazyScreen(() => import('./screens/lab.component'));
 const DispensingScreen = lazyScreen(() => import('./screens/dispensing.component'));
+// TASK-0070: Awaiting cosign (inbox) and one pending order (Cosign / Edit and cosign / Return; Withdraw / Edit and resend)
+const CosignInboxScreen = lazyScreen(() => import('./screens/cosign.component'));
+const PendingOrderScreen = lazyScreen(() => import('./screens/cosign.component').then((m) => ({ default: m.PendingOrderScreen })));
 const WardsScreen = lazyScreen(() => import('./screens/ward.component').then((m) => ({ default: m.WardsScreen })));
 const WardScreen = lazyScreen(() => import('./screens/ward.component').then((m) => ({ default: m.WardScreen })));
 const AllergiesScreen = lazyScreen(() =>
@@ -126,6 +130,8 @@ export default function Root() {
     <BrowserRouter basename={`${window.getOpenmrsSpaBase()}agenticmrs`}>
       <Suspense fallback={null}>
         <AccessGate>
+          {/* TASK-0071: a mid-level's supervising doctor, kept for every order / note save (nothing for anyone else) */}
+          <SupervisorSync />
           <ScreenFrame>
           <Routes>
             <Route path="today" element={<TodayScreen />} />
@@ -177,6 +183,8 @@ export default function Root() {
             <Route path="register" element={<RoleGate screen="register"><RegisterScreen /></RoleGate>} />
             <Route path="lab" element={<LabScreen />} />
             <Route path="dispensing" element={<DispensingScreen />} />
+            <Route path="cosign" element={<CosignInboxScreen />} />
+            <Route path="cosign/:pendingUuid" element={<PendingOrderScreen />} />
             <Route path="ward" element={<WardsScreen />} />
             <Route path="ward/:wardUuid" element={<WardScreen />} />
             <Route

@@ -7,7 +7,8 @@
  */
 import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
-import { httpStatus } from '../utils/errors';
+import { httpStatus, isSupervisorRefusal } from '../utils/errors';
+import { withSupervisor } from './supervisor-session';
 import { type TrackedResult, useTrackedSWR } from './use-tracked-swr';
 
 // Visit notes (docs/design/screens/notes.md). Same conventions as @openmrs/esm-patient-notes-app: a "Visit
@@ -192,10 +193,12 @@ export function withNoteUuids(payload: VisitNotePayload, uuid: string, obsUuid: 
  */
 // SEC[P2|AUDIT|SEC-0132]: AI-drafted notes are marked only by the AIAST text in the note obs comment (TASK-0027); no FHIR meta.security AIAST label or Provenance resource on export, no PDF export and no app-level audit log of the AI draft vs the signed text yet — build with the export/audit features before production
 export async function saveVisitNote(payload: VisitNotePayload, signal?: AbortSignal) {
+  // TASK-0071 (ADR 0016): a mid-level's note (visit note, hand-over, clinician note, discharge, referral letter) also
+  // names the supervising doctor (unchanged for everyone else)
   const res = await openmrsFetch(`${restBaseUrl}/encounter`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: payload,
+    body: withSupervisor(payload),
     signal,
   });
   // BUG-0001: no global `mutate` here (it targets a different cache than O3's SWR provider). The screen revalidates
@@ -213,7 +216,8 @@ export async function saveHandoverNote(args: Parameters<typeof buildVisitNotePay
   try {
     return await saveVisitNote(buildVisitNotePayload(args), signal);
   } catch (e) {
-    if (!typed || httpStatus(e) !== 400) {
+    // TASK-0071: a supervisor refusal is not an unknown type: the visit-note copy would be refused the same way
+    if (!typed || httpStatus(e) !== 400 || isSupervisorRefusal(e)) {
       throw e;
     }
     return saveVisitNote(buildVisitNotePayload({ ...args, encounterTypeUuid: undefined }), signal);

@@ -13,7 +13,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { expect, test } from '../fixtures';
-import { SHAMIKA, go, newCtx } from './ui-tester-verify23-lib';
+import { SHAMIKA, go, newCtx } from './persona-lib';
 
 // SEC[P3|PHI-AT-REST|SEC-0491]: writes screenshots into the repo (docs/); safe only on the Synthea dev stack
 const OUT = path.resolve(__dirname, '..', '..', '..', process.env.SCREENS_DIR ?? 'tests/e2e/artifacts/screens-personas', 'personas');

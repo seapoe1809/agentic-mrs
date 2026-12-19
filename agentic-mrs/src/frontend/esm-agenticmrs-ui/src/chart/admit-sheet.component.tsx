@@ -51,28 +51,52 @@ export interface AdmitSheetViewProps {
 }
 
 /** Presentational sheet (tests drive this; AdmitSheet below wires the data). */
-export function AdmitSheetView({ open, onClose, patientName, hasVisit, stay, wards, config, online, canAdmitNow, onSave, routed }: AdmitSheetViewProps) {
+export function AdmitSheetView({
+  open,
+  onClose,
+  patientName,
+  hasVisit: liveHasVisit,
+  stay: liveStay,
+  wards,
+  config,
+  online,
+  canAdmitNow,
+  onSave,
+  routed,
+}: AdmitSheetViewProps) {
   const { t } = useTranslation();
   const [to, setTo] = useState<string | undefined>();
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<SaveError | null>(null);
   const busy = useRef(false);
+  // BUG-0240: the caller revalidates the inpatient list before the sheet closes, so `stay` turns non-null for THIS
+  // admission while the sheet is still on screen. Freeze what the content depends on (stay, visit) when a save starts
+  // and keep it frozen until the sheet opens again; a failed save unfreezes (a retry must see fresh facts).
+  const [frozen, setFrozen] = useState<{ stay: PatientStay | null | undefined; hasVisit: boolean | undefined } | null>(null);
   useEffect(() => {
     if (open) {
       busy.current = false;
       setTo(undefined);
       setTouched(false);
       setError(null);
+      setSaving(false);
+      setFrozen(null);
     }
   }, [open]);
+  const stay = frozen ? frozen.stay : liveStay;
+  const hasVisit = frozen ? frozen.hasVisit : liveHasVisit;
   const support = adtSupport(config.data);
   const blocked = !config.data
     ? undefined
     : !support.request
       ? t('admitNotSetUp', 'Admission requests are not set up on this server. Ask your system admin to turn them on (admit disposition).')
       : stay
-        ? t('admitAlreadyIn', '{{name}} is already admitted to {{ward}}. Use Transfer on the ward instead.', { name: patientName ?? '', ward: stay.wardName ?? '', interpolation: { escapeValue: false } })
+        ? t('admitAlreadyIn', '{{name}} is already admitted to {{ward}}. Use Transfer on the ward instead.', {
+            name: patientName ?? '',
+            ward: stay.wardName ?? '',
+            interpolation: { escapeValue: false },
+          })
         : hasVisit === false
           ? t('admitNeedsVisit', 'This patient has no active visit. Start a visit first, then admit.')
           : undefined;
@@ -84,17 +108,19 @@ export function AdmitSheetView({ open, onClose, patientName, hasVisit, stay, war
       return;
     }
     busy.current = true;
+    setFrozen({ stay, hasVisit });
     setSaving(true);
     setError(null);
     try {
       await onSave(w, now);
-      // saved: stay locked (a second tap before the sheet closes must not write again); reopening unlocks
-      setSaving(false);
+      // saved: stay locked and frozen ("Saving…" until the sheet is gone; a second tap must not write again, and the
+      // refreshed inpatient list must not turn into "already admitted"); reopening unlocks
       onClose();
     } catch (e) {
       setError(toSaveError(e));
       busy.current = false;
       setSaving(false);
+      setFrozen(null);
     }
   };
   const disabled = saving || !online || !ready || Boolean(blocked);
@@ -119,7 +145,13 @@ export function AdmitSheetView({ open, onClose, patientName, hasVisit, stay, war
       }
     >
       <div className={styles.t42aAdmitForm}>
-        {config.error ? <SectionError message={t('wardConfigFailed', "Admit, transfer and discharge settings didn't load. Try again.")} onRetry={config.retry} error={config.error} /> : null}
+        {config.error ? (
+          <SectionError
+            message={t('wardConfigFailed', "Admit, transfer and discharge settings didn't load. Try again.")}
+            onRetry={config.retry}
+            error={config.error}
+          />
+        ) : null}
         {wards.error ? <SectionError message={t('wardsFailed', "Wards didn't load. Try again.")} onRetry={wards.retry} error={wards.error} /> : null}
         {blocked ? <Alert level="info" role="status" title={blocked} /> : null}
         {!ready && !config.error && !wards.error ? (
@@ -128,11 +160,24 @@ export function AdmitSheetView({ open, onClose, patientName, hasVisit, stay, war
           wards.data.length ? (
             <fieldset style={{ border: 0, margin: 0, padding: 0 }}>
               <legend className={kitStyles.small}>{t('admitWhichWard', 'Which ward?')}</legend>
-              <ChoiceList<string> label={t('admitWhichWard', 'Which ward?')} value={to} onChange={setTo} options={wards.data.map((w) => ({ key: w.uuid, label: w.name }))} />
-              {touched && !to ? <span role="alert" className={kitStyles.small}>{t('wardChooseWard', 'Choose a ward.')}</span> : null}
+              <ChoiceList<string>
+                label={t('admitWhichWard', 'Which ward?')}
+                value={to}
+                onChange={setTo}
+                options={wards.data.map((w) => ({ key: w.uuid, label: w.name }))}
+              />
+              {touched && !to ? (
+                <span role="alert" className={kitStyles.small}>
+                  {t('wardChooseWard', 'Choose a ward.')}
+                </span>
+              ) : null}
             </fieldset>
           ) : (
-            <Alert level="info" role="status" title={t('wardsEmpty', 'No wards are set up. Ask your system admin to tag the inpatient locations "Admission Location".')} />
+            <Alert
+              level="info"
+              role="status"
+              title={t('wardsEmpty', 'No wards are set up. Ask your system admin to tag the inpatient locations "Admission Location".')}
+            />
           )
         ) : null}
         {!blocked && ready ? (
@@ -200,7 +245,8 @@ export function AdmitSheet({
       routed={routed}
       onSave={async (ward, now) => {
         const who = { providerUuid: session?.currentProvider?.uuid };
-        const refresh = () => revalidate((key) => keyMentions(key, '/emrapi/inpatient/') || keyMentions(key, '/admissionLocation') || keyMentions(key, patientUuid));
+        const refresh = () =>
+          revalidate((key) => keyMentions(key, '/emrapi/inpatient/') || keyMentions(key, '/admissionLocation') || keyMentions(key, patientUuid));
         let res: 'saved' | 'already-saved';
         try {
           res = await requestAdmission({ patientUuid, visitUuid: visitUuid! }, ward.uuid, session?.sessionLocation?.uuid, config.data ?? {}, who, now, (step) =>
@@ -227,8 +273,15 @@ export function AdmitSheet({
         }
         showToast(
           now
-            ? t('admitDoneToast', '{{name}} admitted to {{ward}}.', { name: patientName ?? '', ward: ward.name, interpolation: { escapeValue: false } })
-            : t('admitRequestedToast', 'Admission to {{ward}} requested.', { ward: ward.name, interpolation: { escapeValue: false } }),
+            ? t('admitDoneToast', '{{name}} admitted to {{ward}}.', {
+                name: patientName ?? '',
+                ward: ward.name,
+                interpolation: { escapeValue: false },
+              })
+            : t('admitRequestedToast', 'Admission to {{ward}} requested.', {
+                ward: ward.name,
+                interpolation: { escapeValue: false },
+              }),
         );
       }}
     />

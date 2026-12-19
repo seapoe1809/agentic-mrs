@@ -7,15 +7,6 @@
  */
 @use '../styles/tokens' as t;
 
-.fullChart {
-  display: flex;
-  justify-content: center;
-}
-
-.link {
-  @include t.amrs-link;
-}
-
 // BUG-0087 (layout shift): what is under the safety strip appears slot by slot (see useBelowStripSlots)
 .below {
   display: contents;

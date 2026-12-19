@@ -111,30 +111,22 @@ export async function fetchDefaultLocation(signal?: AbortSignal): Promise<string
 
 /**
  * "My own settings" module endpoints (TASK-0058): change only the signed-in user's own whitelisted user property /
- * own provider npub, so staff roles need neither Edit Users nor Manage Providers. Returns the response body, or
- * `null` when the endpoint is not there (404/405: older module without it); then the caller uses the old call.
- * Any other error (400, 401, 403, network) is thrown unchanged.
+ * own provider npub, so staff roles need neither Edit Users nor Manage Providers. Returns the response body. Every
+ * error (400, 401, 403, 404, network) is thrown unchanged: the endpoints are part of agenticmrsepisodes >= 1.2.1, and
+ * the old whole-map fallbacks are gone (TASK-0068).
  */
-export async function postMine<T = unknown>(path: 'userproperty' | 'npub', body: Record<string, string>): Promise<T | null> {
-  try {
-    const res = await openmrsFetch<T>(`${restBaseUrl}/agenticmrs/me/${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    });
-    return (res?.data ?? ({} as T)) as T;
-  } catch (e) {
-    const status = httpStatus(e);
-    if (status === 404 || status === 405) {
-      return null;
-    }
-    throw e;
-  }
+export async function postMine<T = unknown>(path: 'userproperty' | 'npub', body: Record<string, string>): Promise<T> {
+  const res = await openmrsFetch<T>(`${restBaseUrl}/agenticmrs/me/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+  });
+  return (res?.data ?? ({} as T)) as T;
 }
 
-/** Sets one of the user's own whitelisted properties (defaultLocation, defaultLocale, messaging key). false = endpoint missing. */
-export async function setMyUserProperty(key: string, value: string): Promise<boolean> {
-  return (await postMine('userproperty', { key, value })) !== null;
+/** Sets one of the user's own whitelisted properties (defaultLocation, defaultLocale, messaging key). */
+export async function setMyUserProperty(key: string, value: string): Promise<void> {
+  await postMine('userproperty', { key, value });
 }
 
 /**
@@ -152,17 +144,7 @@ export async function saveDefaultLocation(locationUuid: string): Promise<void> {
     return;
   }
   try {
-    if (await setMyUserProperty('defaultLocation', locationUuid)) {
-      return;
-    }
-    // Older module without the endpoint: POST /user replaces the WHOLE property map (H5, verified), so the current
-    // map is sent back with defaultLocation changed. Needs Edit Users (admin only since TASK-0057).
-    // SEC[P2|SECRETS|SEC-0801]: fallback only (module endpoint missing): the phone re-posts the user's whole userProperties map (incl. agenticmrs.nostr.nsec, lastLoginTimestamp, loginAttempts) to change one key: the secret transits the browser again and a concurrent change between the read and the write is lost (no ETag/merge). Remove this fallback once the TASK-0058 omod is deployed everywhere
-    await openmrsFetch(`${restBaseUrl}/user/${user.uuid}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: { userProperties: { ...(user.userProperties ?? {}), defaultLocation: locationUuid } },
-    });
+    await setMyUserProperty('defaultLocation', locationUuid);
   } catch (e) {
     if (httpStatus(e) === 403) {
       return;

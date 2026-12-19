@@ -1,0 +1,365 @@
+setup {"run": "20261219T130500Z", "visitType": "7b0f5697-27e3-40c4-8bae-f4049abfb4ed", "location": "f47ac10b-58cc-4372-a567-0e02b2c3d479", "patients": ["4428d598-85c7-4023-97a9-43e29794a1ec", "70f14e15-2d9b-4cce-bbcd-57e44a69dd78", "9c30e166-3fb6-4242-ac1f-a7853ee61c8f", "a783f3f3-23fa-4e40-8644-a3aa99edd991", "2e51a904-d1c4-475a-a4d1-5fe3265dfe5a", "e8749a7c-fd2e-4d49-bd23-6082ce5efcc3", "c8dbbf4f-cf84-4004-9dd9-01d49c3ea5d2"], "freeBeds": [7, 8, 9], "calibrate": false}
+PASS doctor     VISIT_CREATE             visit.start POST /visit                    201 (expect 2xx)
+PASS doctor     ENCOUNTER_CREATE         vitals.save POST /encounter + obs          201 (expect 2xx)
+PASS doctor     ENCOUNTER_CREATE         note.save POST /encounter + obs            201 (expect 2xx)
+PASS doctor     ALLERGY_SAVE             allergy.add POST /patient/{p}/allergy      201 (expect 2xx)
+PASS doctor     ALLERGY_VOID             allergy.delete DELETE /patient/{p}/allergy/{a} 204 (expect 2xx)
+PASS doctor     ORDER_CREATE             order.new POST /encounter + testorder      201 (expect 2xx)
+PASS doctor     QUEUE_ADD                queue.add POST /visit-queue-entry          201 (expect 2xx)
+PASS doctor     QUEUE_TRANSITION         queue.callIn POST /queue-entry/transition  200 (expect 2xx)
+PASS doctor     ATTACHMENT_UPLOAD_VISIT  record.add POST /attachment (png, Accept json) 201 (expect 2xx)
+PASS doctor     ATTACHMENT_UPLOAD_VISIT  record.add POST /attachment (pdf, Accept json) 201 (expect 2xx)
+PASS doctor     ATTACHMENT_LIST          record list GET /attachment (2 rows)       200 (expect 2xx)
+PASS doctor     PROGRAM_UPDATE           episodes re-read GET /programenrollment?patient= 200 (expect 2xx)
+PASS doctor     PROGRAM_ENROL_ATTRS      episode.start POST /programenrollment + title 201 (expect 2xx)
+PASS doctor     PROGRAM_ENROL_ATTRS      carePlan.add POST /programenrollment + description + 2 goals 201 (expect 2xx)
+PASS doctor     PROGRAM_UPDATE           episode.end POST /programenrollment/{e} dateCompleted 200 (expect 2xx)
+PASS doctor     ADT_CONFIG_READ          ward GET /emrapi/configuration (ADT types named) 200 (expect 2xx)
+PASS doctor     WARD_READ                ward list GET /admissionLocation           200 (expect 2xx)
+PASS doctor     ENCOUNTER_CREATE         ward.admit request (Transfer Request + ADMIT disposition) 201 (expect 2xx)
+PASS doctor     ADT_CONFIG_READ          ward Requests GET /emrapi/inpatient/request (lists the request) 200 (expect 2xx)
+PASS doctor     ENCOUNTER_CREATE         ward.admit Admit now (Admission at Ward 2) 201 (expect 2xx)
+PASS doctor     ADT_CONFIG_READ          ward GET /emrapi/inpatient/admission (on Ward 2) 200 (expect 2xx)
+PASS doctor     WARD_READ                ward beds GET /admissionLocation/{ward} bedLayouts 200 (expect 2xx)
+PASS doctor     ENCOUNTER_CREATE         ward.transfer request (Transfer Request + TRANSFER to Ward 3) 201 (expect 2xx)
+PASS doctor     ENCOUNTER_CREATE         ward.transfer accept (Transfer at Ward 3)  201 (expect 2xx)
+PASS doctor     ADT_CONFIG_READ          ward GET /emrapi/inpatient/admission (on Ward 3) 200 (expect 2xx)
+PASS doctor     ENCOUNTER_CREATE         ward.discharge (Discharge)                 201 (expect 2xx)
+PASS doctor     BED_UNASSIGN             ward.discharge DELETE /beds/{bed}?patientUuid= 204 (expect 2xx)
+PASS doctor     ADT_CONFIG_READ          ward GET /emrapi/inpatient/admission (discharged: gone) 200 (expect 2xx)
+PASS doctor     VISIT_END                visit.end POST /visit/{v} stopDatetime     200 (expect 2xx)
+PASS midlevel   VISIT_CREATE             visit.start POST /visit                    201 (expect 2xx)
+PASS midlevel   ENCOUNTER_CREATE         vitals.save POST /encounter + obs          201 (expect 2xx)
+PASS midlevel   ENCOUNTER_CREATE         note.save POST /encounter + obs            201 (expect 2xx)
+PASS midlevel   ALLERGY_SAVE             allergy.add POST /patient/{p}/allergy      201 (expect 2xx)
+PASS midlevel   ALLERGY_VOID             allergy.delete DELETE /patient/{p}/allergy/{a} 204 (expect 2xx)
+PASS midlevel   ORDER_CREATE             order.new POST /encounter + testorder      201 (expect 2xx)
+PASS midlevel   QUEUE_ADD                queue.add POST /visit-queue-entry          201 (expect 2xx)
+PASS midlevel   QUEUE_TRANSITION         queue.callIn POST /queue-entry/transition  200 (expect 2xx)
+PASS midlevel   ATTACHMENT_UPLOAD_VISIT  record.add POST /attachment (png, Accept json) 201 (expect 2xx)
+PASS midlevel   ATTACHMENT_UPLOAD_VISIT  record.add POST /attachment (pdf, Accept json) 201 (expect 2xx)
+PASS midlevel   ATTACHMENT_LIST          record list GET /attachment (2 rows)       200 (expect 2xx)
+PASS midlevel   PROGRAM_UPDATE           episodes re-read GET /programenrollment?patient= 200 (expect 2xx)
+PASS midlevel   PROGRAM_ENROL_ATTRS      episode.start POST /programenrollment + title 201 (expect 2xx)
+PASS midlevel   PROGRAM_ENROL_ATTRS      carePlan.add POST /programenrollment + description + 2 goals 201 (expect 2xx)
+PASS midlevel   PROGRAM_UPDATE           episode.end POST /programenrollment/{e} dateCompleted 200 (expect 2xx)
+PASS midlevel   ADT_CONFIG_READ          ward GET /emrapi/configuration (ADT types named) 200 (expect 2xx)
+PASS midlevel   WARD_READ                ward list GET /admissionLocation           200 (expect 2xx)
+PASS midlevel   ENCOUNTER_CREATE         ward.admit request (Transfer Request + ADMIT disposition) 201 (expect 2xx)
+PASS midlevel   ADT_CONFIG_READ          ward Requests GET /emrapi/inpatient/request (lists the request) 200 (expect 2xx)
+PASS midlevel   ENCOUNTER_CREATE         ward.admit Admit now (Admission at Ward 2) 201 (expect 2xx)
+PASS midlevel   ADT_CONFIG_READ          ward GET /emrapi/inpatient/admission (on Ward 2) 200 (expect 2xx)
+PASS midlevel   WARD_READ                ward beds GET /admissionLocation/{ward} bedLayouts 200 (expect 2xx)
+PASS midlevel   ENCOUNTER_CREATE         ward.transfer request (Transfer Request + TRANSFER to Ward 3) 201 (expect 2xx)
+PASS midlevel   ENCOUNTER_CREATE         ward.transfer accept (Transfer at Ward 3)  201 (expect 2xx)
+PASS midlevel   ADT_CONFIG_READ          ward GET /emrapi/inpatient/admission (on Ward 3) 200 (expect 2xx)
+PASS midlevel   ENCOUNTER_CREATE         ward.discharge (Discharge)                 201 (expect 2xx)
+PASS midlevel   BED_UNASSIGN             ward.discharge DELETE /beds/{bed}?patientUuid= 204 (expect 2xx)
+PASS midlevel   ADT_CONFIG_READ          ward GET /emrapi/inpatient/admission (discharged: gone) 200 (expect 2xx)
+PASS midlevel   VISIT_END                visit.end POST /visit/{v} stopDatetime     200 (expect 2xx)
+PASS nurse      VISIT_CREATE             visit.start POST /visit                    201 (expect 2xx)
+PASS nurse      ENCOUNTER_CREATE         vitals.save POST /encounter + obs          201 (expect 2xx)
+PASS nurse      ENCOUNTER_CREATE         note.save POST /encounter + obs            201 (expect 2xx)
+PASS nurse      ALLERGY_SAVE             allergy.add POST /patient/{p}/allergy      201 (expect 2xx)
+PASS nurse      ALLERGY_VOID             allergy.delete DELETE /patient/{p}/allergy/{a} 403 (expect 403)
+PASS nurse      ORDER_CREATE             must-not: order.new (Add Orders) POST /encounter + testorder 403 (expect 403)
+PASS nurse      ORDER_CREATE             must-not: order.new (Add Orders) POST /encounter + testorder: nothing stored (orders 0 new) 200 (expect 2xx)
+PASS nurse      ORDER_CREATE             must-not: medicine.add (Add Orders) POST /encounter + drugorder 403 (expect 403)
+PASS nurse      ORDER_CREATE             must-not: medicine.add (Add Orders) POST /encounter + drugorder: nothing stored (orders 0 new) 200 (expect 2xx)
+PASS nurse      QUEUE_ADD                queue.add POST /visit-queue-entry          201 (expect 2xx)
+PASS nurse      QUEUE_TRANSITION         queue.callIn POST /queue-entry/transition  200 (expect 2xx)
+PASS nurse      ATTACHMENT_UPLOAD_VISIT  record.add POST /attachment (png, Accept json) 201 (expect 2xx)
+PASS nurse      ATTACHMENT_UPLOAD_VISIT  record.add POST /attachment (pdf, Accept json) 201 (expect 2xx)
+PASS nurse      ATTACHMENT_LIST          record list GET /attachment (2 rows)       200 (expect 2xx)
+PASS nurse      OBS_CREATE               patient.photo POST /obs multipart (complex obs) 201 (expect 2xx)
+PASS nurse      PROGRAM_UPDATE           episodes re-read GET /programenrollment?patient= 200 (expect 2xx)
+PASS nurse      PROGRAM_ENROL_ATTRS      episode.start POST /programenrollment + title 201 (expect 2xx)
+PASS nurse      PROGRAM_ENROL_ATTRS      carePlan.add POST /programenrollment + description + 2 goals 201 (expect 2xx)
+PASS nurse      ADT_CONFIG_READ          ward GET /emrapi/configuration (ADT types named) 200 (expect 2xx)
+PASS nurse      WARD_READ                ward list GET /admissionLocation           200 (expect 2xx)
+PASS nurse      ENCOUNTER_CREATE         ward.admit request (Transfer Request + ADMIT disposition) 201 (expect 2xx)
+PASS nurse      ADT_CONFIG_READ          ward Requests GET /emrapi/inpatient/request (lists the request) 200 (expect 2xx)
+PASS nurse      ENCOUNTER_CREATE         ward.admit Admit now (Admission at Ward 2) 201 (expect 2xx)
+PASS nurse      ADT_CONFIG_READ          ward GET /emrapi/inpatient/admission (on Ward 2) 200 (expect 2xx)
+PASS nurse      WARD_READ                ward beds GET /admissionLocation/{ward} bedLayouts 200 (expect 2xx)
+PASS nurse      ENCOUNTER_CREATE         ward.discharge (Discharge)                 201 (expect 2xx)
+PASS nurse      BED_UNASSIGN             ward.discharge DELETE /beds/{bed}?patientUuid= 204 (expect 2xx)
+PASS nurse      ADT_CONFIG_READ          ward GET /emrapi/inpatient/admission (discharged: gone) 200 (expect 2xx)
+PASS nurse      VISIT_END                visit.end POST /visit/{v} stopDatetime     200 (expect 2xx)
+PASS clerk      VISIT_CREATE             visit.start POST /visit                    201 (expect 2xx)
+PASS clerk      ENCOUNTER_CREATE         note.save POST /encounter + obs            201 (expect 2xx)
+PASS clerk      ENCOUNTER_UPDATE         must-not: admin note edit POST /encounter/{own note} + obs (Edit Encounters) 500 (expect 403)
+PASS clerk      OBS_EDIT                 must-not: obs edit POST /obs/{uuid} value (Edit Observations) 500 (expect 403)
+PASS clerk      ALLERGY_SAVE             allergy.add POST /patient/{p}/allergy      403 (expect 403)
+PASS clerk      ORDER_CREATE             must-not: order.new (Add Orders) POST /encounter + testorder 403 (expect 403)
+PASS clerk      ORDER_CREATE             must-not: order.new (Add Orders) POST /encounter + testorder: nothing stored (orders 0 new) 200 (expect 2xx)
+PASS clerk      QUEUE_ADD                queue.add POST /visit-queue-entry          201 (expect 2xx)
+PASS clerk      QUEUE_TRANSITION         queue.callIn POST /queue-entry/transition  200 (expect 2xx)
+PASS clerk      ATTACHMENT_UPLOAD_VISIT  record.add POST /attachment (png, Accept json) 201 (expect 2xx)
+PASS clerk      ATTACHMENT_UPLOAD_VISIT  record.add POST /attachment (pdf, Accept json) 201 (expect 2xx)
+PASS clerk      ATTACHMENT_LIST          record list GET /attachment (2 rows)       200 (expect 2xx)
+PASS clerk      OBS_CREATE               patient.photo POST /obs multipart (complex obs) 201 (expect 2xx)
+PASS clerk      ADT_CONFIG_READ          ward GET /emrapi/configuration (ADT types named) 200 (expect 2xx)
+PASS clerk      WARD_READ                ward list GET /admissionLocation           200 (expect 2xx)
+PASS clerk      ENCOUNTER_CREATE         ward.admit request (Transfer Request + ADMIT disposition) 201 (expect 2xx)
+PASS clerk      ADT_CONFIG_READ          ward Requests GET /emrapi/inpatient/request (lists the request) 200 (expect 2xx)
+PASS clerk      ENCOUNTER_CREATE         ward.admit Admit now (Admission at Ward 2) 201 (expect 2xx)
+PASS clerk      ADT_CONFIG_READ          ward GET /emrapi/inpatient/admission (on Ward 2) 200 (expect 2xx)
+PASS clerk      BED_ASSIGN               ward.admit POST /beds/{bed} (the login assigns the bed) 200 (expect 2xx)
+PASS clerk      WARD_READ                ward beds GET /admissionLocation/{ward} bedLayouts 200 (expect 2xx)
+PASS clerk      ENCOUNTER_CREATE         ward.transfer request (Transfer Request + TRANSFER to Ward 3) 201 (expect 2xx)
+PASS clerk      ENCOUNTER_CREATE         ward.transfer accept (Transfer at Ward 3)  201 (expect 2xx)
+PASS clerk      ADT_CONFIG_READ          ward GET /emrapi/inpatient/admission (on Ward 3) 200 (expect 2xx)
+PASS clerk      ENCOUNTER_CREATE         ward.discharge (Discharge)                 201 (expect 2xx)
+PASS clerk      BED_UNASSIGN             ward.discharge DELETE /beds/{bed}?patientUuid= 204 (expect 2xx)
+PASS clerk      ADT_CONFIG_READ          ward GET /emrapi/inpatient/admission (discharged: gone) 200 (expect 2xx)
+PASS clerk      VISIT_END                visit.end POST /visit/{v} stopDatetime     200 (expect 2xx)
+PASS clerk      PATIENT_CREATE           patient.register POST /idgen/identifiersource/{s}/identifier 201 (expect 2xx)
+PASS clerk      PATIENT_CREATE           patient.register POST /patient (generated name) 201 (expect 2xx)
+PASS clerk      PERSON_SAVE              patient.edit POST /person/{p} (own new patient) 200 (expect 2xx)
+PASS doctor     READ_BASELINE            read patient GET                           200 (expect 2xx)
+PASS doctor     READ_BASELINE            read person GET                            200 (expect 2xx)
+PASS doctor     READ_BASELINE            read visits GET                            200 (expect 2xx)
+PASS doctor     READ_BASELINE            read encounters GET                        200 (expect 2xx)
+PASS doctor     READ_BASELINE            read obs GET                               200 (expect 2xx)
+PASS doctor     READ_BASELINE            read orders GET                            200 (expect 2xx)
+PASS doctor     READ_BASELINE            read allergies GET                         204 (expect 2xx)
+PASS doctor     READ_BASELINE            read conditions GET                        200 (expect 2xx)
+PASS doctor     READ_BASELINE            read concepts GET                          200 (expect 2xx)
+PASS doctor     READ_BASELINE            read providers GET                         200 (expect 2xx)
+PASS doctor     READ_BASELINE            read programs GET                          200 (expect 2xx)
+PASS doctor     READ_BASELINE            read relationships GET                     200 (expect 2xx)
+PASS doctor     READ_BASELINE            read care settings GET                     200 (expect 2xx)
+PASS doctor     READ_BASELINE            read queue entries GET                     200 (expect 2xx)
+PASS doctor     READ_BASELINE            read queues GET                            200 (expect 2xx)
+PASS doctor     READ_BASELINE            read wards / beds GET                      200 (expect 2xx)
+PASS doctor     READ_BASELINE            read bed layout GET                        200 (expect 2xx)
+PASS doctor     READ_BASELINE            read attachments GET                       200 (expect 2xx)
+PASS doctor     READ_BASELINE            read dispense GET                          200 (expect 2xx)
+PASS doctor     READ_BASELINE            read appointment services GET              200 (expect 2xx)
+PASS doctor     READ_BASELINE            read appointments POST /appointments/search 200 (expect 2xx)
+PASS doctor     READ_BASELINE            read ADT config (View Metadata Via Mapping: types named) 200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read patient GET                           200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read person GET                            200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read visits GET                            200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read encounters GET                        200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read obs GET                               200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read orders GET                            200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read allergies GET                         204 (expect 2xx)
+PASS midlevel   READ_BASELINE            read conditions GET                        200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read concepts GET                          200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read providers GET                         200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read programs GET                          200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read relationships GET                     200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read care settings GET                     200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read queue entries GET                     200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read queues GET                            200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read wards / beds GET                      200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read bed layout GET                        200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read attachments GET                       200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read dispense GET                          200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read appointment services GET              200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read appointments POST /appointments/search 200 (expect 2xx)
+PASS midlevel   READ_BASELINE            read ADT config (View Metadata Via Mapping: types named) 200 (expect 2xx)
+PASS nurse      READ_BASELINE            read patient GET                           200 (expect 2xx)
+PASS nurse      READ_BASELINE            read person GET                            200 (expect 2xx)
+PASS nurse      READ_BASELINE            read visits GET                            200 (expect 2xx)
+PASS nurse      READ_BASELINE            read encounters GET                        200 (expect 2xx)
+PASS nurse      READ_BASELINE            read obs GET                               200 (expect 2xx)
+PASS nurse      READ_BASELINE            read orders GET                            200 (expect 2xx)
+PASS nurse      READ_BASELINE            read allergies GET                         200 (expect 2xx)
+PASS nurse      READ_BASELINE            read conditions GET                        200 (expect 2xx)
+PASS nurse      READ_BASELINE            read concepts GET                          200 (expect 2xx)
+PASS nurse      READ_BASELINE            read providers GET                         200 (expect 2xx)
+PASS nurse      READ_BASELINE            read programs GET                          200 (expect 2xx)
+PASS nurse      READ_BASELINE            read relationships GET                     200 (expect 2xx)
+PASS nurse      READ_BASELINE            read care settings GET                     200 (expect 2xx)
+PASS nurse      READ_BASELINE            read queue entries GET                     200 (expect 2xx)
+PASS nurse      READ_BASELINE            read queues GET                            200 (expect 2xx)
+PASS nurse      READ_BASELINE            read wards / beds GET                      200 (expect 2xx)
+PASS nurse      READ_BASELINE            read bed layout GET                        200 (expect 2xx)
+PASS nurse      READ_BASELINE            read attachments GET                       200 (expect 2xx)
+PASS nurse      READ_BASELINE            read dispense GET                          200 (expect 2xx)
+PASS nurse      READ_BASELINE            read appointment services GET              200 (expect 2xx)
+PASS nurse      READ_BASELINE            read appointments POST /appointments/search 200 (expect 2xx)
+PASS nurse      READ_BASELINE            read ADT config (View Metadata Via Mapping: types named) 200 (expect 2xx)
+PASS clerk      READ_BASELINE            read patient GET                           200 (expect 2xx)
+PASS clerk      READ_BASELINE            read person GET                            200 (expect 2xx)
+PASS clerk      READ_BASELINE            read visits GET                            200 (expect 2xx)
+PASS clerk      READ_BASELINE            read encounters GET                        200 (expect 2xx)
+PASS clerk      READ_BASELINE            read obs GET                               200 (expect 2xx)
+PASS clerk      READ_BASELINE            read orders GET                            200 (expect 2xx)
+PASS clerk      READ_BASELINE            read allergies GET                         204 (expect 2xx)
+PASS clerk      READ_BASELINE            read conditions GET                        200 (expect 2xx)
+PASS clerk      READ_BASELINE            read concepts GET                          200 (expect 2xx)
+PASS clerk      READ_BASELINE            read providers GET                         200 (expect 2xx)
+PASS clerk      READ_BASELINE            read programs GET                          200 (expect 2xx)
+PASS clerk      READ_BASELINE            read relationships GET                     200 (expect 2xx)
+PASS clerk      READ_BASELINE            read care settings GET                     200 (expect 2xx)
+PASS clerk      READ_BASELINE            read queue entries GET                     200 (expect 2xx)
+PASS clerk      READ_BASELINE            read queues GET                            200 (expect 2xx)
+PASS clerk      READ_BASELINE            read wards / beds GET                      200 (expect 2xx)
+PASS clerk      READ_BASELINE            read bed layout GET                        200 (expect 2xx)
+PASS clerk      READ_BASELINE            read attachments GET                       200 (expect 2xx)
+PASS clerk      READ_BASELINE            read dispense GET                          200 (expect 2xx)
+PASS clerk      READ_BASELINE            read appointment services GET              200 (expect 2xx)
+PASS clerk      READ_BASELINE            read appointments POST /appointments/search 200 (expect 2xx)
+PASS clerk      READ_BASELINE            read ADT config (View Metadata Via Mapping: types named) 200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read patient GET                           200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read person GET                            200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read visits GET                            200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read encounters GET                        200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read obs GET                               200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read orders GET                            200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read allergies GET                         204 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read conditions GET                        200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read concepts GET                          200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read providers GET                         200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read programs GET                          200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read relationships GET                     200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read care settings GET                     200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read queue entries GET                     200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read queues GET                            200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read wards / beds GET                      200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read bed layout GET                        200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read attachments GET                       200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read dispense GET                          200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read appointment services GET              200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read appointments POST /appointments/search 200 (expect 2xx)
+PASS lab_tech   READ_BASELINE            read ADT config (View Metadata Via Mapping: types named) 200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read patient GET                           200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read person GET                            200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read visits GET                            200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read encounters GET                        200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read obs GET                               200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read orders GET                            200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read allergies GET                         204 (expect 2xx)
+PASS pharmacist READ_BASELINE            read conditions GET                        200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read concepts GET                          200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read providers GET                         200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read programs GET                          200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read relationships GET                     200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read care settings GET                     200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read queue entries GET                     200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read queues GET                            200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read wards / beds GET                      200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read bed layout GET                        200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read attachments GET                       200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read dispense GET                          200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read appointment services GET              200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read appointments POST /appointments/search 200 (expect 2xx)
+PASS pharmacist READ_BASELINE            read ADT config (View Metadata Via Mapping: types named) 200 (expect 2xx)
+PASS lab_tech   ORDER_FULFILLER          lab.start POST /order/{o}/fulfillerdetails 201 (expect 2xx)
+PASS lab_tech   ENCOUNTER_UPDATE         lab.enterResults POST /encounter/{e} obs   200 (expect 2xx)
+PASS lab_tech   ORDER_FULFILLER          lab.enterResults fulfiller COMPLETED       201 (expect 2xx)
+PASS lab_tech   QUEUE_TRANSITION         queue.callIn POST /queue-entry/transition  200 (expect 2xx)
+PASS lab_tech   ATTACHMENT_UPLOAD_VISIT  result.add POST /attachment (png)          201 (expect 2xx)
+PASS lab_tech   ATTACHMENT_UPLOAD_VISIT  result.add POST /attachment (pdf)          201 (expect 2xx)
+PASS lab_tech   ATTACHMENT_LIST          result list GET /attachment (2 rows)       200 (expect 2xx)
+PASS lab_tech   ALLERGY_SAVE             must-not: allergy add                      403 (expect 403)
+PASS lab_tech   ALLERGY_VOID             must-not: allergy delete                   403 (expect 403)
+PASS lab_tech   ORDER_CREATE             must-not: order save (Add Orders)          403 (expect 403)
+PASS lab_tech   VISIT_CREATE             must-not: visit start (Add Visits, spare patient) 403 (expect 403)
+PASS pharmacist DISPENSE_READ            dispense list GET MedicationRequest/{o}    200 (expect 2xx)
+PASS pharmacist DISPENSE_READ            dispense history GET MedicationDispense    200 (expect 2xx)
+PASS pharmacist DISPENSE_CREATE          dispense.pause MedicationDispense on-hold  201 (expect 2xx)
+PASS pharmacist MEDREQ_FULFILLER_PATCH   dispense.pause PATCH MedicationRequest fulfiller ON_HOLD (Edit Orders, no Add Orders) 200 (expect 2xx)
+PASS pharmacist DISPENSE_CREATE          dispense.dispense MedicationDispense completed 201 (expect 2xx)
+PASS pharmacist MEDREQ_FULFILLER_PATCH   dispense.dispense PATCH MedicationRequest fulfiller None (Edit Orders, no Add Orders) 200 (expect 2xx)
+PASS pharmacist DISPENSE_CREATE          dispense.close MedicationDispense declined 201 (expect 2xx)
+PASS pharmacist MEDREQ_FULFILLER_PATCH   dispense.close PATCH MedicationRequest fulfiller DECLINED (Edit Orders, no Add Orders) 200 (expect 2xx)
+PASS pharmacist MEDREQ_FULFILLER_PATCH   dispense reopen PATCH fulfiller null       200 (expect 2xx)
+PASS pharmacist ENCOUNTER_CREATE         note.save POST /encounter + obs            201 (expect 2xx)
+PASS pharmacist ALLERGY_SAVE             allergy.add POST /patient/{p}/allergy      201 (expect 2xx)
+PASS pharmacist QUEUE_TRANSITION         queue.callIn POST /queue-entry/transition  200 (expect 2xx)
+PASS pharmacist ORDER_CREATE_DRUG        medicine.add POST /encounter + drugorder   201 (expect 2xx)
+PASS pharmacist ORDER_DISCONTINUE_DRUG   medicine.stop POST /encounter + DISCONTINUE drugorder 201 (expect 2xx)
+PASS pharmacist ORDER_CREATE_TEST        lab order POST /encounter + testorder (server allows) 201 (expect 2xx)
+PASS pharmacist VISIT_CREATE             must-not: visit start (Add Visits, spare patient) 403 (expect 403)
+PASS pharmacist ALLERGY_VOID             must-not: allergy delete                   403 (expect 403)
+PASS pharmacist ENCOUNTER_UPDATE         must-not: edit existing encounter          500 (expect 403)
+PASS clerk      ENCOUNTER_UPDATE         must-not: lab result into existing encounter 500 (expect 403)
+PASS clerk      DISPENSE_CREATE          must-not: dispense                         500 (expect 403)
+PASS clerk      PROGRAM_ENROL_ATTRS      must-not: episode start (Add Patient Programs) 403 (expect 403)
+--- cleanup (admin)
+  dispense 9e224784-b605-427a-856d-ecdc2ce06f27 200
+  dispense bf381a10-5496-40ee-9835-1681014a2c77 200
+  dispense 48b193f0-e628-4f11-8ae6-24b044293f5b 200
+  complex obs (purge) ec0f566a-e398-483b-8af1-c1bd7591241d 204
+  complex obs (purge) ba9c08dc-9e0e-4285-8dae-8d77038d1281 204
+  complex obs (purge) 46f962f3-e674-48da-afcc-90273c28484e 204
+  complex obs (purge) 995f6813-955e-4d50-8648-fa9847af2e3e 204
+  complex obs (purge) 0fa06fa2-86f1-454b-8de4-0ddd6af50baa 204
+  complex obs (purge) 7334af4d-5081-4378-b6b7-6af6df2e9e1a 204
+  complex obs (purge) f404dd58-96d4-409c-b833-99ac572ef9c2 204
+  complex obs (purge) 92778ec4-1fc0-4588-be4b-d2c9b4529153 204
+  complex obs (purge) d542bd89-708f-4cfd-93c1-f13801bc1e1d 204
+  complex obs (purge) 78f954a5-e150-470a-869f-5e2ed6642bd7 204
+  complex obs (purge) c9943dd7-3595-4947-9180-c682f980f97b 204
+  complex obs (purge) b349701e-58cd-4965-b6a7-f502c19bb978 204
+  enrollment fe12ada4-8350-48ea-b49c-de7d1ca4f591 204
+  enrollment 31c3c7c2-557b-4f35-815c-8708710a6458 204
+  enrollment 3861a0cd-6863-4925-8bfc-2615eee27e5c 204
+  enrollment cdde086e-cdd3-4ec1-9852-c935356bb667 204
+  enrollment e4a50764-7077-4157-b693-701210e9d345 204
+  enrollment b2eb2477-0e97-4b71-b6d1-fdfc2cf34219 204
+  allergy 0b3334e6-e251-4d96-a2a1-01a39eaf5a51 204
+  allergy c57f587f-b407-4b75-b66d-afb0cb1e3972 204
+  allergy 4266b90a-c92b-4af2-9c40-4b739a60e09a 204
+  allergy 1c808739-2f4d-4fe7-9292-b930b86f073e 204
+  allergy e8fc122a-0409-4cb4-9dce-3d91e3e99d1b 204
+  allergy 52e34a43-15c4-48f4-ae6d-8d5bc01317cc 204
+  queue-entry 10dfaad2-a3ef-4478-8160-2d1488f1aa7c 204
+  queue-entry 3b7d0e48-58c3-4584-88e8-df1500d35329 204
+  queue-entry 4378e4c2-4fce-41fe-b596-d5d76eb8fcd6 204
+  queue-entry 60ec0c20-0088-4ab6-bb8c-2fcee859b551 204
+  queue-entry 61af3259-2e6a-415a-919d-8d077590dafb 204
+  queue-entry 7543787f-9d45-4986-a771-c18cbe56ac79 204
+  queue-entry 80a4a2c0-002f-461a-a2c9-726f42478d21 204
+  queue-entry 9807f488-04d3-451a-aff1-0103dcabf4f9 204
+  queue-entry b4164ec8-e5c1-46d1-90b2-3fd4a27b6fd3 204
+  queue-entry b4ed9617-6d4b-40a2-b616-97ccb1f21eb9 204
+  queue-entry fa4fbffd-6282-4fa7-ad90-d5b509c34d2f 204
+  queue-entry fb191019-dc27-4145-bf34-6c3e43236204 204
+  encounter 03c3efef-3556-4f79-b80f-d8a8553d6131 204
+  encounter 06fde921-8ab2-4674-8da6-eeb1276e1401 204
+  encounter 111d7b70-f090-4614-9cfa-159d86475b65 204
+  encounter 11713023-b5db-42fd-b358-46bd6c366c87 204
+  encounter 26fb3331-57a5-416d-812f-332aad73a6a4 204
+  encounter 33fd52dc-b5ea-4741-85e8-908080528c0d 204
+  encounter 3986a170-5596-4b2e-810c-b9823abbab51 204
+  encounter 39a206ac-018c-4021-98cc-a79624de499d 204
+  encounter 4cbfa05f-845b-435a-985c-1e595592bad6 204
+  encounter 54926543-e0d9-40ac-a9e6-78e192dfce10 204
+  encounter 570083d6-24d7-4fa3-9d26-bc94fdaf3513 204
+  encounter 58e92e6e-df14-4e5c-a4be-069abe77d85e 204
+  encounter 7425f6cf-53b2-48c3-959a-5b55006fdca8 204
+  encounter 80325c1c-4280-4cdc-a3fb-ea7f621fbb13 204
+  encounter 8ba22194-6f35-4bca-965b-297275fe8260 204
+  encounter 8c534f68-768f-49a3-b7d7-265e63272e74 204
+  encounter 8ef7910d-b7d9-4826-a6da-294f8dccb27f 204
+  encounter 9820156d-73d3-4b42-a948-8a0d6e9842d3 204
+  encounter 9fe04607-0065-4c4f-834c-8148485b55f3 204
+  encounter b6900d57-7751-4810-a306-7ff04d7f415e 204
+  encounter b70c400d-03f7-43b0-afa6-894f2a34e2df 204
+  encounter bc12d5e3-64a5-4932-b344-89181652b5e2 204
+  encounter bd2ddbb0-e5e1-4aa5-8c5f-bf4a8844343a 204
+  encounter dae828b6-580c-4cd9-9c01-c271c793ecc9 204
+  encounter df778f46-4712-42a4-9d77-56fbd9869289 204
+  encounter e2beb051-b4ac-4afe-a93e-e4df7343525a 204
+  encounter e701c526-a3d0-4116-9896-14bf400c2465 204
+  encounter e7c7975f-c656-49f3-8027-84f84deb3c7b 204
+  encounter f53ae1c3-2982-495e-86d7-08c96fc8ca36 204
+  encounter f7d547bd-b33f-4070-86f7-235d95edc4eb 204
+  encounter fa9c9294-f0ff-425a-88ca-5d673cb9247e 204
+  encounter fb8046ed-4d9a-47f5-b5db-ad9e246aa416 204
+  encounter fb984884-66bf-4554-8ac8-a3a156af8fe1 204
+  visit fb44171b-c05d-49b5-80e9-d6dfacd2a711 204
+  visit 76b5faa6-56a9-4339-ba87-c12b86a43e5a 204
+  visit 0cdf6423-5d83-4fbb-917d-21539c52ba1f 204
+  visit 65a9f612-e55c-4c45-8710-78eaddc9231e 204
+  visit 79b30423-f211-406d-8b43-8093af8c886b 204
+  visit 6afdb848-1c95-4f42-bfcb-d9d213418a48 204
+  patient (purge) e2e77881-8303-4af8-a784-5a6bc9c08e1e 204
+allowed 264/264, refused 17/17, known 1
+RESULT OK

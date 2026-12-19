@@ -59,19 +59,6 @@ export function interpretLabValue(value: number, r: LabRanges): EntryFlag {
   return 'normal';
 }
 
-/** HL7 v3 ObservationInterpretation code for a flag (what fhir2 shows after save). */
-export function interpretationCode(f: EntryFlag): string | undefined {
-  return (
-    {
-      'critical-high': 'HH',
-      'critical-low': 'LL',
-      high: 'H',
-      low: 'L',
-      normal: 'N',
-    } as Partial<Record<EntryFlag, string>>
-  )[f];
-}
-
 /** Display level for a flag (impossible values are an entry error, not a flag). */
 export function entryFlagLevel(f: EntryFlag): FlagLevel {
   return f === 'critical-high' || f === 'critical-low' || f === 'high' || f === 'low' || f === 'normal' ? f : 'none';

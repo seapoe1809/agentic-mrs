@@ -40,7 +40,6 @@ import { type LabGroup, groupLabResults, isFlaggedGroup } from '../resources/lab
 import {
   type PastOrderItem,
   type PrefillMode,
-  discontinueOrderOnce,
   dosingLine,
   prefillPath,
   tidyOrderText,
@@ -57,6 +56,7 @@ import { useKeyedClientUuids, useLookBeforeResend, useSaveOutcomeCopy } from '..
 import { saveOnceAndRenew } from '../utils/client-uuid';
 import { ownedBy, verifyEncounter } from '../resources/verify.resource';
 import { useRevalidatePatient } from '../resources/revalidate';
+import { useStopOrder } from './use-stop-order';
 import { formatClinicalDateTime, formatDisplayDate } from '../utils/format';
 import { useOrderBlocker } from './order-blocker';
 // kept for existing importers
@@ -71,9 +71,12 @@ import { inWindow } from '../resources/lab-flags';
 import { ageAt, egfrCkdEpi2021, kdigoStage } from '../utils/egfr';
 import { ForThePatientButton, PatientInstructionsSheet } from './patient-instructions.component';
 import { useShowButton } from '../shell/buttons';
+import { orderListKindAllowed, usePersonaPolicy } from '../shell/persona-policy';
 import { attachmentUploadAllowed } from '../shell/button-privileges';
 import type { SessionUserLike } from '../assistant/privileges';
 import { type OrderAckFeature, OrderAckControl, useOrderAckFeature } from '../components/order-ack.component';
+import { useCosignFeature } from '../components/cosign.component';
+import { PatientPendingOrders } from '../screens/cosign-lists.component';
 import { scopeForOrder } from '../resources/order-ack.resource';
 import vs from '../screens/vitals.scss';
 import secStyles from './vitals-sections.scss';
@@ -208,12 +211,19 @@ export interface OrdersViewProps extends CommonProps {
   past?: PagedResult<Array<PastOrderItem>>;
   pastDays?: number;
   onOrderAgain?: (o: OrderItem) => void;
+  /**
+   * TASK-0067: may this user act on an order of this group (persona order_policy.order_types)? false = no Stop, Renew,
+   * Change dose or Order again on that row (pharmacist: drug orders only). Absent = every group.
+   */
+  canActOn?: (kind: OrderKind) => boolean;
   /** Called when the Active / Past segment changes (the screen loads past orders only when needed). */
   onSegmentChange?: (s: OrdersSegment) => void;
   /** TASK-0041 #12: widen the Past window (30 days -> 90 days -> 1 year -> all). Absent = no "Show older". */
   onShowOlder?: () => void;
   /** TASK-0066: Acknowledge order on active rows the user's scope covers (absent = feature off). */
   ack?: OrderAckFeature;
+  /** TASK-0070: this patient's orders waiting for cosign (above the active orders; absent = feature off). */
+  pending?: React.ReactNode;
 }
 
 export type OrdersSegment = 'active' | 'past';
@@ -306,6 +316,8 @@ export function OrdersView({
   onSegmentChange,
   onShowOlder,
   ack,
+  pending,
+  canActOn = () => true,
   ...c
 }: OrdersViewProps) {
   const { t } = useTranslation();
@@ -443,11 +455,16 @@ export function OrdersView({
                   : status(o);
                 const text = textOf(o);
                 const med = kind === 'meds' && !stoppedHere;
+                // TASK-0067: a group this persona may not order (pharmacist: Labs, Other) is read only on this screen
+                const mayAct = canActOn(kind);
                 const named = { name: titleOf(o), interpolation: { escapeValue: false } };
-                const menu = med && (onChangeDose || onStop);
+                // BUG-0260: Stop sits on the row for every order this persona may act on (pharmacist: drug rows only,
+                // doctor: all), so the ⋮ sheet on a drug row holds only Change dose (2 taps to stop, not 3)
+                const stopHere = mayAct && Boolean(onStop) && !stoppedHere;
+                const menu = mayAct && med && onChangeDose;
                 const actions = (
                   <>
-                    {med && onRenew ? (
+                    {mayAct && med && onRenew ? (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -455,6 +472,16 @@ export function OrdersView({
                         aria-label={t('renewNamed', 'Renew {{name}}', named)}
                       >
                         {t('renew', 'Renew')}
+                      </Button>
+                    ) : null}
+                    {stopHere ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setStopping(o)}
+                        aria-label={t('stopOrderNamed', 'Stop {{name}}', named)}
+                      >
+                        {t('stop', 'Stop')}
                       </Button>
                     ) : null}
                     {menu ? (
@@ -468,16 +495,6 @@ export function OrdersView({
                         <OverflowMenuVertical size={20} aria-hidden="true" />
                       </Button>
                     ) : null}
-                    {!med && onStop && !stoppedHere ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setStopping(o)}
-                        aria-label={t('stopOrderNamed', 'Stop {{name}}', { name: o.name })}
-                      >
-                        {t('stop', 'Stop')}
-                      </Button>
-                    ) : null}
                   </>
                 );
                 // TASK-0066: Acknowledge (1 tap, Undo in the toast) + "Acknowledged by …" on rows the user's scope covers
@@ -486,7 +503,7 @@ export function OrdersView({
                   ack && ackScope ? (
                     <OrderAckControl feature={ack} orderUuid={o.uuid} name={titleOf(o)} scope={ackScope} online={online} mode="lines" />
                   ) : null;
-                const hasActions = Boolean((med && (onRenew || menu)) || (!med && onStop && !stoppedHere) || ackControl);
+                const hasActions = Boolean((mayAct && med && (onRenew || menu)) || stopHere || ackControl);
                 return (
                   <ListRow
                     key={o.uuid}
@@ -609,7 +626,7 @@ export function OrdersView({
                     end={o.activated ? day(o.activated) : undefined}
                     endSub={word}
                     extra={
-                      onOrderAgain ? (
+                      onOrderAgain && canActOn(orderKind(o, kinds)) ? (
                         <Button
                           variant="ghost"
                           size="sm"
@@ -677,6 +694,7 @@ export function OrdersView({
           />
         </div>
       ) : null}
+      {segment !== 'past' ? pending : null}
       {segment !== 'past' && hasMeds ? (
         <div className={styles.patientCopy}>
           <ForThePatientButton onClick={() => setPatientCopy(true)} />
@@ -689,21 +707,12 @@ export function OrdersView({
         patientUuid={c.patientUuid}
         patient={c.patient}
       />
-      {onChangeDose || onStop ? (
+      {onChangeDose ? (
         <MedicineActionsSheet<OrderItem>
           med={acting ? { ...acting, name: titleOf(acting) } : null}
           line={acting ? textOf(acting).line : undefined}
           onClose={() => setActing(null)}
-          onChange={onChangeDose ? (o) => onChangeDose(acting ?? o) : undefined}
-          onStop={
-            onStop
-              ? () => {
-                  const o = acting;
-                  setActing(null);
-                  setStopping(o);
-                }
-              : undefined
-          }
+          onChange={(o) => onChangeDose(acting ?? o)}
         />
       ) : null}
       {onNewOrder && !onChangeDose ? (
@@ -781,8 +790,7 @@ export function OrdersScreen({ patientUuid }: { patientUuid: string }) {
   const providerUuid = session?.currentProvider?.uuid;
   const blocked = useOrderBlocker(visit.data === undefined ? undefined : (visit.data?.uuid ?? null), providerUuid);
   const showButton = useShowButton();
-  const revalidate = useRevalidatePatient();
-  const stopIds = useKeyedClientUuids(patientUuid); // TASK-0052: per order being stopped
+  const stopOrder = useStopOrder(patientUuid, visit.data?.uuid);
   const episodes = useEpisodes(patientUuid, config.patientChart ?? {});
   const episodeLinks = useEpisodeLinks(patientUuid, config.patientChart ?? {});
   // TASK-0036: drug orders with their dosing (readable rows; same request as the Medicines screen), past orders on demand
@@ -803,11 +811,19 @@ export function OrdersScreen({ patientUuid }: { patientUuid: string }) {
     config.paging?.listMaxPages,
   );
   const canOrder = showButton('order.new');
+  const policy = usePersonaPolicy();
   const ack = useOrderAckFeature();
+  const cosign = useCosignFeature();
   const open = (mode: PrefillMode) => (o: OrderItem) => navigate(prefillPath(patientUuid, mode, o.uuid));
+  const kinds: OrderKindConfig = {
+    testOrderTypeUuid: config.orders?.testOrderTypeUuid,
+    drugOrderTypeUuid: config.orders?.drugOrderTypeUuid,
+    otherConceptUuid: config.orders?.otherConceptUuid,
+  };
   return (
     <OrdersView
       ack={ack.on ? ack : undefined}
+      pending={<PatientPendingOrders patientUuid={patientUuid} feature={cosign} />}
       meds={meds}
       past={past}
       pastDays={pastDays}
@@ -816,6 +832,7 @@ export function OrdersScreen({ patientUuid }: { patientUuid: string }) {
       onRenew={canOrder ? open('renew') : undefined}
       onChangeDose={canOrder ? open('change') : undefined}
       onOrderAgain={canOrder ? open('again') : undefined}
+      canActOn={(k) => orderListKindAllowed(policy, k)}
       episodes={episodes.data}
       episodeLinks={episodeLinks.data}
       patientUuid={patientUuid}
@@ -831,30 +848,17 @@ export function OrdersScreen({ patientUuid }: { patientUuid: string }) {
         showButton('order.new') ? () => navigate(`/patient/${encodeURIComponent(patientUuid)}/orders/new`) : undefined
       }
       stopBlocked={blocked}
-      kinds={{
-        testOrderTypeUuid: config.orders?.testOrderTypeUuid,
-        drugOrderTypeUuid: config.orders?.drugOrderTypeUuid,
-        otherConceptUuid: config.orders?.otherConceptUuid,
-      }}
+      kinds={kinds}
       onStop={
         !showButton('order.stop')
           ? undefined
           : async (o, reason) => {
-              // TASK-0052: the stop's encounter + DISCONTINUE order uuids, the same on every retry of this stop
-              await discontinueOrderOnce(
-                {
-                  patientUuid,
-                  visitUuid: visit.data!.uuid,
-                  providerUuid: providerUuid!,
-                  locationUuid: session?.sessionLocation?.uuid,
-                  cfg: config.orders,
-                },
+              // BUG-0260: the one stop flow (chart/use-stop-order.ts), shared with Medicines and the Summary
+              await stopOrder(
                 o.uuid,
                 reason,
-                { encounterUuid: stopIds.get(o.uuid, 'enc'), orderUuid: stopIds.get(o.uuid, 'order'), renew: () => stopIds.renew(o.uuid) },
+                orderKind(o, kinds) === 'meds' ? t('medicineStopped', 'Medicine stopped.') : t('orderStopped', 'Order stopped.'),
               );
-              await revalidate(patientUuid); // BUG-0001
-              showToast(t('orderStopped', 'Order stopped.'));
             }
       }
     />

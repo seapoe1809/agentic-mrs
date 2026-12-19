@@ -226,10 +226,6 @@ export const PATIENT_SCOPED: ReadonlyArray<ToolName> = [
 ];
 
 export const isWrite = (tool: ToolName) => WRITE_TOOLS.includes(tool);
-export const isPatientScoped = (a: AssistAction) =>
-  PATIENT_SCOPED.includes(a.tool) ||
-  (a.tool === 'open_screen' && PATIENT_SCREENS.includes(a.args.screen) && a.args.screen !== 'appointments') ||
-  Boolean(a.patientFrom);
 
 /** Tier policy. Reads are always auto; writes never are. v1: every write opens the prefilled form. */
 export function tierFor(tool: ToolName, proposed: unknown, version: ContractVersion): ConfirmTier {

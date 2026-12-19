@@ -14,7 +14,7 @@ import { openmrsFetch, useConfig, usePatient, useSession } from '@openmrs/esm-fr
 import { AddToQueueSheet } from './queue/queue.component';
 import AfterVitals from './queue/after-vitals.component';
 import { EndVisitSheet, reviewedThisVisit } from './components/visit-sheets.component';
-import { MedReviewStrip } from './chart/med-review-sheet.component';
+import { MedReviewStrip } from './chart/med-review-strip.component';
 import { mapVisitSummary, patientLines, useSummaryWords } from './chart/visit-summary.component';
 import { executeAction, priorityWord, type ExecDeps } from './assistant/executors';
 import { cleanAction, type AssistAction } from './assistant/contract';

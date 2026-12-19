@@ -550,26 +550,6 @@ export function buildFlowsheetObs(groups: Array<FlowsheetGroup>, values: Flowshe
   return out;
 }
 
-/** Assistant draft keys that are flowsheet field ids (contract: glucose and fluid volumes). */
-export function draftFlowsheetValues(
-  draft: Record<string, unknown> | undefined,
-  groups: Array<FlowsheetGroup>,
-): FlowsheetValues {
-  const out: FlowsheetValues = {};
-  const numberFields = new Set(
-    groups
-      .flatMap((g) => g.fields)
-      .filter((f) => f.type === 'number')
-      .map((f) => f.id),
-  );
-  for (const [k, v] of Object.entries(draft ?? {})) {
-    if (numberFields.has(k) && isNum(v)) {
-      out[k] = v;
-    }
-  }
-  return out;
-}
-
 // ---------------- reads (summary tiles + 24 h balance) ----------------
 
 const conceptOf = (o: FhirObservation) => o.code?.coding?.find((c) => !c.system)?.code;

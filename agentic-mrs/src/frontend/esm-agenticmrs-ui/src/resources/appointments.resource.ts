@@ -202,24 +202,6 @@ export async function checkInAppointment(uuid: string, now: Date = new Date()) {
   });
 }
 
-/** Undo of a check-in (assistant Undo, human tap): the module's own "undo status change" (back to the previous status). */
-export async function undoAppointmentStatus(uuid: string) {
-  return openmrsFetch(`${restBaseUrl}/appointments/${uuid}/undo-status-change`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: {},
-  });
-}
-
-/** Undo of a booking (assistant Undo, human tap): status change to Cancelled, as the appointments app's Cancel. */
-export async function cancelAppointment(uuid: string, now: Date = new Date()) {
-  return openmrsFetch(`${restBaseUrl}/appointments/${uuid}/status-change`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: { toStatus: 'Cancelled', onDate: now.toISOString() },
-  });
-}
-
 export function useRefreshAppointments() {
   const { mutate } = useSWRConfig();
   return useCallback(() => (mutate as ScopedMutator)((key) => Array.isArray(key) && key[0] === 'amrs-appointments'), [mutate]);

@@ -1,0 +1,96 @@
+pending privileges not on the server yet: ['AgenticMRS: Acknowledge Orders']
+login        roles after                              before after  buttons  result
+doctor       Organizational: Doctor                       98    98  43/43    FAIL
+   FAIL READ TASK-0067 section 1 read set not held: ['Get Medication Dispense']
+   FAIL EXPECT +[] -['Get Medication Dispense']
+   write paths held: 57/57
+   INFO persona baseline_read not held: ['Get Medication Dispense']
+   removed vs today: 0
+nurse        Organizational: Nurse                        85    85  27/28+1P FAIL
+   FAIL READ TASK-0067 section 1 read set not held: ['Get Medication Dispense']
+   FAIL EXPECT +[] -['Get Medication Dispense']
+   HIDDEN (cosign, BUG-0225; no Add Orders): ['medicine.add', 'order.new']
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 36/37
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+   INFO persona baseline_read not held: ['Get Medication Dispense']
+   removed vs today: 0
+midlevel     Organizational: Mid-level Provider           98    98  43/43    FAIL
+   FAIL READ TASK-0067 section 1 read set not held: ['Get Medication Dispense']
+   FAIL EXPECT +[] -['Get Medication Dispense']
+   write paths held: 57/57
+   INFO persona baseline_read not held: ['Get Medication Dispense']
+   removed vs today: 0
+pharmacist   Organizational: Pharmacist                   72    72  14/20+1P FAIL
+   FAIL BUTTON medicine.add needs one of [['Add Orders', 'Add Encounters', 'Add Observations', 'Get Visits', 'Get Concepts', 'Get Observations', 'Get Care Settings', 'Get Providers']]
+   FAIL BUTTON medicine.stop needs one of [['Add Orders', 'Add Encounters', 'Add Observations', 'Get Visits', 'Get Concepts', 'Get Observations', 'Get Care Settings', 'Get Providers', 'Get Orders']]
+   FAIL BUTTON order.new needs one of [['Add Orders', 'Add Encounters', 'Add Observations', 'Get Visits', 'Get Concepts', 'Get Observations', 'Get Care Settings', 'Get Providers']]
+   FAIL BUTTON order.sign needs one of [['Add Orders', 'Add Encounters', 'Add Observations', 'Get Visits', 'Get Concepts', 'Get Observations', 'Get Care Settings', 'Get Providers']]
+   FAIL BUTTON order.stop needs one of [['Add Orders', 'Add Encounters', 'Add Observations', 'Get Visits', 'Get Concepts', 'Get Observations', 'Get Care Settings', 'Get Providers', 'Get Orders']]
+   FAIL WRITE medicine.add -> ORDER_CREATE missing [['Add Orders']]
+   FAIL WRITE medicine.stop -> ORDER_DISCONTINUE missing [['Add Orders']]
+   FAIL WRITE order.new -> ORDER_CREATE missing [['Add Orders']]
+   FAIL WRITE order.sign -> ORDER_CREATE missing [['Add Orders']]
+   FAIL WRITE order.stop -> ORDER_DISCONTINUE missing [['Add Orders']]
+   FAIL READ TASK-0067 section 1 read set not held: ['Get Beds']
+   FAIL ROLEPATH ORDER_CREATE_DRUG missing [['Add Orders']]
+   FAIL ROLEPATH ORDER_DISCONTINUE_DRUG missing [['Add Orders'], ['Add Orders']]
+   FAIL EXPECT +[] -['Add Orders', 'Get Beds', 'Get Patient Program Attribute Types', 'View Metadata Via Mapping']
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 22/28
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['Add Orders', 'AgenticMRS: Acknowledge Orders']
+   INFO persona baseline_read not held: ['Get Beds', 'Get Patient Program Attribute Types', 'View Metadata Via Mapping']
+   removed vs today: 0
+lab_tech     Organizational: Lab Technician               71    71   7/8 +1P FAIL
+   FAIL READ TASK-0067 section 1 read set not held: ['Get Medication Dispense']
+   FAIL EXPECT +[] -['Get Medication Dispense', 'Get Patient Program Attribute Types', 'View Metadata Via Mapping']
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 11/12
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+   INFO persona baseline_read not held: ['Get Medication Dispense', 'Get Patient Program Attribute Types', 'View Metadata Via Mapping']
+   removed vs today: 0
+clerk        Organizational: Registration Clerk           48    48  19/22    FAIL
+   FAIL BUTTON ward.admit needs one of [['View Metadata Via Mapping', 'Get Encounters', 'Get Patients', 'Add Encounters', 'Add Observations', 'Get Observations', 'Get Visits', 'Get Concepts', 'Assign Beds', 'Edit Admission Locations', 'Get Beds', 'Get Admission Locations']]
+   FAIL BUTTON ward.transfer needs one of [['View Metadata Via Mapping', 'Get Encounters', 'Get Patients', 'Add Encounters', 'Add Observations', 'Get Observations', 'Get Visits', 'Get Concepts', 'Assign Beds', 'Edit Admission Locations', 'Get Beds', 'Get Admission Locations']]
+   FAIL BUTTON ward.discharge needs one of [['View Metadata Via Mapping', 'Get Encounters', 'Get Patients', 'Add Encounters', 'Add Observations', 'Get Observations', 'Get Visits', 'Get Concepts', 'Assign Beds', 'Edit Admission Locations', 'Get Beds', 'Get Admission Locations']]
+   FAIL WRITE ward.admit -> ADT_CONFIG_READ missing [['View Metadata Via Mapping']]
+   FAIL WRITE ward.discharge -> ADT_CONFIG_READ missing [['View Metadata Via Mapping']]
+   FAIL WRITE ward.transfer -> ADT_CONFIG_READ missing [['View Metadata Via Mapping']]
+   FAIL READ TASK-0067 section 1 read set not held: ['Get Orders', 'Get Allergies', 'Get Conditions', 'Get Problems', 'Get Patient Programs', 'Get Care Settings', 'Get Medication Dispense']
+   FAIL ROLEPATH ADT_CONFIG_READ missing [['View Metadata Via Mapping']]
+   FAIL EXPECT +[] -['Get Allergies', 'Get Care Settings', 'Get Concept Attribute Types', 'Get Concept Map Types', 'Get Concept Reference Terms', 'Get Concept Sources', 'Get Conditions', 'Get Diagnoses', 'Get Diagnoses Attribute Types', 'Get Forms', 'Get Medication Dispense', 'Get Notes', 'Get Order Frequencies', 'Get Order Set Attribute Types', 'Get Order Sets', 'Get Orders', 'Get Patient Program Attribute Types', 'Get Patient Programs', 'Get Problems', 'Get Programs', 'Patient Dashboard - View Encounters Section', 'Patient Dashboard - View Forms Section', 'Patient Dashboard - View Graphs Section', 'Patient Dashboard - View Overview Section', 'Patient Dashboard - View Patient Summary', 'Patient Dashboard - View Regimen Section', 'Patient Overview - View Allergies', 'Patient Overview - View Patient Actions', 'Patient Overview - View Problem List', 'Patient Overview - View Programs', 'View Allergies', 'View Concept Sources', 'View Forms', 'View Metadata Via Mapping', 'View Observations', 'View OrderTemplates', 'View Orders', 'View Patient Programs', 'View Problems', 'View Programs']
+   write paths held: 30/33
+   INFO persona baseline_read not held: ['Get Orders', 'Get Allergies', 'Get Conditions', 'Get Problems', 'Get Patient Programs', 'Get Care Settings', 'Get Medication Dispense', 'Get Diagnoses', 'Get Notes', 'Get Order Frequencies', 'Get Order Sets', 'Get Order Set Attribute Types', 'Get Programs', 'Get Patient Program Attribute Types', 'Get Forms', 'View Metadata Via Mapping']
+   removed vs today: 0
+super_admin  System Developer, Organizational: System Administrator    306   306  64/64    OK (superuser: System Developer holds every privilege)
+--- other persona-* test users, same roles as today (informational)
+   persona-physician      Organizational: Doctor                                    98 ->   98
+   persona-nurse          Organizational: Nurse                                     85 ->   85
+   persona-therapist      Application: Uses Patient Summary, Application: Writes Clinical Notes   74 ->   74
+   persona-frontdesk      Organizational: Registration Clerk                        48 ->   48
+   persona-cashier        Organizational: Registration Clerk                        48 ->   48
+   persona-labtech        Organizational: Lab Technician                            71 ->   71
+   persona-pharmacist     Organizational: Pharmacist                                72 ->   72
+   persona-clinicadmin    Organizational: System Administrator                     306 ->  306
+   persona-noaccess       -                                                          0 ->    0
+   test-clinician-a       Organizational: Doctor                                    98 ->   98
+   test-clinician-b       Organizational: Doctor                                    98 ->   98
+--- CSV roles reaching Privilege Level: High after apply
+   Application: Uses Patient Summary          no  effective 61
+   Application: Writes Clinical Notes         no  effective 13
+   Application: Records Allergies             no  effective 2
+   Application: Enters ADT Events             no  effective 8
+   Application: Enters Vitals                 no  effective 4
+   Application: Edits Existing Encounters     no  effective 4
+   Application: Registers Patients            no  effective 39
+   Organizational: Doctor                     no  effective 98
+   Organizational: Mid-level Provider         no  effective 98
+   Organizational: Nurse                      no  effective 85
+   Organizational: Pharmacist                 no  effective 72
+   Organizational: Lab Technician             no  effective 71
+   Organizational: Registration Clerk         no  effective 48
+   Organizational: System Administrator       High via Application: Configures Forms > Privilege Level: High > Application: Configures Metadata  effective 306
+RESULT 6 login(s) FAIL

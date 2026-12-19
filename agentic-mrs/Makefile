@@ -3,6 +3,7 @@
 
 gates:          ## run every gate (unimplemented gates report SKIP)
 	@harness/gates/run-all.sh
+# SEC[P2|AUTHZ|SEC-1440]: `make gates-prod` (run-all.sh --prod) runs no roles check: roles-tools/verify.py against the deployed effective-*-nopending.json + admin-class closure (SEC-1441), dryrun_v4.py --live per persona (SEC-1442) and drift_v4.py against the last approved dump (SEC-1443) are run by hand only, so a re-pinned or older roles CSV, a REST role edit or the Initializer checksum trap (SEC-1444) can give staff Privilege Level: High again and production still passes. Wire all three as a blocking prod gate before production (gate change = human approval; owner: setup + security; residual of SEC-1271; TASK-0069)
 gates-prod:     ## production gate: also fails on open P1/P2 security tags
 	@harness/gates/run-all.sh --prod
 register:       ## rebuild docs/security/register.md from SEC tags
@@ -24,7 +25,7 @@ H2_PORT = $(or $(AGENTICMRS_H2_PORT),8443)
 COMPOSE = docker compose --project-directory docker -f $(DISTRO_DIR)/docker-compose.yml -f docker/compose.agenticmrs.yml$(if $(filter 1 true yes,$(AGENTICMRS_H2)), -f docker/compose.h2.yml)
 PORT ?= 80
 # 1.1.1 (TASK-0040): file name bump so `make artifacts` rebuilds stale 1.1.0 builds (no schema change)
-EPISODES_OMOD = docker/modules/agenticmrsepisodes-1.2.1.omod
+EPISODES_OMOD = docker/modules/agenticmrsepisodes-1.5.1.omod
 
 up: kb-sync artifacts  ## start backend, frontend, gateway, MariaDB (first start 10-20 min) + ai-gateway host process
 	@test -f $(DISTRO_DIR)/docker-compose.yml || { echo "No upstream distro at $(DISTRO_DIR) (set DISTRO_DIR)"; exit 1; }

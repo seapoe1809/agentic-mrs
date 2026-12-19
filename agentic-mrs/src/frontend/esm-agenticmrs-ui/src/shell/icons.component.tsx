@@ -130,13 +130,6 @@ export const NotesIcon = () => (
   </svg>
 );
 
-export const BillIcon = () => (
-  <svg {...base}>
-    <path d="M6 3.5h12v17l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4-2 1.4z" />
-    <path d="M9 8.5h6M9 12h6M9 15.5h3" />
-  </svg>
-);
-
 /** Lab flask (patient bar: Results, TASK-0022). */
 export const ResultsIcon = () => (
   <svg {...base}>

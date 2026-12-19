@@ -414,7 +414,7 @@ function useIdentityState() {
     }
     started.current = attempt;
     setState('creating');
-    createMyIdentity(session.user as { uuid: string; userProperties?: Record<string, string> }, providerUuid, config?.messaging?.nostrAttributeTypeUuid ?? 'a9e1c021-0000-4000-8000-000000000001')
+    createMyIdentity(providerUuid, config?.messaging?.nostrAttributeTypeUuid ?? 'a9e1c021-0000-4000-8000-000000000001')
       .then((r) => {
         setListed(r.listed);
         messagesStore.start(r.identity, relayWsUrl(config?.messaging?.relayUrl ?? '/relay'));

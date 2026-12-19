@@ -59,7 +59,7 @@ Order, top to bottom:
 6. **Full system:** Home (desktop), Reports, System administration, Implementer tools.
 7. **Sign out**, pinned at the bottom, with a confirmation sheet.
 
-Where the links come from: `navigation.desktopLinks` (config). An entry is hidden when its `module` is not in the running `routes.registry.json`. Home dashboards from `homepage-dashboard-slot` that the config doesn't list are added automatically. Every desktop link sets the "full desktop view" flag (`agenticmrs.desktopView`, per tab) so the phone redirect doesn't bounce it. Implementer tools also sets the O3 "open implementer tools" flag; the panel still checks its own privilege.
+(Superseded by TASK-0028 below; the code and config key were removed in TASK-0068.) Where the links came from: `navigation.desktopLinks` (config). An entry is hidden when its `module` is not in the running `routes.registry.json`. Home dashboards from `homepage-dashboard-slot` that the config doesn't list are added automatically. Every desktop link sets the "full desktop view" flag (`agenticmrs.desktopView`, per tab) so the phone redirect doesn't bounce it. Implementer tools also sets the O3 "open implementer tools" flag; the panel still checks its own privilege.
 
 ## Bottom bars (glass segmented)
 
@@ -116,9 +116,15 @@ Section labels are uppercase (kit label). "Opens the full chart (desktop layout)
 ## TASK-0028 changes (owner, 2026-12-06: phone first)
 - **No desktop links in the menu.** The Clinic and Full system groups, "Open full chart" and the "Items with ↗" hint are gone.
   The one way to the desktop is the **top-right menu's "Full system"**: the account menu on app screens; on patient screens
-  (where the top-right button is this menu) a last group "Desktop" with only "Full system". `navigation.desktopLinks` is no
-  longer read by the phone (kept in the config schema).
+  (where the top-right button is this menu) a last group "Desktop" with only "Full system". `navigation.desktopLinks` was
+  removed from the config schema (TASK-0068; nothing read it since TASK-0028).
 - **BUG-0044 (limited mode, session without a person):** the stock desktop sends such a session to its sign-in page, so
   the account menu shows a plain line instead of "Full system": "Full system needs a staff profile on your account.
   Ask your clinic admin." (kit `MenuNote`, not focusable, `role="note"`).
 - **This patient** gains **Add to queue** (button `queue.add`), the same sheet as the summary. See `phone-shell-t28.md`.
+
+## TASK-0070 changes (cycle 4: cosign)
+- **This app** adds **Awaiting cosign** (`/cosign`, sub "{n} waiting for you") after Assistant, for a cosigner only
+  (`order.cosign` + `nav.cosignInbox` switches, "AgenticMRS: Cosign Orders", and the pending-order module answering; hidden
+  on a 404). The sender (nurse) has no menu item: "Sent for cosign" is on Tasks (1 tap from the tab bar). See `cosign.md`.
+- New routes, no tab: `/cosign` (inbox) and `/cosign/:pendingUuid` (one request); back goes to the list or Tasks.

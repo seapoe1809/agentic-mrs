@@ -101,7 +101,8 @@ export default function PatientHeader({
   if (isLoading || !patient) {
     return (
       // BUG-0087: same padding and row geometry as the loaded card, so the safety strip under it does not move
-      <Card className={banner.fullCard} aria-busy="true" aria-label={t('loadingPatient', 'Loading patient')}>
+      // BUG-0280: role="status" so the label is allowed (axe aria-prohibited-attr on a generic div)
+      <Card className={banner.fullCard} role="status" aria-busy="true" aria-label={t('loadingPatient', 'Loading patient')}>
         <div className={styles.identity}>
           <Skeleton width={48} height={48} radius="16px" />
           {/* BUG-0087: room for 2 name lines + the meta line (as the loaded card), so a long name does not move the strip */}
@@ -199,7 +200,8 @@ function CompactHeader({
   if (isLoading || !patient) {
     return (
       <div className={banner.compactWrap}>
-        <div className={banner.compact} aria-busy="true" aria-label={t('loadingPatient', 'Loading patient')}>
+        {/* BUG-0280: role="status" so the label is allowed (axe aria-prohibited-attr on a generic div) */}
+        <div className={banner.compact} role="status" aria-busy="true" aria-label={t('loadingPatient', 'Loading patient')}>
           <Skeleton width={36} height={36} radius="12px" />
           <span style={{ display: 'grid', gap: 6 }}>
             <Skeleton width="60%" height={14} />

@@ -1620,6 +1620,145 @@
         "screens/tasks.component.tsx"
       ],
       "default": 0
+    },
+    {
+      "id": "order.submitForCosign",
+      "label": "Send for cosign",
+      "where": "New order review \u2192 Cosigning doctor (type a last name) \u2192 Send for cosign",
+      "screen": "New order",
+      "route": "/patient/:uuid/orders/new",
+      "location": "Review step \u2192 Cosigning doctor box (pre-filled: the doctor on the visit, else the last one used; type 2+ letters of a last name to change) + optional note \u2192 Send for cosign. Replaces Sign order for personas whose order_policy.sign is 'cosign'. Also Edit and resend of a returned order (?resend=).",
+      "function": "Sends the order basket to a doctor to cosign. Nothing reaches the lab, pharmacy or the active order list until the doctor cosigns.",
+      "writes": "Pending order (held server-side; not an OpenMRS Order yet) with the chosen cosigner and the note",
+      "endpoint": "POST /agenticmrs/pendingorder {uuid, cosigner, note?, previousPendingOrder?, basket}; GET /agenticmrs/pendingorder/cosigners?q= (type-ahead), GET .../cosigners/default?visit= (pre-fill). Episodes module 1.4.0; hidden on a 404 (older module).",
+      "privileges": [
+        [
+          "AgenticMRS: Submit Orders For Cosign"
+        ]
+      ],
+      "gated": true,
+      "also_on": [
+        "Assistant order cards (Review order to send for cosign)",
+        "Orders / Medicines (Renew, Change dose, Order again open New order and end in Send for cosign)",
+        "Tasks (Sent for cosign: pending and returned, Edit and resend, Withdraw)"
+      ],
+      "sources": [
+        "chart/order-new.component.tsx",
+        "components/cosign.component.tsx",
+        "resources/pending-order.resource.ts",
+        "screens/cosign.component.tsx",
+        "screens/tasks.component.tsx",
+        "shell/buttons.ts"
+      ],
+      "default": 0
+    },
+    {
+      "id": "order.cosign",
+      "label": "Cosign / return order",
+      "where": "Awaiting cosign \u2192 order \u2192 Cosign / Edit and cosign / Return",
+      "screen": "Awaiting cosign",
+      "route": "/cosign/:pendingUuid",
+      "location": "Awaiting cosign list (or Orders \u203a Awaiting cosign on the chart) \u2192 the order \u2192 Cosign (one tap) / Edit and cosign (opens New order with the basket, ends in Cosign) / Return (reason required)",
+      "function": "A doctor approves a nurse's pending order (it becomes a real signed order under the doctor's name, the nurse recorded as submitter), changes it first, or returns it with a reason.",
+      "writes": "Order encounter with the orders (cosigner = orderer, submitter recorded); pending order status and audit event",
+      "endpoint": "POST /agenticmrs/pendingorder/{uuid}/cosign {} | {basket}; POST /agenticmrs/pendingorder/{uuid}/return {reason}. Episodes module 1.4.0.",
+      "privileges": [
+        [
+          "AgenticMRS: Cosign Orders",
+          "Add Orders",
+          "Add Encounters",
+          "Add Observations",
+          "Get Visits",
+          "Get Concepts",
+          "Get Observations",
+          "Get Care Settings",
+          "Get Providers"
+        ]
+      ],
+      "gated": true,
+      "also_on": [
+        "Patient chart \u203a Orders (Awaiting cosign section)",
+        "New order (?cosign=: Edit and cosign)"
+      ],
+      "sources": [
+        "components/cosign.component.tsx",
+        "resources/pending-order.resource.ts",
+        "screens/cosign.component.tsx",
+        "chart/order-new.component.tsx",
+        "chart/chart-lists.component.tsx"
+      ],
+      "default": 0
+    },
+    {
+      "id": "nav.cosignInbox",
+      "label": "Awaiting cosign",
+      "where": "Today tile, Tasks section, Menu \u2192 This app \u2192 Awaiting cosign",
+      "screen": "Awaiting cosign",
+      "route": "/cosign",
+      "location": "Today tile 'Awaiting your cosign' (count) and Tasks section; Menu \u2192 This app \u2192 Awaiting cosign",
+      "function": "Orders sent to you to cosign, oldest first: patient, who sent them, when, what. Tap one to cosign, edit or return it.",
+      "writes": "read only",
+      "endpoint": "GET /agenticmrs/pendingorder?cosigner=me&status=PENDING. Episodes module 1.4.0; hidden on a 404 (older module).",
+      "privileges": [
+        [
+          "Get Orders",
+          "AgenticMRS: Cosign Orders"
+        ],
+        [
+          "Get Orders",
+          "AgenticMRS: Submit Orders For Cosign"
+        ]
+      ],
+      "gated": true,
+      "also_on": [
+        "Today (tile with the count)",
+        "Tasks (Awaiting your cosign)",
+        "Menu \u2192 This app"
+      ],
+      "sources": [
+        "components/cosign.component.tsx",
+        "resources/pending-order.resource.ts",
+        "screens/cosign.component.tsx",
+        "screens/today.component.tsx",
+        "screens/tasks.component.tsx",
+        "shell/nav-drawer.component.tsx"
+      ],
+      "default": 0
+    },
+    {
+      "id": "supervisor.select",
+      "label": "Choose supervising doctor",
+      "where": "Sign in (after Choose a location); More \u2192 Supervising doctor; Choose your supervising doctor first (New order review, New note)",
+      "screen": "Sign in; More",
+      "route": "/login, /more",
+      "location": "Sign in: after Choose a location \u2192 'Who is supervising you today?' \u2192 Keep (saved doctor, 1 tap) or type 2+ letters of a last name \u2192 pick \u2192 Continue (Not now skips). More \u2192 Supervising doctor \u2192 Change. New order review / New note: 'Choose your supervising doctor first' \u2192 Choose supervising doctor (sheet, same picker)",
+      "function": "Mid-level only: picks the supervising doctor for this session (also the default next time). Every order, visit note and hand-over they save records that doctor as a second encounter provider (role 'Supervising provider'). Nobody is asked to approve anything (no cosign).",
+      "writes": "User property agenticmrs.defaultSupervisor (your own user only); the supervisor is then sent as an encounter provider on each order / note encounter",
+      "endpoint": "GET /agenticmrs/me/supervisor; GET /agenticmrs/supervisor/candidates?q=; POST /agenticmrs/me/supervisor {supervisor}. Episodes module 1.5.0; hidden on a 404 (older module).",
+      "privileges": [
+        [
+          "Add Orders"
+        ]
+      ],
+      "gated": true,
+      "also_on": [
+        "More (Supervising doctor)",
+        "New order review (Choose your supervising doctor first)",
+        "New note (Choose your supervising doctor first)",
+        "Awaiting cosign \u2192 order (a mid-level cosigner)"
+      ],
+      "sources": [
+        "components/supervisor.component.tsx",
+        "components/supervisor-picker.component.tsx",
+        "resources/supervisor.resource.ts",
+        "resources/supervisor-session.ts",
+        "screens/login.component.tsx",
+        "screens/more.component.tsx",
+        "chart/order-new.component.tsx",
+        "screens/notes.component.tsx",
+        "screens/cosign.component.tsx"
+      ],
+      "default": 0
     }
   ],
   "catalogue": [
@@ -1677,12 +1816,16 @@
       "screen": "Patient chart \u203a Summary",
       "route": "/patient/:uuid/summary",
       "location": "Medicines section \u2192 row \u2192 Renew",
-      "function": "Opens New order prefilled to renew the medicine. Nothing is saved until Sign order.",
+      "function": "Opens New order prefilled to renew the medicine. Nothing is saved until Sign order (a cosign persona: Send for cosign, nothing is ordered until a doctor cosigns).",
       "writes": "none (opens New order)",
       "endpoint": "none",
       "privileges": [
         [
           "Add Orders"
+        ],
+        [
+          "AgenticMRS: Submit Orders For Cosign",
+          "Get Orders"
         ]
       ],
       "gated": false,
@@ -1704,12 +1847,16 @@
       "screen": "Patient chart \u203a Summary",
       "route": "/patient/:uuid/summary",
       "location": "Medicines section \u2192 row \u2192 Change dose",
-      "function": "Opens New order prefilled to change the dose. Nothing is saved until Sign order.",
+      "function": "Opens New order prefilled to change the dose. Nothing is saved until Sign order (a cosign persona: Send for cosign, nothing is ordered until a doctor cosigns).",
       "writes": "none (opens New order)",
       "endpoint": "none",
       "privileges": [
         [
           "Add Orders"
+        ],
+        [
+          "AgenticMRS: Submit Orders For Cosign",
+          "Get Orders"
         ]
       ],
       "gated": false,
@@ -1904,7 +2051,7 @@
       "screen": "Patient chart \u203a Orders",
       "route": "/patient/:uuid/orders",
       "location": "Orders / Medicines / New order \u2192 For the patient",
-      "function": "Opens plain-language instructions for the patient (medicines, tests, next visit). Hidden on purpose for a session that may not read orders (BUG-0226: the front desk has no Get Orders / Get Care Settings, orchestrator 2026-12-19); the phone checks the read privileges below (button-privileges.ts READ_PRIVILEGES).",
+      "function": "Opens plain-language instructions for the patient (medicines, tests, next visit). Hidden on purpose for a session that may not read orders (BUG-0226: Get Orders + Get Care Settings; roles v7, TASK-0067, gives every persona both, the front desk included); the phone checks the read privileges below (button-privileges.ts READ_PRIVILEGES).",
       "writes": "read only",
       "endpoint": "GET /order, FHIR MedicationRequest (reads only)",
       "privileges": [
@@ -1964,12 +2111,16 @@
       "screen": "Patient chart \u203a Orders",
       "route": "/patient/:uuid/orders",
       "location": "Past order row \u2192 Order again",
-      "function": "Opens New order prefilled with a past order. Nothing is saved until Sign order.",
+      "function": "Opens New order prefilled with a past order. Nothing is saved until Sign order (a cosign persona: Send for cosign, nothing is ordered until a doctor cosigns).",
       "writes": "none (opens New order)",
       "endpoint": "none",
       "privileges": [
         [
           "Add Orders"
+        ],
+        [
+          "AgenticMRS: Submit Orders For Cosign",
+          "Get Orders"
         ]
       ],
       "gated": false,
@@ -1989,12 +2140,16 @@
       "screen": "Patient chart \u203a New order",
       "route": "/patient/:uuid/orders/new",
       "location": "Footer \u2192 Add another / Save to basket \u2192 Review order",
-      "function": "Puts the order in the basket and shows every order before signing.",
+      "function": "Puts the order in the basket and shows every order before signing (a cosign persona: before Send for cosign).",
       "writes": "none (basket on this phone)",
       "endpoint": "none",
       "privileges": [
         [
           "Add Orders"
+        ],
+        [
+          "AgenticMRS: Submit Orders For Cosign",
+          "Get Orders"
         ]
       ],
       "gated": false,

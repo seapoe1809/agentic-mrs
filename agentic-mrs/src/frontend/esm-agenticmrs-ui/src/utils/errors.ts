@@ -31,6 +31,27 @@ export const isOpenEnrollmentExists = (error: unknown) =>
   serverErrorCodes(error).includes(OPEN_ENROLLMENT_EXISTS) || (serverMessage(error) ?? '').includes(OPEN_ENROLLMENT_EXISTS);
 
 /**
+ * TASK-0071 (ADR 0016): the server refused a mid-level's order or note encounter because of the supervising doctor
+ * (REST 400, global error code agenticmrs.supervisor.required | .ineligible | .notConfigured; the words are in
+ * globalErrors[0].message). The cosign path answers the same words in error.message, with the module's generic code.
+ */
+export const SUPERVISOR_CODES = ['agenticmrs.supervisor.required', 'agenticmrs.supervisor.ineligible', 'agenticmrs.supervisor.notConfigured'] as const;
+export type SupervisorRefusal = 'required' | 'ineligible' | 'notConfigured';
+export function supervisorRefusal(error: unknown): SupervisorRefusal | undefined {
+  if (httpStatus(error) !== 400) {
+    return undefined;
+  }
+  const codes = serverErrorCodes(error);
+  const hit = SUPERVISOR_CODES.find((c) => codes.includes(c));
+  if (hit) {
+    return hit.slice('agenticmrs.supervisor.'.length) as SupervisorRefusal;
+  }
+  // POST /pendingorder/{uuid}/cosign by a mid-level without a supervisor: "Choose your supervising doctor first…"
+  return /^\[?\s*Choose your supervising doctor first/i.test(restBody(error)?.error?.message ?? '') ? 'required' : undefined;
+}
+export const isSupervisorRefusal = (error: unknown) => supervisorRefusal(error) !== undefined;
+
+/**
  * TASK-0052 (SEC-1242): server text that must never reach a screen: duplicate-key SQL, Hibernate session errors, Java
  * stack frames. A save that gets one of these is decided by the client-uuid read-back (utils/client-uuid.ts) instead.
  */

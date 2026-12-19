@@ -17,6 +17,7 @@ Every action a user can take on the phone, by screen. Source: `knowledgebase/ui/
 | Patient chart › Results | 1 | 0 | 1 |
 | Patient chart › Orders | 3 | 4 | 0 |
 | Patient chart › New order | 2 | 2 | 0 |
+| New order | 1 | 0 | 0 |
 | Patient chart › Notes | 1 | 1 | 0 |
 | Patient chart › New note | 3 | 0 | 0 |
 | Patient chart › Allergies | 2 | 0 | 0 |
@@ -44,7 +45,9 @@ Every action a user can take on the phone, by screen. Source: `knowledgebase/ui/
 | Wards | 3 | 0 | 1 |
 | More | 1 | 1 | 1 |
 | Settings | 0 | 2 | 0 |
-| **Total** | **69** | **64** | **21** |
+| Awaiting cosign | 2 | 0 | 0 |
+| Sign in; More | 1 | 0 | 0 |
+| **Total** | **73** | **64** | **21** |
 
 ## Personas
 
@@ -52,13 +55,13 @@ One file per persona: `knowledgebase/ui/<persona>.json` (build guide: `knowledge
 
 | Persona | Roles (existing O3 role names) | Switches shown | Roles note |
 |---|---|---:|---|
-| Doctor (`doctor`) | Organizational: Doctor | 48 of 69 |  |
-| Nurse (`nurse`) | Organizational: Nurse | 35 of 69 |  |
-| Mid-level provider (NP / PA / clinical officer) (`midlevel`) | Organizational: Mid-level Provider | 48 of 69 | TASK-0064 v5 (applied in dev 2026-12-19): the server role 'Organizational: Mid-level Provider' exists (same privileges as Doctor; cosign = cycle 4, supervisor = cycle 5) and the midlevel login holds it, so mid-levels no longer match doctor.json. Before: no mid-level role; the midlevel login held 'Organizational: Doctor' and matched both personas (PERSONAS.md 2.4 / 2.5). |
-| Pharmacist (`pharmacist`) | Organizational: Pharmacist, Inventory Dispensing | 22 of 69 | 'Organizational: Pharmacist' is the intended role (cycle 2, TASK-0061): it does not exist on the dev server (GET /ws/rest/v1/role, 2026-12-18). Until it does, the pharmacist login holds the stock 'Inventory Dispensing' role (TASK-0063), so that role matches this persona. Any user holding 'Inventory Dispensing' also merges with this persona (PERSONAS.md 2.4 / 2.5). 'Application: Uses Patient Summary' is held by many logins and is deliberately not listed. |
-| Lab technician (`lab_tech`) | Organizational: Lab Technician | 12 of 69 | Checked on the dev server (GET /ws/rest/v1/role, 2026-12-18): 'Organizational: Lab Technician' exists and the lab_tech login holds it (TASK-0063). 'Application: Uses Patient Summary' is held by many logins and is deliberately not listed. |
-| Clerk (registration / front desk) (`clerk`) | Organizational: Registration Clerk | 23 of 69 | Acknowledge order is off for the clerk until a ReferralOrder order type exists and the server filters the clerk scope without core Get Orders (TASK-0065 handoff; derived.review_flags). |
-| Super admin (`admin`) | System Developer, Organizational: System Administrator | 69 of 69 | Same id 'admin' as the existing persona in buttons.json, so nothing that reads 'admin' breaks. This file replaces that entry. |
+| Doctor (`doctor`) | Organizational: Doctor | 50 of 73 |  |
+| Nurse (`nurse`) | Organizational: Nurse | 36 of 73 |  |
+| Mid-level provider (NP / PA / clinical officer) (`midlevel`) | Organizational: Mid-level Provider | 51 of 73 | TASK-0064 v5 (applied in dev 2026-12-19): the server role 'Organizational: Mid-level Provider' exists (same privileges as Doctor; cosign = cycle 4, supervisor = cycle 5) and the midlevel login holds it, so mid-levels no longer match doctor.json. Before: no mid-level role; the midlevel login held 'Organizational: Doctor' and matched both personas (PERSONAS.md 2.4 / 2.5). |
+| Pharmacist (`pharmacist`) | Organizational: Pharmacist, Inventory Dispensing | 25 of 73 | 'Organizational: Pharmacist' is the intended role (cycle 2, TASK-0061): it does not exist on the dev server (GET /ws/rest/v1/role, 2026-12-18). Until it does, the pharmacist login holds the stock 'Inventory Dispensing' role (TASK-0063), so that role matches this persona. Any user holding 'Inventory Dispensing' also merges with this persona (PERSONAS.md 2.4 / 2.5). 'Application: Uses Patient Summary' is held by many logins and is deliberately not listed. Owner 2026-12-19 (TASK-0067): medication-order privileges (Add Orders) and order_policy.sign = direct for drug orders only (order_types ['drug']). The phone offers only the Medicines tab of New order, and Stop / Renew / Change dose / Order again only on drug orders. The server cannot limit Add Orders to drug orders (SEC-1430): over REST the pharmacist can place any order type. |
+| Lab technician (`lab_tech`) | Organizational: Lab Technician | 12 of 73 | Checked on the dev server (GET /ws/rest/v1/role, 2026-12-18): 'Organizational: Lab Technician' exists and the lab_tech login holds it (TASK-0063). 'Application: Uses Patient Summary' is held by many logins and is deliberately not listed. |
+| Clerk (registration / front desk) (`clerk`) | Organizational: Registration Clerk | 26 of 73 | Owner 2026-12-19 (TASK-0067): the clerk uploads records, reads the whole chart (the clinical read baseline every persona holds) and writes observations and admin notes; registers and edits patients, assigns beds (ward admit / transfer / discharge), runs queues, appointments and checkout. Clinical writes stay off: allergies, conditions, orders / medicines, results, lab, dispense, vitals, programs / episodes, care plan. Judgement (humanizer): record.delete stays 0. Deleting a record voids its obs (DELETE /attachment needs Edit Observations), the server cannot limit that to the clerk's own uploads, and Edit Observations would let the front desk change any clinical obs (vitals, results). A mis-scan is removed by a clinician or the admin. Acknowledge order is off for the clerk until a ReferralOrder order type exists and the server filters the clerk scope without core Get Orders (TASK-0065 handoff; derived.review_flags). |
+| Super admin (`admin`) | System Developer, Organizational: System Administrator | 73 of 73 | Same id 'admin' as the existing persona in buttons.json, so nothing that reads 'admin' breaks. This file replaces that entry. |
 
 Policies. Wired on the phone now: note types, visit diagnoses, sign = none (hides order entry) and acknowledge (TASK-0066: `acknowledge_scope_keys` = the server scopes of Acknowledge order and the Tasks list). Cosign and supervisor are exposed only (later cycles). Display only: the server decides.
 
@@ -66,8 +69,8 @@ Policies. Wired on the phone now: note types, visit diagnoses, sign = none (hide
 |---|---|---|---|---|---|---|---|---|
 | `doctor` | direct | lab, order_set, drug, other, referral, consult | – | nurse, pharmacist | no | visit, progress, hand-over, consult, referral, discharge | yes | – |
 | `nurse` | cosign | lab, order_set, drug, other | doctor | – | no | nursing, progress, hand-over | no | `nurse`: all order types for patients at the nurse's location / ward |
-| `midlevel` | direct | lab, order_set, drug, other, referral, consult | – | – | yes (doctor) | visit, progress, hand-over, consult, referral, discharge | yes | – |
-| `pharmacist` | cosign | drug | doctor | – | no | pharmacy, consult | no | `pharmacist`: drug orders (acknowledge = pharmacist verification before dispensing) |
+| `midlevel` | direct | lab, order_set, drug, other, referral, consult | – | nurse | yes (doctor) | visit, progress, hand-over, consult, referral, discharge | yes | – |
+| `pharmacist` | direct | drug | – | – | no | pharmacy, consult | no | `pharmacist`: drug orders (acknowledge = pharmacist verification before dispensing) |
 | `lab_tech` | none | – | – | – | no | – | no | `lab`: test orders (acknowledge = request / specimen received) |
 | `clerk` | none | – | – | – | no | admin | no | `clerk`: referral and follow-up orders (acknowledge = ready to book / booked) |
 | `admin` | direct | lab, order_set, drug, other, referral, consult | – | nurse, pharmacist | no | all | yes | `nurse`, `pharmacist`, `lab`, `clerk`: all |
@@ -85,7 +88,7 @@ Route: `/patient/:uuid/summary`
 | `diagnosis.add` | Add diagnoses | Problems section → Add → sheet: Save N diagnoses · also: Patient chart › Problems (Add diagnoses) | Adds one or more diagnoses to the problem list (search, or type as written). | Conditions (problem list) | Edit Conditions | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
 | `immunization.add` | Add immunization | Immunizations section → Add → sheet: Save · also: Patient chart › Immunizations (Give vaccines → Save N vaccines) | Records a vaccine dose given (vaccine, date, dose, lot). | Immunization | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
 | `medicine.add` | Add medicine | Medicines section → Add · also: Patient chart › Medicines (Add medicine) | Opens New order on the medicine tab. Nothing is saved until Sign order. | none (opens New order) | Add Orders | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 |
-| `medicine.stop` | Stop medicine | Medicines section → row → Stop → confirm: Stop medicine · also: Patient chart › Medicines | Stops (discontinues) an active medicine order. | Discontinue order | Add Orders | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
+| `medicine.stop` | Stop medicine | Medicines section → row → Stop → confirm: Stop medicine · also: Patient chart › Medicines | Stops (discontinues) an active medicine order. | Discontinue order | Add Orders | yes | 1 | 0 | 1 | 1 | 0 | 0 | 1 |
 | `contact.edit` | Add / Edit contact details | Contact section → Add / Edit (also avatar sheet → Edit phone and address) → Save | Adds or changes the patient's phone number and address. | Person phone attribute and address | Edit People | yes | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
 | `vitals.record` | Record vitals | Vitals section → Record · also: Patient chart › Vitals history (Record vitals) | Opens the Vitals screen to record a new set. | none (opens Vitals) | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
 | `patient.photo` | Add or change the patient photo | Header → tap the avatar → Photo sheet: Take photo / Upload photo → Save photo | Takes or uploads the patient's ID photo and saves it to the chart. | Patient photo (complex observation) | Add Observations | yes | 0 | 1 | 0 | 0 | 0 | 1 | 1 |
@@ -100,8 +103,8 @@ Route: `/patient/:uuid/summary`
 | `carePlan.aiSummary` | AI patient summary (display only) | Care plan → Summarise with AI | Asks the AI for a short summary of the patient. Display only, never saved. | read only | none (signed in) | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 |
 | `result.acknowledge` | Acknowledge a critical result | Safety strip → critical result → Acknowledge → sheet: Acknowledge (note) · also: Patient chart › Results (critical row → Acknowledge) | Records that you saw a critical result, with your name, the time and an optional note. | Critical result acknowledgement | Get Observations | no | – | – | – | – | – | – | – |
 | `result.undoAck` | Undo acknowledgement | Toast after Acknowledge → Undo | Takes back an acknowledgement you just made. | Critical result acknowledgement (removed) | Get Observations | no | – | – | – | – | – | – | – |
-| `medicine.renew` | Renew medicine | Medicines section → row → Renew · also: Patient chart › Medicines; Patient chart › Orders | Opens New order prefilled to renew the medicine. Nothing is saved until Sign order. | none (opens New order) | Add Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
-| `medicine.changeDose` | Change dose | Medicines section → row → Change dose · also: Patient chart › Medicines; Review medicines sheet (Change dose…) | Opens New order prefilled to change the dose. Nothing is saved until Sign order. | none (opens New order) | Add Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
+| `medicine.renew` | Renew medicine | Medicines section → row → Renew · also: Patient chart › Medicines; Patient chart › Orders | Opens New order prefilled to renew the medicine. Nothing is saved until Sign order (a cosign persona: Send for cosign, nothing is ordered until a doctor cosigns). | none (opens New order) | Add Orders or AgenticMRS: Submit Orders For Cosign + Get Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
+| `medicine.changeDose` | Change dose | Medicines section → row → Change dose · also: Patient chart › Medicines; Review medicines sheet (Change dose…) | Opens New order prefilled to change the dose. Nothing is saved until Sign order (a cosign persona: Send for cosign, nothing is ordered until a doctor cosigns). | none (opens New order) | Add Orders or AgenticMRS: Submit Orders For Cosign + Get Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
 | `medicine.review` | Review medicines (reconciliation) | Medicines section head → Review medicines → sheet: Save review · also: Patient chart › Medicines | Records that the medicine list was reviewed with the patient, including outside medicines. | Medicine review record | Get Orders + Add Observations | no (hidden with `medicine.add`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
 | `carePlan.complete` | Mark care plan completed | Care plan → plan → Mark completed → sheet: Mark completed | Marks a care plan as completed on a date. | Program enrolment completion date | Edit Patient Programs | no (hidden with `carePlan.add`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) |
 | `guardian.phone` | Add or change the guardian's phone | Family → Parent or guardian → Add phone / Change phone → Save | Saves the parent's or guardian's phone number. | Guardian person phone attribute | Edit People | no (hidden with `family.link`) | (1) | (1) | (1) | (0) | (0) | (1) | (1) |
@@ -131,12 +134,12 @@ Route: `/patient/:uuid/orders`
 | id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `order.new` | New order / Place an order | Top: New order / empty: Place an order · also: Patient chart › Summary (Order lab, Care plan → Add order) | Opens New order (lab tests, order sets, medicines, other, referral). | none (opens New order) | Add Orders | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 |
-| `order.stop` | Stop order | Active order row → Stop → confirm: Stop order (reason) | Stops (discontinues) an active order. | Discontinue order | Add Orders | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
+| `order.stop` | Stop order | Active order row → Stop → confirm: Stop order (reason) | Stops (discontinues) an active order. | Discontinue order | Add Orders | yes | 1 | 0 | 1 | 1 | 0 | 0 | 1 |
 | `order.acknowledge` | Acknowledge order | Active order row → Acknowledge (one tap; Undo in the toast). Shown only on rows the persona's acknowledge_scope_keys cover; 'Acknowledged by {name} · {time}' under the row once done. · also: Laboratory (request row: Acknowledge = request received; separate from Start test); Dispensing (prescription row: Acknowledge = pharmacist verification; Dispense warns while a drug order is not verified); Tasks (Orders to acknowledge, per scope; admin picks the scope) | Records that you saw a new order and will act on it (nurse: order seen; pharmacist: medication order verified; lab tech: request received; clerk: referral or follow-up ready to book). The order itself is not changed. | Order acknowledgement (who, when, scope). The order is not changed. | Get Orders + AgenticMRS: Acknowledge Orders | yes | 0 | 1 | 0 | 1 | 1 | 0 | 1 |
-| `instructions.open` | For the patient (plain instructions) | Orders / Medicines / New order → For the patient · also: Patient chart › Medicines; Patient chart › New order | Opens plain-language instructions for the patient (medicines, tests, next visit). Hidden on purpose for a session that may not read orders (BUG-0226: the front desk has no Get Orders / Get Care Settings, orchestrator 2026-12-19); the phone checks the read privileges below (button-privileges.ts READ_PRIVILEGES). | read only | Get Orders + Get Care Settings | no | – | – | – | – | – | – | – |
+| `instructions.open` | For the patient (plain instructions) | Orders / Medicines / New order → For the patient · also: Patient chart › Medicines; Patient chart › New order | Opens plain-language instructions for the patient (medicines, tests, next visit). Hidden on purpose for a session that may not read orders (BUG-0226: Get Orders + Get Care Settings; roles v7, TASK-0067, gives every persona both, the front desk included); the phone checks the read privileges below (button-privileges.ts READ_PRIVILEGES). | read only | Get Orders + Get Care Settings | no | – | – | – | – | – | – | – |
 | `instructions.print` | Print or save patient instructions as PDF | For the patient sheet → Print or save PDF | Prints the patient instructions, or saves them as a PDF. | none (leaves the app as paper or a PDF) | none (signed in) | no | – | – | – | – | – | – | – |
 | `instructions.share` | Share patient instructions | For the patient sheet → Share | Shares the patient instructions through the phone's share menu. | none (leaves the app) | none (signed in) | no | – | – | – | – | – | – | – |
-| `order.again` | Order again | Past order row → Order again · also: Patient chart › Medicines | Opens New order prefilled with a past order. Nothing is saved until Sign order. | none (opens New order) | Add Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
+| `order.again` | Order again | Past order row → Order again · also: Patient chart › Medicines | Opens New order prefilled with a past order. Nothing is saved until Sign order (a cosign persona: Send for cosign, nothing is ordered until a doctor cosigns). | none (opens New order) | Add Orders or AgenticMRS: Submit Orders For Cosign + Get Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
 
 ## Patient chart › New order
 
@@ -144,10 +147,18 @@ Route: `/patient/:uuid/orders/new`
 
 | id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `order.sign` | Sign order | Review step → Sign order / Sign N orders | Signs and sends every order in the basket. | Order encounter with the orders | Add Orders | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
+| `order.sign` | Sign order | Review step → Sign order / Sign N orders | Signs and sends every order in the basket. | Order encounter with the orders | Add Orders | yes | 1 | 0 | 1 | 1 | 0 | 0 | 1 |
 | `referral.save` | Save referral | Referral tab → Save referral | Saves an outside referral letter to the chart (as a visit note). | Encounter with the referral note | Add Encounters + Add Observations | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| `order.review` | Review order (basket) | Footer → Add another / Save to basket → Review order | Puts the order in the basket and shows every order before signing. | none (basket on this phone) | Add Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
+| `order.review` | Review order (basket) | Footer → Add another / Save to basket → Review order | Puts the order in the basket and shows every order before signing (a cosign persona: before Send for cosign). | none (basket on this phone) | Add Orders or AgenticMRS: Submit Orders For Cosign + Get Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
 | `referral.print` | Print or save referral as PDF | Referral tab → Print or save PDF | Prints the referral letter, or saves it as a PDF. | none (leaves the app as paper or a PDF) | none (signed in) | no (hidden with `referral.save`) | (1) | (0) | (1) | (0) | (0) | (0) | (1) |
+
+## New order
+
+Route: `/patient/:uuid/orders/new`
+
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `order.submitForCosign` | Send for cosign | Review step → Cosigning doctor box (pre-filled: the doctor on the visit, else the last one used; type 2+ letters of a last name to change) + optional note → Send for cosign. Replaces Sign order for personas whose order_policy.sign is 'cosign'. Also Edit and resend of a returned order (?resend=). · also: Assistant order cards (Review order to send for cosign); Orders / Medicines (Renew, Change dose, Order again open New order and end in Send for cosign); Tasks (Sent for cosign: pending and returned, Edit and resend, Withdraw) | Sends the order basket to a doctor to cosign. Nothing reaches the lab, pharmacy or the active order list until the doctor cosigns. | Pending order (held server-side; not an OpenMRS Order yet) with the chosen cosigner and the note | AgenticMRS: Submit Orders For Cosign | yes | 0 | 1 | 0 | 0 | 0 | 0 | 1 |
 
 ## Patient chart › Notes
 
@@ -296,8 +307,8 @@ Route: `all`
 | `assistant.recordVitals` | Assistant card: Open Record vitals | Answer card → Open Record vitals (tool record_vitals) | Opens Vitals prefilled with the values you said. Save vitals is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `vitals.save`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) |
 | `assistant.draftNote` | Assistant card: Open note draft | Answer card → Open note draft (tool draft_note) | Opens New note prefilled. Save note is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `note.save`) | (1) | (1) | (1) | (1) | (0) | (1) | (1) |
 | `assistant.draftClinicalNote` | Assistant card: Open clinical note draft | Answer card → Open clinical note draft (tool draft_clinical_note) | Opens New note with the drafted sections. Save note is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `note.save`) | (1) | (1) | (1) | (1) | (0) | (1) | (1) |
-| `assistant.draftOrder` | Assistant card: Open order draft | Answer card → Open order draft (tool draft_order) | Opens New order prefilled (one or more lab tests or a medicine). Sign order is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `order.sign`) | (1) | (0) | (1) | (0) | (0) | (0) | (1) |
-| `assistant.changeMedication` | Assistant card: Open medicine to stop or change | Answer card → Open medicine to stop or change (tool change_medication) | Opens Medicines at the medicine (stop confirm or dose change). Stop medicine / Sign order is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `medicine.stop`) | (1) | (0) | (1) | (0) | (0) | (0) | (1) |
+| `assistant.draftOrder` | Assistant card: Open order draft | Answer card → Open order draft (tool draft_order) | Opens New order prefilled (one or more lab tests or a medicine). Sign order is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `order.sign`) | (1) | (0) | (1) | (1) | (0) | (0) | (1) |
+| `assistant.changeMedication` | Assistant card: Open medicine to stop or change | Answer card → Open medicine to stop or change (tool change_medication) | Opens Medicines at the medicine (stop confirm or dose change). Stop medicine / Sign order is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `medicine.stop`) | (1) | (0) | (1) | (1) | (0) | (0) | (1) |
 | `assistant.addAllergy` | Assistant card: Open allergies to add | Answer card → Open allergies to add (tool add_allergy) | Opens Add allergy prefilled. Save is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `allergy.add`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
 | `assistant.startEpisode` | Assistant card: Open Start episode | Answer card → Open Start episode (tool start_episode) | Opens the episode sheet to start an episode of care. Start episode is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `episode.start`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) |
 | `assistant.endEpisode` | Assistant card: Open End episode | Answer card → Open End episode (tool end_episode) | Opens the episode sheet to end the open episode. End episode is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `episode.end`) | (1) | (0) | (1) | (0) | (0) | (0) | (1) |
@@ -393,9 +404,9 @@ Route: `/ward, /ward/:wardUuid`
 
 | id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `ward.admit` | Admit to ward (from an admission or transfer request) | Ward → Admission requests → Admit to {ward} (chart: Menu → Admit to ward… → Admit now) · also: Patient chart › Menu (Admit to ward…) | Admits the patient to a ward (from an admission or transfer request), or admits now from the chart. | Admission encounter (and bed) | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
-| `ward.transfer` | Request transfer to another ward | Ward patient → Transfer → Request transfer (chart: Admit to ward… → Request admission) | Requests a transfer to another ward, or requests admission from the chart. | Encounter with a disposition (transfer / admit request) | Add Encounters + Add Observations | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| `ward.discharge` | Discharge from ward | Ward patient → Discharge → Confirm discharge | Discharges the patient from the ward and frees the bed. | Discharge encounter; bed freed | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
+| `ward.admit` | Admit to ward (from an admission or transfer request) | Ward → Admission requests → Admit to {ward} (chart: Menu → Admit to ward… → Admit now) · also: Patient chart › Menu (Admit to ward…) | Admits the patient to a ward (from an admission or transfer request), or admits now from the chart. | Admission encounter (and bed) | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 |
+| `ward.transfer` | Request transfer to another ward | Ward patient → Transfer → Request transfer (chart: Admit to ward… → Request admission) | Requests a transfer to another ward, or requests admission from the chart. | Encounter with a disposition (transfer / admit request) | Add Encounters + Add Observations | yes | 1 | 0 | 1 | 0 | 0 | 1 | 1 |
+| `ward.discharge` | Discharge from ward | Ward patient → Discharge → Confirm discharge | Discharges the patient from the ward and frees the bed. | Discharge encounter; bed freed | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 |
 
 ## More
 
@@ -415,6 +426,23 @@ Route: `/settings`
 | `settings.engine` | Choose the assistant engine | Assistant engine → MedGemma / Claude Code / Auto / simple rules | Chooses which AI answers the assistant. System administrators only: the ai-gateway checks the role; others see it read only. | AI gateway setting | none (signed in) | no | – | – | – | – | – | – | – |
 | `settings.checkAgain` | Check engines again | Assistant engine → Check again | Checks again which assistant engines are reachable. | read only | none (signed in) | no | – | – | – | – | – | – | – |
 
+## Awaiting cosign
+
+Route: `/cosign/:pendingUuid`
+
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `order.cosign` | Cosign / return order | Awaiting cosign list (or Orders › Awaiting cosign on the chart) → the order → Cosign (one tap) / Edit and cosign (opens New order with the basket, ends in Cosign) / Return (reason required) · also: Patient chart › Orders (Awaiting cosign section); New order (?cosign=: Edit and cosign) | A doctor approves a nurse's pending order (it becomes a real signed order under the doctor's name, the nurse recorded as submitter), changes it first, or returns it with a reason. | Order encounter with the orders (cosigner = orderer, submitter recorded); pending order status and audit event | AgenticMRS: Cosign Orders + Add Orders + Add Encounters + Add Observations + Get Visits + Get Concepts + Get Observations + Get Care Settings + Get Providers | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
+| `nav.cosignInbox` | Awaiting cosign | Today tile 'Awaiting your cosign' (count) and Tasks section; Menu → This app → Awaiting cosign · also: Today (tile with the count); Tasks (Awaiting your cosign); Menu → This app | Orders sent to you to cosign, oldest first: patient, who sent them, when, what. Tap one to cosign, edit or return it. | read only | Get Orders + AgenticMRS: Cosign Orders or Get Orders + AgenticMRS: Submit Orders For Cosign | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
+
+## Sign in; More
+
+Route: `/login, /more`
+
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `supervisor.select` | Choose supervising doctor | Sign in: after Choose a location → 'Who is supervising you today?' → Keep (saved doctor, 1 tap) or type 2+ letters of a last name → pick → Continue (Not now skips). More → Supervising doctor → Change. New order review / New note: 'Choose your supervising doctor first' → Choose supervising doctor (sheet, same picker) · also: More (Supervising doctor); New order review (Choose your supervising doctor first); New note (Choose your supervising doctor first); Awaiting cosign → order (a mid-level cosigner) | Mid-level only: picks the supervising doctor for this session (also the default next time). Every order, visit note and hand-over they save records that doctor as a second encounter provider (role 'Supervising provider'). Nobody is asked to approve anything (no cosign). | User property agenticmrs.defaultSupervisor (your own user only); the supervisor is then sent as an encounter provider on each order / note encounter | Add Orders | yes | 0 | 0 | 1 | 0 | 0 | 0 | 1 |
+
 ## Proposed buttons (not built yet)
 
 From `knowledgebase/ui/proposed-buttons.json`; each persona's 1/0 is its `proposed_show`. Not in BUTTON_IDS until built (PERSONAS.md 13).
@@ -423,10 +451,6 @@ From `knowledgebase/ui/proposed-buttons.json`; each persona's 1/0 is its `propos
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `order.complete` | Mark order done (nursing order carried out) | Patient chart › Orders; Tasks | Records that a nursing or procedure order was carried out (for example a dressing change). | Edit Orders | 0 | 1 | 0 | 0 | 0 | 0 | 1 |
 | `medicine.administer` | Record medicine given (administration) | Patient chart › Medicines; Wards | Records a dose given or not given against an active medicine order (medication administration record). | Add Encounters + Add Observations | 0 | 1 | 0 | 0 | 0 | 0 | 1 |
-| `order.submitForCosign` | Send for cosign | Patient chart › New order | Sends the basket to a doctor to cosign. Nothing reaches the lab, pharmacy or chart order list until the doctor cosigns. | AgenticMRS: Submit Orders For Cosign | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
-| `order.cosign` | Cosign / return order | Awaiting cosign (inbox); Patient chart › Orders | Doctor approves a nurse's or pharmacist's pending order (it becomes a real signed order) or returns it with a reason. | Add Orders + AgenticMRS: Cosign Orders | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| `nav.cosignInbox` | Awaiting cosign | Today; Tasks; Menu → This app | Doctor: orders waiting for your cosign. Nurse / pharmacist: orders you sent and their status (waiting, cosigned, returned). | Get Orders | 1 | 1 | 0 | 1 | 0 | 0 | 1 |
-| `supervisor.select` | Choose supervising doctor | Sign in (after location); More | Mid-level only: picks the supervising doctor for this session. Every order and note they sign records that doctor. No cosign. | Get Providers | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | `consult.request` | Request a consult | Patient chart › Summary; New order (Consult tab) | Asks a colleague or service inside the clinic to see the patient, with a question and an urgency. | Add Orders + AgenticMRS: Request Consults | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
 | `consult.respond` | Answer a consult | Consults inbox; Patient chart › Notes | Accepts or declines a consult, writes the consult note and closes it, telling the requester. | Add Encounters + Add Observations + AgenticMRS: Respond To Consults | 1 | 0 | 1 | 1 | 0 | 0 | 1 |
 
@@ -533,6 +557,10 @@ Server call and component files (relative to `src/frontend/esm-agenticmrs-ui/src
 | `queue.retire` | DELETE /queue/{uuid}?reason= | queue/manage-queues.component.tsx, queue/manage-queues-link.component.tsx, resources/queue-admin.resource.ts, shell/nav-drawer.component.tsx |
 | `referral.save` | POST /encounter | chart/order-new.component.tsx |
 | `order.acknowledge` | POST /agenticmrs/orderack {order, scope, uuid}; DELETE /agenticmrs/orderack/{uuid} (Undo); GET /agenticmrs/orderack?order= (Acknowledged by); GET /agenticmrs/orderack/pending?scope=&location= (Tasks list). Episodes module 1.3.0; hidden on a 404 (older module). | components/order-ack.component.tsx, resources/order-ack.resource.ts, screens/orders-to-acknowledge.component.tsx, chart/chart-lists.component.tsx, screens/lab.component.tsx, screens/dispensing.component.tsx, screens/tasks.component.tsx |
+| `order.submitForCosign` | POST /agenticmrs/pendingorder {uuid, cosigner, note?, previousPendingOrder?, basket}; GET /agenticmrs/pendingorder/cosigners?q= (type-ahead), GET .../cosigners/default?visit= (pre-fill). Episodes module 1.4.0; hidden on a 404 (older module). | chart/order-new.component.tsx, components/cosign.component.tsx, resources/pending-order.resource.ts, screens/cosign.component.tsx, screens/tasks.component.tsx, shell/buttons.ts |
+| `order.cosign` | POST /agenticmrs/pendingorder/{uuid}/cosign {} \| {basket}; POST /agenticmrs/pendingorder/{uuid}/return {reason}. Episodes module 1.4.0. | components/cosign.component.tsx, resources/pending-order.resource.ts, screens/cosign.component.tsx, chart/order-new.component.tsx, chart/chart-lists.component.tsx |
+| `nav.cosignInbox` | GET /agenticmrs/pendingorder?cosigner=me&status=PENDING. Episodes module 1.4.0; hidden on a 404 (older module). | components/cosign.component.tsx, resources/pending-order.resource.ts, screens/cosign.component.tsx, screens/today.component.tsx, screens/tasks.component.tsx, shell/nav-drawer.component.tsx |
+| `supervisor.select` | GET /agenticmrs/me/supervisor; GET /agenticmrs/supervisor/candidates?q=; POST /agenticmrs/me/supervisor {supervisor}. Episodes module 1.5.0; hidden on a 404 (older module). | components/supervisor.component.tsx, components/supervisor-picker.component.tsx, resources/supervisor.resource.ts, resources/supervisor-session.ts, screens/login.component.tsx, screens/more.component.tsx, chart/order-new.component.tsx, screens/notes.component.tsx, screens/cosign.component.tsx |
 | `result.acknowledge` | POST /agenticmrs/criticalresultack | patient-summary/safety-strip.component.tsx, components/critical-ack.component.tsx, chart/chart-lists.component.tsx, resources/results.resource.ts |
 | `result.undoAck` | DELETE /agenticmrs/criticalresultack/{uuid} | components/critical-ack.component.tsx, resources/results.resource.ts |
 | `medicine.renew` | none | patient-summary/medications-section.component.tsx, chart/medicines.component.tsx, chart/chart-lists.component.tsx |

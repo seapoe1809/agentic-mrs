@@ -94,11 +94,6 @@ export function growthLines(
   return out;
 }
 
-/** "Length-for-age 72 cm: centile 2, z −2.1 (below 3rd centile)". */
-export function growthLineText(g: GrowthLine): string {
-  return `${g.measure} ${g.value}${g.unit ? ` ${g.unit}` : ''}: centile ${g.centile}, z ${g.z}${g.flag ? ` (${g.flag})` : ''}`;
-}
-
 const GROWTH_Q =
   /\b(?:growth|growing|centiles?|percentiles?|z[- ]?scores?|stunt(?:ed|ing)?|wasting|underweight|failure to thrive|weight[- ]for[- ]age|length[- ]for[- ]age|height[- ]for[- ]age)\b/i;
 

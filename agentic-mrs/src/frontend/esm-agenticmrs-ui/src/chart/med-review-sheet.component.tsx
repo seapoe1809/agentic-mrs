@@ -51,8 +51,7 @@ const FROM_WORD: Record<OutsideRow['from'], string> = {
 };
 
 // TASK-0056 part 2: the stamp helpers and MedReviewStrip are in ./med-review-strip.component (shown in the summary's
-// Medicines head at once); this sheet is loaded when Review is first tapped. Re-exported for existing importers.
-export { MedReviewStrip, reviewStampText, reviewedToday } from './med-review-strip.component';
+// Medicines head at once); this sheet is loaded when Review is first tapped.
 
 export function MedReviewSheet({
   open,

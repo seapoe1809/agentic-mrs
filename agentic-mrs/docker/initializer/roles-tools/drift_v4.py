@@ -14,6 +14,7 @@ usage: python3 -I drift_v4.py [--out DIR] [--baseline ROLES_DUMP]
   4. variant:    the pending privileges (persona-expectations-v4.json) on the server -> which draft to stage
 Exit 1 on any drift (then take fresh snapshots, regenerate with gen_v4.py and dry-run again).
 """
+# SEC[P2|AUTHZ|SEC-1443]: the drift check (roles / privileges / users vs the last approved dump) must run in `make gates-prod` (SEC-1440) and on a schedule; today it is run by hand and the default --baseline is the pre-v4 dump, so every run reports drift and the result is easy to ignore. Production: baseline = the dump taken right after the approved apply (recorded in the release), any drift blocks the release and alerts (owner: setup + security)
 import json, os, subprocess, sys, urllib.parse
 
 H = os.path.dirname(os.path.abspath(__file__))

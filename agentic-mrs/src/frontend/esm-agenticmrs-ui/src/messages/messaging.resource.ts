@@ -6,7 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useMemo } from 'react';
-import { refetchCurrentUser, restBaseUrl, setUserProperties, useConfig } from '@openmrs/esm-framework';
+import { refetchCurrentUser, restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import { openmrsFetch, useSession } from '../utils/server-text';
 import { postMine, setMyUserProperty } from '../resources/session.resource';
 import type { AgenticConfig } from '../config-schema';
@@ -96,42 +96,21 @@ export type CreateResult = { identity: Identity; listed: boolean };
 
 /**
  * First open of Messages without a key: generate on the phone, keep the secret in the user property, publish the npub
- * on the user's own provider record(s) via the module's own-settings endpoints (TASK-0058; older module: the generic
- * calls, which need Edit Users / Manage Providers). When publishing fails the key still works for reading, and
- * `make seed-nostr` copies it to the provider record (it trusts the user property).
+ * on the user's own provider record(s) via the module's own-settings endpoints (TASK-0058). When publishing fails the
+ * key still works for reading, and `make seed-nostr` copies it to the provider record (it trusts the user property).
  */
 // SEC[P1|SECRETS|SEC-0219]: the phone-generated secret key is sent to and stored by the server as a plaintext user property (same dev custody as SEC-0213) and comes back in every session response — device keystore / NIP-46 remote signer before production
-export async function createMyIdentity(
-  user: { uuid: string; userProperties?: Record<string, string> },
-  providerUuid: string | undefined,
-  nostrAttrUuid: string,
-): Promise<CreateResult> {
+export async function createMyIdentity(providerUuid: string | undefined, nostrAttrUuid: string): Promise<CreateResult> {
   const identity = newIdentity();
-  // Own-property endpoint (TASK-0058): one key, no Edit Users. 403/400 throw (key not kept; Messages shows "try again").
-  if (await setMyUserProperty(NSEC_USER_PROPERTY, identity.nsec)) {
-    // the session carries userProperties: reload it so the next open finds this key (setUserProperties does the same)
-    await Promise.resolve(refetchCurrentUser()).catch(() => undefined);
-  } else {
-    // Older module without the endpoint: setUserProperties replaces the whole map: keep locale, login stamps, etc.
-    await setUserProperties(user.uuid, { ...(user.userProperties ?? {}), [NSEC_USER_PROPERTY]: identity.nsec });
-  }
+  // Own-property endpoint (TASK-0058): one key, no Edit Users. Any error throws (key not kept; Messages shows "try again").
+  await setMyUserProperty(NSEC_USER_PROPERTY, identity.nsec);
+  // the session carries userProperties: reload it so the next open finds this key (setUserProperties does the same)
+  await Promise.resolve(refetchCurrentUser()).catch(() => undefined);
   let listed = false;
   if (providerUuid) {
     try {
       // Own provider(s) only, server-side (TASK-0058): no Manage Providers needed
-      if (await postMine('npub', { npub: identity.npub, attributeType: nostrAttrUuid })) {
-        return { identity, listed: true };
-      }
-      const { data } = await openmrsFetch<{ attributes?: Array<RawAttr & { uuid: string }> }>(
-        `${restBaseUrl}/provider/${providerUuid}?v=custom:(attributes:(uuid,voided,attributeType:(uuid)))`,
-      );
-      const cur = live(data?.attributes).find((a) => a.attributeType?.uuid === nostrAttrUuid) as (RawAttr & { uuid: string }) | undefined;
-      // SEC[P3|AUTHZ|SEC-1270]: P1 -> P3 by security 2026-12-19 (SEC-REVIEW-2026-12-19): dead fallback (module endpoint /agenticmrs/me/npub missing, 404/405). This generic provider-attribute write needs Manage Providers, which can set or swap ANY provider's npub (SEC-0400); since TASK-0064 v6 (applied and verified live 2026-12-19) no non-admin role holds Manage Providers, and POST /provider/{other}/attribute is 403 for doctor / midlevel / nurse (VERIFY26). The phone uses the own-provider endpoint. Remove this fallback before production so a future role widening cannot revive it (owner: humanizer)
-      await openmrsFetch(`${restBaseUrl}/provider/${providerUuid}/attribute${cur ? `/${cur.uuid}` : ''}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: cur ? { value: identity.npub } : { attributeType: nostrAttrUuid, value: identity.npub },
-      });
+      await postMine('npub', { npub: identity.npub, attributeType: nostrAttrUuid });
       listed = true;
     } catch {
       listed = false;

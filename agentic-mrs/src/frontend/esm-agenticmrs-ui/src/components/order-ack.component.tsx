@@ -55,7 +55,7 @@ export function useOrderAckFeature(): OrderAckFeature {
   const keys = policy.acknowledgeScopeKeys;
   const allowed = show('order.acknowledge') && keys.length > 0;
   const path = config?.criticalAck?.path;
-  const availability = useOrderAckAvailability(path, allowed);
+  const availability = useOrderAckAvailability(path, allowed, session?.user?.uuid);
   const types = useMemo<AckOrderTypes>(
     () => ({
       drugOrderTypeUuid: config?.orders?.drugOrderTypeUuid,
@@ -168,15 +168,28 @@ export function useAckAction(args: {
             await undoOrderAck(feature.path, ackUuid);
             setDone(false);
             refresh();
-            showToast(t('orderAckUndone', 'Acknowledgement undone. {{name}} is back on the list.', { name, interpolation: { escapeValue: false } }), 'info');
+            showToast(
+              t('orderAckUndone', 'Acknowledgement undone. {{name}} is back on the list.', {
+                name,
+                interpolation: { escapeValue: false },
+              }),
+              'info',
+            );
           } catch {
             refresh();
-            showToast(t('orderAckUndoFailed', "Couldn't undo, so the acknowledgement is still saved. Check the connection and try again from the order."), 'warning', 6000);
+            showToast(
+              t('orderAckUndoFailed', "Couldn't undo, so the acknowledgement is still saved. Check the connection and try again from the order."),
+              'warning',
+              6000,
+            );
           }
         };
         showToast(t('orderAckSaved', 'Acknowledged. Saved with your name and the time.'), 'success', undefined, {
           label: t('undo', 'Undo'),
-          ariaLabel: t('undoOrderAck', 'Undo acknowledgement of {{name}}', { name, interpolation: { escapeValue: false } }),
+          ariaLabel: t('undoOrderAck', 'Undo acknowledgement of {{name}}', {
+            name,
+            interpolation: { escapeValue: false },
+          }),
           onAction: () => void undo(),
         });
       } else if (res.kind === 'missing') {
@@ -208,7 +221,10 @@ function AckNote({ note }: { note: Note | null }) {
       : note.kind === 'forbidden'
         ? t('notForRole', 'Not available for your role.')
         : note.kind === 'conflict'
-          ? t('orderAckConflict', 'Not saved. The server could not confirm this, so it was not sent again. Check the order, then tap Acknowledge to try once more.')
+          ? t(
+              'orderAckConflict',
+              'Not saved. The server could not confirm this, so it was not sent again. Check the order, then tap Acknowledge to try once more.',
+            )
           : note.kind === 'offline'
             ? t('orderAckOffline', 'Offline. Connect to acknowledge.')
             : t('orderAckRefused', "Not acknowledged. This order can't be acknowledged here. It may have been stopped.");
@@ -313,7 +329,10 @@ export function DispenseAckWarning({ feature, orderUuid, name, online }: { featu
             size="sm"
             onClick={() => void action.run()}
             disabled={action.busy}
-            aria-label={t('verifyNamed', 'Acknowledge {{name}} as verified', { name, interpolation: { escapeValue: false } })}
+            aria-label={t('verifyNamed', 'Acknowledge {{name}} as verified', {
+              name,
+              interpolation: { escapeValue: false },
+            })}
           >
             {action.busy ? t('saving', 'Saving…') : unknown ? t('tryAgain', 'Try again') : t('acknowledge', 'Acknowledge')}
           </Button>

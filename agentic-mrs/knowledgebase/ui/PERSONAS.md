@@ -10,9 +10,9 @@ It goes with `buttons.json` (v2, TASK-0060) and the files in this folder.
 | `doctor.json` | Doctor persona |
 | `nurse.json` | Nurse persona |
 | `midlevel.json` | Mid-level provider (NP / PA / clinical officer) |
-| `pharmacist.json` | Pharmacist |
+| `pharmacist.json` | Pharmacist (signs drug orders directly, owner 2026-12-19) |
 | `lab_tech.json` | Lab technician |
-| `clerk.json` | Clerk (registration / front desk) |
+| `clerk.json` | Clerk (registration / front desk, beds, queues, uploads, admin notes) |
 | `super_admin.json` | Super admin (id stays `admin`, so it replaces the existing `admin` persona in buttons.json) |
 | `proposed-buttons.json` | New actions the personas need that are not built yet |
 
@@ -23,7 +23,8 @@ Each persona file has:
 - `order_policy`: how this persona signs orders (`direct`, `cosign`, `none`), which New order tabs it may use, who may cosign, whether a supervising doctor is required.
 - `note_policy`: which note types it may write and whether visit diagnoses are offered.
 - `acknowledge_scope`: what "Acknowledge order" means for this persona.
-- `privileges`: derived from the buttons it shows. **Reference for the admin who sets up roles. Not applied by the app.**
+- `privileges`: derived from the buttons it shows (`for_shown_buttons`: the write paths in `shell/button-privileges.ts` beyond the reads), the read baseline (`baseline_read`) and what the role must not hold (`must_not_have`). **Reference for the admin who sets up roles. Not applied by the app.**
+  - **Read for all roles (owner 2026-12-19, TASK-0067):** every persona has the same `baseline_read`: the clinical reads (patients, people, visits, encounters, observations, orders, allergies, conditions, problems, concepts, providers, patient programs, relationships, care settings, queue entries, queues, beds, admission locations, attachments, medication dispense, appointments) plus the metadata reads the phone needs (visit / encounter / program / order metadata, queue rooms, appointment services, View Metadata Via Mapping).
 - `derived`: catalogue actions this persona sees through `gated_by`, plus review flags. Regenerate when buttons.json changes.
 
 ## 2. Rules that do not change
@@ -50,16 +51,26 @@ Recommended: have kb-sync read `personas/*.json` (everything except `proposed-bu
 | Doctor | direct | all | nurse, pharmacist | – (supervises mid-levels) | – |
 | Nurse | cosign (doctor) | lab, order sets, medicine, other | – | – | all orders at their location / ward |
 | Mid-level | direct | all | – | **required** (doctor) | – |
-| Pharmacist | cosign (doctor) | medicine only | – | – | drug orders (= verification) |
+| Pharmacist | **direct** (drug orders only, owner 2026-12-19) | medicine only (`order_types: ["drug"]`) | – | – | drug orders (= verification) |
 | Lab tech | none | – | – | – | test orders (= received) |
-| Clerk | none | – | – | – | referral / follow-up orders (= ready to book) |
+| Clerk | none | – | – | – | referral / follow-up orders (= ready to book); hidden until a ReferralOrder type exists |
 | Super admin | direct | all | nurse, pharmacist* | – | all |
 
-\* Server must accept a cosign only from a user who is a provider and matches the doctor persona.
+\* Server must accept a cosign only from a user who is a provider and matches the doctor persona. `pharmacist` stays in the doctor / admin `can_cosign_for` lists but is unused: since 2026-12-19 the pharmacist signs drug orders directly.
 
-## 5. Cosign (nurse and pharmacist orders)
+All personas read the whole chart (`baseline_read`, §1). Writes per persona:
+- **Clerk** (owner 2026-12-19): register and edit patients, contact, ID photo, family link, PCP; visits start / end; queues add / call / done / send (not the queue admin); appointments; checkout; upload records; admin notes; ward admit / transfer / discharge (bed assignment). Off: allergies, conditions, orders / medicines, results, lab, dispense, vitals, programs / episodes, care plan, and **record delete** (judgement: it voids the obs and needs Edit Observations, which the server cannot limit to the clerk's own uploads).
+- **Pharmacist** (owner 2026-12-19): Add medicine, Stop, New order (Medicines tab only), Sign order, Stop order on drug orders only; Renew / Change dose / Order again on drug orders only; dispensing, allergies, pharmacy and consult notes. The server cannot limit Add Orders to drug orders (SEC-1430, display only).
+
+**Order types on the phone (TASK-0067, `shell/persona-policy.ts`):** New order shows only the tabs whose order type the merged `order_types` allows (lab = Labs, order_set = Sets, drug = Meds, other = Other, referral = Refer). A `?kind=` link, an assistant draft or an Order again of another type falls back to the first allowed tab (pharmacist: Medicines) and says "This type of order is not available for your role. Nothing was copied." when it came from an existing order. With one allowed tab there is no tab row. Stop / Renew / Change dose / Order again on an Orders row, "Order a test" on the summary and assistant test drafts follow the same types. A user matching no persona, and doctor / mid-level / admin, get every type.
+
+## 5. Cosign (nurse orders)
+
+Since 2026-12-19 (owner, TASK-0067) the pharmacist signs drug orders directly and is no longer a cosign persona. The pharmacist rules below are kept for reference only.
 
 Default mode: **`hold_until_cosigned`**. Nothing reaches the lab, pharmacy or the active order list until a doctor cosigns.
+
+Status 2026-12-19 (TASK-0070): built. Backend = episodes module 1.4.0 (not deployed yet); phone = `order.submitForCosign` (nurse), `order.cosign` + `nav.cosignInbox` (doctor, mid-level, admin) are switches in `show`, `COSIGN_BUILT` is on, spec `docs/design/screens/cosign.md`. Mid-level providers cosign too (they hold Add Orders; the server lists every eligible holder of Cosign Orders + Add Orders). On a server without module 1.4.0 or roles v8 the phone hides all of it.
 
 Flow:
 1. Nurse / pharmacist builds the basket in New order as today.
@@ -70,7 +81,7 @@ Flow:
 6. Every step is audited: who submitted, who cosigned or returned, when, what changed.
 
 Server enforcement (this is the part that actually matters):
-- Nurse and pharmacist roles must **not** have `Add Orders`. Otherwise they can POST orders directly and cosign is only cosmetic. Each cosign persona file lists this under `privileges.must_not_have`.
+- The nurse role must **not** have `Add Orders`. Otherwise it can POST orders directly and cosign is only cosmetic. Each cosign persona file lists this under `privileges.must_not_have`. (The pharmacist role holds `Add Orders` since 2026-12-19 for drug orders; the server can't limit it to drug orders, SEC-1430.)
 - Submitting needs `AgenticMRS: Submit Orders For Cosign`. Cosigning needs `Add Orders` + `AgenticMRS: Cosign Orders`, and the cosigner must be a provider.
 - Pharmacist pending orders: reject any order that is not a drug order.
 - Every New order entry point that a cosign persona can reach (`medicine.add`, `order.new`, `medicine.renew`, `medicine.changeDose`, `order.again`, `order.review`) must end in Send for cosign, never Sign order.
@@ -112,14 +123,14 @@ Show unacknowledged orders on Tasks for each persona, filtered by scope.
 
 ## 10. Clerk notes
 
-The clerk can write notes, but only the `admin` note type. `note.save` today writes visit diagnoses, so New note must hide the diagnoses part for any persona with `note_policy.visit_diagnoses = false`. The server must reject clinical note types from users without a clinical persona.
+The clerk can write notes, but only the `admin` note type. Since 2026-12-19 the clerk also uploads records (observations) and reads the whole chart; clinical writes stay off (§4). `note.save` today writes visit diagnoses, so New note must hide the diagnoses part for any persona with `note_policy.visit_diagnoses = false`. The server must reject clinical note types from users without a clinical persona.
 
 ## 11. Review flags to resolve
 
 - **Unmatched users see everything** (`default: 1`). With real personas in place, consider changing the file-level default to 0 so a user whose role is not mapped sees only sign-in, menu and messages. Owner decision.
 - **Role names:** `Organizational: Pharmacist` and `Organizational: Lab Technician` are guesses. Check `GET /ws/rest/v1/role` on the server and correct `roles` before relying on them.
 - `note.move` is gated by `note.write`, so clerks would see Move note. Give it its own switch if that is not wanted.
-- `assistant.draftOrder` is gated by `order.sign`, so nurses and pharmacists do not get assistant order drafts. Once cosign exists, gate it by `order.new` and route its result to Send for cosign.
+- `assistant.draftOrder` is gated by `order.sign`, so nurses do not get assistant order drafts. Pharmacists do since 2026-12-19 (`order.sign` = 1), medicine drafts only (test drafts say "Not available for your role."). Once cosign exists, gate it by `order.new` and route its result to Send for cosign.
 - Each persona file's `derived.review_flags` lists more.
 
 ## 12. Open decisions (defaults used in these files)
@@ -132,6 +143,13 @@ The clerk can write notes, but only the `admin` note type. `note.save` today wri
 | Do nurses register patients? | no (clerk does) |
 | Can nurses request consults? | no (they message) |
 | Clerk sets health care proxy? | no (`proxy.edit` = 0) |
+| Do all roles read the chart? | yes, the same `baseline_read` (owner 2026-12-19) |
+| Clerk assigns beds (ward admit / transfer / discharge)? | yes (owner 2026-12-19) |
+| Clerk runs queues, appointments, registration? | yes (owner 2026-12-19); queue admin stays admin-only |
+| Clerk deletes records? | no (`record.delete` = 0, judgement: delete needs Edit Observations, not limited to own uploads) |
+| Clerk writes allergies, conditions, orders, results, dispense, vitals? | no |
+| Pharmacist signs medication orders? | yes, directly, drug orders only (owner 2026-12-19; server can't limit to drug, SEC-1430) |
+| Nurse orders? | cosign, hidden on the phone until cycle 4 builds it (`COSIGN_BUILT = false`) |
 
 Change the 1/0 or policy in the persona file; no code change needed for button visibility.
 
@@ -141,7 +159,7 @@ Change the 1/0 or policy in the persona file; no code change needed for button v
 2. Frontend resolves `show` + policies for the signed-in user (merge rules in §2).
 3. `referral.save` promoted to a gated switch.
 4. Order acknowledgement (endpoint, Tasks list, buttons).
-5. Pending orders + cosign (endpoint, Send for cosign, Awaiting cosign inbox, audit). Ask the admin to remove `Add Orders` from nurse and pharmacist roles in the same release.
+5. Pending orders + cosign (endpoint, Send for cosign, Awaiting cosign inbox, audit), for the nurse. The nurse role has no `Add Orders`; the pharmacist role keeps it (direct drug orders, 2026-12-19).
 6. Supervising doctor (sign-in step, encounter provider, server check).
 7. Consults.
 8. `order.complete`; then `medicine.administer` after its design is agreed.

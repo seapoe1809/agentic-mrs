@@ -90,12 +90,12 @@ describe('BUG-0170: hidden-entry routes follow the persona switches', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/patient/p1/orders');
   });
 
-  it('doctor and no persona open New order; nurse and pharmacist (sign = cosign) are turned away until cycle 4 (BUG-0225)', () => {
+  it('doctor, no persona and the pharmacist (direct, drug only: TASK-0067) open New order; the nurse (sign = cosign) is turned away until cycle 4 (BUG-0225)', () => {
     for (const [roles, want] of [
       [[ROLE.doctor], true],
       [['Some other role'], true],
       [[ROLE.nurse], false],
-      [[ROLE.pharmacist], false],
+      [[ROLE.pharmacist], true],
     ] as Array<[Array<string>, boolean]>) {
       useAs(roles);
       const show = renderHook(() => useShowButton()).result.current;

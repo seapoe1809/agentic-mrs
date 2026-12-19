@@ -23,7 +23,7 @@ import {
   useVisitStart,
 } from '../components/visit-sheets.component';
 import { Button, Card, kitStyles } from '../kit/primitives.component';
-import { ChoiceList, Field, List, ListRow, Segmented, SkeletonList, SwitchRow } from '../kit/collections.component';
+import { ChoiceList, Field, List, ListRow, Segmented, SkeletonList, SwitchRow, TextAreaField } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
 import { useOnline } from '../hooks/useOnline';
 import AppShell from '../shell/app-shell.component';
@@ -72,7 +72,7 @@ import {
   useAllergies,
 } from '../resources/patient-summary.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { httpStatus } from '../utils/errors';
+import { httpStatus, isSupervisorRefusal } from '../utils/errors';
 import { isSaveConflict, saveOnce } from '../utils/client-uuid';
 import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { ownedBy, verifyEncounter } from '../resources/verify.resource';
@@ -100,6 +100,24 @@ import {
   useRxHeader,
 } from './patient-instructions.component';
 import { useShowButton } from '../shell/buttons';
+import { newOrderKindsFor, newOrderStartKind, orderEntry, usePersonaPolicy } from '../shell/persona-policy';
+import { canDecide, isMySubmission, useCosignFeature } from '../components/cosign.component';
+import { CosignerPicker } from '../components/cosigner-picker.component';
+import { type SupervisorFeature, useSupervisorFeature } from '../components/supervisor.component';
+import { SupervisorGate, useSupervisorBlockedText } from '../components/supervisor-picker.component';
+import {
+  type Cosigner,
+  NOTE_MAX,
+  basketItemsFromPending,
+  cosignPendingOrder,
+  fetchPendingOrder,
+  pendingBasket,
+  pendingErrorText,
+  submitPendingOrder,
+  usePendingOrder,
+} from '../resources/pending-order.resource';
+import { keyMentions, useRevalidate } from '../resources/revalidate';
+import { goUpTo } from '../hooks/useLeaveGuard';
 import { exitForm, useLeaveGuard } from '../hooks/useLeaveGuard';
 import { PaediatricWeightLine } from './paediatric-dose.component';
 import { ChipButton, ChipChoices, ChipPick } from '../components/chip-pick.component';
@@ -169,6 +187,43 @@ const OVERRIDE_REASON_LABELS: Record<OverrideReason, string> = {
 const tidyLine = (detail: string, name: string) =>
   detail.replace(new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:?\\s*`, 'i'), '').trim();
 
+/** TASK-0070: what went wrong on Send for cosign (`sending`) or on Edit and cosign (copy guide 3.1: what, then what next). */
+function cosignErrorText(
+  e: { kind: 'failed' | 'forbidden' | 'refused' | 'duplicate' | 'conflict'; detail?: string },
+  sending: boolean,
+  t: (k: string, d: string, o?: Record<string, unknown>) => string,
+): string {
+  const detail = { detail: e.detail ?? '', interpolation: { escapeValue: false } };
+  if (sending) {
+    switch (e.kind) {
+      case 'forbidden':
+        return t('sendCosignForbidden', "You don't have access to send orders for cosign. Ask your clinic admin if you need it.");
+      case 'conflict':
+        return t('sendCosignConflict', 'Not sent. The server could not confirm it, so it was not sent again. Check Tasks, Sent for cosign, then tap Send to try once more.');
+      case 'refused':
+      case 'duplicate':
+        return e.detail
+          ? t('sendCosignRefused', 'Not sent. The server said: {{detail}}', detail)
+          : t('sendCosignRefusedPlain', 'Not sent. The server refused it. Check the orders and the cosigning doctor, then try again.');
+      default:
+        return t('sendCosignFailed', 'Not sent. The server did not respond. Your entries are kept. Try again: it is sent once, so it is never sent twice.');
+    }
+  }
+  switch (e.kind) {
+    case 'forbidden':
+      return t('cosignForbidden', "You can't do this for this order. Only the doctor it was sent to (or an admin) can cosign or return it, and only the sender can withdraw it.");
+    case 'duplicate':
+      return t('cosignDuplicate', 'Not cosigned. The patient already has an active order for this. Change the order, or return it to the sender.');
+    case 'refused':
+    case 'conflict':
+      return e.detail
+        ? t('cosignRefusedDetailEdit', 'Not cosigned. The server said: {{detail}}', detail)
+        : t('cosignRefusedEdit', 'Not cosigned. The server refused it. Check the orders, then try again.');
+    default:
+      return t('cosignFailed', 'Not done. The server did not respond. Try again: a second try does not place the orders twice.');
+  }
+}
+
 const pos = (s: string) => {
   const n = Number(s);
   return s.trim() !== '' && Number.isFinite(n) && n > 0 ? n : undefined;
@@ -207,8 +262,23 @@ export interface NewOrderViewProps {
   initialKind?: 'lab' | 'drug' | 'referral';
   /** TASK-0039 #17: saves the referral letter (visit note) — the "Save referral" tap. Absent = no Referral tab. */
   onSaveReferral?: (text: string) => Promise<void>;
-  /** The ONE write: called only from the "Sign" tap on the review card, with every basket order (one encounter). */
-  onSign: (orders: Array<BasketDraft>) => Promise<void>;
+  /**
+   * The ONE write: called only from the review card's primary tap, with every basket order (one encounter). TASK-0070:
+   * in `send` mode that tap is Send for cosign and `extra` carries the chosen cosigner and the note.
+   */
+  onSign: (orders: Array<BasketDraft>, extra?: { cosigner?: Cosigner; note?: string }) => Promise<void>;
+  /**
+   * TASK-0070: how the review step ends. `sign` (default) = Sign order. `send` = Send for cosign (a cosign persona: the
+   * cosigner box + an optional note; nothing is ordered until a doctor cosigns). `cosign` = Edit and cosign (a doctor
+   * changing a nurse's pending order; the tap cosigns it).
+   */
+  reviewMode?: 'sign' | 'send' | 'cosign';
+  /** TASK-0070 `send`: where the cosigner box reads from (module path; the visit for its default). */
+  cosignPicker?: { path?: string; visitUuid?: string };
+  /** TASK-0070: basket lines to start with (Edit and cosign, Edit and resend), applied once; the screen opens on Review. */
+  seedBasket?: Array<BasketItem>;
+  /** TASK-0070: a line above the form saying whose order this is (and a returned order's reason). */
+  seedNote?: React.ReactNode;
   /**
    * TASK-0036 #3/#7/#18: opened from an existing order (Renew / Change dose / Order again). Renew and Order again land on
    * Review with the same values in the basket; Change dose opens the form prefilled. Nothing is written before Sign.
@@ -237,6 +307,11 @@ export interface NewOrderViewProps {
   orderDefaults?: OrderDefaults;
   /** BUG-0078: times a day per order frequency uuid (server), for the worked-out quantity. Absent = typed by hand. */
   frequencyPerDay?: Record<string, number>;
+  /**
+   * TASK-0071: a mid-level's supervising doctor. While it blocks, Sign order / Cosign / Save referral are off with
+   * "Choose your supervising doctor first" and a button that opens the picker over the form. Not for Send for cosign.
+   */
+  supervisor?: SupervisorFeature;
 }
 
 /** TASK-0042 #9: what the order-set rows need from the patient's results. */
@@ -312,7 +387,7 @@ export function NewOrderView({
   labTests: rawLabTests,
   useDrugs,
   orderSets,
-  draft,
+  draft: draftProp,
   medChange,
   visitStart,
   initialKind,
@@ -324,15 +399,37 @@ export function NewOrderView({
   onOpenExisting,
   allergyClasses = [],
   labDisplayNames,
-  drafts,
+  drafts: draftsProp,
   onSaveReferral: onSaveReferralProp,
   useLastResults,
   orderDefaults,
   frequencyPerDay,
+  reviewMode = 'sign',
+  cosignPicker,
+  seedBasket,
+  seedNote,
+  supervisor,
 }: NewOrderViewProps) {
   const showButton = useShowButton();
+  const sending = reviewMode === 'send';
+  const cosigning = reviewMode === 'cosign';
   // TASK-0062: Save referral has its own switch (doctor, mid-level, admin); no switch = no Refer tab, so Print goes too
   const onSaveReferral = showButton('referral.save') ? onSaveReferralProp : undefined;
+  // TASK-0067: only the tabs whose order type the persona may order (order_policy.order_types; pharmacist = Medicines).
+  // A ?kind= link, an assistant draft or an existing order of another type falls back to the first allowed tab.
+  const policy = usePersonaPolicy();
+  const orderTypesKey = policy.orderTypes.join(',');
+  const kinds = useMemo(
+    () => newOrderKindsFor(policy).filter((k) => (k !== 'set' || orderSets) && (k !== 'referral' || onSaveReferral)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [orderTypesKey, Boolean(orderSets), Boolean(onSaveReferral)],
+  );
+  const kindAllowed = (k: Kind) => kinds.includes(k);
+  const draft = draftProp && kindAllowed(draftProp.kind) ? draftProp : undefined;
+  const drafts = useMemo(
+    () => draftsProp?.filter((d) => kinds.includes(d.kind)),
+    [draftsProp, kinds],
+  );
   const { t } = useTranslation();
   const navigate = useNavigate();
   // TASK-0039 #12: the knowledgebase's short names ("HbA1c") in search, basket and review; the long name as a sub-line
@@ -345,7 +442,7 @@ export function NewOrderView({
   );
   const name = patient ? displayName(patient) : '';
   const listPath = `/patient/${encodeURIComponent(patientUuid)}/orders`;
-  const [kind, setKind] = useState<Kind>(draft?.kind ?? (initialKind === 'referral' && !onSaveReferral ? undefined : initialKind) ?? 'lab');
+  const [kind, setKind] = useState<Kind>(() => newOrderStartKind(draft?.kind ?? initialKind, kinds));
   const [query, setQuery] = useState(draft?.name ?? '');
   const [test, setTest] = useState<LabTest | null>(null);
   const [drug, setDrug] = useState<DrugItem | null>(null);
@@ -379,6 +476,10 @@ export function NewOrderView({
     kind: 'failed' | 'forbidden' | 'refused' | 'duplicate' | 'conflict';
     detail?: string;
   } | null>(null);
+  // TASK-0070: Send for cosign
+  const [cosigner, setCosigner] = useState<Cosigner | null>(null);
+  const [cosignNote, setCosignNote] = useState('');
+  const [cosignerMissing, setCosignerMissing] = useState(false);
   const drugs = useDrugs(kind === 'drug' && !drug ? query : '');
   const applied = useRef({ config: false, test: false, drug: false, prefill: false, medChange: false });
   const cfg = orderConfig.data;
@@ -386,7 +487,7 @@ export function NewOrderView({
   const [replaces, setReplaces] = useState<ReplacesOrder | null>(null);
   /** The existing order's own coded values, for options the server's order-entry lists may not hold any more. */
   const [extraOpts, setExtraOpts] = useState<Array<CodedOption>>([]);
-  const [prefillNote, setPrefillNote] = useState<'ended' | 'incomplete' | null>(null);
+  const [prefillNote, setPrefillNote] = useState<'ended' | 'incomplete' | 'notForRole' | null>(null);
   const doseRef = useRef<HTMLInputElement>(null);
   const [focusDose, setFocusDose] = useState(false);
   // BUG-0078: after a tab tap / "Add another" the search box has the focus (no extra tap to reach it)
@@ -458,6 +559,13 @@ export function NewOrderView({
       return;
     }
     applied.current.prefill = true;
+    // TASK-0067: an order of a type this persona may not order (pharmacist: a test) is not copied; the form stays empty
+    const existingKind: Kind =
+      existing.type === 'drugorder' ? 'drug' : otherConceptUuid && existing.conceptUuid === otherConceptUuid ? 'other' : 'lab';
+    if (!kindAllowed(existingKind)) {
+      setPrefillNote('notForRole');
+      return;
+    }
     const d = draftFromExisting(existing, prefill.mode, otherConceptUuid);
     if (prefill.mode !== 'again' && !existing.active) {
       setPrefillNote('ended');
@@ -506,6 +614,17 @@ export function NewOrderView({
     setStep('review');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefill, existing, otherConceptUuid]);
+
+  // TASK-0070: Edit and cosign / Edit and resend: the stored basket, once, straight to Review
+  const seedApplied = useRef(false);
+  useEffect(() => {
+    if (!seedBasket || seedApplied.current) {
+      return;
+    }
+    seedApplied.current = true;
+    setBasket(seedBasket);
+    setStep('review');
+  }, [seedBasket]);
 
   // TASK-0037: "change the metformin to 1000 mg" -> the NEW dose over the old order's values, once both are there. A unit
   // or frequency the clinician said but the server's lists do not hold is left EMPTY (never the old unit: 1 g != 1 mg).
@@ -746,7 +865,17 @@ export function NewOrderView({
           };
 
   const blocked = useOrderBlocker(visit.data === undefined ? undefined : (visit.data?.uuid ?? null), providerUuid);
-  const reason = !online ? t('offlineOrder', 'Offline. Connect to sign the order.') : blocked;
+  // TASK-0071: a mid-level signs (or cosigns) only with a supervising doctor; Send for cosign is not an encounter
+  const supervisorText = useSupervisorBlockedText();
+  const supervisorGated = Boolean(supervisor && !sending);
+  const supervisorNote = supervisorGated ? supervisorText(supervisor!) : undefined;
+  const reason = !online
+    ? sending
+      ? t('offlineSendCosign', 'Offline. Connect to send for cosign.')
+      : cosigning
+        ? t('cosignOffline', 'Offline. Connect to cosign or return.')
+        : t('offlineOrder', 'Offline. Connect to sign the order.')
+    : (blocked ?? supervisorNote);
   const ready = basket.filter((b) => b.draft).map((b) => b.draft!);
   const incomplete = basket.filter((b) => !b.draft);
   const n = basket.length;
@@ -830,13 +959,28 @@ export function NewOrderView({
     if (!ready.length || incomplete.length || reason || signing || reasonMissing) {
       return;
     }
+    if (sending && !cosigner) {
+      setCosignerMissing(true);
+      return;
+    }
     setSigning(true);
     setSignError(null);
     try {
-      await onSign(basket.filter((b) => b.draft).map(withOverride));
+      const lines = basket.filter((b) => b.draft).map(withOverride);
+      await (sending ? onSign(lines, { cosigner: cosigner ?? undefined, note: cosignNote }) : onSign(lines));
     } catch (e) {
       const status = httpStatus(e);
-      const detail = (e as { responseBody?: { error?: { message?: string } } })?.responseBody?.error?.message;
+      // TASK-0071: refused for the supervising doctor: the server's own words (globalErrors[0].message on /encounter,
+      // error.message on /cosign), and the gate is asked again (the saved doctor may no longer be eligible)
+      const supervisorRefused = isSupervisorRefusal(e);
+      const supervisorWords = supervisorRefused ? pendingErrorText(e) : undefined;
+      if (supervisorRefused) {
+        supervisor?.retry();
+      }
+      // TASK-0070: the pending-order endpoint's 400 words are written for people ("the chosen cosigner cannot cosign …")
+      const detail =
+        supervisorWords ??
+        (sending || cosigning ? pendingErrorText(e) : (e as { responseBody?: { error?: { message?: string } } })?.responseBody?.error?.message);
       setSignError(
         status === 403
           ? { kind: 'forbidden' }
@@ -986,7 +1130,7 @@ export function NewOrderView({
     );
   const saveReferral = async () => {
     setShowErrors(true);
-    if (!onSaveReferral || refErrors.to || refErrors.reason || refState === 'saving' || !visit.data || !online) {
+    if (!onSaveReferral || refErrors.to || refErrors.reason || refState === 'saving' || !visit.data || !online || supervisorNote) {
       return;
     }
     setRefState('saving');
@@ -1018,7 +1162,7 @@ export function NewOrderView({
             <Button variant="ghost" onClick={leave}>
               {t('cancel', 'Cancel')}
             </Button>
-            <Button variant="primary" onClick={saveReferral} disabled={refState === 'saving' || !visit.data || !online}>
+            <Button variant="primary" onClick={saveReferral} disabled={refState === 'saving' || !visit.data || !online || Boolean(supervisorNote)}>
               {refState === 'saving' ? t('saving', 'Saving…') : t('saveReferral', 'Save referral')}
             </Button>
           </>
@@ -1046,27 +1190,43 @@ export function NewOrderView({
         note={
           reason ??
           (incomplete.length
-            ? t('basketIncomplete', 'Add the dose for every medicine before signing.')
+            ? sending
+              ? t('basketIncompleteSend', 'Add the dose for every medicine before sending.')
+              : t('basketIncomplete', 'Add the dose for every medicine before signing.')
             : reasonMissing
               ? t('allergyReasonNeeded', 'Choose why you are ordering despite the allergy alert.')
-              : undefined)
+              : sending && cosignerMissing && !cosigner
+                ? t('cosignChooseWho', 'Choose who cosigns.')
+                : undefined)
         }
         noteLevel="warning"
       >
         <Button variant="ghost" onClick={() => setStep('edit')} disabled={signing}>
           {t('addMore', 'Add more')}
         </Button>
-        {showButton('order.sign') ? (
+        {showButton(sending ? 'order.submitForCosign' : cosigning ? 'order.cosign' : 'order.sign') ? (
           <Button
             variant="primary"
             onClick={sign}
             disabled={signing || Boolean(reason) || !ready.length || incomplete.length > 0 || reasonMissing}
           >
-            {signing
-              ? t('signing', 'Signing…')
-              : ready.length > 1
-                ? t('signNOrders', 'Sign {{count}} orders', { defaultValue_one: 'Sign {{count}} order', count: ready.length })
-                : t('signOrder', 'Sign order')}
+            {sending
+              ? signing
+                ? t('sendingCosign', 'Sending…')
+                : ready.length > 1
+                  ? t('sendNForCosign', 'Send {{count}} orders for cosign', { defaultValue_one: 'Send {{count}} order for cosign', count: ready.length })
+                  : t('sendForCosign', 'Send for cosign')
+              : cosigning
+                ? signing
+                  ? t('cosigning', 'Cosigning…')
+                  : ready.length > 1
+                    ? t('cosignNOrders', 'Cosign {{count}} orders', { defaultValue_one: 'Cosign {{count}} order', count: ready.length })
+                    : t('cosignOrder', 'Cosign order')
+                : signing
+                  ? t('signing', 'Signing…')
+                  : ready.length > 1
+                    ? t('signNOrders', 'Sign {{count}} orders', { defaultValue_one: 'Sign {{count}} order', count: ready.length })
+                    : t('signOrder', 'Sign order')}
           </Button>
         ) : null}
       </BottomActionBar>
@@ -1649,7 +1809,11 @@ export function NewOrderView({
     <AppShell
       title={
         step === 'review'
-          ? t('reviewOrderTitle', 'Review and sign')
+          ? sending
+            ? t('reviewSendTitle', 'Review and send')
+            : cosigning
+              ? t('reviewCosignTitle', 'Review and cosign')
+              : t('reviewOrderTitle', 'Review and sign')
           : replaces?.mode === 'change' && kind === 'drug'
             ? t('changeDose', 'Change dose')
             : replaces && kind === 'drug'
@@ -1672,14 +1836,18 @@ export function NewOrderView({
         >
           {unmatched.length
             ? t(
-                'groupDraftUnmatched',
-                'Not found in the test list: {{list}}. Search for it below, or remove it. Nothing is ordered until you tap Sign.',
+                sending ? 'groupDraftUnmatchedSend' : 'groupDraftUnmatched',
+                sending
+                  ? 'Not found in the test list: {{list}}. Search for it below, or remove it. Nothing is sent until you tap Send for cosign.'
+                  : 'Not found in the test list: {{list}}. Search for it below, or remove it. Nothing is ordered until you tap Sign.',
                 {
                   list: unmatched.join(', '),
                   interpolation: { escapeValue: false },
                 },
               )
-            : t('groupDraftBody', 'All tests are in the basket. Nothing is ordered until you tap Sign.')}
+            : sending
+              ? t('groupDraftBodySend', 'All tests are in the basket. Nothing is sent until you tap Send for cosign.')
+              : t('groupDraftBody', 'All tests are in the basket. Nothing is ordered until you tap Sign.')}
         </Alert>
       ) : draft ? (
         <Alert
@@ -1687,10 +1855,9 @@ export function NewOrderView({
           role="status"
           title={t('orderDraftFromAssistant', 'Draft from Assistant: check every value')}
         >
-          {t(
-            'orderDraftBody',
-            'Values the app could not match are left empty for you. Nothing is ordered until you tap Sign order.',
-          )}
+          {sending
+            ? t('orderDraftBodySend', 'Values the app could not match are left empty for you. Nothing is sent until you tap Send for cosign.')
+            : t('orderDraftBody', 'Values the app could not match are left empty for you. Nothing is ordered until you tap Sign order.')}
         </Alert>
       ) : doseChange ? (
         <Alert
@@ -1700,17 +1867,18 @@ export function NewOrderView({
         >
           {doseChangeNote
             ? t(
-                'doseChangeDraftBody',
-                'New dose filled in from what you said: {{said}}. Check the quantity to dispense too. Nothing is ordered until you tap Sign order.',
+                sending ? 'doseChangeDraftBodySend' : 'doseChangeDraftBody',
+                sending
+                  ? 'New dose filled in from what you said: {{said}}. Check the quantity to dispense too. Nothing is sent until you tap Send for cosign.'
+                  : 'New dose filled in from what you said: {{said}}. Check the quantity to dispense too. Nothing is ordered until you tap Sign order.',
                 {
                   said: doseChangeNote,
                   interpolation: { escapeValue: false },
                 },
               )
-            : t(
-                'doseChangeDraftNoDose',
-                'No new dose was heard. Enter it below. Nothing is ordered until you tap Sign order.',
-              )}
+            : sending
+              ? t('doseChangeDraftNoDoseSend', 'No new dose was heard. Enter it below. Nothing is sent until you tap Send for cosign.')
+              : t('doseChangeDraftNoDose', 'No new dose was heard. Enter it below. Nothing is ordered until you tap Sign order.')}
         </Alert>
       ) : medChange && prefill ? (
         <Alert
@@ -1718,9 +1886,13 @@ export function NewOrderView({
           role="status"
           title={t('orderDraftFromAssistant', 'Draft from Assistant: check every value')}
         >
-          {t('renewDraftBody', 'Nothing is ordered until you tap Sign order.')}
+          {sending ? t('renewDraftBodySend', 'Nothing is sent until you tap Send for cosign.') : t('renewDraftBody', 'Nothing is ordered until you tap Sign order.')}
         </Alert>
       ) : null}
+
+      {seedNote}
+
+      {supervisorGated ? <SupervisorGate feature={supervisor!} online={online} /> : null}
 
       {visit.data === null ? (
         <NoActiveVisit purpose="order" patientName={name} online={online} visitStart={visitStart} autoOpen />
@@ -1740,6 +1912,12 @@ export function NewOrderView({
           role="status"
           title={t('prefillEnded', 'This order has already ended. Signing places a new order with the same values.')}
         />
+      ) : prefillNote === 'notForRole' ? (
+        <Alert
+          level="warning"
+          role="status"
+          title={t('prefillNotForRole', 'This type of order is not available for your role. Nothing was copied.')}
+        />
       ) : prefillNote === 'incomplete' ? (
         <Alert
           level="warning"
@@ -1751,37 +1929,42 @@ export function NewOrderView({
       {step === 'edit' ? (
         <>
           <Card className={styles.form}>
-            <Segmented<Kind>
-              label={t('orderKind', 'What to order')}
-              value={kind}
-              onChange={(k) => {
-                // BUG-0078: moving on to another tab with a finished order on the form puts it in the basket (said in
-                // a toast and shown in the basket list); an unfinished one stays on its tab, as before.
-                if (k !== kind && started && order && !completing) {
-                  const nm = basketLine(order).name;
-                  if (addCurrent()) {
-                    showToast(
-                      t('addedNamedToBasket', '{{name}} added to the basket.', {
-                        name: nm,
-                        interpolation: { escapeValue: false },
-                      }),
-                    );
+            {/* TASK-0067: one allowed tab (pharmacist: Medicines) = no tab row at all */}
+            {kinds.length > 1 ? (
+              <Segmented<Kind>
+                label={t('orderKind', 'What to order')}
+                value={kind}
+                onChange={(k) => {
+                  // BUG-0078: moving on to another tab with a finished order on the form puts it in the basket (said in
+                  // a toast and shown in the basket list); an unfinished one stays on its tab, as before.
+                  if (k !== kind && started && order && !completing) {
+                    const nm = basketLine(order).name;
+                    if (addCurrent()) {
+                      showToast(
+                        t('addedNamedToBasket', '{{name}} added to the basket.', {
+                          name: nm,
+                          interpolation: { escapeValue: false },
+                        }),
+                      );
+                    }
                   }
-                }
-                setKind(k);
-                setShowErrors(false);
-                if (k === 'lab' || k === 'drug') {
-                  setFocusSearch(true);
-                }
-              }}
-              options={[
-                { key: 'lab', label: t('ordersLabs', 'Labs') },
-                ...(orderSets ? [{ key: 'set' as Kind, label: t('ordersSets', 'Sets') }] : []),
-                { key: 'drug', label: t('ordersMeds', 'Meds') },
-                { key: 'other', label: t('otherOrders', 'Other') },
-                ...(onSaveReferral ? [{ key: 'referral' as Kind, label: t('ordersReferral', 'Refer') }] : []),
-              ]}
-            />
+                  setKind(k);
+                  setShowErrors(false);
+                  if (k === 'lab' || k === 'drug') {
+                    setFocusSearch(true);
+                  }
+                }}
+                options={(
+                  [
+                    { key: 'lab', label: t('ordersLabs', 'Labs') },
+                    { key: 'set', label: t('ordersSets', 'Sets') },
+                    { key: 'drug', label: t('ordersMeds', 'Meds') },
+                    { key: 'other', label: t('otherOrders', 'Other') },
+                    { key: 'referral', label: t('ordersReferral', 'Refer') },
+                  ] as Array<{ key: Kind; label: string }>
+                ).filter((o) => kinds.includes(o.key))}
+              />
+            ) : null}
             {completing ? (
               <Alert
                 level="info"
@@ -1805,11 +1988,16 @@ export function NewOrderView({
                       })
                 }
               >
-                {t(
-                  'replacesNow',
-                  'Now: {{line}}. Edit what changes. When you sign, the current order stops and this one starts.',
-                  { line: replaces.was, interpolation: { escapeValue: false } },
-                )}
+                {sending
+                  ? t('replacesNowSend', 'Now: {{line}}. Edit what changes. Once a doctor cosigns, the current order stops and this one starts.', {
+                      line: replaces.was,
+                      interpolation: { escapeValue: false },
+                    })
+                  : t(
+                      'replacesNow',
+                      'Now: {{line}}. Edit what changes. When you sign, the current order stops and this one starts.',
+                      { line: replaces.was, interpolation: { escapeValue: false } },
+                    )}
               </Alert>
             ) : null}
             {picker}
@@ -1888,7 +2076,11 @@ export function NewOrderView({
       ) : (
         <Card className={styles.form} aria-labelledby="order-review-title">
           <h2 id="order-review-title" className={kitStyles.label}>
-            {t('checkBeforeSigning', 'Check before you sign')}
+            {sending
+              ? t('checkBeforeSending', 'Check before you send')
+              : cosigning
+                ? t('checkBeforeCosigning', 'Check before you cosign')
+                : t('checkBeforeSigning', 'Check before you sign')}
           </h2>
           {allergyList.length ? (
             <Alert
@@ -1959,13 +2151,15 @@ export function NewOrderView({
                         })
                   }
                 >
-                  {b.draft.replaces.ends
-                    ? t(
-                        'replacesHintEnds',
-                        'The current order (ends {{date}}) stops when you sign. This one starts now.',
-                        { date: formatDisplayDate(b.draft.replaces.ends) },
-                      )
-                    : t('replacesHint', 'The current order stops when you sign. This one starts now.')}
+                  {sending
+                    ? t('replacesHintSend', 'The current order stops once a doctor cosigns this one. Until then it stays as it is.')
+                    : b.draft.replaces.ends
+                      ? t(
+                          'replacesHintEnds',
+                          'The current order (ends {{date}}) stops when you sign. This one starts now.',
+                          { date: formatDisplayDate(b.draft.replaces.ends) },
+                        )
+                      : t('replacesHint', 'The current order stops when you sign. This one starts now.')}
                 </Alert>
               ) : null}
               {b.draft?.kind === 'drug' && needsReason(b)
@@ -1996,7 +2190,9 @@ export function NewOrderView({
                         />
                       ) : null}
                       <p className={kitStyles.small}>
-                        {t('allergyReasonStored', 'The reason is saved with the order for the pharmacist.')}
+                        {sending
+                          ? t('allergyReasonStoredSend', 'The reason goes to the cosigning doctor and is saved with the order for the pharmacist.')
+                          : t('allergyReasonStored', 'The reason is saved with the order for the pharmacist.')}
                       </p>
                     </div>,
                   )
@@ -2022,19 +2218,50 @@ export function NewOrderView({
               {t('basketEmpty', 'The basket is empty. Tap Add more to choose an order.')}
             </p>
           ) : null}
+          {sending ? (
+            <div className={styles.form} style={{ padding: 0 }} data-testid="cosign-box">
+              <CosignerPicker
+                path={cosignPicker?.path}
+                visitUuid={cosignPicker?.visitUuid ?? visit.data?.uuid}
+                online={online}
+                value={cosigner}
+                onChange={(c) => {
+                  setCosigner(c);
+                  setCosignerMissing(false);
+                  setSignError(null);
+                }}
+                error={cosignerMissing && !cosigner ? t('cosignChooseWho', 'Choose who cosigns.') : undefined}
+                disabled={signing}
+              />
+              <TextAreaField
+                label={t('cosignNoteLabel', 'Note for the cosigner (optional)')}
+                value={cosignNote}
+                onChange={(e) => setCosignNote(e.target.value)}
+                maxLength={NOTE_MAX}
+                rows={2}
+                disabled={signing}
+              />
+            </div>
+          ) : null}
           <p className={kitStyles.small}>
-            {ready.length > 1
-              ? t('signHintN', 'Sign places all {{count}} orders now, together, under your name, in this visit.', { defaultValue_one: 'Sign places {{count}} order now, under your name, in this visit.',
-                  count: ready.length,
-                })
-              : t('signHint', 'Sign order places it now, under your name, in this visit.')}
+            {sending
+              ? t('sendHint', 'Send for cosign holds these orders until the doctor cosigns. Nothing reaches the lab, the pharmacy or the order list before that.')
+              : cosigning
+                ? t('cosignEditHint', 'Cosign places these orders now, under your name, in the visit of the request. The sender is recorded too, and sees what you changed.')
+                : ready.length > 1
+                  ? t('signHintN', 'Sign places all {{count}} orders now, together, under your name, in this visit.', { defaultValue_one: 'Sign places {{count}} order now, under your name, in this visit.',
+                      count: ready.length,
+                    })
+                  : t('signHint', 'Sign order places it now, under your name, in this visit.')}
           </p>
           {signError ? (
             <Alert
               level="critical"
               role="alert"
               title={
-                signError.kind === 'forbidden'
+                sending || cosigning
+                  ? cosignErrorText(signError, sending, t)
+                  : signError.kind === 'forbidden'
                   ? t('noOrderAccess', "You don't have access to place orders. Ask your clinic admin if you need it.")
                   : signError.kind === 'conflict'
                     ? t(
@@ -2084,8 +2311,12 @@ export function NewOrderView({
       >
         <p className={kitStyles.small}>
           {n > 0
-            ? t('discardOrderBasket', 'Nothing is signed. The {{count}} orders in the basket are not saved.', { count: n + (started && !completing ? 1 : 0) })
-            : t('discardOrderNote', 'Nothing is signed. What you entered is not saved.')}
+            ? sending || cosigning
+              ? t('discardOrderBasketSend', 'Nothing is sent. The {{count}} orders in the basket are not saved.', { count: n + (started && !completing ? 1 : 0) })
+              : t('discardOrderBasket', 'Nothing is signed. The {{count}} orders in the basket are not saved.', { count: n + (started && !completing ? 1 : 0) })
+            : sending || cosigning
+              ? t('discardOrderNoteSend', 'Nothing is sent. What you entered is not saved.')
+              : t('discardOrderNote', 'Nothing is signed. What you entered is not saved.')}
         </p>
       </Sheet>
     </AppShell>
@@ -2110,6 +2341,8 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
   const providerUuid = session?.currentProvider?.uuid;
   const revalidate = useRevalidatePatient();
   const [params] = useSearchParams();
+  // TASK-0071: a mid-level's supervising doctor (nothing for anyone else, or on a server without module 1.5.0)
+  const supervisor = useSupervisorFeature();
   const types = {
     testOrderTypeUuid: config.orders?.testOrderTypeUuid,
     drugOrderTypeUuid: config.orders?.drugOrderTypeUuid,
@@ -2132,9 +2365,126 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
   // TASK-0052: opened from an assistant card = that card's uuid for the encounter (minted when the card was shown)
   const [encounterUuid, renewUuid, uuids] = useClientUuid(`${patientUuid}|${formKey}`, cardUuid);
   const outcome = useSaveOutcomeCopy();
+  const orderConfig = useOrderEntryConfig();
+  const revalidateAny = useRevalidate();
+  // hooks the form needs, called before the early return below (same order on every render)
+  const allergies = useAllergies(patientUuid);
+  const labTests = useVisibleLabOrderables(config.orders?.labOrderablesConceptSetUuid);
+  const orderSets = useAllOrderSets(types);
+  const visitStart = useVisitStart(patientUuid);
+
+  // TASK-0070: how this New order ends. A cosign persona (sign = cosign) sends it for cosign; ?cosign=<pending uuid> is
+  // a doctor's Edit and cosign; ?resend=<pending uuid> is the sender's Edit and resend of a returned order.
+  const policy = usePersonaPolicy();
+  const cosign = useCosignFeature();
+  const cosignParam = params.get('cosign') ?? undefined;
+  const resendParam = params.get('resend') ?? undefined;
+  const entry = orderEntry(policy);
+  const reviewMode: 'sign' | 'send' | 'cosign' = cosignParam && cosign.canCosign ? 'cosign' : entry === 'cosign' ? 'send' : 'sign';
+  const seedUuid = reviewMode === 'cosign' ? cosignParam : reviewMode === 'send' && resendParam && cosign.canSubmit ? resendParam : undefined;
+  // a ?cosign= / ?resend= link while the server is still asked whether cosign is there: wait (never an empty Sign form)
+  const linkWaits = Boolean((cosignParam && cosign.inboxAvailability === 'checking') || (resendParam && entry === 'cosign' && cosign.sentAvailability === 'checking'));
+  const linkRefused = !linkWaits && Boolean((cosignParam && !cosign.canCosign) || (resendParam && !(entry === 'cosign' && cosign.canSubmit)));
+  const pending = usePendingOrder(cosign.path, seedUuid);
+  const seedProblem: string | undefined = (() => {
+    const p = pending.data;
+    if (!seedUuid || !p) {
+      return undefined;
+    }
+    if (p.patientUuid !== patientUuid) {
+      return t('cosignOtherPatient', 'This request is for another patient. Open it from the list again.');
+    }
+    if (reviewMode === 'cosign' && !canDecide(cosign, p)) {
+      return p.status === 'PENDING'
+        ? t('cosignNotYours', 'This order was sent to {{name}}. Only they (or an admin) can cosign or return it.', {
+            name: p.cosignerName ?? t('cosignAnotherDoctor', 'another doctor'),
+            interpolation: { escapeValue: false },
+          })
+        : t('cosignNotPendingAny', 'This request is not waiting for cosign any more. Nothing was changed.');
+    }
+    if (reviewMode === 'send' && (p.status !== 'RETURNED' || !isMySubmission(cosign, p))) {
+      return t('cosignResendNotReturned', 'Only an order that was returned to you can be edited and sent again.');
+    }
+    return undefined;
+  })();
+  const seed = useMemo(
+    () => (seedUuid && pending.data && orderConfig.data && !seedProblem ? basketItemsFromPending(pending.data, orderConfig.data, config.orders?.otherConceptUuid) : undefined),
+    [seedUuid, pending.data, orderConfig.data, seedProblem, config.orders?.otherConceptUuid],
+  );
+  const back = { label: t('backToOrders', 'Back to orders'), to: -1 as const, fallback: `/patient/${encodeURIComponent(patientUuid)}/orders` };
+  if (linkWaits || linkRefused) {
+    return (
+      <AppShell title={cosignParam ? t('cosignEdit', 'Edit and cosign') : t('cosignEditResend', 'Edit and resend')} back={back}>
+        {linkRefused ? (
+          <Alert level="neutral" role="status" title={t('notForYourRole', 'Not available for your role.')}>
+            {t('cosignNotAvailableNext', 'Cosign is not set up for your account or on this server yet. Ask your clinic admin if you need it.')}
+          </Alert>
+        ) : (
+          <SkeletonList rows={3} label={t('cosignLoadingOne', 'Loading the order')} />
+        )}
+      </AppShell>
+    );
+  }
+  if (seedUuid && (!seed || seedProblem)) {
+    // the request is still loading (or cannot be edited here): no empty form underneath
+    return (
+      <AppShell title={reviewMode === 'cosign' ? t('cosignEdit', 'Edit and cosign') : t('cosignEditResend', 'Edit and resend')} back={back}>
+        {seedProblem ? (
+          <Alert level="warning" role="status" title={seedProblem} />
+        ) : httpStatus(pending.error) === 404 ? (
+          <Alert level="neutral" role="status" title={t('cosignGone', 'This request is no longer there. It may have been withdrawn.')} />
+        ) : pending.error || orderConfig.error ? (
+          <SectionError
+            message={t('cosignOneFailed', "This order didn't load. Try again.")}
+            onRetry={() => (pending.error ? pending.retry() : orderConfig.retry())}
+            error={pending.error ?? orderConfig.error}
+          />
+        ) : (
+          <SkeletonList rows={3} label={t('cosignLoadingOne', 'Loading the order')} />
+        )}
+      </AppShell>
+    );
+  }
+  const p = pending.data;
+  const seedNote =
+    seed && p ? (
+      <Alert
+        level={reviewMode === 'cosign' ? 'info' : 'warning'}
+        role="status"
+        title={
+          reviewMode === 'cosign'
+            ? t('cosignEditingFrom', "Editing {{name}}'s order request", { name: p.submitterName || t('cosignSender', 'the sender'), interpolation: { escapeValue: false } })
+            : t('cosignReturnedBy', 'Returned by {{name}}', { name: p.decidedByName ?? p.cosignerName ?? '', interpolation: { escapeValue: false } })
+        }
+      >
+        {reviewMode === 'cosign'
+          ? [p.note ? t('cosignNoteQuoted', 'Their note: {{note}}', { note: p.note, interpolation: { escapeValue: false } }) : '', t('cosignEditingNext', 'Change what you need, then tap Cosign. The sender sees what you changed.')]
+              .filter(Boolean)
+              .join(' ')
+          : [p.returnReason ? t('cosignReasonLine', 'Reason: {{reason}}', { reason: p.returnReason, interpolation: { escapeValue: false } }) : '', t('cosignResendNext', 'Change what is needed, then send it again.')]
+              .filter(Boolean)
+              .join(' ')}
+        {seed.dropped ? (
+          <p style={{ margin: '6px 0 0' }}>
+            {t('cosignDropped', '{{count}} lines of the request could not be loaded here. Check against the request before you go on.', { defaultValue_one: '{{count}} line of the request could not be loaded here. Check against the request before you go on.', count: seed.dropped })}
+          </p>
+        ) : null}
+      </Alert>
+    ) : undefined;
+  // Edit and cosign: the orders go into the request's own visit (the server checks it), whatever visit is open now
+  const viewVisit: typeof visit =
+    reviewMode === 'cosign' && p?.visitUuid
+      ? { ...visit, data: { uuid: p.visitUuid, type: visit.data?.uuid === p.visitUuid ? visit.data.type : t('cosignVisitOfRequest', 'Visit of the request') } }
+      : visit;
+  const refreshCosign = () => revalidateAny((key) => keyMentions(key, '/pendingorder'));
   return (
     <NewOrderView
-      key={formKey}
+      key={`${formKey}|${reviewMode}|${seedUuid ?? ''}`}
+      reviewMode={reviewMode}
+      cosignPicker={reviewMode === 'send' ? { path: cosign.path, visitUuid: visit.data?.uuid } : undefined}
+      seedBasket={seed?.items}
+      seedNote={seedNote}
+      supervisor={supervisor}
       medChange={medChange && typeof medChange === 'object' && mode !== 'again' ? medChange : undefined}
       prefill={mode && fromUuid ? { mode, order: existing } : undefined}
       activeOrders={active.data}
@@ -2149,17 +2499,17 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
       patientUuid={patientUuid}
       patient={patient as BannerPatient | undefined}
       patientLoading={isLoading}
-      visit={visit}
-      allergies={useAllergies(patientUuid)}
+      visit={viewVisit}
+      allergies={allergies}
       online={online}
       providerUuid={providerUuid}
-      orderConfig={useOrderEntryConfig()}
-      labTests={useVisibleLabOrderables(config.orders?.labOrderablesConceptSetUuid)}
+      orderConfig={orderConfig}
+      labTests={labTests}
       // BUG-0078: knowledgebase order defaults (bundled) + the server's times-a-day per frequency
       orderDefaults={KB_ORDER_DEFAULTS}
       frequencyPerDay={frequencyPerDay.data}
       useDrugs={useDrugSearch}
-      orderSets={useAllOrderSets(types)}
+      orderSets={orderSets}
       draft={draft && typeof draft === 'object' ? draft : undefined}
       initialKind={params.get('kind') === 'drug' ? 'drug' : params.get('kind') === 'referral' ? 'referral' : undefined}
       onSaveReferral={
@@ -2180,13 +2530,13 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
             }
           : undefined
       }
-      visitStart={unlessDeceased(patient, useVisitStart(patientUuid))}
-      onSign={async (orders) => {
+      visitStart={unlessDeceased(patient, visitStart)}
+      onSign={async (orders, extra) => {
         const ctx = {
           patientUuid,
-          visitUuid: visit.data!.uuid,
+          visitUuid: viewVisit.data!.uuid,
           providerUuid: providerUuid!,
-          locationUuid: session?.sessionLocation?.uuid,
+          locationUuid: (reviewMode === 'cosign' ? (p?.basket?.location as string | undefined) : undefined) ?? session?.sessionLocation?.uuid,
           cfg: config.orders,
         };
         const other = {
@@ -2194,6 +2544,72 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
           otherOrderTypeUuid: config.orders?.otherOrderTypeUuid,
           testOrderTypeUuid: config.orders?.testOrderTypeUuid,
         };
+        const ordersPath = `/patient/${encodeURIComponent(patientUuid)}/orders`;
+        if (reviewMode === 'cosign' && seedUuid) {
+          // TASK-0070 Edit and cosign: ONE POST /cosign with the edited basket (the server records what changed; a
+          // repeat on a cosigned row returns the same orders, alreadyCosigned)
+          const res = await cosignPendingOrder(cosign.path, seedUuid, pendingBasket(buildBasketPayload(ctx, orders, other)));
+          await refreshCosign();
+          await revalidate(patientUuid);
+          showToast(
+            res?.alreadyCosigned
+              ? t('cosignAlready', 'Already cosigned. Nothing new was placed.')
+              : t('cosignDoneN', '{{count}} orders cosigned. They are active now, under your name.', {
+                  defaultValue_one: '{{count}} order cosigned. It is active now, under your name.',
+                  count: res?.orders?.length || orders.length,
+                }),
+            res?.alreadyCosigned ? 'info' : 'success',
+          );
+          goUpTo(navigate, cosign.inboxOn ? '/cosign' : ordersPath);
+          return;
+        }
+        if (reviewMode === 'send') {
+          // TASK-0070 Send for cosign (ADR 0014): the form's client uuid is the pending order's uuid, the same on every
+          // retry; an unknown outcome is read back by that uuid before anything is sent again. Nothing is ordered here.
+          const who = extra?.cosigner;
+          if (!who) {
+            throw new Error('No cosigner');
+          }
+          const basket = pendingBasket(buildBasketPayload(ctx, orders, other));
+          const body = { cosigner: who.uuid, note: extra?.note?.trim() || undefined, basket };
+          const edited = uuids.editedSinceFirstTry(body);
+          let result: Awaited<ReturnType<typeof saveOnce>>;
+          try {
+            result = await saveOnce({
+              uuid: encounterUuid,
+              post: () =>
+                submitPendingOrder(cosign.path, {
+                  uuid: encounterUuid,
+                  patient: patientUuid,
+                  previousPendingOrder: seedUuid,
+                  ...body,
+                }),
+              verify: (u) => fetchPendingOrder(cosign.path, u),
+              sameRecord: (r) => (r as { patient?: { uuid?: string } } | undefined)?.patient?.uuid === patientUuid,
+            });
+          } catch (e) {
+            if (isSaveConflict(e)) {
+              renewUuid();
+            }
+            throw e;
+          }
+          renewUuid();
+          await refreshCosign();
+          outcome.announce(
+            result.outcome,
+            edited,
+            t('sentForCosign', 'Sent to {{name}} for cosign. Nothing is ordered until they cosign.', { name: who.name, interpolation: { escapeValue: false } }),
+            {
+              // VERIFY28: a retry that finds the first send keeps the cosign words (not the generic "Saved…")
+              firstTryText: t('sentForCosignFirstTry', 'Sent to {{name}}. It reached the server the first time. Nothing is ordered until they cosign.', {
+                name: who.name,
+                interpolation: { escapeValue: false },
+              }),
+            },
+          );
+          exitForm(navigate, ordersPath);
+          return;
+        }
         // TASK-0052 (ADR 0014): the same encounter uuid and order-line uuids on every retry of this Sign. Core has no
         // duplicate guard for test orders, so these uuids are the only thing that stops a second active order.
         const edited = uuids.editedSinceFirstTry(buildBasketPayload(ctx, orders, other));

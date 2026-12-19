@@ -18,13 +18,3 @@ export function patientPath(template: string, patientUuid: string, suffix = ''):
 export function phonePatientPath(patientUuid: string, screen: string): string {
   return '${openmrsSpaBase}/agenticmrs/patient/' + encodeURIComponent(patientUuid) + '/' + screen;
 }
-
-/**
- * BUG-0033: fill `${openmrsSpaBase}` with exactly one "/" between the base and the rest, whether the base has a
- * trailing slash ("/openmrs/spa/", window.getOpenmrsSpaBase()) or not ("/openmrs/spa", what the framework's
- * interpolateUrl uses) and whether the template writes `${openmrsSpaBase}/home` (O3 convention) or `${openmrsSpaBase}home`.
- */
-export function resolveSpaTemplate(template: string, spaBase: string): string {
-  const base = spaBase.replace(/\/+$/, '');
-  return template.replace(/\$\{openmrsSpaBase\}\/*/g, `${base}/`);
-}

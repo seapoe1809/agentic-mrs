@@ -50,6 +50,34 @@ erDiagram
     int concept_id FK
     string classification "PHI"
   }
+  agenticmrs_order_ack {
+    int order_ack_id PK
+    int order_id FK
+    int acknowledged_by FK
+    int provider_id FK
+    string classification "PHI"
+  }
+  agenticmrs_pending_order {
+    int pending_order_id PK
+    int patient_id FK
+    int visit_id FK
+    int location_id FK
+    int submitted_by FK
+    int submitter_provider_id FK
+    int cosigner_provider_id FK
+    int decided_by FK
+    int decided_provider_id FK
+    int cosigned_encounter_id FK
+    int previous_pending_order_id FK
+    string classification "PHI"
+  }
+  agenticmrs_pending_order_event {
+    int pending_order_event_id PK
+    int pending_order_id FK
+    int user_id FK
+    int provider_id FK
+    string classification "PHI"
+  }
   allergy {
     int allergy_id PK
     int patient_id FK
@@ -1472,6 +1500,8 @@ erDiagram
   address_hierarchy_level ||--o{ address_hierarchy_entry : level_id
   address_hierarchy_level ||--o{ address_hierarchy_level : parent_level_id
   agenticmrs_med_review ||--o{ agenticmrs_med_review_item : med_review_id
+  agenticmrs_pending_order ||--o{ agenticmrs_pending_order : previous_pending_order_id
+  agenticmrs_pending_order ||--o{ agenticmrs_pending_order_event : pending_order_id
   allergy ||--o{ allergy_reaction : allergy_id
   appointment_service ||--o{ appointment_service_attribute : appointment_service_id
   appointment_service ||--o{ appointment_service_type : appointment_service_id
@@ -1635,6 +1665,7 @@ erDiagram
   emrapi_procedure_type ||--o{ emrapi_procedure : procedure_type_id
   encounter ||--o{ agenticmrs_episode_encounter : encounter_id
   encounter ||--o{ agenticmrs_med_review : encounter_id
+  encounter ||--o{ agenticmrs_pending_order : cosigned_encounter_id
   encounter ||--o{ allergy : encounter_id
   encounter ||--o{ bed_patient_assignment_map : encounter_id
   encounter ||--o{ concept_proposal : encounter_id
@@ -1687,6 +1718,7 @@ erDiagram
   idgen_identifier_source ||--o{ idgen_remote_source : id
   idgen_identifier_source ||--o{ idgen_reserved_identifier : source
   idgen_identifier_source ||--o{ idgen_seq_id_gen : id
+  location ||--o{ agenticmrs_pending_order : location_id
   location ||--o{ appointment_service : location_id
   location ||--o{ bed_location_map : location_id
   location ||--o{ cashier_cash_point : location_id
@@ -1747,6 +1779,7 @@ erDiagram
   order_type ||--o{ order_type_class_map : order_type_id
   order_type ||--o{ orders : order_type_id
   orders ||--o{ agenticmrs_med_review_item : order_id
+  orders ||--o{ agenticmrs_order_ack : order_id
   orders ||--o{ cashier_bill_line_item : order_id
   orders ||--o{ drug_order : order_id
   orders ||--o{ fhir_diagnostic_report_service_request : order_id
@@ -1757,6 +1790,7 @@ erDiagram
   orders ||--o{ stockmgmt_order_item : order_id
   orders ||--o{ test_order : order_id
   patient ||--o{ agenticmrs_med_review : patient_id
+  patient ||--o{ agenticmrs_pending_order : patient_id
   patient ||--o{ allergy : patient_id
   patient ||--o{ bed_patient_assignment_map : patient_id
   patient ||--o{ cashier_bill : patient_id
@@ -1827,6 +1861,11 @@ erDiagram
   program_workflow ||--o{ program_workflow_state : program_workflow_id
   program_workflow_state ||--o{ concept_state_conversion : program_workflow_state_id
   program_workflow_state ||--o{ patient_state : state
+  provider ||--o{ agenticmrs_order_ack : provider_id
+  provider ||--o{ agenticmrs_pending_order : cosigner_provider_id
+  provider ||--o{ agenticmrs_pending_order : decided_provider_id
+  provider ||--o{ agenticmrs_pending_order : submitter_provider_id
+  provider ||--o{ agenticmrs_pending_order_event : provider_id
   provider ||--o{ cashier_bill : provider_id
   provider ||--o{ cashier_bill_payment : provider_id
   provider ||--o{ cashier_timesheet : provider_id
@@ -1905,6 +1944,10 @@ erDiagram
   tasks_systemtask ||--o{ tasks_task : system_task_id
   users ||--o{ agenticmrs_critical_result_ack : acknowledged_by
   users ||--o{ agenticmrs_med_review : reviewed_by
+  users ||--o{ agenticmrs_order_ack : acknowledged_by
+  users ||--o{ agenticmrs_pending_order : decided_by
+  users ||--o{ agenticmrs_pending_order : submitted_by
+  users ||--o{ agenticmrs_pending_order_event : user_id
   users ||--o{ bill_discount : approver_id
   users ||--o{ bill_discount : initiator_id
   users ||--o{ bill_refund : approver_id
@@ -1928,6 +1971,7 @@ erDiagram
   users ||--o{ user_role : user_id
   users ||--o{ user_security_state : user_id
   visit ||--o{ agenticmrs_med_review : visit_id
+  visit ||--o{ agenticmrs_pending_order : visit_id
   visit ||--o{ cashier_bill : visit_id
   visit ||--o{ encounter : visit_id
   visit ||--o{ queue_entry : visit_id

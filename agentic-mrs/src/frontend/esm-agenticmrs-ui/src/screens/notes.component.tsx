@@ -91,7 +91,9 @@ import {
 } from '../notes-ai/chart-assist.component';
 import { DictateButton, insertAt } from '../notes-ai/dictation.component';
 import { AttachmentList, AttachSheet } from '../notes-ai/attachments.component';
-import { httpStatus } from '../utils/errors';
+import { httpStatus, isSupervisorRefusal, serverMessage } from '../utils/errors';
+import { type SupervisorFeature, useSupervisorFeature } from '../components/supervisor.component';
+import { SupervisorGate, useSupervisorBlockedText } from '../components/supervisor-picker.component';
 import { isSaveConflict, saveOnce, saveOnceAndRenew } from '../utils/client-uuid';
 import { signedInAs, useClientUuid, useFirstTryBy, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { ownedBy, verifyEncounter, verifyVisit } from '../resources/verify.resource';
@@ -543,6 +545,8 @@ export interface NoteComposeViewProps {
   initialMode?: NoteMode;
   /** TASK-0042 #11: hand-over save (its own encounter type); absent = onSave (visit note, as before). */
   onSaveHandover?: (text: string) => Promise<void>;
+  /** TASK-0071: a mid-level's supervising doctor: Save note is off while it blocks ("Choose your supervising doctor first"). */
+  supervisor?: SupervisorFeature;
 }
 
 /** `?kind=` values for notes/new (contract for the ward sheet and the assistant, TASK-0042 #4/#16). */
@@ -768,6 +772,7 @@ export function NoteComposeView({
   startOnSave,
   initialMode,
   onSaveHandover,
+  supervisor,
 }: NoteComposeViewProps) {
   const showButton = useShowButton();
   const { t } = useTranslation();
@@ -806,6 +811,10 @@ export function NoteComposeView({
   }, [facts?.data]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<'failed' | 'forbidden' | 'conflict' | null>(null);
+  // TASK-0071: the server refused for the supervising doctor: its own words (globalErrors[0].message)
+  const [supervisorRefusal, setSupervisorRefusal] = useState<string | null>(null);
+  const supervisorText = useSupervisorBlockedText();
+  const supervisorNote = supervisor ? supervisorText(supervisor) : undefined;
   const [discard, setDiscard] = useState(false);
   // TASK-0023: AI draft (fills empty boxes only), suggested diagnoses the clinician ticks, dictation targets.
   const [aiDraft, setAiDraft] = useState<ChartDraft | null>(null);
@@ -891,6 +900,8 @@ export function NoteComposeView({
   let reason: string | undefined;
   if (!online) {
     reason = t('offlineNote', 'Offline. Connect to save the note.');
+  } else if (supervisorNote) {
+    reason = supervisorNote;
   } else if (startsVisit) {
     reason = startOnSave!.locationName
       ? t('noteStartsVisitAt', 'Save starts a new {{type}} at {{location}} and saves the note in it.', {
@@ -910,7 +921,8 @@ export function NoteComposeView({
 
   const submit = async () => {
     setSaveError(null);
-    if (!hasContent || !hasVisit || !online) {
+    setSupervisorRefusal(null);
+    if (!hasContent || !hasVisit || !online || supervisorNote) {
       return;
     }
     setSaving(true);
@@ -938,6 +950,13 @@ export function NoteComposeView({
         await onSave(text.trim());
       }
     } catch (e) {
+      if (isSupervisorRefusal(e)) {
+        // TASK-0071: nothing was saved; say the server's words and ask the gate again (the doctor may no longer be eligible)
+        setSupervisorRefusal(serverMessage(e) ?? t('supervisorFirstNote', 'Choose your supervising doctor first.'));
+        supervisor?.retry();
+        setSaving(false);
+        return;
+      }
       // TASK-0052: a conflict is never resent; the next Save tap is a new save (new uuid)
       setSaveError(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : 'failed');
       setSaving(false);
@@ -967,7 +986,7 @@ export function NoteComposeView({
             {t('cancel', 'Cancel')}
           </Button>
           {showButton('note.save') ? (
-            <Button variant="primary" onClick={submit} disabled={saving || !hasContent || !hasVisit || !online}>
+            <Button variant="primary" onClick={submit} disabled={saving || !hasContent || !hasVisit || !online || Boolean(supervisorNote)}>
               {saving
                 ? t('saving', 'Saving…')
                 : startsVisit
@@ -1001,6 +1020,12 @@ export function NoteComposeView({
         </Alert>
       ) : null}
 
+      {supervisor ? <SupervisorGate feature={supervisor} online={online} /> : null}
+      {supervisorRefusal ? (
+        <Alert level="critical" role="alert" title={t('noteRefusedDetail', 'Note not saved. The server said: {{detail}}', { detail: supervisorRefusal, interpolation: { escapeValue: false } })}>
+          {t('noteKeptText', 'Your text is kept.')}
+        </Alert>
+      ) : null}
       {saveError ? (
         <Alert
           level="critical"
@@ -1438,6 +1463,8 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
   const visitStart = useVisitStart(patientUuid);
   const showButton = useShowButton();
   const refreshVisits = useRefreshVisits();
+  // TASK-0071: a mid-level's supervising doctor (nothing for anyone else, or on a server without module 1.5.0)
+  const supervisor = useSupervisorFeature();
   const [params] = useSearchParams();
   // TASK-0038 #18: Save may start the visit (default type, else the only type; at the session location)
   const types = visitStart.visitTypes.data ?? [];
@@ -1551,6 +1578,7 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
         await done(saved);
       }}
       initialMode={noteModeFromParam(params.get('kind'))}
+      supervisor={supervisor}
       onSaveHandover={async (text) => {
         // TASK-0042 #11: the hand-over encounter type (TASK-0043); empty config or a server without the type = a visit
         // note, as before

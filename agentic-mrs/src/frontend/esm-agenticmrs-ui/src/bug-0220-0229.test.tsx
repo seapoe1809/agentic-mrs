@@ -17,7 +17,7 @@ import userEvent from '@testing-library/user-event';
 import { openmrsFetch, useConfig, useSession } from '@openmrs/esm-framework';
 import { useShowButton } from './shell/buttons';
 import { screenAllowed } from './shell/role-gate.component';
-import { COSIGN_BUILT, ORDER_ENTRY_IDS, orderEntry, policyAllowsButton, resolvePersonaPolicy } from './shell/persona-policy';
+import { COSIGN_BUILT, COSIGN_ENTRY_IDS, DIRECT_ORDER_WRITE_IDS, ORDER_ENTRY_IDS, orderEntry, policyAllowsButton, resolvePersonaPolicy } from './shell/persona-policy';
 import { BUTTON_PRIVILEGES, PERSON_ADD, READ_PRIVILEGES, personAddAllowed, readAllowed } from './shell/button-privileges';
 import { cardAllowed } from './assistant/assistant-sheet.component';
 import type { AssistAction } from './assistant/contract';
@@ -73,56 +73,58 @@ afterEach(() => {
 describe('BUG-0225: sign = cosign personas get no order entry point until cycle 4 (persona policy, one place)', () => {
   const ORDER_SWITCHES = ['order.new', 'medicine.add', 'order.sign', 'referral.save'] as const;
 
-  it('nurse and pharmacist files say sign = cosign; the phone treats it as no order entry while COSIGN_BUILT is off', () => {
-    expect(COSIGN_BUILT).toBe(false);
-    for (const role of [ROLE.nurse, ROLE.pharmacist]) {
-      const policy = resolvePersonaPolicy(KB_CFG, [role]);
-      expect({ role, sign: policy.sign, entry: orderEntry(policy) }).toEqual({ role, sign: 'cosign', entry: 'none' });
-      for (const id of ORDER_ENTRY_IDS) {
-        expect(policyAllowsButton(policy, id)).toBe(false);
-      }
-      // the dispensing and note buttons are not order entry points
-      expect(policyAllowsButton(policy, 'dispense.pause')).toBe(true);
-      expect(policyAllowsButton(policy, 'note.write')).toBe(true);
+  it('the nurse file says sign = cosign; cycle 4 (TASK-0070) is built, so order entry means Send for cosign; Sign / Stop / Save referral stay hidden', () => {
+    expect(COSIGN_BUILT).toBe(true);
+    const policy = resolvePersonaPolicy(KB_CFG, [ROLE.nurse]);
+    expect({ sign: policy.sign, entry: orderEntry(policy) }).toEqual({ sign: 'cosign', entry: 'cosign' });
+    for (const id of ORDER_ENTRY_IDS) {
+      expect([id, policyAllowsButton(policy, id)]).toEqual([id, COSIGN_ENTRY_IDS.includes(id)]);
     }
-    // cycle 4 flips one flag: the same policy then means "Send for cosign"
-    expect(orderEntry(resolvePersonaPolicy(KB_CFG, [ROLE.nurse]), true)).toBe('cosign');
+    for (const id of DIRECT_ORDER_WRITE_IDS) {
+      expect(policyAllowsButton(policy, id)).toBe(false);
+    }
+    // the dispensing and note buttons are not order entry points
+    expect(policyAllowsButton(policy, 'dispense.pause')).toBe(true);
+    expect(policyAllowsButton(policy, 'note.write')).toBe(true);
+    // before cycle 4 (flag off) the same policy meant no order entry at all
+    expect(orderEntry(policy, false)).toBe('none');
     expect(orderEntry(resolvePersonaPolicy(KB_CFG, [ROLE.doctor]))).toBe('sign');
+    expect(orderEntry(resolvePersonaPolicy(KB_CFG, [ROLE.pharmacist]))).toBe('sign');
     expect(orderEntry({ sign: 'none' }, true)).toBe('none');
   });
 
-  it('useShowButton: nurse / pharmacist see no New order, Add medicine, Sign or referral; doctor and a doctor + nurse login keep them', () => {
-    for (const roles of [[ROLE.nurse], [ROLE.pharmacist], ['Inventory Dispensing']]) {
-      useAs(roles);
-      const show = renderHook(() => useShowButton()).result.current;
-      expect({ roles, shown: ORDER_SWITCHES.filter((id) => show(id)) }).toEqual({ roles, shown: [] });
-      expect(screenAllowed(show, 'newOrder')).toBe(false);
-    }
+  it('useShowButton: the nurse without the submit privilege / module (TASK-0070) sees no New order, Add medicine, Sign or referral; doctor and a doctor + nurse login keep them', () => {
+    useAs([ROLE.nurse]);
+    const show = renderHook(() => useShowButton()).result.current;
+    expect(ORDER_SWITCHES.filter((id) => show(id))).toEqual([]);
+    expect(screenAllowed(show, 'newOrder')).toBe(false);
     useAs([ROLE.pharmacist]);
     const pharm = renderHook(() => useShowButton()).result.current;
     expect(['dispense.dispense', 'dispense.pause', 'dispense.close'].map((id) => pharm(id as never))).toEqual([true, true, true]);
     for (const roles of [[ROLE.doctor], [ROLE.doctor, ROLE.nurse]]) {
       useAs(roles);
-      const show = renderHook(() => useShowButton()).result.current;
-      expect({ roles, newOrder: show('order.new'), add: show('medicine.add'), sign: show('order.sign') }).toEqual({ roles, newOrder: true, add: true, sign: true });
-      expect(screenAllowed(show, 'newOrder')).toBe(true);
+      const s = renderHook(() => useShowButton()).result.current;
+      expect({ roles, newOrder: s('order.new'), add: s('medicine.add'), sign: s('order.sign') }).toEqual({ roles, newOrder: true, add: true, sign: true });
+      expect(screenAllowed(s, 'newOrder')).toBe(true);
     }
   });
 
-  it('assistant order cards (draft_order, renew / change dose) follow the same switches; reads are untouched', () => {
+  it('assistant order cards (draft_order, renew / change dose) follow the same switches and the order types; reads are untouched', () => {
     const lab = { tool: 'draft_order', args: { kind: 'lab', name: 'CBC' } } as unknown as AssistAction;
     const drug = { tool: 'draft_order', args: { kind: 'drug', name: 'Paracetamol' } } as unknown as AssistAction;
     const renew = { tool: 'change_medication', args: { change: 'renew', name: 'Paracetamol' } } as unknown as AssistAction;
     const read = { tool: 'review_labs', args: {} } as unknown as AssistAction;
     for (const [roles, want] of [
-      [[ROLE.nurse], false],
-      [[ROLE.pharmacist], false],
-      [[ROLE.doctor], true],
-    ] as Array<[Array<string>, boolean]>) {
+      [[ROLE.nurse], [false, false, false]],
+      // TASK-0067: the pharmacist orders medicines (drug draft, renew) but not tests
+      [[ROLE.pharmacist], [false, true, true]],
+      [[ROLE.doctor], [true, true, true]],
+    ] as Array<[Array<string>, Array<boolean>]>) {
       useAs(roles);
       const show = renderHook(() => useShowButton()).result.current;
-      expect({ roles, cards: [lab, drug, renew].map((a) => cardAllowed(a, show)) }).toEqual({ roles, cards: [want, want, want] });
-      expect(cardAllowed(read, show)).toBe(true);
+      const policy = resolvePersonaPolicy(KB_CFG, roles);
+      expect({ roles, cards: [lab, drug, renew].map((a) => cardAllowed(a, show, policy)) }).toEqual({ roles, cards: want });
+      expect(cardAllowed(read, show, policy)).toBe(true);
     }
   });
 });

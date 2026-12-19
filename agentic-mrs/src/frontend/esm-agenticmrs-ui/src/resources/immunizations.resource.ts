@@ -322,8 +322,6 @@ export const seriesConceptUuids = (series: Pick<ScheduleSeries, 'ciel' | 'uuids'
   ...(series.uuids ?? []).filter(Boolean),
 ];
 
-export type DoseStatus = 'given' | 'skipped' | 'missed' | 'due' | 'overdue' | 'upcoming';
-
 export interface SeriesStatus {
   series: ScheduleSeries;
   /** Recorded doses that count for this series, oldest first. */

@@ -63,8 +63,7 @@ describe('orders (W-13 list + TASK-0020 stop)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'New order' }));
     expect(onNewOrder).toHaveBeenCalled();
     const first = fixtureOrders[0];
-    // TASK-0038 #8: a medicine's Stop sits in its ⋮ sheet (2 taps)
-    await userEvent.click(screen.getByRole('button', { name: `Actions for ${first.name}` }));
+    // BUG-0260: a medicine's Stop sits on its row (Stop -> Stop order = 2 taps); the ⋮ sheet holds Change dose
     await userEvent.click(await screen.findByRole('button', { name: `Stop ${first.name}` }));
     const dialog = await screen.findByRole('dialog', { name: 'Stop this order?' });
     expect(onStop).not.toHaveBeenCalled();
@@ -80,13 +79,11 @@ describe('orders (W-13 list + TASK-0020 stop)', () => {
     const { unmount } = renderInApp(
       <OrdersView {...common} dashboard="orders" orders={ok(fixtureOrders)} kinds={fxOrderKinds} onStop={onStop} stopBlocked="Orders are placed in a visit. Start a visit first." />,
     );
-    await userEvent.click(screen.getByRole('button', { name: `Actions for ${fixtureOrders[0].name}` }));
     await userEvent.click(await screen.findByRole('button', { name: `Stop ${fixtureOrders[0].name}` }));
     expect(await screen.findByText('Orders are placed in a visit. Start a visit first.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Stop order' })).toBeDisabled();
     unmount();
     renderInApp(<OrdersView {...common} dashboard="orders" orders={ok(fixtureOrders)} kinds={fxOrderKinds} onStop={onStop} />);
-    await userEvent.click(screen.getByRole('button', { name: `Actions for ${fixtureOrders[0].name}` }));
     await userEvent.click(await screen.findByRole('button', { name: `Stop ${fixtureOrders[0].name}` }));
     await userEvent.click(await screen.findByRole('button', { name: 'Stop order' }));
     expect(await screen.findByText(/You don't have access to stop orders/)).toBeInTheDocument();
@@ -103,7 +100,6 @@ describe('orders (W-13 list + TASK-0020 stop)', () => {
     expect(screen.getByText("Orders didn't load. Try again.")).toBeInTheDocument();
     r2.unmount();
     renderInApp(<OrdersView {...common} dashboard="orders" orders={ok(fixtureOrders)} kinds={fxOrderKinds} onStop={jest.fn()} online={false} />);
-    await userEvent.click(screen.getByRole('button', { name: `Actions for ${fixtureOrders[0].name}` }));
     await userEvent.click(await screen.findByRole('button', { name: `Stop ${fixtureOrders[0].name}` }));
     expect(await screen.findByText('Offline. Connect to stop an order.')).toBeInTheDocument();
   });

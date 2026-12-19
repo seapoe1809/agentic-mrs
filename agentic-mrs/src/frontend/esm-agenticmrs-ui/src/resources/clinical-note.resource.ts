@@ -410,23 +410,3 @@ export function sbarNoteText(s: SbarNote, facts: Array<Pick<ObjectiveFact, 'text
   }
   return parts.join('\n');
 }
-
-/** A stored hand-over note back into its sections (for the notes list / preview), or null when it is not one. */
-export function parseSbarText(text: string): SbarNote | null {
-  const lines = text.split('\n');
-  if (lines[0]?.trim() !== SBAR_TITLE) {
-    return null;
-  }
-  const out: SbarNote = {};
-  let cur: SbarKey | null = null;
-  for (const line of lines.slice(1)) {
-    const hit = SBAR_KEYS.find((k) => line.startsWith(`${SBAR_HEADINGS[k]}:`));
-    if (hit) {
-      cur = hit;
-      out[hit] = line.slice(SBAR_HEADINGS[hit].length + 1).trim();
-    } else if (cur) {
-      out[cur] = [out[cur], line].filter(Boolean).join('\n');
-    }
-  }
-  return out;
-}

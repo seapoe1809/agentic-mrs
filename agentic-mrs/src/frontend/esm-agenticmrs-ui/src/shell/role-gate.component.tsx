@@ -12,7 +12,8 @@ import AppShell from './app-shell.component';
 import { Alert } from '../components/alert.component';
 import { Button } from '../kit/primitives.component';
 import { goUpTo } from '../hooks/useLeaveGuard';
-import { type ButtonId, useShowButton } from './buttons';
+import { type ButtonId, useCosignSubmitAvailability, useShowButton } from './buttons';
+import { SkeletonList } from '../kit/collections.component';
 
 /**
  * BUG-0170: route-level gate for screens whose every entry point is a persona switch (hidden-entry routes). A typed or
@@ -75,6 +76,20 @@ export function NotForRoleScreen({ screen }: { screen: GatedScreen }) {
 
 /** Renders the screen when the persona may open it, else NotForRoleScreen. */
 export default function RoleGate({ screen, children }: { screen: GatedScreen; children: React.ReactNode }) {
+  const { t } = useTranslation();
   const show = useShowButton();
-  return screenAllowed(show, screen) ? <>{children}</> : <NotForRoleScreen screen={screen} />;
+  // TASK-0070: a cosign sender's New order opens once the server says Send for cosign is there (no "not for your role"
+  // flash on a cold deep link while that one read is on its way)
+  const cosign = useCosignSubmitAvailability();
+  if (screenAllowed(show, screen)) {
+    return <>{children}</>;
+  }
+  if (screen === 'newOrder' && cosign === 'checking') {
+    return (
+      <AppShell title={t('newOrder', 'New order')}>
+        <SkeletonList rows={3} label={t('loading', 'Loading…')} />
+      </AppShell>
+    );
+  }
+  return <NotForRoleScreen screen={screen} />;
 }

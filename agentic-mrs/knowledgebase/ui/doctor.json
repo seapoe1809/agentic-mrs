@@ -76,15 +76,15 @@
     "queue.edit": 0,
     "queue.retire": 0,
     "referral.save": 1,
-    "order.acknowledge": 0
+    "order.acknowledge": 0,
+    "order.submitForCosign": 0,
+    "order.cosign": 1,
+    "nav.cosignInbox": 1,
+    "supervisor.select": 0
   },
   "proposed_show": {
     "order.complete": 0,
     "medicine.administer": 0,
-    "order.submitForCosign": 0,
-    "order.cosign": 1,
-    "nav.cosignInbox": 1,
-    "supervisor.select": 0,
     "consult.request": 1,
     "consult.respond": 1
   },
@@ -130,11 +130,17 @@
       "Add Patient Programs",
       "Add Relationships",
       "Add Visits",
+      "AgenticMRS: Cosign Orders",
       "Create Attachments",
       "Edit Allergies",
       "Edit Conditions",
       "Edit Patient Programs",
       "Edit Visits",
+      "Get Care Settings",
+      "Get Concepts",
+      "Get Observations",
+      "Get Providers",
+      "Get Visits",
       "Manage Appointments",
       "Manage Queue Entries",
       "Remove Allergies"
@@ -147,16 +153,24 @@
         [
           "Manage Own Appointments"
         ]
+      ],
+      "nav.cosignInbox": [
+        [
+          "Get Orders",
+          "AgenticMRS: Cosign Orders"
+        ],
+        [
+          "Get Orders",
+          "AgenticMRS: Submit Orders For Cosign"
+        ]
       ]
     },
     "for_proposed_buttons": [
       "Add Encounters",
       "Add Observations",
       "Add Orders",
-      "AgenticMRS: Cosign Orders",
       "AgenticMRS: Request Consults",
-      "AgenticMRS: Respond To Consults",
-      "Get Orders"
+      "AgenticMRS: Respond To Consults"
     ],
     "baseline_read": [
       "Get Patients",
@@ -167,11 +181,36 @@
       "Get Orders",
       "Get Allergies",
       "Get Conditions",
+      "Get Problems",
       "Get Concepts",
-      "Get Locations",
       "Get Providers",
       "Get Patient Programs",
-      "Get Relationships"
+      "Get Relationships",
+      "Get Care Settings",
+      "Get Queue Entries",
+      "Get Queues",
+      "Get Beds",
+      "Get Admission Locations",
+      "View Attachments",
+      "Get Medication Dispense",
+      "View Appointments",
+      "Get Locations",
+      "Get Location Attribute Types",
+      "Get Patient Identifiers",
+      "Get Visit Types",
+      "Get Visit Attribute Types",
+      "Get Encounter Roles",
+      "Get Diagnoses",
+      "Get Notes",
+      "Get Order Frequencies",
+      "Get Order Sets",
+      "Get Order Set Attribute Types",
+      "Get Programs",
+      "Get Patient Program Attribute Types",
+      "Get Forms",
+      "Get Queue Rooms",
+      "View Appointment Services",
+      "View Metadata Via Mapping"
     ]
   },
   "derived": {

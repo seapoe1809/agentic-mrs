@@ -98,25 +98,6 @@ export function buildPatientPayload(
   };
 }
 
-/**
- * Registers the patient. Called only from the "Register patient" tap. Two writes, in order: reserve the next ID
- * (idgen), then create the patient. Returns the new patient uuid.
- */
-// SEC[P2|PHI-ACCESS|SEC-0485]: phone registration creates a patient record with the session user's privileges only ("Add Patients" checked by the server); no duplicate-merge workflow and no audit beyond core created-by — review duplicate handling and identifier-reservation leaks (a failed POST /patient leaves an unused ID) before production
-export async function registerPatient(args: {
-  input: RegistrationInput;
-  auto: AutoIdOption;
-  locationUuid: string;
-  phoneAttributeTypeUuid: string;
-  /** TASK-0052: the ID reserved on an earlier try of this form (idgen is NOT asked again: each ask uses a number up). */
-  identifier?: string;
-  /** TASK-0052: client uuid for the patient (= person uuid), minted when the form opens (ADR 0014). */
-  uuid?: string;
-}): Promise<{ uuid: string; identifier: string }> {
-  const identifier = args.identifier ?? (await reserveIdentifier(args.auto));
-  return createPatient({ ...args, identifier });
-}
-
 /** Write 1 of registration: reserve the next ID (idgen). Keep it in form state for every retry (TASK-0052). */
 export async function reserveIdentifier(auto: AutoIdOption): Promise<string> {
   const id = await openmrsFetch<{ identifier: string }>(`${restBaseUrl}/idgen/identifiersource/${auto.sourceUuid}/identifier`, {
@@ -128,6 +109,7 @@ export async function reserveIdentifier(auto: AutoIdOption): Promise<string> {
 }
 
 /** Write 2 of registration: POST /patient with the reserved ID (and the client uuid as patient = person uuid). */
+// SEC[P2|PHI-ACCESS|SEC-0485]: phone registration creates a patient record with the session user's privileges only ("Add Patients" checked by the server); no duplicate-merge workflow and no audit beyond core created-by — review duplicate handling and identifier-reservation leaks (a failed POST /patient leaves an unused ID) before production
 export async function createPatient(args: {
   input: RegistrationInput;
   auto: AutoIdOption;

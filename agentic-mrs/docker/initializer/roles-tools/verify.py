@@ -9,6 +9,7 @@ usage: python3 -I verify.py <live-roles.json> <effective.json> [--csv PATH]
 Checks per CSV role: own privileges + inherited roles exactly as in the CSV (no merge), effective set == effective.json,
 and that no non-admin role reaches "Privilege Level: High"/"Full" through allInheritedRoles. Exit 1 on any mismatch.
 """
+# SEC[P2|AUTHZ|SEC-1441]: must run in `make gates-prod` (SEC-1440) on a fresh admin GET /role dump against the DEPLOYED effective-<version>-nopending.json; today it is run by hand, takes any effective file as a positional argument (no version pin, so a stale effective.json can MATCH) and the admin-class closure covers roles only, not users. Production: pinned inputs from the release record, users' closure included, exit 1 blocks the release (owner: setup + security)
 import csv, json, os, sys
 
 live = {x['display']: x for x in json.load(open(sys.argv[1]))['results']}

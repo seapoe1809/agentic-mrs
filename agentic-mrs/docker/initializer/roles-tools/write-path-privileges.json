@@ -1,5 +1,5 @@
 {
- "_comment": "TASK-0064 v5 (+ v6 2026-12-19: REST-response reads, program attributes, emrapi ADT config): privileges the SERVER checks on each phone write path, read from the deployed omods / core jar with javap (scratch copies, read only, 2026-12-19). 'requires' = every group must be held; a group is a list of alternatives (any one). Checked per persona login by dryrun_v4.py (WRITE check) against session privileges + the implicit Authenticated role. Only traced checks are listed; REST-conversion reads not traced here are covered by the live smoke (smoke_v5.py). MPL 2.0 + Healthcare Disclaimer (LICENSE). Copyright (C) AgenticMRS contributors.",
+ "_comment": "TASK-0064 v5 (+ v6 2026-12-19: REST-response reads, program attributes, emrapi ADT config): privileges the SERVER checks on each phone write path, read from the deployed omods / core jar with javap (scratch copies, read only, 2026-12-19). 'requires' = every group must be held; a group is a list of alternatives (any one). Checked per persona login by dryrun_v4.py (WRITE check) against session privileges + the implicit Authenticated role. Only traced checks are listed; REST-conversion reads not traced here are covered by the live smoke (smoke_v5.py). MPL 2.0 + Healthcare Disclaimer (LICENSE). Copyright (C) AgenticMRS contributors. v7 (2026-12-19, TASK-0067 owner role rules, draft): + OBS_EDIT, ORDER_CREATE_DRUG, ORDER_CREATE_TEST, ORDER_DISCONTINUE_DRUG paths; read_baseline (TASK-0067 section 1, every persona login), role_paths (owner-required write paths per persona, checked by dryrun_v4.py --version v7 whatever the persona file shows), role_must_not, display_only_limits (server allows, the phone hides: recorded, tagged, never a FAIL).",
  "stack": {
   "core": "openmrs-api 2.9.0-SNAPSHOT",
   "modules": [
@@ -774,7 +774,9 @@
   },
   "ORDER_ACK": {
    "calls": [
-    "POST /agenticmrs/orderack (episodes module 1.3.x, TASK-0065)"
+    "POST /agenticmrs/orderack {order, scope, uuid?}",
+    "DELETE /agenticmrs/orderack/{uuid}",
+    "GET /agenticmrs/orderack/pending?scope=&location="
    ],
    "requires": [
     [
@@ -785,7 +787,7 @@
     ]
    ],
    "evidence": [
-    "TASK-0065 design (module not deployed: privilege PENDING)"
+    "TASK-0065 OrderAckServiceImpl requireAll(Get Orders, Acknowledge Orders); deployed in 1.4.0 2026-12-19 (TASK-0070 setup), live-smoked by smoke_v8.py"
    ]
   },
   "ADMIN_LOCATION": {
@@ -895,6 +897,139 @@
    ],
    "evidence": [
     "bedmanagement 7.2.0 BedManagementService.getAdmissionLocations / getAdmissionLocationByLocation @Authorized(any Get Admission Locations, Get Beds); bed layout reads getBed* requireAll Get Admission Locations + Get Beds"
+   ]
+  },
+  "OBS_EDIT": {
+   "calls": [
+    "POST /obs/{uuid} {value} (edit an existing obs: core voids it and saves the replacement)"
+   ],
+   "requires": [
+    [
+     "Edit Observations"
+    ],
+    [
+     "Get Observations"
+    ],
+    [
+     "Get Concepts"
+    ],
+    [
+     "Get Patients"
+    ]
+   ],
+   "evidence": [
+    "ObsResource1_8.save on an existing obs -> ObsService.saveObs; ObsServiceImpl.ensureRequirePrivilege = Edit Observations for an existing obs, + ObsService.getObs (Get Observations), voidObs of the old row with proxy Delete Observations (see OBS_CREATE evidence, javap 2026-12-19)",
+    "v7 (TASK-0067): mapped for the role checks; the clerk does NOT get it (final clerk.json): smoke_v7 checks the clerk obs edit is REFUSED"
+   ]
+  },
+  "ORDER_CREATE_DRUG": {
+   "calls": [
+    "POST /encounter {orders: [drugorder]} (Medicines tab: medicine.add, order.new / order.sign with order_types drug)"
+   ],
+   "includes": [
+    "ORDER_CREATE"
+   ],
+   "requires": [
+    [
+     "Get Order Frequencies"
+    ],
+    [
+     "Get Concepts"
+    ]
+   ],
+   "evidence": [
+    "core 2.9.0 OrderService.saveOrder @Authorized(any Edit Orders, Add Orders), getNextOrderNumberSeedSequenceValue @Authorized(Add Orders), getCareSettingByUuid @Authorized(Get Care Settings), getOrderFrequencyByUuid @Authorized(Get Order Frequencies); ConceptService.getDrugByUuid @Authorized(Get Concepts) (javap on a scratch copy of openmrs-api-2.9.0-SNAPSHOT.jar, 2026-12-19, /tmp/task0067-v7/core)"
+   ]
+  },
+  "ORDER_CREATE_TEST": {
+   "calls": [
+    "POST /encounter {orders: [testorder]} (lab / other order)"
+   ],
+   "includes": [
+    "ORDER_CREATE"
+   ],
+   "requires": [],
+   "evidence": [
+    "the same core checks as ORDER_CREATE: no privilege names the order type (SEC-1447), so whoever can save a drug order can save a test order"
+   ]
+  },
+  "ORDER_DISCONTINUE_DRUG": {
+   "calls": [
+    "POST /encounter {orders: [{action: DISCONTINUE, type: drugorder, previousOrder, drug, concept}]} (medicine.stop)"
+   ],
+   "includes": [
+    "ORDER_DISCONTINUE",
+    "ORDER_CREATE_DRUG"
+   ],
+   "requires": [],
+   "evidence": [
+    "a DISCONTINUE is a new order (Add Orders) that names the drug (ConceptService.getDrugByUuid, Get Concepts) and reads previousOrder (Get Orders)"
+   ]
+  },
+  "PENDING_ORDER_SUBMIT": {
+   "calls": [
+    "POST /agenticmrs/pendingorder {uuid, cosigner, note?, previousPendingOrder?, basket} (episodes module 1.4.0, TASK-0070)"
+   ],
+   "requires": [
+    [
+     "AgenticMRS: Submit Orders For Cosign"
+    ]
+   ],
+   "evidence": [
+    "TASK-0070 PendingOrderService.submit @Authorized(Submit Orders For Cosign) + a provider record (service check); deployed 1.4.0 2026-12-19 (TASK-0070 setup), live-smoked by smoke_v8.py"
+   ]
+  },
+  "PENDING_ORDER_DECIDE": {
+   "calls": [
+    "POST /agenticmrs/pendingorder/{uuid}/cosign {} | {basket}",
+    "POST /agenticmrs/pendingorder/{uuid}/return {reason}"
+   ],
+   "includes": [
+    "ORDER_CREATE"
+   ],
+   "requires": [
+    [
+     "AgenticMRS: Cosign Orders"
+    ],
+    [
+     "Add Orders"
+    ]
+   ],
+   "evidence": [
+    "TASK-0070 PendingOrderService.cosign / returnOrder @Authorized(Cosign Orders + Add Orders, requireAll); cosign saves the order encounter as the cosigner (EncounterService.saveEncounter: ORDER_CREATE); deployed 1.4.0 2026-12-19 (TASK-0070 setup), live-smoked by smoke_v8.py"
+   ]
+  },
+  "PENDING_ORDER_READ": {
+   "calls": [
+    "GET /agenticmrs/pendingorder?cosigner=me | ?submitter=me | ?patient=<uuid>",
+    "GET /agenticmrs/pendingorder/{uuid}"
+   ],
+   "requires": [
+    [
+     "Get Orders"
+    ],
+    [
+     "AgenticMRS: Submit Orders For Cosign",
+     "AgenticMRS: Cosign Orders"
+    ]
+   ],
+   "evidence": [
+    "TASK-0070 PendingOrderServiceImpl.requireRead: Get Orders and (Submit or Cosign); deployed 1.4.0 2026-12-19 (TASK-0070 setup), live-smoked by smoke_v8.py"
+   ]
+  },
+  "SUPERVISOR_SELECT": {
+   "calls": [
+    "GET /agenticmrs/me/supervisor",
+    "GET /agenticmrs/supervisor/candidates?q=&limit=20",
+    "POST /agenticmrs/me/supervisor {supervisor}"
+   ],
+   "requires": [
+    [
+     "Add Orders"
+    ]
+   ],
+   "evidence": [
+    "TASK-0071 SupervisorService.searchCandidates @Authorized(Add Orders); getMySupervisor / setMySupervisor @Authorized (sign-in only, own user property agenticmrs.defaultSupervisor). Episodes module 1.5.0, built 2026-12-19, not deployed (1.4.1 answers 404: the phone hides it)."
    ]
   }
  },
@@ -1120,7 +1255,19 @@
   "assistant.voice": [],
   "message.new": [],
   "message.send": [],
-  "carePlan.aiSummary": []
+  "carePlan.aiSummary": [],
+  "order.submitForCosign": [
+   "PENDING_ORDER_SUBMIT"
+  ],
+  "order.cosign": [
+   "PENDING_ORDER_DECIDE"
+  ],
+  "nav.cosignInbox": [
+   "PENDING_ORDER_READ"
+  ],
+  "supervisor.select": [
+   "SUPERVISOR_SELECT"
+  ]
  },
  "known_gaps": {
   "admin:*": "System Developer = superuser"
@@ -1131,6 +1278,112 @@
    "order.new",
    "medicine.add",
    "order.sign"
+  ]
+ },
+ "read_baseline": {
+  "_comment": "TASK-0067 section 1 (owner 2026-12-19: \"all roles will have read privileges\"): every Organizational persona login (doctor, midlevel, nurse, pharmacist, lab_tech, clerk) holds these on the server (session + Authenticated). gen_v4.py READ_BASELINE is the same list.",
+  "privileges": [
+   "Get Patients",
+   "Get People",
+   "Get Visits",
+   "Get Encounters",
+   "Get Observations",
+   "Get Orders",
+   "Get Allergies",
+   "Get Conditions",
+   "Get Problems",
+   "Get Concepts",
+   "Get Providers",
+   "Get Patient Programs",
+   "Get Relationships",
+   "Get Care Settings",
+   "Get Queue Entries",
+   "Get Queues",
+   "Get Beds",
+   "Get Admission Locations",
+   "View Attachments",
+   "Get Medication Dispense",
+   "View Appointments"
+  ],
+  "metadata": [
+   "View Metadata Via Mapping",
+   "Get Patient Program Attribute Types",
+   "Get Visit Types",
+   "Get Encounter Roles",
+   "Get Order Frequencies",
+   "Get Programs"
+  ]
+ },
+ "role_paths": {
+  "_comment": "v7 (TASK-0067): write paths the owner gave each persona, checked by dryrun_v4.py --version v7 on the role whatever the persona file shows today (the persona file show switches are the humanizer's; the BUTTON / WRITE checks cover them).",
+  "clerk": [
+   "PATIENT_CREATE",
+   "PERSON_SAVE",
+   "VISIT_CREATE",
+   "VISIT_END",
+   "ENCOUNTER_CREATE",
+   "OBS_CREATE",
+   "ATTACHMENT_UPLOAD",
+   "ATTACHMENT_UPLOAD_VISIT",
+   "ATTACHMENT_LIST",
+   "ADT_CONFIG_READ",
+   "WARD_READ",
+   "BED_ASSIGN",
+   "BED_UNASSIGN",
+   "QUEUE_ADD",
+   "QUEUE_TRANSITION",
+   "QUEUE_END",
+   "APPOINTMENT_SAVE",
+   "BILL_SAVE"
+  ],
+  "pharmacist": [
+   "ORDER_CREATE_DRUG",
+   "ORDER_DISCONTINUE_DRUG",
+   "DISPENSE_READ",
+   "DISPENSE_CREATE",
+   "MEDREQ_FULFILLER_PATCH"
+  ]
+ },
+ "role_must_not": {
+  "_comment": "v7 (TASK-0067): privileges a persona login must not hold (beyond the persona file must_not_have and the FORBID admin list). Clerk: clinical writes stay off (allergies, conditions, orders, dispense, programs). Final clerk.json (2026-12-19): no Edit Observations / Edit Encounters (record.delete 0; existing obs read-only).",
+  "clerk": [
+   "Edit Observations",
+   "Edit Encounters",
+   "Add Allergies",
+   "Edit Allergies",
+   "Remove Allergies",
+   "Add Orders",
+   "Edit Orders",
+   "Delete Orders",
+   "Edit Conditions",
+   "Delete Conditions",
+   "Add Problems",
+   "Edit Problems",
+   "Remove Problems",
+   "Edit Diagnoses",
+   "Delete Diagnoses",
+   "Edit Medication Dispense",
+   "Task: stockmanagement.stockItems.dispense",
+   "Add Patient Programs",
+   "Edit Patient Programs"
+  ],
+  "pharmacist": [
+   "Edit Encounters",
+   "Add Visits",
+   "Edit Visits",
+   "Remove Allergies",
+   "Add Patient Programs"
+  ]
+ },
+ "display_only_limits": {
+  "_comment": "v7: the server ALLOWS these (the privilege is not scoped finer in core); the phone hides them. dryrun_v4.py prints them as DISPLAY-ONLY (never FAIL), smoke_v7.py records the server reply as KNOWN.",
+  "pharmacist:ORDER_CREATE_TEST": "SEC-1447: Add Orders is not order-type scoped; the phone limits New order to drug orders (order_types [\"drug\"]), a lab / test order save over REST is accepted"
+ },
+ "cosign_routes": {
+  "_comment": "v8 (TASK-0070, cycle 4 live): for a persona with order_policy.sign = cosign the cosign_hidden buttons (order.new, medicine.add) end in Send for cosign (persona-policy.ts orderEntry / COSIGN_BUILT); the phone shows them only once GET /pendingorder?submitter=me answers. dryrun_v4.py --version v8 reports them ROUTED and checks these paths; order.sign / order.stop / medicine.stop / referral.save stay hidden (DIRECT_ORDER_WRITE_IDS).",
+  "paths": [
+   "PENDING_ORDER_SUBMIT",
+   "PENDING_ORDER_READ"
   ]
  }
 }

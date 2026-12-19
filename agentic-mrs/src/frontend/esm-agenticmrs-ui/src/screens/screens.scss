@@ -62,12 +62,6 @@
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }
-.identityBadges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
-}
 
 // ---- sign in ----
 .loginPage {
@@ -110,21 +104,6 @@
     'opsz' 48;
   letter-spacing: -0.02em;
 }
-.brandMark {
-  width: 32px;
-  height: 32px;
-  border-radius: 11px;
-  display: grid;
-  place-items: center;
-  background: var(--accent);
-  color: var(--on-accent);
-  box-shadow: var(--sh-accent);
-
-  svg {
-    fill: none;
-    stroke: currentColor;
-  }
-}
 .loginBody {
   display: grid;
   gap: 14px;
@@ -153,31 +132,12 @@
 .passwordField input {
   padding-right: 80px;
 }
-.locationFilter {
-  margin-bottom: 4px;
-}
 
 // ---- vitals ----
 .bpRow {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); // BUG-0086
   gap: 8px;
-}
-.criticalCheck {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 48px;
-  padding: 0 4px;
-  font: 600 var(--fs-md) / 1.2 var(--font-sans);
-  color: var(--ink);
-  cursor: pointer;
-
-  input {
-    width: 24px;
-    height: 24px;
-    accent-color: var(--danger);
-  }
 }
 
 // ---- checkout ----
@@ -313,19 +273,6 @@ p.about:has(> [role='img']) {
       0 0 0 2px var(--bg),
       0 0 0 5px var(--focus);
   }
-}
-// a value the assistant filled in and the human has not changed yet
-.draftHint {
-  color: var(--ink-2);
-}
-
-// W-08: Start / End visit under the identity card (left-aligned, away from the bottom-right primary slot).
-.identityActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-  padding-left: 60px;
 }
 
 // ---------------- clinician note facts (TASK-0020) ----------------

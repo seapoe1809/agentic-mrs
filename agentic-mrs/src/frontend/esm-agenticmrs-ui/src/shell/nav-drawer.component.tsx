@@ -38,6 +38,7 @@ import { useUnreadCount } from '../messages/unread';
 import { useShellPath } from './shell-path';
 import { SignOutSheet } from './sign-out.component';
 import styles from './nav.scss';
+import { useCosignFeature } from '../components/cosign.component';
 import { useShowButton } from './buttons';
 import { useAppAccess, useEntryLabel } from './app-access';
 
@@ -133,6 +134,7 @@ export default function NavDrawer() {
   const session = useSession();
   const config = useConfig<AgenticConfig>();
   const showButton = useShowButton();
+  const cosign = useCosignFeature();
   const recent = useRecentPatients();
   const unread = useUnreadCount();
   const messaging = config?.messaging?.enabled !== false;
@@ -354,6 +356,20 @@ export default function NavDrawer() {
                 label={t('assistant', 'Assistant')}
                 icon={<AssistantIcon />}
                 onSelect={() => uiStore.openAssistant()}
+              />
+            ) : null}
+            {/* TASK-0070: Awaiting cosign (cosigner; hidden until the pending-order module answers) */}
+            {cosign.inboxOn ? (
+              <NavItem
+                label={t('cosignInbox', 'Awaiting cosign')}
+                sub={
+                  cosign.inbox.data
+                    ? t('cosignMenuN', '{{count}} waiting for you', { count: cosign.inbox.data.total })
+                    : t('cosignMenuSub', 'Nurse orders to cosign')
+                }
+                href={`${base}/cosign`}
+                current={pathname === '/cosign' || pathname.startsWith('/cosign/')}
+                onSelect={() => go('/cosign')}
               />
             ) : null}
             {/* TASK-0026 P4: laboratory worklist + results entry (desktop "Laboratory") */}

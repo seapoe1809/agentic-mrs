@@ -14,7 +14,6 @@ import { PATIENT_UUID, testConfig, tracked } from '../test-utils/fixtures';
 import {
   DIAGNOSIS_CONCEPT_CLASS_UUID,
   addConditions,
-  buildFhirCondition,
   buildRestCodedCondition,
   buildRestNonCodedCondition,
   diagnosisSearchUrl,
@@ -63,16 +62,7 @@ describe('conditions.resource (shared with TASK-0023)', () => {
     expect(diagnosisSearchUrl('x', 'cls', 5)).toContain('class=cls&limit=5');
   });
 
-  it('payloads: coded = FHIR Condition (as O3 conditions-app), free text = REST nonCoded', () => {
-    const coded = buildFhirCondition(P, { concept: { uuid: 'c1', display: 'Test-malaria' }, status: 'inactive', onsetDate: '2026-11-20' }, 'prov-1');
-    expect(coded).toMatchObject({
-      resourceType: 'Condition',
-      clinicalStatus: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/condition-clinical', code: 'inactive' }] },
-      code: { coding: [{ code: 'c1', display: 'Test-malaria' }] },
-      onsetDateTime: '2026-11-20',
-      recorder: { reference: 'Practitioner/prov-1' },
-      subject: { reference: `Patient/${P}` },
-    });
+  it('payloads: coded and free text = REST condition', () => {
     expect(buildRestNonCodedCondition(P, { freeText: '  Test free text  ', status: 'active' })).toEqual({ patient: P, condition: { nonCoded: 'Test free text' }, clinicalStatus: 'ACTIVE' });
     // TASK-0052: coded writes go to REST with the client uuid (FHIR ignored it)
     expect(buildRestCodedCondition(P, { concept: { uuid: 'c1', display: 'Test-malaria' }, status: 'inactive', onsetDate: '2026-11-20', uuid: 'u-1' })).toEqual({

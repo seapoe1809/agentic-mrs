@@ -64,7 +64,9 @@ const inpatients = mapAdmissions({
     },
   ],
 });
-const beds = mapBeds({ bedLayouts: [{ bedId: 1, bedUuid: 'b1', bedNumber: 'W1-01', patients: [{ uuid: 'p1', person: { display: 'Asha Example' } }] }] });
+const beds = mapBeds({
+  bedLayouts: [{ bedId: 1, bedUuid: 'b1', bedNumber: 'W1-01', patients: [{ uuid: 'p1', person: { display: 'Asha Example' } }] }],
+});
 const config = {
   ...mapEmrConfig({
     admissionEncounterType: { uuid: 'adm' },
@@ -91,7 +93,14 @@ const config = {
   }),
 };
 
-const facts: RoundFacts = { loading: false, allergyStatus: 'list', allergies: ['Penicillin (severe)'], critical: ['Potassium 6.8'], vitalsAt: '2026-12-10T04:00:00.000Z', problems: ['Type 2 diabetes'] };
+const facts: RoundFacts = {
+  loading: false,
+  allergyStatus: 'list',
+  allergies: ['Penicillin (severe)'],
+  critical: ['Potassium 6.8'],
+  vitalsAt: '2026-12-10T04:00:00.000Z',
+  problems: ['Type 2 diabetes'],
+};
 const checks: DischargeChecks = { summarySavedAt: null, pending: 2, critical: 1, medsReviewedToday: false };
 
 function setup(over: Partial<WardViewProps> = {}) {
@@ -119,11 +128,21 @@ function setup(over: Partial<WardViewProps> = {}) {
 
 describe('#7 dispositions as concept uuids (coordinator check) and the admission request', () => {
   it('answers map CIEL codes to uuids; transfer + admission request send the uuid, the code only as fallback', () => {
-    expect(config.dispositionUuids).toEqual({ 'CIEL:168619': 'ans-admit', 'CIEL:167731': 'ans-transfer', 'SNOMEDCT:1234': 'ans-transfer' });
+    expect(config.dispositionUuids).toEqual({
+      'CIEL:168619': 'ans-admit',
+      'CIEL:167731': 'ans-transfer',
+      'SNOMEDCT:1234': 'ans-transfer',
+    });
     expect(dispositionValue('CIEL:167731', config)).toBe('ans-transfer');
     expect(dispositionValue('CIEL:999', config)).toBe('CIEL:999');
     expect(buildTransferRequestBody(inpatients[0], 'w1', 'w2', config, {}).obs).toEqual([
-      { concept: 'set', groupMembers: [{ concept: 'loc', value: 'w2' }, { concept: 'disp', value: 'ans-transfer' }] },
+      {
+        concept: 'set',
+        groupMembers: [
+          { concept: 'loc', value: 'w2' },
+          { concept: 'disp', value: 'ans-transfer' },
+        ],
+      },
     ]);
     expect(buildAdmissionRequestBody({ patientUuid: 'p9', visitUuid: 'v9' }, 'w2', 'opd', config, { providerUuid: 'prov' })).toEqual({
       patient: 'p9',
@@ -131,14 +150,32 @@ describe('#7 dispositions as concept uuids (coordinator check) and the admission
       location: 'opd',
       visit: 'v9',
       encounterProviders: [{ provider: 'prov', encounterRole: 'role' }],
-      obs: [{ concept: 'set', groupMembers: [{ concept: 'admloc', value: 'w2' }, { concept: 'disp', value: 'ans-admit' }] }],
+      obs: [
+        {
+          concept: 'set',
+          groupMembers: [
+            { concept: 'admloc', value: 'w2' },
+            { concept: 'disp', value: 'ans-admit' },
+          ],
+        },
+      ],
     });
     expect(adtSupport(config).request).toBe(true);
   });
 
   it('Admit sheet: a ward is required; one tap = one onSave; Admit now only with ward.admit; blocked states say why', async () => {
     const onSave = jest.fn(() => Promise.resolve());
-    const base = { open: true, onClose: jest.fn(), patientName: 'Asha Example', hasVisit: true, stay: null, wards: { ...ok(wards) }, config: { ...ok(config) }, online: true, onSave };
+    const base = {
+      open: true,
+      onClose: jest.fn(),
+      patientName: 'Asha Example',
+      hasVisit: true,
+      stay: null,
+      wards: { ...ok(wards) },
+      config: { ...ok(config) },
+      online: true,
+      onSave,
+    };
     const a = renderInApp(<AdmitSheetView {...base} canAdmitNow />);
     const sheet = screen.getByRole('dialog', { name: 'Admit to ward' });
     await userEvent.click(within(sheet).getByRole('button', { name: 'Admit now' }));
@@ -163,6 +200,65 @@ describe('#7 dispositions as concept uuids (coordinator check) and the admission
     renderInApp(<AdmitSheetView {...base} config={{ ...ok(mapEmrConfig({ admissionEncounterType: { uuid: 'a' } })) }} canAdmitNow />);
     expect(screen.getByText(/not set up on this server/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Admit now' })).toBeDisabled();
+  });
+});
+
+describe('BUG-0240: Admit now does not flash "already admitted" while the inpatient list refreshes', () => {
+  // the real caller (AdmitSheet) awaits refresh() inside onSave: the patient's new stay arrives while the sheet is open
+  function Harness({ fail, onClose }: { fail?: boolean; onClose: () => void }) {
+    const [stay, setStay] = React.useState<(typeof inpatients)[number] | null>(null);
+    const [open, setOpen] = React.useState(true);
+    return (
+      <AdmitSheetView
+        open={open}
+        onClose={() => {
+          onClose();
+          setOpen(false);
+        }}
+        patientName="Asha Example"
+        hasVisit
+        stay={stay}
+        wards={{ ...ok(wards) }}
+        config={{ ...ok(config) }}
+        online
+        canAdmitNow
+        // as the chart opens it (`?open=admit`): Back belongs to the route, so a close never steps history back
+        routed
+        onSave={async () => {
+          setStay({ ...inpatients[0], wardName: 'Ward 2' });
+          // let the refreshed list render while the save is still pending (as `await refresh()` does)
+          await new Promise((r) => setTimeout(r, 0));
+          if (fail) {
+            throw new Error('Failed to fetch');
+          }
+        }}
+      />
+    );
+  }
+
+  it('success: never shows the already-admitted line, then closes once', async () => {
+    const onClose = jest.fn();
+    const seen: Array<string> = [];
+    const obs = new MutationObserver(() => seen.push(document.body.textContent ?? ''));
+    obs.observe(document.body, { subtree: true, childList: true, characterData: true });
+    renderInApp(<Harness onClose={onClose} />);
+    const sheet = screen.getByRole('dialog', { name: 'Admit to ward' });
+    await userEvent.click(within(sheet).getByRole('radio', { name: 'Ward 2' }));
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Admit now' }));
+    obs.disconnect();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(seen.some((txt) => /already admitted/.test(txt))).toBe(false);
+    expect(screen.queryByText(/already admitted/)).not.toBeInTheDocument();
+  });
+
+  it('failure: unfreezes, so the retry sees the fresh stay (here: now on a ward)', async () => {
+    const onClose = jest.fn();
+    renderInApp(<Harness fail onClose={onClose} />);
+    const sheet = screen.getByRole('dialog', { name: 'Admit to ward' });
+    await userEvent.click(within(sheet).getByRole('radio', { name: 'Ward 2' }));
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Admit now' }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(await screen.findByText(/already admitted to Ward 2/)).toBeInTheDocument();
   });
 });
 
@@ -193,7 +289,15 @@ describe('#1 discharge = checklist (never blocks) + next steps instead of a dead
   });
 
   it('no Finish visit without visit.end; a checklist row that is done says so', async () => {
-    setup({ can: { admit: true, transfer: true, discharge: true, finishVisit: false }, dischargeChecks: () => ({ summarySavedAt: '2026-12-10T10:42:00.000Z', pending: 0, critical: 0, medsReviewedToday: true }) });
+    setup({
+      can: { admit: true, transfer: true, discharge: true, finishVisit: false },
+      dischargeChecks: () => ({
+        summarySavedAt: '2026-12-10T10:42:00.000Z',
+        pending: 0,
+        critical: 0,
+        medsReviewedToday: true,
+      }),
+    });
     await userEvent.click(screen.getByRole('button', { name: 'Open Asha Example' }));
     const sheet = screen.getByRole('dialog', { name: 'Asha Example' });
     await userEvent.click(within(sheet).getByRole('button', { name: 'Discharge' }));
@@ -218,7 +322,11 @@ describe('#4 ward round sheet: safety first, one tap to Vitals / Note / Hand-ove
     expect(top).toHaveTextContent('Problems: Type 2 diabetes');
     expect(within(sheet).getByText('Day 4')).toBeInTheDocument();
     const actions = within(sheet).getByRole('group', { name: 'Ward round' });
-    expect(within(actions).getAllByRole('button').map((b) => b.textContent)).toEqual(['Vitals', 'Note', 'Hand-over', 'Open chart']);
+    expect(
+      within(actions)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Vitals', 'Note', 'Hand-over', 'Open chart']);
     await userEvent.click(within(actions).getByRole('button', { name: 'Hand-over' }));
     expect(screen.getByTestId('location')).toHaveTextContent('/patient/p1/notes/new?kind=handover');
   });
@@ -243,7 +351,9 @@ describe('#8 ward rows say who needs attention', () => {
     setup({ rowFacts: { p1: { vitalsAt: '2026-12-10T10:00:00.000Z' }, p2: { vitalsCritical: 'SpO₂ 86' } } });
     const asha = screen.getByRole('button', { name: /^Open Asha Example\./ });
     expect(asha).toHaveTextContent('2 h ago');
-    const ben = screen.getByRole('button', { name: /^Open Ben Example\. No vitals since yesterday\. Critical: SpO₂ 86/ });
+    const ben = screen.getByRole('button', {
+      name: /^Open Ben Example\. No vitals since yesterday\. Critical: SpO₂ 86/,
+    });
     expect(within(ben).getByText('Needs vitals')).toBeInTheDocument();
     await userEvent.click(within(screen.getByRole('group', { name: 'Ward view' })).getByRole('button', { name: /^Needs vitals/ }));
     const list = screen.getByRole('list', { name: 'Patients' });
@@ -254,12 +364,23 @@ describe('#8 ward rows say who needs attention', () => {
 
 describe('#5 discharge summary is kept in the chart; medicines to take at home', () => {
   it('note text round-trips the course; newest of THIS visit wins; non-discharge notes ignored', () => {
-    const text = dischargeNoteText({ course: 'Admitted with DKA.\nInsulin infusion, then basal-bolus.', homeMedicines: ['Metformin 500 mg · Oral · Twice daily'], diagnoses: ['DKA'], admitted: '7 Dec 2026', discharged: '10 Dec 2026' });
+    const text = dischargeNoteText({
+      course: 'Admitted with DKA.\nInsulin infusion, then basal-bolus.',
+      homeMedicines: ['Metformin 500 mg · Oral · Twice daily'],
+      diagnoses: ['DKA'],
+      admitted: '7 Dec 2026',
+      discharged: '10 Dec 2026',
+    });
     expect(text.startsWith(`${DISCHARGE_TITLE}\nStay: 7 Dec 2026 – 10 Dec 2026\nDiagnoses: DKA`)).toBe(true);
     expect(text).toContain('Medicines to take at home:\n- Metformin 500 mg · Oral · Twice daily');
     expect(parseDischargeNote(text)).toEqual({ course: 'Admitted with DKA.\nInsulin infusion, then basal-bolus.' });
     expect(parseDischargeNote('Hand-over (SBAR)\n...')).toBeNull();
-    const enc = (uuid: string, at: string, visit: string, value: string) => ({ uuid, encounterDatetime: at, visit: { uuid: visit }, obs: [{ concept: { uuid: 'note' }, value }] });
+    const enc = (uuid: string, at: string, visit: string, value: string) => ({
+      uuid,
+      encounterDatetime: at,
+      visit: { uuid: visit },
+      obs: [{ concept: { uuid: 'note' }, value }],
+    });
     const raw = {
       results: [
         enc('e1', '2026-12-10T09:00:00.000+0000', 'v1', dischargeNoteText({ course: 'old', homeMedicines: [] })),
@@ -276,9 +397,15 @@ describe('#5 discharge summary is kept in the chart; medicines to take at home',
     const { result } = renderHook(() => useSummaryWords());
     const w = result.current;
     const doc = mapVisitSummary({ uuid: 'v1', startDatetime: '2026-12-07T18:30:00.000+0000', encounters: [] }, {});
-    const dis = { admitted: '7 Dec 2026', discharged: '10 Dec 2026', homeMeds: ['Metformin 500 mg · Oral · Twice daily', 'Amlodipine 5 mg · Oral · Once daily'] };
+    const dis = {
+      admitted: '7 Dec 2026',
+      discharged: '10 Dec 2026',
+      homeMeds: ['Metformin 500 mg · Oral · Twice daily', 'Amlodipine 5 mg · Oral · Once daily'],
+    };
     expect(patientLines(doc, {}, w, dis)).toContain('Medicines to take at home: Metformin 500 mg, Amlodipine 5 mg.');
-    const html = visitSummaryHtml(doc, { patientName: 'Asha <Example>', date: 'd', allergies: [] }, w, { discharge: { ...dis, course: 'Stable.' } });
+    const html = visitSummaryHtml(doc, { patientName: 'Asha <Example>', date: 'd', allergies: [] }, w, {
+      discharge: { ...dis, course: 'Stable.' },
+    });
     expect(html).toContain('<h2>Medicines to take at home</h2><ul><li>Metformin 500 mg · Oral · Twice daily</li>');
     expect(html).toContain('Asha &lt;Example&gt;');
     expect(visitSummaryHtml(doc, { patientName: 'A', date: 'd', allergies: [] }, w)).not.toContain('Medicines to take at home');
@@ -289,10 +416,20 @@ describe('#5 Save to chart (sheet)', () => {
   it('home medicines listed; one tap = one POST (double tap safe); reopen prefills the course from the saved note', async () => {
     (useConfig as jest.Mock).mockReturnValue({
       orders: { careSettingUuid: 'cs', drugOrderTypeUuid: 'drug' },
-      visitNote: { encounterTypeUuid: 'vn', noteConceptUuid: 'note', encounterRoleUuid: 'role', formUuid: '', listLimit: 20 },
+      visitNote: {
+        encounterTypeUuid: 'vn',
+        noteConceptUuid: 'note',
+        encounterRoleUuid: 'role',
+        formUuid: '',
+        listLimit: 20,
+      },
       vitals: {},
     });
-    (useSession as jest.Mock).mockReturnValue({ authenticated: true, currentProvider: { uuid: 'prov' }, sessionLocation: { uuid: 'loc' } });
+    (useSession as jest.Mock).mockReturnValue({
+      authenticated: true,
+      currentProvider: { uuid: 'prov' },
+      sessionLocation: { uuid: 'loc' },
+    });
     let notes: Array<unknown> = [];
     const posts: Array<{ url: string; body: { obs: Array<{ value: string }> } }> = [];
     fetchMock.mockImplementation((url: string, init?: { method?: string; body?: unknown }) => {
@@ -304,14 +441,29 @@ describe('#5 Save to chart (sheet)', () => {
         return Promise.resolve({ data: { uuid: 'v1', startDatetime: '2026-12-07T18:30:00.000+0000', encounters: [] } });
       }
       if (url.includes('status=ACTIVE&orderType=drug')) {
-        return Promise.resolve({ data: { results: [{ uuid: 'o1', drug: { display: 'Metformin 500 mg' }, dose: 500, doseUnits: { display: 'mg' }, route: { display: 'Oral' }, frequency: { display: 'Twice daily' } }] } });
+        return Promise.resolve({
+          data: {
+            results: [
+              {
+                uuid: 'o1',
+                drug: { display: 'Metformin 500 mg' },
+                dose: 500,
+                doseUnits: { display: 'mg' },
+                route: { display: 'Oral' },
+                frequency: { display: 'Twice daily' },
+              },
+            ],
+          },
+        });
       }
       if (url.includes('encounterType=vn')) {
         return Promise.resolve({ data: { results: notes } });
       }
       return Promise.resolve({ data: { results: [] } });
     });
-    const a = renderInApp(<VisitSummarySheet open onClose={jest.fn()} patientUuid="p1" visitUuid="v1" discharge={{ admitted: '7 Dec 2026', discharged: '10 Dec 2026' }} />);
+    const a = renderInApp(
+      <VisitSummarySheet open onClose={jest.fn()} patientUuid="p1" visitUuid="v1" discharge={{ admitted: '7 Dec 2026', discharged: '10 Dec 2026' }} />,
+    );
     const list = await screen.findByRole('list', { name: 'Medicines to take at home' });
     expect(list).toHaveTextContent('Metformin 500 mg · 500 mg · Oral · Twice daily');
     expect(await screen.findByText('Not saved to the chart yet. Printing does not save it.')).toBeInTheDocument();
@@ -323,9 +475,18 @@ describe('#5 Save to chart (sheet)', () => {
     expect(posts[0].url).toContain('/encounter');
     expect(posts[0].body.obs[0].value).toMatch(/^Discharge summary\n[\s\S]*Course in hospital:\nStable on discharge\.[\s\S]*- Metformin 500 mg/);
     a.unmount();
-    notes = [{ uuid: 'e1', encounterDatetime: '2026-12-10T10:00:00.000+0000', visit: { uuid: 'v1' }, obs: [{ concept: { uuid: 'note' }, value: posts[0].body.obs[0].value }] }];
+    notes = [
+      {
+        uuid: 'e1',
+        encounterDatetime: '2026-12-10T10:00:00.000+0000',
+        visit: { uuid: 'v1' },
+        obs: [{ concept: { uuid: 'note' }, value: posts[0].body.obs[0].value }],
+      },
+    ];
     // reopen (another patient's URL, so the test's SWR dedupe window does not serve the earlier empty list)
-    renderInApp(<VisitSummarySheet open onClose={jest.fn()} patientUuid="p1b" visitUuid="v1" discharge={{ admitted: '7 Dec 2026', discharged: '10 Dec 2026' }} />);
+    renderInApp(
+      <VisitSummarySheet open onClose={jest.fn()} patientUuid="p1b" visitUuid="v1" discharge={{ admitted: '7 Dec 2026', discharged: '10 Dec 2026' }} />,
+    );
     expect(await screen.findByDisplayValue('Stable on discharge.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save to chart' })).toBeDisabled(); // unchanged = nothing to save
   });
@@ -345,7 +506,13 @@ describe('#3 the chart knows the patient is admitted', () => {
     expect(line).toHaveTextContent('Transfer to Ward 2 requested');
     await userEvent.click(line);
     expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(buildAssistChart({ stay: { ...inpatients[1], day: 3 }, bed: 'W1-02' }).inpatient).toEqual({ ward: 'Ward 1', bed: 'W1-02', since: '2026-12-08', day: 3, request: 'transfer to Ward 2' });
+    expect(buildAssistChart({ stay: { ...inpatients[1], day: 3 }, bed: 'W1-02' }).inpatient).toEqual({
+      ward: 'Ward 1',
+      bed: 'W1-02',
+      since: '2026-12-08',
+      day: 3,
+      request: 'transfer to Ward 2',
+    });
     expect(buildAssistChart({ stay: null }).inpatient).toBeNull();
     expect('inpatient' in buildAssistChart({})).toBe(false);
   });
@@ -386,7 +553,12 @@ describe('#15 below-the-fold reads wait until near the viewport', () => {
 describe('#16 assistant can finish a visit or a stay (opens forms only)', () => {
   const P = '00000000-0000-4000-8000-000000000042';
   it('targets pass the contract, stay in the chart lock, and navigate to the sheet / form; nothing is fetched or written', async () => {
-    const d = { navigate: jest.fn(), searchPatients: jest.fn(), context: { screen: 'summary' as const, patientUuid: P }, t: (_k: string, f: string) => f };
+    const d = {
+      navigate: jest.fn(),
+      searchPatients: jest.fn(),
+      context: { screen: 'summary' as const, patientUuid: P },
+      t: (_k: string, f: string) => f,
+    };
     const want: Record<string, string> = {
       'visit-summary': `/patient/${P}/summary?open=visit-summary`,
       'discharge-summary': `/patient/${P}/summary?open=discharge-summary`,
@@ -402,7 +574,10 @@ describe('#16 assistant can finish a visit or a stay (opens forms only)', () => 
       await executeAction(a!, d);
       expect(d.navigate).toHaveBeenLastCalledWith(want[s], undefined);
     }
-    const none = await executeAction(cleanAction({ tool: 'open_screen', args: { screen: 'admit' } }, 2)!, { ...d, context: { screen: 'today' } });
+    const none = await executeAction(cleanAction({ tool: 'open_screen', args: { screen: 'admit' } }, 2)!, {
+      ...d,
+      context: { screen: 'today' },
+    });
     expect(none).toMatchObject({ kind: 'message' });
     expect(fetchMock).not.toHaveBeenCalled();
   });

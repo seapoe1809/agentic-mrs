@@ -26,7 +26,7 @@ import { type ActiveVisit, useActiveVisit } from '../resources/patient-summary.r
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { useRevalidatePatient } from '../resources/revalidate';
 import { type FormRow, useForms, useRecentFormEncounters, withLastFilled } from '../resources/forms.resource';
-import type { SessionUserLike } from '../assistant/access';
+import type { SessionUserLike } from '../assistant/privileges';
 import { OfflineNote, datePart } from '../patient-summary/edit-common';
 import { formatDisplayDate } from '../utils/format';
 import { usePlainFormErrorsInPage } from './form-errors';

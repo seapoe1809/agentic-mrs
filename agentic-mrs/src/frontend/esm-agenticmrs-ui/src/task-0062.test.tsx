@@ -128,12 +128,15 @@ describe('resolvePersonaPolicy (PERSONAS.md 2.5)', () => {
     expect(noteKindsFor(DEFAULT_POLICY)).toEqual(['clinician', 'free', 'handover']);
   });
 
-  it('merge edge cases: mid-level alone or with a cosigner keeps the supervisor; nurse + pharmacist = cosign; admin "all"; missing policy = permissive', () => {
+  it('merge edge cases: mid-level alone or with a cosigner keeps the supervisor; nurse + pharmacist = direct, drug only (TASK-0067); admin "all"; missing policy = permissive', () => {
     const mid = { id: 'm', roles: ['M'], order_policy: { sign: 'direct', order_types: ['lab'], requires_supervisor: true } };
     const nurse = { id: 'n', roles: ['N'], order_policy: { sign: 'cosign', order_types: ['drug'] }, note_policy: { note_types: ['nursing'], visit_diagnoses: false } };
     expect(resolvePersonaPolicy({ personas: [mid] }, ['M']).requiresSupervisor).toBe(true);
     expect(resolvePersonaPolicy({ personas: [mid, nurse] }, ['M', 'N'])).toMatchObject({ sign: 'direct', requiresSupervisor: true, orderTypes: ['lab', 'drug'] });
-    expect(resolvePersonaPolicy(KB_CFG, [ROLE.nurse, ROLE.pharmacist])).toMatchObject({ sign: 'cosign', visitDiagnoses: false });
+    // TASK-0067: the pharmacist signs drug orders directly, so a nurse + pharmacist login signs (most permissive) and the
+    // order types are the union (the nurse file's lab / order set / drug / other, the pharmacist's drug)
+    expect(resolvePersonaPolicy(KB_CFG, [ROLE.nurse])).toMatchObject({ sign: 'cosign', visitDiagnoses: false });
+    expect(resolvePersonaPolicy(KB_CFG, [ROLE.nurse, ROLE.pharmacist])).toMatchObject({ sign: 'direct', visitDiagnoses: false });
     expect(resolvePersonaPolicy(KB_CFG, [ROLE.admin]).noteTypes).toEqual([...NOTE_TYPES]);
     expect(resolvePersonaPolicy({ personas: [{ id: 'x', roles: ['X'], show: {} }] }, ['X'])).toMatchObject({ sign: 'direct', visitDiagnoses: true });
     expect(resolvePersonaPolicy(KB_CFG, [ROLE.lab])).toMatchObject({ sign: 'none', noteTypes: [] });

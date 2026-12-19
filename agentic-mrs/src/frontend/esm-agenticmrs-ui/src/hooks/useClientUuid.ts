@@ -150,7 +150,13 @@ export function useSaveOutcomeCopy() {
        * Toast after a save. `saved`: the screen's usual text. `already-saved`: the first try had reached the server;
        * if the form was edited after that try, only the FIRST version is on the server: say so (the caller opens it).
        */
-      announce: (outcome: 'saved' | 'already-saved', edited: boolean, savedText: string, opts?: { filedUnder?: string }) => {
+      announce: (
+        outcome: 'saved' | 'already-saved',
+        edited: boolean,
+        savedText: string,
+        /** `firstTryText`: the screen's own words for an unedited retry that found the first try (VERIFY28: Send for cosign). */
+        opts?: { filedUnder?: string; firstTryText?: string },
+      ) => {
         const under = opts?.filedUnder;
         if (outcome === 'saved') {
           showToast(savedText);
@@ -169,7 +175,7 @@ export function useSaveOutcomeCopy() {
             8000,
           );
         } else if (!edited) {
-          showToast(t('savedFirstTry', 'Saved. It reached the server the first time.'));
+          showToast(opts?.firstTryText ?? t('savedFirstTry', 'Saved. It reached the server the first time.'));
         } else {
           showToast(
             t(

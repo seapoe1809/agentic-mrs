@@ -79,20 +79,6 @@ export async function startVisit(args: StartVisitArgs, signal?: AbortSignal) {
   return res.data;
 }
 
-/** Undo of a visit just started by mistake (assistant Undo, human tap): voids it (DELETE without purge). */
-export async function voidVisit(visitUuid: string) {
-  return openmrsFetch(`${restBaseUrl}/visit/${visitUuid}`, { method: 'DELETE' });
-}
-
-/** Undo of "end visit" (assistant Undo, human tap): reopens it by clearing stopDatetime. */
-export async function reopenVisit(visitUuid: string) {
-  return openmrsFetch(`${restBaseUrl}/visit/${visitUuid}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: { stopDatetime: null },
-  });
-}
-
 /** Ends a visit (sets stopDatetime). Human tap + confirm only (W-08). */
 export async function endVisit(visitUuid: string, now: Date = new Date(), signal?: AbortSignal) {
   const res = await openmrsFetch(`${restBaseUrl}/visit/${visitUuid}`, {

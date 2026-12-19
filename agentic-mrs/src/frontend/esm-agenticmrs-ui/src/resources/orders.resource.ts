@@ -15,6 +15,7 @@ import { type OrderItem, mapOrder } from './chart-lists.resource';
 import { PAGE_SIZE, type PagedResult, usePagedSWR } from './paging';
 import { saveOnceAndRenew } from '../utils/client-uuid';
 import { ownedBy, verifyEncounter } from './verify.resource';
+import { withSupervisor } from './supervisor-session';
 
 // Placing and stopping orders on the phone (TASK-0020, W-21; owner go-ahead 2026-12-04). Same REST shape as the O3
 // order basket: ONE POST /encounter (encounter type "Order") carrying the order(s), in the active visit, with the
@@ -320,10 +321,11 @@ export function buildDiscontinuePayload(ctx: Ctx, o: OrderToStop, reason?: strin
 
 async function postEncounter(payload: OrderEncounterPayload, signal?: AbortSignal) {
   // BUG-0001: callers revalidate with useRevalidatePatient after this resolves (the global swr mutate missed O3's cache).
+  // TASK-0071 (ADR 0016): a mid-level's order encounter also names the supervising doctor (unchanged for everyone else)
   return openmrsFetch(`${restBaseUrl}/encounter`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: payload,
+    body: withSupervisor(payload),
     signal,
   });
 }

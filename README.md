@@ -10,8 +10,11 @@
 > | <img src="agentic-mrs/docs/screenshots/light-01-today.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-10-summary.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-11b-chart-assistant.png" width="190"> | <img src="agentic-mrs/docs/screenshots/dark-01-today.png" width="190"> |
 > | **Manage queues** (super_admin) | **Admin note** (clerk) | **Lab bar** (lab_tech) | **Role gate** (clerk) |
 > | <img src="agentic-mrs/docs/screenshots/light-12-manage-queues.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-13-clerk-note.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-14-lab-tech-bar.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-15-role-gate.png" width="190"> |
+> | **Send for cosign** (nurse) | **Awaiting cosign** (doctor) | **Orders to acknowledge** (nurse) | **Supervising doctor** (midlevel) |
+> | <img src="agentic-mrs/docs/screenshots/light-16-send-for-cosign.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-17-awaiting-cosign.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-18-orders-to-acknowledge.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-19-supervisor-pick.png" width="190"> |
+> | Pick the cosigning doctor by typing 2 letters | Cosign, Edit and cosign, or Return | New orders waiting for a nurse's check | Chosen at sign-in, can be skipped |
 >
-> Phone screens on synthetic (Synthea) patients; the persona row shows what each role sees. More in the [screenshot gallery](agentic-mrs/README.md#screenshots-phone).
+> Phone screens on synthetic (Synthea) patients; the persona rows show what each role sees, including cosign and supervision. Captured 2026-12-19. More in the [screenshot gallery](agentic-mrs/README.md#screenshots-phone).
 
 This project holds the build configuration for the OpenMRS 3.0 reference application, found on
 https://dev3.openmrs.org and https://o3.openmrs.org.

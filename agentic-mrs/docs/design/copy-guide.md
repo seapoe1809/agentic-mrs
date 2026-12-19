@@ -47,6 +47,12 @@ Reading-level check: patient strings get a `"audience": "patient"` key in the tr
 | Not recorded | N/A, null, —, blank | Empty is not the same as "none" |
 | No known allergies | NKA (patient), blank | "NKDA" is fine in clinician voice |
 | Sign out | Log off, Exit | — |
+| Send for cosign (TASK-0070) | Submit for approval, Request signature | Names what happens: the order waits for a doctor's cosign; nothing is ordered yet |
+| Cosign | Approve, Countersign, Authorize | Standard EHR term for the doctor's signature on another clinician's order |
+| Return (with a reason) | Reject, Deny, Decline | The order goes back to the sender to change and send again; it is not a verdict on them |
+| Withdraw | Cancel, Delete | The sender takes back an order nobody has cosigned yet; the record stays for audit |
+| Awaiting cosign | Pending approval, Queue | The cosigner's list. The sender's list is "Sent for cosign" |
+| Supervising doctor (TASK-0071) | Supervisor, Attending, Approver, Preceptor | The doctor recorded on a mid-level's orders and notes. Not asked to approve anything, so never "approve" or "cosign" |
 
 Buttons are verbs that name the result: **"Save vitals"**, **"Confirm payment"**, **"Unlock"**. Never "OK", "Yes", "Submit".
 Confirm dialogs repeat the verb: title "Discard these vitals?" with buttons "Discard" / "Keep editing".
@@ -70,6 +76,7 @@ collapsed "Details" line for support. Never show stack traces, SQL, or patient d
 | Retry found the first save, made by ANOTHER user before "Sign in again" (BUG-0150; notes; toast, info, 8 s; the session's provider / location are not "edits") | "Saved. It reached the server the first time. It is saved under {{name}}, who was signed in then." (name unknown: "… saved under the user who was signed in then."). Edited since: "The first version was saved under {{name}}, who was signed in then. Your later changes were not saved. Check it and add the changes if needed." (warning) | — |
 | Save could not be confirmed (TASK-0052 conflict; nothing resent) | "Not saved. The server could not confirm this save, so it was not sent again. Check the chart, then tap Save to try once more." | — |
 | Registration retry found the first save (BUG-0099, toast; the ID stays in view) | "Saved. It reached the server the first time. ID 1000EUU" | — |
+| Send for cosign retry found the first send (VERIFY28, toast) | "Sent to {{name}}. It reached the server the first time. Nothing is ordered until they cosign." | — |
 | Save check needs a new sign-in (TASK-0052, read-back 401; sheet over the form, entries kept, same record id on the next Save) | Title "Sign in again to save". Body "Your sign-in ended, so the app could not check whether your last save reached the server. Sign in, then tap Save again. Your entries are kept." Buttons "Not now" / "Sign in". After: "Signed in. Tap Save again. It is sent once, so it will not be saved twice." | — |
 | Sign-in ended while the app is open (BUG-0103; any read or write got 401; sheet over the current screen, nothing navigates; not over the sign-in page; after "Not now" failing reads stay quiet 2 min, a save still asks) | Title "Sign in again". Body "Your sign-in ended. Sign in to carry on. What you entered is kept." Buttons "Not now" / "Sign in". After: "Signed in. You can carry on." (the screen's reads load again) | — |
 | Work location after "Sign in again" (BUG-0121/0130; same user: the earlier location is put back silently, nothing shown; another user, or the server refuses it: a location step in the same sheet) | Title "Where are you working?". Body "Signed in. Choose where you are working. Before, it was {{name}}." (no earlier name: "Signed in. Choose where you are working."). Button "Not now" -> warning toast "Signed in, but no work location was chosen. Check it on More before you save." | — |
@@ -148,6 +155,51 @@ server privileges its write needs), read from the session's privileges, on top o
 may not do shows "Not available for your role." in place of the content (no Try again). A save refused with 403 (or FHIR
 "Privileges required") keeps the typed entries and shows the "You don't have access to …" line; a 401 is an ended sign-in,
 never "ask your admin".
+
+### 3.8 Cosign (TASK-0070, docs/design/screens/cosign.md)
+
+- Say that nothing is ordered yet, every time it matters: review hint "Send for cosign holds these orders until the doctor
+  cosigns. Nothing reaches the lab, the pharmacy or the order list before that."; lists "Not active yet. Nothing goes to
+  the lab or pharmacy until a doctor cosigns."; a returned order "… was returned to you. It was not placed."
+- The cosigner box: label "Cosigning doctor", placeholder "Type a last name", hint "Type 2 or more letters of the last
+  name. Only people who can cosign are listed.", empty "No one found who can cosign. Check the spelling, or ask your
+  clinic admin who can cosign orders.", offline "Offline. Connect to find a cosigning doctor.", error "The search didn't
+  work. Check your connection and try again." The pre-filled person says why: "Doctor on this visit" / "The doctor you
+  chose last time". A Send tap with nobody chosen: "Choose who cosigns."
+- Server refusals on Send (ineligible cosigner, yourself) show the server's own words: "Not sent. The server said: {its
+  message}". The module writes those messages for people; never paraphrase them into something vaguer.
+- Toasts: "Sent to {name} for cosign. Nothing is ordered until they cosign." / "{n} orders cosigned. They are active now,
+  under your name." / "Returned to {name} with your reason." / "Withdrawn. The orders were not placed." / a repeat cosign:
+  "Already cosigned. Nothing new was placed." (the §3.5 retry lines apply to Send for cosign: it carries a client uuid).
+- Return needs a reason ("Reason (required)", example "Dose too high for the weight."); Withdraw's reason is optional.
+- Buttons follow §2: "Send for cosign" / "Send 2 orders for cosign", "Cosign" / "Cosign 2 orders", "Edit and cosign",
+  "Return to {name}…", "Withdraw", "Edit and resend". Never "Approve", "Reject" or "Submit".
+- TASK-0071 (module 1.5.0): a revised line's server detail ends in "· replaces …". Say it once, on its own line:
+  "Replaces {drug} {order number} ({dose · route · frequency})". The "Replaces the current order" badge is only for an
+  older server that sends no such text.
+
+### 3.9 Supervising doctor (TASK-0071, docs/design/screens/supervisor.md)
+
+- Sign-in step title: "Who is supervising you today?" Why line: "Your orders and notes are saved with your supervising
+  doctor’s name. They are not asked to approve them." (never "approve", "cosign" or "sign off" for the supervisor).
+- The box reuses the cosigner wording (§3.8) with its own nouns: label "Supervising doctor", placeholder "Type a last
+  name", hint "Type 2 or more letters of the last name. Only doctors who can supervise you are listed.", list "Doctors who
+  can supervise you", empty "No doctor found who can supervise you. Check the spelling, or ask your clinic admin.", offline
+  "Offline. Connect to find a supervising doctor.", count "{n} doctors found. Use the up and down arrows to choose."
+- Buttons: "Keep Dr {family name}" (the saved doctor, no write), "Continue with Dr {family name}" (a new choice, one
+  save), "Not now" (only when none is saved), "Save supervising doctor" (sheet), "Choose supervising doctor" (the gate).
+  "Dr" only for a row the server labels Doctor; an admin who may supervise is named in full.
+- Not now says what it costs: "Without one you cannot sign orders or save notes. You can choose later on More."
+- The gate (Sign order, Cosign, Save note, Save referral off): title "Choose your supervising doctor first", body "As a
+  mid-level provider, your orders and notes are saved with a supervising doctor’s name."; the note under the disabled
+  button "Choose your supervising doctor first." A saved doctor who no longer qualifies: "The doctor you chose last time can
+  no longer supervise." + "Choose another supervising doctor."
+- Server not set up (no "Supervising provider" encounter role): "Supervising doctors are not set up on this server yet."
+  + "Your orders and notes cannot be saved until they are. Ask your clinic admin." No picker button (choosing cannot help).
+- Refusals show the server's own words (§3.8 rule): "Order not signed. The server refused it: {message}", "Note not
+  saved. The server said: {message}" + "Your text is kept.", a mid-level cosign "Not done. The server said: {message}",
+  a refused choice (not eligible, yourself) as the alert under the box. The module writes them for people.
+- Toast after a change: "Supervising doctor: {name}. Your orders and notes record them."
 
 ---
 

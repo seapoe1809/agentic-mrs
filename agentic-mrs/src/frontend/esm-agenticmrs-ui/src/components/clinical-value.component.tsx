@@ -7,11 +7,8 @@
  */
 import React from 'react';
 import { useTranslation } from '../utils/i18n';
-import classNames from 'classnames';
-import { formatValueUnit } from '../utils/format';
 import { flagSymbol } from '../resources/lab-flags';
 import { AlertBadge, type AlertLevel } from './alert.component';
-import styles from './clinical-value.scss';
 
 export type FlagLevel = 'critical-high' | 'critical-low' | 'critical' | 'high' | 'low' | 'abnormal' | 'normal' | 'none';
 
@@ -68,13 +65,6 @@ export function useFlagWord() {
   };
 }
 
-interface ClinicalValueProps {
-  label: string;
-  value: string;
-  unit?: string;
-  level: FlagLevel;
-}
-
 /** Flag level -> alert level: critical flags are critical alerts, every other flag is a warning (abnormal). */
 export function alertLevelForFlag(level: FlagLevel): AlertLevel | null {
   if (level.startsWith('critical')) {
@@ -99,30 +89,5 @@ export function FlagBadge({ level, className }: { level: FlagLevel; className?: 
       {symbol ? <span aria-hidden="true">{symbol} </span> : null}
       <span>{word}</span>
     </AlertBadge>
-  );
-}
-
-/**
- * Vitals tile: label, Fraunces big number + unit, then the flag as an alert badge (icon + word).
- * The full "value unit" string is one text node for screen readers; the split visual is aria-hidden.
- * Never truncated; wraps instead.
- */
-export default function ClinicalValue({ label, value, unit, level }: ClinicalValueProps) {
-  const word = useFlagWord()(level);
-  const alertLevel = alertLevelForFlag(level);
-  return (
-    <div className={classNames(styles.value, { [styles.critical]: alertLevel === 'critical' })}>
-      <span className={styles.label}>{label}</span>
-      <span className={styles.srOnly}>{formatValueUnit(value, unit)}</span>
-      <span className={styles.reading} aria-hidden="true">
-        <span className={styles.number}>{value}</span>
-        {unit ? <span className={styles.unit}>{unit}</span> : null}
-      </span>
-      {alertLevel ? (
-        <AlertBadge level={alertLevel} className={styles.badge}>
-          {word}
-        </AlertBadge>
-      ) : null}
-    </div>
   );
 }

@@ -75,6 +75,13 @@ const LAB_RESULTS = ['Edit Orders', 'Get Orders', 'Edit Encounters', 'Get Admiss
 // showed buttons whose Save the server refused.
 const EPISODE_START = ['Add Patient Programs', 'Get Patients', 'Get Patient Program Attribute Types', 'Get Programs', 'Get Patient Programs'];
 
+// TASK-0070 (cycle 4, episodes module 1.4.0 PendingOrderService): Send for cosign = POST /agenticmrs/pendingorder
+// (@Authorized Submit Orders For Cosign; the provider record is checked in the service). Cosign / Edit and cosign /
+// Return = POST .../{uuid}/cosign | /return (@Authorized Cosign Orders + Add Orders, requireAll); cosign then saves the
+// order encounter as the cosigner (EncounterService / OrderService), so the whole NEW_ORDER set is needed too.
+const COSIGN_SUBMIT = ['AgenticMRS: Submit Orders For Cosign'];
+const COSIGN_DECIDE = ['AgenticMRS: Cosign Orders', 'Add Orders', 'Add Encounters', 'Add Observations', 'Get Visits', 'Get Concepts', 'Get Observations', 'Get Care Settings', 'Get Providers'];
+
 const DISPENSE_EDIT_ORDERS = ['Edit Medication Dispense', 'Get Medication Dispense', 'Get Orders', 'Edit Orders'];
 const DISPENSE_ADD_ORDERS = ['Edit Medication Dispense', 'Get Medication Dispense', 'Get Orders', 'Add Orders'];
 
@@ -189,7 +196,18 @@ export const BUTTON_PRIVILEGES: Partial<Record<ButtonId, ReadonlyArray<ReadonlyA
   'referral.save': [NEW_ENCOUNTER],
   // TASK-0066: POST / DELETE /agenticmrs/orderack and GET .../pending (episodes module 1.3.0 OrderAckServiceImpl: both)
   'order.acknowledge': [['Get Orders', 'AgenticMRS: Acknowledge Orders']],
+  // TASK-0070: Send for cosign (a cosign persona's New order also needs only this, shell/buttons.ts)
+  'order.submitForCosign': [COSIGN_SUBMIT],
+  'order.cosign': [COSIGN_DECIDE],
+  // TASK-0070: the pending-order lists (GET ?cosigner=me / ?submitter=me): Get Orders + Submit or Cosign
+  'nav.cosignInbox': [['Get Orders', 'AgenticMRS: Cosign Orders'], ['Get Orders', 'AgenticMRS: Submit Orders For Cosign']],
+  // TASK-0071: GET /agenticmrs/supervisor/candidates needs Add Orders (SupervisorService.searchCandidates); GET / POST
+  // /me/supervisor need only a sign-in
+  'supervisor.select': [['Add Orders']],
 };
+
+/** TASK-0070: the admin override (cosign or return anyone's pending order, not only those naming you). */
+export const COSIGN_ANY_ORDER = 'AgenticMRS: Cosign Any Order';
 
 /** May this user's session do what the button writes? Unknown privileges = yes (the server decides). */
 export function buttonAllowed(user: SessionUserLike | undefined | null, id: ButtonId): boolean {
@@ -213,8 +231,9 @@ export function personAddAllowed(user: SessionUserLike | undefined | null): bool
  * on the read behind them. A session without them does not send the request (no 403 in the console on every visit) and
  * the screen says "Not available for your role." or leaves the entry out, never "didn't load" (copy guide 3.7).
  * - BUG-0226 instructions.open ("For the patient"): built from the patient's orders (GET /order needs Get Orders + Get
- *   Care Settings; the FHIR MedicationRequest read Get Orders). The front desk has neither (SEC-REVIEW-2026-12-18 R1,
- *   orchestrator 2026-12-19), so the entry is hidden for it on purpose, not by a load failure.
+ *   Care Settings; the FHIR MedicationRequest read Get Orders). Roles v7 (TASK-0067, owner 2026-12-19: read for all
+ *   roles) gives every persona both, the front desk included, so the entry shows for it again; a session without them
+ *   (roles v6 and older) still has it hidden on purpose, not by a load failure.
  * - BUG-0227 bills.pending (Today "To bill", Tasks bills): GET /billing/bill needs View Cashier Bills.
  * - BUG-0227 results.critical (Today "Critical results", Tasks list): GET /agenticmrs/criticalresult needs Get Observations.
  */

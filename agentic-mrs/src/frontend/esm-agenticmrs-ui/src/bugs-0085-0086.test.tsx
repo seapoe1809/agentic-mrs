@@ -200,9 +200,8 @@ describe('BUG-0086: 200 % text never makes a form wider than the screen; the doc
   });
 
   it.each([
-    ['chart/chart.scss', ['.form', '.selectWrap', '.immForm', '.immGroup', '.t42aAdmitForm']], // order form, immunizations, admit
+    ['chart/chart.scss', ['.form', '.immForm', '.immGroup', '.t42aAdmitForm']], // order form, immunizations, admit
     ['patient-summary/summary-edit.scss', ['.form', '.group', '.item']], // allergy / diagnoses sheets
-    ['screens/vitals.scss', ['.body']],
     ['screens/screens.scss', ['.factList']], // note facts
     ['kit/kit.scss', ['.stack', '.section', '.fieldWrap']], // register and every kit form
   ])('%s: single-column form grids use minmax(0, 1fr)', (file, sels) => {
@@ -213,7 +212,6 @@ describe('BUG-0086: 200 % text never makes a form wider than the screen; the doc
   });
 
   it('two-column field pairs may shrink (no auto minimum from a field)', () => {
-    expect(block(read('chart/chart.scss'), '.pair')).toMatch(/minmax\(0, 1fr\) minmax\(0, 1fr\)/);
     expect(block(read('patient-summary/summary-edit.scss'), '.pair')).toMatch(/minmax\(0, 1fr\) minmax\(0, 1fr\)/);
     expect(block(read('screens/screens.scss'), '.bpRow')).toMatch(/minmax\(0, 1fr\) minmax\(0, 1fr\)/);
     expect(block(read('screens/vitals.scss'), '.stepRow')).toMatch(/minmax\(0, 1fr\) auto/);

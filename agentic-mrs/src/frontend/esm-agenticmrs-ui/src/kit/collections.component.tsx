@@ -268,6 +268,50 @@ export const Field = React.forwardRef<HTMLInputElement, FieldProps>(function Fie
   );
 });
 
+interface TextAreaFieldProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
+  label: React.ReactNode;
+  hint?: React.ReactNode;
+  error?: React.ReactNode;
+}
+
+/**
+ * TASK-0070 (additive): several lines of text (a reason, a note) with the Field look: same label row, 16 px text, hint
+ * or error under it. Grows by dragging; starts at 3 lines.
+ */
+export const TextAreaField = React.forwardRef<HTMLTextAreaElement, TextAreaFieldProps>(function TextAreaField(
+  { label, hint, error, id, className, rows = 3, ...rest },
+  ref,
+) {
+  const autoId = useId();
+  const inputId = id ?? autoId;
+  const hintId = `${inputId}-hint`;
+  return (
+    <div className={classNames(styles.fieldWrap, className)}>
+      <label className={styles.fieldLabel} htmlFor={inputId}>
+        <span>{label}</span>
+      </label>
+      <textarea
+        ref={ref}
+        id={inputId}
+        rows={rows}
+        className={classNames(styles.field, styles.fieldArea)}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={hint || error ? hintId : undefined}
+        {...rest}
+      />
+      {error ? (
+        <span id={hintId} className={classNames(styles.hint, styles.hintError)}>
+          {error}
+        </span>
+      ) : hint ? (
+        <span id={hintId} className={styles.hint}>
+          {hint}
+        </span>
+      ) : null}
+    </div>
+  );
+});
+
 // ---------------- toggles ----------------
 
 export function SwitchRow({ label, checked, onChange }: { label: React.ReactNode; checked: boolean; onChange: (next: boolean) => void }) {

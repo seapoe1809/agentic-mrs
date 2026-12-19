@@ -15,6 +15,7 @@ import { Button, Card, kitStyles } from '../kit/primitives.component';
 import { Field } from '../kit/collections.component';
 import BrandLogo from '../components/brand-logo.component';
 import LocationPicker from '../components/location-picker.component';
+import { SupervisorSignInStep } from '../components/supervisor-picker.component';
 import { useOnline } from '../hooks/useOnline';
 import { applyTheme } from '../shell/theme';
 import { refetchCurrentUser } from '@openmrs/esm-framework';
@@ -30,7 +31,8 @@ import {
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import styles from './screens.scss';
 
-export type LoginStep = 'credentials' | 'location';
+// TASK-0071: 'supervisor' = a mid-level's "Who is supervising you today?" after the location (passes on for anyone else)
+export type LoginStep = 'credentials' | 'location' | 'supervisor';
 
 export interface LoginViewProps {
   step: LoginStep;
@@ -40,6 +42,8 @@ export interface LoginViewProps {
   onSubmit: (username: string, password: string) => void;
   locations: TrackedResult<Array<LoginLocation>>;
   onPickLocation: (l: LoginLocation) => void;
+  /** TASK-0071: the supervisor step's content (step 'supervisor'). */
+  supervisorStep?: React.ReactNode;
 }
 
 /** TASK-0028: the owner's logo (light/dark variants) wherever the phone shows the brand. */
@@ -50,7 +54,7 @@ export const BrandMark = () => <BrandLogo height={36} />;
  * login: username + password, then one tap on a location. Biometric unlock is out of scope (needs the
  * security ADR), so nothing about it is shown.
  */
-export function LoginView({ step, busy, error, online, onSubmit, locations, onPickLocation }: LoginViewProps) {
+export function LoginView({ step, busy, error, online, onSubmit, locations, onPickLocation, supervisorStep }: LoginViewProps) {
   const { t } = useTranslation();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -148,6 +152,8 @@ export function LoginView({ step, busy, error, online, onSubmit, locations, onPi
             </Button>
           </div>
         </form>
+      ) : step === 'supervisor' ? (
+        <div className={styles.loginBody}>{supervisorStep}</div>
       ) : (
         <div className={styles.loginBody}>
           <div>
@@ -261,7 +267,8 @@ export default function LoginScreen() {
         // Not blocking: a default that didn't save only means the picker shows again next time.
         await saveDefaultLocation(l.uuid).catch(() => undefined);
       }
-      done();
+      // TASK-0071: a mid-level picks the supervising doctor next; everyone else goes straight on (the step passes on)
+      setStep('supervisor');
     } catch {
       setError('location-failed');
     } finally {
@@ -277,6 +284,7 @@ export default function LoginScreen() {
       online={online}
       locations={locations}
       onPickLocation={pick}
+      supervisorStep={step === 'supervisor' ? <SupervisorSignInStep onDone={done} titleClassName={styles.loginTitle} /> : undefined}
       onSubmit={async (u, p) => {
         setBusy(true);
         setError(undefined);

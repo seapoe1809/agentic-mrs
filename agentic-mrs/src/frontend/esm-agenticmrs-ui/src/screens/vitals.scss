@@ -56,12 +56,6 @@
     transform: rotate(90deg);
   }
 }
-.body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
-  min-width: 0;
-  gap: 16px;
-}
 .sub {
   margin: 4px 0 -6px;
   color: var(--ink-2);

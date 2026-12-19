@@ -12,7 +12,7 @@
   <version>${project.parent.version}</version>
   <package>org.openmrs.module.agenticmrsepisodes</package>
   <author>AgenticMRS contributors</author>
-  <description>Links encounters to episodes of care (patient programs); REST /agenticmrs/episodeencounter. Critical-result acknowledgement; REST /agenticmrs/criticalresult, /agenticmrs/criticalresultack (TASK-0039). Medicine reconciliation; REST /agenticmrs/medreview (TASK-0041). Own settings; REST /agenticmrs/me/userproperty, /agenticmrs/me/npub (TASK-0058). Order acknowledgement; REST /agenticmrs/orderack, /agenticmrs/orderack/pending (TASK-0065). TASK-0031, ADR 0009.</description>
+  <description>Links encounters to episodes of care (patient programs); REST /agenticmrs/episodeencounter. Critical-result acknowledgement; REST /agenticmrs/criticalresult, /agenticmrs/criticalresultack (TASK-0039). Medicine reconciliation; REST /agenticmrs/medreview (TASK-0041). Own settings; REST /agenticmrs/me/userproperty, /agenticmrs/me/npub (TASK-0058). Order acknowledgement; REST /agenticmrs/orderack, /agenticmrs/orderack/pending (TASK-0065). Pending orders and cosign; REST /agenticmrs/pendingorder (TASK-0070). Supervising doctor for mid-level providers; REST /agenticmrs/supervisor/candidates, /agenticmrs/me/supervisor, encounter save rule (TASK-0071, ADR 0016). TASK-0031, ADR 0009.</description>
   <activator>org.openmrs.module.agenticmrsepisodes.EpisodesActivator</activator>
   <require_version>2.8.0</require_version>
   <require_modules>
@@ -38,15 +38,52 @@
     <defaultValue></defaultValue>
     <description>Comma-separated order type uuids that the clerk scope of order acknowledgement also lists and accepts (follow-up orders), besides every order type whose java class is org.openmrs.ReferralOrder. Empty = referral orders only (TASK-0065).</description>
   </globalProperty>
+  <globalProperty>
+    <property>agenticmrsepisodes.cosign.submitterEncounterRoleUuid</property>
+    <defaultValue></defaultValue>
+    <description>Encounter role uuid given to the SUBMITTER (e.g. the nurse) on the order encounter created at cosign; the cosigner is the orderer and the first encounter provider. Empty or unknown uuid = the core "Unknown" encounter role (a0b03050-c99b-11e0-9572-0800200c9a66). Suggested: an Initializer encounter role "Order submitter (cosign)" (TASK-0070).</description>
+  </globalProperty>
+  <globalProperty>
+    <property>agenticmrsepisodes.supervisor.encounterRoleUuid</property>
+    <defaultValue>5c0a1f57-0071-4a10-9a05-000000000001</defaultValue>
+    <description>Encounter role uuid of "Supervising provider" (TASK-0071, ADR 0016). Orders and notes saved by a user with role Organizational: Mid-level Provider must carry an eligible supervising doctor in this role. Blank or unknown = the role named "Supervising provider"; none = such saves are refused.</description>
+  </globalProperty>
+  <globalProperty>
+    <property>agenticmrsepisodes.supervisor.noteEncounterTypeUuids</property>
+    <defaultValue>d7151f82-c1f3-4152-a605-2f9ea7414a79,4592c604-55b6-4bf0-b90b-edb176d3261b</defaultValue>
+    <description>Comma-separated encounter type uuids that count as notes for the mid-level supervisor rule even without orders (default Visit Note, Hand-over (SBAR)). Encounters with new orders always count; vitals and other obs-only types do not. Empty value = orders only (TASK-0071).</description>
+  </globalProperty>
+  <advice>
+    <point>org.openmrs.api.EncounterService</point>
+    <class>org.openmrs.module.agenticmrsepisodes.api.guard.SupervisorGuard</class>
+  </advice>
+  <advice>
+    <point>org.openmrs.api.OrderService</point>
+    <class>org.openmrs.module.agenticmrsepisodes.api.guard.SupervisorGuard</class>
+  </advice>
   <privilege>
     <name>AgenticMRS: Acknowledge Orders</name>
-    <description>Acknowledge an order ("seen, will act": nurse / pharmacist verification / lab received / clerk ready to book) and see the pending list per scope; REST /agenticmrs/orderack. Used together with Get Orders. Never changes the order (TASK-0065, PERSONAS.md §7).</description>
+    <description>Acknowledge an order (nurse seen / pharmacist verified / lab received / clerk ready to book) and see the pending list per scope; REST /agenticmrs/orderack. Used with Get Orders. Never changes the order (TASK-0065).</description>
+  </privilege>
+  <privilege>
+    <name>AgenticMRS: Submit Orders For Cosign</name>
+    <description>Send an order basket for cosign (held until cosigned): REST POST /agenticmrs/pendingorder, withdraw own, see own sent / returned list and the cosigner picker. Needs a provider. No order exists until cosigned (TASK-0070).</description>
+  </privilege>
+  <privilege>
+    <name>AgenticMRS: Cosign Orders</name>
+    <description>Be an eligible cosigner (listed in the picker) and cosign / edit and cosign / return pending orders NAMED to you; REST /agenticmrs/pendingorder/{uuid}/cosign and /return. Used together with Add Orders and a provider record (TASK-0070).</description>
+  </privilege>
+  <privilege>
+    <name>AgenticMRS: Cosign Any Order</name>
+    <description>Admin override: cosign or return a pending order named to another cosigner (still needs AgenticMRS: Cosign Orders, Add Orders and a provider; never your own submission). TASK-0070.</description>
   </privilege>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.EpisodeEncounter</mappedClass>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.CriticalResultAck</mappedClass>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.MedReview</mappedClass>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.MedReviewItem</mappedClass>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.OrderAck</mappedClass>
+  <mappedClass>org.openmrs.module.agenticmrsepisodes.PendingOrder</mappedClass>
+  <mappedClass>org.openmrs.module.agenticmrsepisodes.PendingOrderEvent</mappedClass>
   <messages>
     <lang>en</lang>
     <file>messages.properties</file>

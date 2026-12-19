@@ -5,11 +5,18 @@
 # Copyright (C) AgenticMRS contributors.
 """TASK-0064 (cycle 2): native roles per persona, v4 DRAFT generator. Offline only: no HTTP, writes local files.
 
-usage: python3 -I gen_v4.py [--version v4|v5|v6] [--without-pending]
+usage: python3 -I gen_v4.py [--version v4|v5|v6|v7|v8] [--without-pending]
 --version v5 (TASK-0064 v5, 2026-12-19): v4 plus V5_ADD (write-path privileges the v4 apply smoke proved missing, read
 from the omods into write-path-privileges.json); every output name below then says v5 instead of v4.
 --version v6 (2026-12-19, after ui-tester VERIFY25): v5 plus V6_ADD minus V6_REMOVE (see the v6 block); also needs the
 privileges CSV docker/initializer/privileges/agenticmrs-privileges.csv(.v6-draft) for NEW_PRIVS.
+--version v7 (2026-12-19, TASK-0067 owner role rules, DRAFT): v6 plus V7_ADD / V7_INHERIT (see the v7 block): the
+all-roles read set via Application: Uses Patient Summary, the clerk's writes, the pharmacist's Add Orders. Also checks
+READ_BASELINE on every persona login and V7_CLERK_NO_WRITE; approvedGrants = the v7 session minus the v6 model.
+--version v8 (2026-12-19, TASK-0070 cycle 4 cosign): v7 plus V8_ADD (see the v8 block): nurse Submit Orders For Cosign,
+doctor / mid-level / admin Cosign Orders, admin Cosign Any Order. The four episodes 1.4.0 privileges exist on the server
+(PENDING is empty, so the plain .v8-draft is the full variant with AgenticMRS: Acknowledge Orders). Checks V8_RULES;
+approvedGrants = the v8 session minus the v7 model.
 Reads (next to this script): live-roles-pre-v4-20261218.json (admin GET /role?v=full dump = today's live roles),
 privs-pre-v4-20261218.json (live privilege catalog). Writes:
   ../roles/agenticmrs-roles.csv.v4-draft   (NOT loadable by Initializer on purpose: suffix .v4-draft)
@@ -39,11 +46,11 @@ catalog = {n['name'] for n in json.load(open(CATALOG))}
 high = {p['display'] for p in live['Privilege Level: High']['privileges']}
 WITHOUT_PENDING = '--without-pending' in sys.argv
 VERSION = sys.argv[sys.argv.index('--version') + 1] if '--version' in sys.argv else 'v4'
-assert VERSION in ('v4', 'v5', 'v6'), VERSION
+assert VERSION in ('v4', 'v5', 'v6', 'v7', 'v8'), VERSION
 # v6: privileges core checks by literal name but no liquibase changeset creates (not in the catalog, so nobody but a
 # superuser can pass the check). Created by docker/initializer/privileges/agenticmrs-privileges.csv (Initializer loads
 # privileges before roles). Treated as on the server for the catalog check, exempt from the "held via High" check.
-NEW_PRIVS = {'Get Patient Program Attribute Types': '5c0a1f57-0064-4a10-9a02-000000000001'} if VERSION == 'v6' else {}
+NEW_PRIVS = {'Get Patient Program Attribute Types': '5c0a1f57-0064-4a10-9a02-000000000001'} if VERSION in ('v6', 'v7', 'v8') else {}
 catalog |= set(NEW_PRIVS)
 
 # Privileges a module creates later. Listed in the CSV now, ignored by the catalog check; the apply runbook refuses
@@ -51,6 +58,16 @@ catalog |= set(NEW_PRIVS)
 ACK = 'AgenticMRS: Acknowledge Orders'
 PENDING = {ACK: 'exists after agenticmrs-episodes module 1.3.x deploy (TASK-0065)'}
 PENDING_NOTE = f' [{ACK}: {PENDING[ACK]}]'
+# v8 (TASK-0070): agenticmrs-episodes 1.4.0 is deployed. Cosign Orders / Cosign Any Order come from its config.xml;
+# Acknowledge Orders / Submit Orders For Cosign from docker/initializer/privileges/agenticmrs-privileges.csv (their
+# config.xml descriptions are over core's 250 characters, so core could not create them). Nothing is pending any more.
+SUBMIT, COSIGN, COSIGN_ANY = 'AgenticMRS: Submit Orders For Cosign', 'AgenticMRS: Cosign Orders', 'AgenticMRS: Cosign Any Order'
+MODULE_PRIVS_V8 = {ACK: '5c0a1f57-0070-4a10-9a02-000000000001', SUBMIT: '5c0a1f57-0070-4a10-9a02-000000000002',
+                   COSIGN: 'module config.xml', COSIGN_ANY: 'module config.xml'}
+if VERSION == 'v8':
+    PENDING, PENDING_NOTE = {}, ''
+    NEW_PRIVS = dict(NEW_PRIVS, **MODULE_PRIVS_V8)
+    catalog |= set(NEW_PRIVS)
 
 # ---- privilege groups ----------------------------------------------------------------------------------------------
 READ = ["Get Patients", "View Patients", "Get People", "View People", "Get Patient Identifiers", "View Patient Identifiers",
@@ -192,7 +209,7 @@ ROLES = STOCK_APP + ORG
 # NEW encounters, which the handler skips.
 # SEC[P3|PHI-ACCESS|SEC-1400]: (v5, applied in dev 2026-12-19) Get Beds is granted only because bedmanagement's visit validator / encounter save handler read bed assignments as the session user (requireAll Get Admission Locations + Get Beds), but it also lets front desk (Registers Patients), lab tech (Edits Existing Encounters) and any Writes Clinical Notes holder (persona-therapist) read every bed assignment over REST (GET /beds, /admissionLocation?v=full: the ward census, who lies in which bed), beyond any button they show (minimum necessary). Fix before production: the same server-side end-visit / result-save path as SEC-1352 (daemon or proxy-privilege inside a module service, not a session proxy, SEC-1306), or an upstream bedmanagement change that adds a proxy privilege in its handlers; then drop Get Beds from these three roles (owner: setup/schema; roles = human approval)
 V5_ADD = {U_REG: ["Get Beds"], U_NOTES: ["Get Beds"], U_EDITENC: ["Get Beds"]}
-if VERSION in ('v5', 'v6'):
+if VERSION in ('v5', 'v6', 'v7', 'v8'):
     ROLES = [(u, n, (d.replace('TASK-0064 v4', 'TASK-0064 v5') if d else d), inh, pr + [x for x in V5_ADD.get(n, []) if x not in pr])
              for u, n, d, inh, pr in ROLES]
 
@@ -220,7 +237,7 @@ V6_ADD = {"Organizational: Doctor": ["Get Patient Program Attribute Types", "Vie
           "Organizational: Nurse": ["Get Patient Program Attribute Types", "View Metadata Via Mapping"],
           "Organizational: Registration Clerk": ["Get Observations"]}
 V6_REMOVE = {"Organizational: Nurse": ["Add Orders"], "Organizational: Pharmacist": ["Add Orders"]}
-if VERSION == 'v6':
+if VERSION in ('v6', 'v7', 'v8'):
     ROLES = [(u, n, (d.replace('TASK-0064 v5', 'TASK-0064 v6') if d else d), inh,
               [x for x in pr if x not in V6_REMOVE.get(n, [])] + [x for x in V6_ADD.get(n, []) if x not in pr])
              for u, n, d, inh, pr in ROLES]
@@ -228,6 +245,80 @@ APPROVED_GRANTS = {}  # per login: grants beyond the previous live version, for 
 if VERSION == 'v6':
     APPROVED_GRANTS = {'doctor': V6_ADD["Organizational: Doctor"], 'midlevel': V6_ADD["Organizational: Mid-level Provider"],
                        'nurse': V6_ADD["Organizational: Nurse"], 'clerk': V6_ADD["Organizational: Registration Clerk"]}
+ROLES_V6 = list(ROLES)  # v7: the previous live version, for the per-login approvedGrants (v7 - v6)
+
+# ---- v7 (2026-12-19): owner role rules, TASK-0067 (DRAFT: apply only after the humanizer's persona files) -------------
+# Owner 2026-12-19 (TASK-0067 "Needs human approval: given"): "clerk can upload and read and write observations notes. all
+# roles will have read privileges. clerk can also register, assign beds, queues etc. use your judgement. for pharmacist,
+# allow medication order privileges."
+#  1. Read for all roles: the TASK-0067 section 1 read set on every Organizational persona role, through the stock
+#     Application: Uses Patient Summary (it already carries READ; Doctor / Mid-level / Nurse / Pharmacist / Lab Technician
+#     inherit it, the Registration Clerk now does too). READ_ALL_ADD = the section 1 reads READ lacks + the metadata reads
+#     the phone needs: Get Beds / Get Admission Locations (ward list, bed layout), Get Medication Dispense (dispense
+#     history), View Metadata Via Mapping (emrapi ADT config, BUG-0224), Get Patient Program Attribute Types (episode /
+#     care plan attributes, BUG-0222; created by the privileges CSV, NEW_PRIVS). Get Relationships, Get Locations, Get
+#     Encounter Types, Get Order Types: Authenticated (every login, implicit).
+#  2. Clerk: inherits Uses Patient Summary (reads). No new write privilege: humanizer's final clerk.json (orchestrator
+#     2026-12-19) says the clerk must NOT hold Edit Observations (record.delete stays 0: DELETE /attachment and any obs
+#     edit would reach clinical obs) and its grant list has no Edit Encounters, so the clerk writes NEW notes / obs /
+#     uploads only (Add Encounters + Add Observations). Everything else the owner listed is already on Registers Patients / the clerk row:
+#     Add / Edit Patients + People + Patient Identifiers, Add / Edit Visits, Add Observations, Assign Beds + Edit
+#     Admission Locations + Get Beds (v5), Manage Queue Entries + Get Queue Rooms, Manage Appointments, Add Encounters,
+#     Manage / View Cashier Bills, Create / View Attachments. Clinical writes stay off (V7_CLERK_NO_WRITE, checked below).
+#  3. Pharmacist: + Add Orders (medication orders; ORDER_CREATE / ORDER_DISCONTINUE). The phone shows New order on the
+#     Medicines tab only (order_types: ["drug"], persona file, humanizer).
+# No admin-class privilege for anyone (FORBID below, unchanged: Edit Users, Manage Roles / Privileges / Providers / Global
+# Properties, Get Users, ...).
+# SEC[P2|AUTHZ|SEC-1447]: (v7 draft, TASK-0067) core Add Orders is not scoped by order type: OrderService.saveOrder = @Authorized(any Edit Orders, Add Orders) and getNextOrderNumberSeedSequenceValue = Add Orders for EVERY order type, so the pharmacist can save a lab / test order over REST although the phone shows New order only for drug orders (order_types: ["drug"], display only; smoke_v7 records it as the known display-only limit, write-path-privileges.json display_only_limits). Fix before production: an order save handler / AOP advice in a module that refuses non-drug order types for the pharmacist role, or order-type privileges (OrderType has no privilege field in core 2.x; upstream) (owner: setup/schema; roles = human approval)
+# SEC[P2|AUTHZ|SEC-1448]: (v7, TASK-0067) clerk Add Observations + Add Encounters are core-wide (not scoped by encounter / obs type): front desk can create any encounter with any obs over REST (vitals, results, ward ADT, guardian consent SEC-1195) and upload any attachment (SEC-1383), beyond its admin notes and records (owner: "write observations notes"; vitals / results stay clinical writes, display only on the phone). Edit Observations / Edit Encounters are NOT granted (final clerk.json 2026-12-19), so existing obs and encounters stay read-only for the clerk. Fix before production: encounter-type edit privileges (Initializer encountertypes) or a module endpoint for the clerk admin note / record that checks the type (owner: setup/schema; roles = human approval)
+# SEC[P2|PHI-ACCESS|SEC-1449]: (v7 draft, TASK-0067) the all-roles read set (owner decision 2026-12-19) gives the Registration Clerk the full clinical record over REST (orders, allergies, conditions, problems, programs, dispense history; obs = SEC-1401) and every persona the ward / bed census (Get Beds + Get Admission Locations), beyond the buttons each one shows (minimum necessary, 45 CFR 164.502(b) / DPDP purpose limitation). Owner-approved for dev. Fix before production: per-persona read scopes on a module read endpoint, or narrow the read set per role after the persona journeys are known (owner: setup/schema; roles + PHI handling = human approval)
+# SEC[P3|AUTHZ|SEC-1450]: (v7 draft, TASK-0067) the clerk keeps Edit Visits + the bed pair (Assign Beds + Edit Admission Locations, via Registers Patients) and now uses them for ward admit / transfer / discharge: front desk can end, re-date or re-type any clinical visit and change bed assignments / admission locations over REST (with SEC-1352 / SEC-1353). Fix before production: the end-visit / discharge the clerk needs goes through a narrow server path (owner: setup; roles = human approval)
+READ_ALL_ADD = ["Get Beds", "Get Admission Locations", "Get Medication Dispense", "View Metadata Via Mapping",
+                "Get Patient Program Attribute Types"]
+V7_ADD = {U_SUMMARY: READ_ALL_ADD,
+          "Organizational: Pharmacist": ["Add Orders"]}
+V7_INHERIT = {"Organizational: Registration Clerk": [U_SUMMARY]}
+# TASK-0067 section 1 (checked on every persona login, server set = session + Authenticated)
+READ_BASELINE = ["Get Patients", "Get People", "Get Visits", "Get Encounters", "Get Observations", "Get Orders",
+                 "Get Allergies", "Get Conditions", "Get Problems", "Get Concepts", "Get Providers", "Get Patient Programs",
+                 "Get Relationships", "Get Care Settings", "Get Queue Entries", "Get Queues", "Get Beds",
+                 "Get Admission Locations", "View Attachments", "Get Medication Dispense", "View Appointments"]
+V7_CLERK_NO_WRITE = ["Edit Observations", "Edit Encounters", "Add Allergies", "Edit Allergies", "Remove Allergies", "Add Orders", "Edit Orders", "Delete Orders",
+                     "Edit Conditions", "Delete Conditions", "Add Problems", "Edit Problems", "Remove Problems",
+                     "Edit Diagnoses", "Delete Diagnoses", "Edit Medication Dispense",
+                     "Task: stockmanagement.stockItems.dispense", "Add Patient Programs", "Edit Patient Programs"]
+if VERSION in ('v7', 'v8'):
+    ROLES = [(u, n, (d.replace('TASK-0064 v6', 'TASK-0067 v7') if d else d), inh + [x for x in V7_INHERIT.get(n, []) if x not in inh],
+              pr + [x for x in V7_ADD.get(n, []) if x not in pr])
+             for u, n, d, inh, pr in ROLES]
+# v8: the previous live version (v7 -nopending: no Acknowledge Orders), for the per-login approvedGrants (v8 - v7)
+ROLES_V7 = [(u, n, d, inh, [x for x in pr if x != ACK]) for u, n, d, inh, pr in ROLES]
+
+# ---- v8 (2026-12-19): cycle 4 cosign, TASK-0070 (owner asked for cosign 2026-12-19; inside the cycle-2 roles approval) --
+# PERSONAS.md section 5, hold until cosigned: the nurse submits, doctor / mid-level cosign, the admin does both.
+#  - Nurse: + Submit Orders For Cosign (POST /agenticmrs/pendingorder, own sent list). Get Orders (the list reads need
+#    it) is already held through Application: Uses Patient Summary (v7 read set), so it is not added again. Still NO Add
+#    Orders (V8_RULES), so the nurse cannot place an order directly (BUG-0225 / SEC-1354 stay closed).
+#  - Doctor, Mid-level Provider, System Administrator: + Cosign Orders. They already hold Add Orders and the order-save
+#    set (the cosign saves the order encounter as the cosigner). The module lists as cosigners only providers whose user
+#    holds Cosign Orders + Add Orders.
+#  - System Administrator only: + Cosign Any Order (admin override: cosign / return a request named to another doctor).
+#  - Acknowledge Orders (nurse, pharmacist, lab tech, admin, since v4) now exists: the full CSV variant carries it.
+V8_ADD = {"Organizational: Nurse": [SUBMIT],
+          "Organizational: Doctor": [COSIGN],
+          "Organizational: Mid-level Provider": [COSIGN],
+          "Organizational: System Administrator": [COSIGN, COSIGN_ANY]}
+# login -> (privileges it must hold, privileges it must not hold); checked on the generated model
+V8_RULES = {"nurse": ([SUBMIT, "Get Orders", ACK], ["Add Orders", COSIGN, COSIGN_ANY]),
+            "doctor": ([COSIGN, "Add Orders", "Get Orders"], [COSIGN_ANY, SUBMIT]),
+            "midlevel": ([COSIGN, "Add Orders", "Get Orders"], [COSIGN_ANY, SUBMIT]),
+            "pharmacist": ([ACK], [SUBMIT, COSIGN, COSIGN_ANY]),
+            "lab_tech": ([ACK], [SUBMIT, COSIGN, COSIGN_ANY, "Add Orders"]),
+            "clerk": ([], [SUBMIT, COSIGN, COSIGN_ANY, ACK, "Add Orders"]),
+            "super_admin": ([COSIGN, COSIGN_ANY, ACK, "Add Orders"], [])}
+if VERSION == 'v8':
+    ROLES = [(u, n, (d.replace('TASK-0067 v7', 'TASK-0070 v8') if d else d), inh, pr + [x for x in V8_ADD.get(n, []) if x not in pr])
+             for u, n, d, inh, pr in ROLES]
 
 # who gets what after apply (by role name; the apply step assigns by role UUID, never by name: RESTWS name trap)
 LOGINS = {
@@ -256,6 +347,15 @@ def build_overlay(roles):
               'inh': [i['display'] for i in r.get('inheritedRoles') or []]} for n, r in live.items()}
     for _, n, _, inh, pr in roles:
         ov[n] = {'own': set(pr), 'inh': list(inh)}
+    # v7 (seen on the v7 apply, 2026-12-19): on every backend start the reference application re-syncs Privilege Level:
+    # High / Full with the whole catalogue, so the privilege the v6 CSV created reaches them (admin chain only; no
+    # non-admin CSV role inherits a privilege level)
+    # v8: the same sync gives them the four episodes 1.4.0 privileges (seen live 2026-12-19: Cosign Orders / Cosign Any
+    # Order on High + Full after the first 1.4.0 start)
+    if VERSION in ('v7', 'v8'):
+        for lvl in ('Privilege Level: High', 'Privilege Level: Full'):
+            if lvl in ov:
+                ov[lvl]['own'] |= set(NEW_PRIVS)
     return ov
 
 
@@ -307,6 +407,28 @@ def main():
         known = set().union(*[KNOWN_FORBID.get(i, set()) for i in all_inherited(ov, n)] or [set()])
         if fb - known:
             bad.append((n, sorted(fb - known), 'forbidden via inheritance'))
+    if VERSION in ('v7', 'v8'):
+        auth = effective(ov, 'Authenticated')
+        for login, (_, rnames) in LOGINS.items():
+            if 'System Developer' in rnames:
+                continue
+            s = set().union(*[effective(ov, r) for r in rnames]) | auth
+            miss = [x for x in READ_BASELINE if x not in s]
+            if miss:
+                bad.append((login, miss, 'TASK-0067 section 1 read set not held'))
+        clerk = effective(ov, 'Organizational: Registration Clerk')
+        if clerk & set(V7_CLERK_NO_WRITE):
+            bad.append(('clerk', sorted(clerk & set(V7_CLERK_NO_WRITE)), 'clinical write (TASK-0067: stays off)'))
+    if VERSION == 'v8':
+        for login, (must, mustnot) in V8_RULES.items():
+            s = set().union(*[effective(ov, r) for r in LOGINS[login][1]])
+            if [x for x in must if x not in s]:
+                bad.append((login, [x for x in must if x not in s], 'TASK-0070 v8: must hold'))
+            if [x for x in mustnot if x in s]:
+                bad.append((login, [x for x in mustnot if x in s], 'TASK-0070 v8: must not hold'))
+        holders = sorted(n for _, n, _, _, _ in roles if COSIGN_ANY in effective(ov, n) and n not in ADMIN_CHAIN)
+        if holders:
+            bad.append((holders, COSIGN_ANY, 'TASK-0070 v8: admin only'))
     if bad:
         for b in bad:
             print('BAD', b)
@@ -333,6 +455,11 @@ def main():
     # Anonymous roles (calibrated: TASK-0057 v1 session Doctor 85 = effective-v1 85; pharmacist 9). The server still
     # grants Authenticated's 27 on every check (Get Locations, Get Relationships, ...).
     exp = {}
+    if VERSION in ('v7', 'v8'):  # v7 - v6 / v8 - v7 per login (both from this generator's model, not from the live dump)
+        ov6 = build_overlay(ROLES_V6 if VERSION == 'v7' else ROLES_V7)
+        for login, (_, rnames) in LOGINS.items():
+            APPROVED_GRANTS[login] = sorted(set().union(*[effective(ov, r) for r in rnames])
+                                            - set().union(*[effective(ov6, r) for r in rnames]))
     for login, (pid, rnames) in LOGINS.items():
         s = set()
         for rn in rnames:

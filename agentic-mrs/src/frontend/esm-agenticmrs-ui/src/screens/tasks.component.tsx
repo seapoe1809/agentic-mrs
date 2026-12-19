@@ -40,6 +40,8 @@ import { SafetyFlagsProvider } from '../resources/safety-flags.resource';
 import { useOnline } from '../hooks/useOnline';
 import { useOrderAckFeature } from '../components/order-ack.component';
 import OrdersToAcknowledge from './orders-to-acknowledge.component';
+import { useCosignFeature } from '../components/cosign.component';
+import { CosignInboxSection, ReturnedAlert, SentForCosignSection } from './cosign-lists.component';
 
 
 export interface TasksViewProps {
@@ -55,13 +57,17 @@ export interface TasksViewProps {
   scopeChips?: React.ReactNode;
   /** TASK-0066: "Orders to acknowledge" (after the critical results; absent = not shown). */
   ordersToAck?: React.ReactNode;
+  /** TASK-0070: an order I sent came back (top of the screen, before anything else). */
+  cosignAlert?: React.ReactNode;
+  /** TASK-0070: "Awaiting your cosign" and "Sent for cosign" (after the critical results). */
+  cosign?: React.ReactNode;
 }
 
 /**
  * Tasks: the shift's work list, read-only, from backend lists. Safety first: critical results, then
  * patients waiting in a queue, then bills ready for payment (handed to esm-billing).
  */
-export function TasksView({ critical, criticalSource, queue, bills, criticalCodes, waitingNames, locationName, now = new Date(), scopeChips, ordersToAck }: TasksViewProps) {
+export function TasksView({ critical, criticalSource, queue, bills, criticalCodes, waitingNames, locationName, now = new Date(), scopeChips, ordersToAck, cosignAlert, cosign }: TasksViewProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { hash } = useLocation();
@@ -94,6 +100,7 @@ export function TasksView({ critical, criticalSource, queue, bills, criticalCode
 
   return (
     <AppShell title={t('tabTasks', 'Tasks')} crumb={locationName}>
+      {cosignAlert}
       {scopeChips}
       <div id="amrs-critical">
         <Section
@@ -158,6 +165,8 @@ export function TasksView({ critical, criticalSource, queue, bills, criticalCode
           )}
         </Section>
       </div>
+
+      {cosign}
 
       {ordersToAck ? <div id="amrs-orderack">{ordersToAck}</div> : null}
 
@@ -239,6 +248,7 @@ export default function TasksScreen() {
   const bills = usePendingBills({ maxPages });
   const online = useOnline();
   const ack = useOrderAckFeature();
+  const cosign = useCosignFeature();
   const uuids = [...(queue.data ?? []).map((q) => q.patient.uuid), ...(bills.data ?? []).map((b) => b.patient.uuid)];
   return (
     <SafetyFlagsProvider uuids={uuids} critical={critical.data} ready={Boolean((queue.data || queue.error) && (bills.data || bills.error))}>
@@ -262,6 +272,13 @@ export default function TasksScreen() {
           ) : undefined
         }
         scopeChips={<ScopeChips scope={scope.scope} onChange={scope.setScope} canScope={scope.canScope} locationName={sessionLoc?.display} />}
+        cosignAlert={<ReturnedAlert feature={cosign} />}
+        cosign={
+          <>
+            <CosignInboxSection feature={cosign} />
+            <SentForCosignSection feature={cosign} />
+          </>
+        }
       />
     </SafetyFlagsProvider>
   );

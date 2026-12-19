@@ -1,0 +1,79 @@
+pending privileges not on the server yet: -
+login        roles after                              before after  buttons  result
+doctor       Organizational: Doctor                       99    99  43/45    FAIL
+   FAIL BUTTON order.cosign needs one of [['AgenticMRS: Cosign Orders', 'Add Orders', 'Add Encounters', 'Add Observations', 'Get Visits', 'Get Concepts', 'Get Observations', 'Get Care Settings', 'Get Providers']]
+   FAIL BUTTON nav.cosignInbox needs one of [['Get Orders', 'AgenticMRS: Cosign Orders'], ['Get Orders', 'AgenticMRS: Submit Orders For Cosign']]
+   FAIL WRITE nav.cosignInbox -> PENDING_ORDER_READ missing [['AgenticMRS: Submit Orders For Cosign', 'AgenticMRS: Cosign Orders']]
+   FAIL WRITE order.cosign -> PENDING_ORDER_DECIDE missing [['AgenticMRS: Cosign Orders']]
+   FAIL EXPECT +[] -['AgenticMRS: Cosign Orders']
+   write paths held: 57/59
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Cosign Orders']
+   removed vs today: 0
+nurse        Organizational: Nurse                        86    86  27/29    FAIL
+   FAIL BUTTON order.acknowledge needs one of [['Get Orders', 'AgenticMRS: Acknowledge Orders']]
+   FAIL BUTTON order.submitForCosign needs one of [['AgenticMRS: Submit Orders For Cosign']]
+   FAIL WRITE order.acknowledge -> ORDER_ACK missing [['AgenticMRS: Acknowledge Orders']]
+   FAIL WRITE order.submitForCosign -> PENDING_ORDER_SUBMIT missing [['AgenticMRS: Submit Orders For Cosign']]
+   FAIL ROUTED (cosign) ['medicine.add', 'order.new'] -> PENDING_ORDER_SUBMIT missing [['AgenticMRS: Submit Orders For Cosign']]
+   FAIL ROUTED (cosign) ['medicine.add', 'order.new'] -> PENDING_ORDER_READ missing [['AgenticMRS: Submit Orders For Cosign', 'AgenticMRS: Cosign Orders']]
+   FAIL EXPECT +[] -['AgenticMRS: Acknowledge Orders', 'AgenticMRS: Submit Orders For Cosign']
+   ROUTED (cosign, TASK-0070; no Add Orders): ['medicine.add', 'order.new'] end in Send for cosign; held: []
+   write paths held: 36/40
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders', 'AgenticMRS: Submit Orders For Cosign']
+   removed vs today: 0
+midlevel     Organizational: Mid-level Provider           99    99  43/45    FAIL
+   FAIL BUTTON order.cosign needs one of [['AgenticMRS: Cosign Orders', 'Add Orders', 'Add Encounters', 'Add Observations', 'Get Visits', 'Get Concepts', 'Get Observations', 'Get Care Settings', 'Get Providers']]
+   FAIL BUTTON nav.cosignInbox needs one of [['Get Orders', 'AgenticMRS: Cosign Orders'], ['Get Orders', 'AgenticMRS: Submit Orders For Cosign']]
+   FAIL WRITE nav.cosignInbox -> PENDING_ORDER_READ missing [['AgenticMRS: Submit Orders For Cosign', 'AgenticMRS: Cosign Orders']]
+   FAIL WRITE order.cosign -> PENDING_ORDER_DECIDE missing [['AgenticMRS: Cosign Orders']]
+   FAIL EXPECT +[] -['AgenticMRS: Cosign Orders']
+   write paths held: 57/59
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Cosign Orders']
+   removed vs today: 0
+pharmacist   Organizational: Pharmacist                   76    76  19/20    FAIL
+   FAIL BUTTON order.acknowledge needs one of [['Get Orders', 'AgenticMRS: Acknowledge Orders']]
+   FAIL WRITE order.acknowledge -> ORDER_ACK missing [['AgenticMRS: Acknowledge Orders']]
+   FAIL EXPECT +[] -['AgenticMRS: Acknowledge Orders']
+   write paths held: 27/28
+   DISPLAY-ONLY ORDER_CREATE_TEST allowed by the server, hidden on the phone: SEC-1447: Add Orders is not order-type scoped; the phone limits New order to drug orders (order_types ["drug"]), a lab / test order save over REST is accepted
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+   removed vs today: 0
+lab_tech     Organizational: Lab Technician               74    74   7/8     FAIL
+   FAIL BUTTON order.acknowledge needs one of [['Get Orders', 'AgenticMRS: Acknowledge Orders']]
+   FAIL WRITE order.acknowledge -> ORDER_ACK missing [['AgenticMRS: Acknowledge Orders']]
+   FAIL EXPECT +[] -['AgenticMRS: Acknowledge Orders']
+   write paths held: 11/12
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+   removed vs today: 0
+clerk        Organizational: Registration Clerk           88    88  22/22    OK
+   write paths held: 33/33
+   removed vs today: 0
+super_admin  System Developer, Organizational: System Administrator    307   311  67/67    OK (superuser: System Developer holds every privilege)
+--- other persona-* test users, same roles as today (informational)
+   persona-physician      Organizational: Doctor                                    99 ->   99
+   persona-nurse          Organizational: Nurse                                     86 ->   86
+   persona-therapist      Application: Uses Patient Summary, Application: Writes Clinical Notes   77 ->   77
+   persona-frontdesk      Organizational: Registration Clerk                        88 ->   88
+   persona-cashier        Organizational: Registration Clerk                        88 ->   88
+   persona-labtech        Organizational: Lab Technician                            74 ->   74
+   persona-pharmacist     Organizational: Pharmacist                                76 ->   76
+   persona-clinicadmin    Organizational: System Administrator                     307 ->  311
+   persona-noaccess       -                                                          0 ->    0
+   test-clinician-a       Organizational: Doctor                                    99 ->   99
+   test-clinician-b       Organizational: Doctor                                    99 ->   99
+--- CSV roles reaching Privilege Level: High after apply
+   Application: Uses Patient Summary          no  effective 66
+   Application: Writes Clinical Notes         no  effective 13
+   Application: Records Allergies             no  effective 2
+   Application: Enters ADT Events             no  effective 8
+   Application: Enters Vitals                 no  effective 4
+   Application: Edits Existing Encounters     no  effective 4
+   Application: Registers Patients            no  effective 39
+   Organizational: Doctor                     no  effective 99
+   Organizational: Mid-level Provider         no  effective 99
+   Organizational: Nurse                      no  effective 86
+   Organizational: Pharmacist                 no  effective 76
+   Organizational: Lab Technician             no  effective 74
+   Organizational: Registration Clerk         no  effective 88
+   Organizational: System Administrator       High via Application: Configures Forms > Privilege Level: High > Application: Configures Metadata  effective 311
+RESULT 5 login(s) FAIL

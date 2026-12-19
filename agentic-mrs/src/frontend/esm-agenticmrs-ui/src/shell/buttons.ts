@@ -11,7 +11,9 @@ import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import type { SessionUserLike } from '../assistant/privileges';
 import { buttonAllowed } from './button-privileges';
-import { matchPersonas, policyAllowsButton, resolvePersonaPolicy, rolesOf } from './persona-policy';
+import { COSIGN_ENTRY_IDS, matchPersonas, orderEntry, policyAllowsButton, resolvePersonaPolicy, rolesOf } from './persona-policy';
+import { useTrackedSWR } from '../resources/use-tracked-swr';
+import { type CosignAvailability, availabilityOf, sentUrl } from '../resources/pending-order-urls';
 
 /**
  * Per-persona button visibility (owner request 2026-12-04). knowledgebase/ui/buttons.json -> make kb-sync -> config
@@ -100,6 +102,12 @@ export const BUTTON_IDS = [
   'referral.save',
   // TASK-0066 (cycle 3): Acknowledge order on Orders / Laboratory / Dispensing rows + Tasks "Orders to acknowledge"
   'order.acknowledge',
+  // TASK-0070 (cycle 4): New order review -> Send for cosign (nurse); Awaiting cosign -> Cosign / Edit and cosign / Return
+  'order.submitForCosign',
+  'order.cosign',
+  'nav.cosignInbox',
+  // TASK-0071 (cycle 5): a mid-level's supervising doctor (sign-in step, More, the "Choose your supervising doctor first" gate)
+  'supervisor.select',
 ] as const;
 export type ButtonId = (typeof BUTTON_IDS)[number];
 
@@ -133,8 +141,29 @@ export function buttonVisible(raw: unknown, roleNames: Array<string>, id: Button
 /**
  * (id) => show this button? Both must say yes: the persona matrix above (what the clinic wants each job to see) and
  * TASK-0057's privilege map (shell/button-privileges.ts: what the server will accept from this session).
+ *
+ * TASK-0070: a cosign persona (order_policy.sign = cosign, the nurse) opens New order (order.new, medicine.add) to send
+ * the basket for cosign, so for those two the privilege that counts is the submit one (`order.submitForCosign`:
+ * "AgenticMRS: Submit Orders For Cosign"; the nurse holds no Add Orders), and its switch. They (and Send for cosign
+ * itself) show only once the pending-order module answers the "what I sent" read (404 on an older module, 403 without
+ * the privilege = hidden), so a server without module 1.4.0 / roles v8 looks exactly as before. That read is the same
+ * request as the Tasks "Sent for cosign" list (one SWR key), and is never sent for anyone else.
  */
-export function useShowButton(): (id: ButtonId) => boolean {
+/**
+ * TASK-0070: may this session send orders for cosign, before asking the server? A cosign persona (merged sign mode) with
+ * the switch, and a privilege list that names "AgenticMRS: Submit Orders For Cosign" (or System Developer). Unknown
+ * privileges = no: the read behind it answers 404 on an older server and is never sent on missing data.
+ */
+export function cosignSubmitIntent(raw: unknown, roles: Array<string>, user: SessionUserLike | undefined, policy: ReturnType<typeof resolvePersonaPolicy>): boolean {
+  return (
+    orderEntry(policy) === 'cosign' &&
+    Array.isArray(user?.privileges) &&
+    buttonVisible(raw, roles, 'order.submitForCosign') &&
+    buttonAllowed(user, 'order.submitForCosign')
+  );
+}
+
+function useButtonContext() {
   const config = useConfig<AgenticConfig>();
   const session = useSession();
   const user = session?.user as SessionUserLike | undefined;
@@ -142,8 +171,31 @@ export function useShowButton(): (id: ButtonId) => boolean {
   const raw = config?.buttons;
   // TASK-0062: a persona that signs no orders (order_policy.sign = none, after the merge) sees no order entry point
   const policy = useMemo(() => resolvePersonaPolicy(raw, roles), [raw, roles]);
+  const submit = cosignSubmitIntent(raw, roles, user, policy);
+  // the "what I sent" list (same key as Tasks' Sent for cosign): 200 = the module is there
+  const probe = useTrackedSWR<unknown, unknown>(submit ? sentUrl(config?.criticalAck?.path) : null, (x) => x);
+  return { user, roles, raw, policy, submitAvailability: availabilityOf(probe, submit) };
+}
+
+/** TASK-0070: is Send for cosign available for this session ('off' = not a cosign sender; 'checking' = asking). */
+export function useCosignSubmitAvailability(): CosignAvailability {
+  return useButtonContext().submitAvailability;
+}
+
+export function useShowButton(): (id: ButtonId) => boolean {
+  const { user, roles, raw, policy, submitAvailability } = useButtonContext();
+  const cosignMode = orderEntry(policy) === 'cosign';
+  const cosignReady = submitAvailability === 'available';
   return useCallback(
-    (id: ButtonId) => buttonVisible(raw, roles, id) && buttonAllowed(user, id) && policyAllowsButton(policy, id),
-    [raw, roles, user, policy],
+    (id: ButtonId) => {
+      if (!buttonVisible(raw, roles, id) || !policyAllowsButton(policy, id)) {
+        return false;
+      }
+      if (id === 'order.submitForCosign' || (cosignMode && COSIGN_ENTRY_IDS.includes(id))) {
+        return cosignReady;
+      }
+      return buttonAllowed(user, id);
+    },
+    [raw, roles, user, policy, cosignMode, cosignReady],
   );
 }

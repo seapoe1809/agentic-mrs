@@ -6,7 +6,7 @@
 """TASK-0064 dry run of the v4 roles draft, per persona login. Writes nothing on the server.
 
 usage:
-  python3 -I dryrun_v4.py [--version v4|v5|v6] [--csv PATH] [--dump PATH] [--catalog PATH] [--simulate OUT.json] [--json OUT.jsonl]
+  python3 -I dryrun_v4.py [--version v4|v5|v6|v7|v8] [--csv PATH] [--dump PATH] [--catalog PATH] [--simulate OUT.json] [--json OUT.jsonl]
       offline: applies the CSV on top of the role dump (default: live-roles-after-v5-20261219.json; pre-v4 baseline: --dump live-roles-pre-v4-20261218.json) the way Initializer
       does (replace own privileges + inherited roles) and checks every persona login.
       --simulate OUT.json also writes the simulated post-apply dump, so verify.py can be dry-run on it.
@@ -39,8 +39,22 @@ Checks per login (persona files knowledgebase/ui/*.json, map src/frontend/esm-ag
           cosign_hidden buttons) while it lacks Add Orders: those buttons are reported HIDDEN, not checked (BUG-0225); if
           the login still holds Add Orders it FAILs. NARROW accepts the login's approvedGrants from
           persona-expectations-v6.json (the v6 additions over live v5), nothing else.
+--version v7 (2026-12-19, TASK-0067 owner role rules, draft): default --dump live-roles-after-v6-20261219.json (live v6);
+          the v6 rules plus, from write-path-privileges.json:
+  READ      every non-superuser login holds read_baseline.privileges (TASK-0067 section 1) on the server
+  ROLEPATH  every role_paths.<persona> path is fully held (the owner's grants, whatever the persona file shows)
+  ROLEMUST  no role_must_not.<persona> privilege is held (clerk: clinical writes stay off)
+  DISPLAY-ONLY  display_only_limits.<persona>:<PATH>: printed when the server allows the path (never a FAIL)
+          NARROW accepts the login's approvedGrants from persona-expectations-v7.json (v7 minus the v6 model).
+--version v8 (2026-12-19, TASK-0070 cycle 4 cosign): default --dump live-roles-after-v7-20261219.json (live v7
+          -nopending); the v7 rules, and COSIGN changes: a sign = cosign persona's cosign_hidden buttons (order.new,
+          medicine.add) now end in Send for cosign on the phone, so instead of HIDDEN they are ROUTED and must hold
+          every cosign_routes.paths path (PENDING_ORDER_SUBMIT + PENDING_ORDER_READ: the phone shows them only once GET
+          /pendingorder?submitter=me answers); still FAIL if the persona holds Add Orders. order.sign / order.stop /
+          medicine.stop / referral.save stay hidden for it (DIRECT_ORDER_WRITE_IDS).
 Exit 1 on any FAIL.
 """
+# SEC[P2|AUTHZ|SEC-1442]: the `--live` run (real per-persona session privileges: MUSTNOT / FORBID / EXPECT / WRITE) must run in `make gates-prod` (SEC-1440) after every roles apply and backend start; today it is run by hand, defaults to --version v4 (a stale draft) and logs in with the dev persona passwords over http (SEC-0182). Production: version pinned to the deployed roles, dedicated read-only check accounts from a secret store, exit 1 blocks the release (owner: setup + security)
 import ast, base64, csv, json, os, re, sys, urllib.error, urllib.parse, urllib.request
 
 H = os.path.dirname(os.path.abspath(__file__))
@@ -48,7 +62,7 @@ ROOT = os.path.normpath(os.path.join(H, '..', '..', '..'))
 arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
 VERSION = arg('--version', 'v4')
 CSV = arg('--csv', os.path.join(H, '..', 'roles', f'agenticmrs-roles.csv.{VERSION}-draft'))
-DUMP = arg('--dump', os.path.join(H, 'live-roles-after-v5-20261219.json'))
+DUMP = arg('--dump', os.path.join(H, {'v7': 'live-roles-after-v6-20261219.json', 'v8': 'live-roles-after-v7-20261219.json'}.get(VERSION, 'live-roles-after-v5-20261219.json')))
 LIVE = '--live' in sys.argv
 CATALOG = arg('--catalog', os.path.join(H, 'privs-pre-v4-20261218.json'))
 EXP = json.load(open(os.path.join(H, f'persona-expectations-{VERSION}.json')))
@@ -67,6 +81,8 @@ def path_reqs(path, seen=()):
 PENDING = set(EXP['pending'])
 EXCEPTIONS = {('nurse', 'Add Orders'), ('pharmacist', 'Add Orders')} if VERSION in ('v4', 'v5') else set()  # SEC-1354 (v4/v5); v6 removes Add Orders
 COSIGN_HIDDEN = set((WP.get('cosign_hidden') or {}).get('buttons') or []) if VERSION not in ('v4', 'v5') else set()
+# v8: those buttons end in Send for cosign for a sign = cosign persona (TASK-0070): the paths they need instead
+COSIGN_ROUTES = list((WP.get('cosign_routes') or {}).get('paths') or []) if VERSION not in ('v4', 'v5', 'v6', 'v7') else []
 FORBID = {"Manage Roles", "Manage Privileges", "Edit User Passwords", "Add Users", "Delete Users",
           "Manage Global Properties", "Manage Modules", "Manage RESTWS", "Manage Providers", "Edit Users", "Get Users",
           "Manage Scheduler"}
@@ -188,6 +204,13 @@ def main():
     today = load_dump(DUMP)
     rows = list(csv.DictReader(open(CSV)))
     ov = overlay(today, rows)
+    # v8: on every backend start the reference application re-syncs Privilege Level: High / Full with the whole
+    # privilege catalogue (seen live 2026-12-19), so the four episodes 1.4.0 privileges reach the admin chain; the
+    # --dump (live v7) predates them. Admin chain only: no non-admin CSV role inherits a privilege level.
+    if VERSION == 'v8':
+        for lvl in ('Privilege Level: High', 'Privilege Level: Full'):
+            if lvl in ov:
+                ov[lvl] = dict(ov[lvl], own=set(ov[lvl]['own']) | set(EXP.get('newPrivileges') or {}))
     now_roles = {p['username']: p['roles'] for p in json.load(open(os.path.join(ROOT, 'tests/e2e/personas/personas.json')))['personas']}
     sessions = live_sessions() if LIVE else {}
     absent = pending_absent()
@@ -255,6 +278,36 @@ def main():
                         known_write.append(f'{b} -> {path} missing {miss}: {WP["known_gaps"][pid + ":" + path]}')
                     else:
                         f.append(f'WRITE {b} -> {path} missing {miss}')
+        # v8: ROUTED (cosign): the cosign_hidden buttons of a sign = cosign persona need the cosign submit + read paths
+        routed = []
+        if hidden_cosign and COSIGN_ROUTES and not su:
+            for path in COSIGN_ROUTES:
+                wr_n += 1
+                miss = [g for g in path_reqs(path) if not set(g) & server]
+                if miss:
+                    f.append(f'ROUTED (cosign) {hidden_cosign} -> {path} missing {miss}')
+                else:
+                    wr_ok += 1
+                    routed.append(path)
+        # v7: READ / ROLEPATH / ROLEMUST / DISPLAY-ONLY (write-path-privileges.json, TASK-0067)
+        v7_info = []
+        if VERSION not in ('v4', 'v5', 'v6') and not su:
+            rb = [x for x in (WP.get('read_baseline') or {}).get('privileges') or [] if x not in server]
+            if rb:
+                f.append(f'READ TASK-0067 section 1 read set not held: {rb}')
+            for path in (WP.get('role_paths') or {}).get(pid) or []:
+                miss = [g for g in path_reqs(path) if not set(g) & server]
+                if miss and not all(set(g) & absent for g in miss):
+                    f.append(f'ROLEPATH {path} missing {miss}')
+                elif miss:
+                    pend_write.append(f'role path {path} (pending {miss})')
+            rm = sorted(set((WP.get('role_must_not') or {}).get(pid) or []) & after)
+            if rm:
+                f.append(f'ROLEMUST holds {rm}')
+            for k, why in (WP.get('display_only_limits') or {}).items():
+                who, _, path = k.partition(':')
+                if who == pid and not [g for g in path_reqs(path) if not set(g) & server]:
+                    v7_info.append(f'{path} allowed by the server, hidden on the phone: {why}')
         # FORBID
         fb = (after & FORBID) - KNOWN_FORBID.get(pid, set())
         if fb and not su:
@@ -286,7 +339,9 @@ def main():
             print('   FAIL', x)
         if exc:
             print('   EXCEPTION', exc, '(cycle 4: remove with Send for cosign, SEC-1354)')
-        if hidden_cosign:
+        if hidden_cosign and COSIGN_ROUTES:
+            print(f'   ROUTED (cosign, TASK-0070; no Add Orders): {hidden_cosign} end in Send for cosign; held: {routed}')
+        elif hidden_cosign:
             print(f'   HIDDEN (cosign, BUG-0225; no Add Orders): {hidden_cosign}')
         if before is not None and granted and not su:
             print(f'   APPROVED GRANT (over the --dump baseline): {granted}')
@@ -300,6 +355,8 @@ def main():
             print('   PENDING WRITE', x)
         for x in known_write:
             print('   KNOWN WRITE', x)
+        for x in v7_info:
+            print('   DISPLAY-ONLY', x)
         if after & FORBID and not su:
             print('   KNOWN', sorted(after & FORBID))
         if miss_fsb:
@@ -313,7 +370,7 @@ def main():
                        'buttonsPending': pend_btn, 'writePathsHeld': wr_ok, 'writePaths': wr_n,
                        'writePending': pend_write, 'writeKnown': known_write,
                        'exceptions': exc, 'hiddenCosign': hidden_cosign, 'pending': pend, 'missingForShownButtons': miss_fsb,
-                       'missingBaselineRead': miss_read, 'fails': f})
+                       'missingBaselineRead': miss_read, 'displayOnly': v7_info, 'fails': f})
     if not LIVE:
         # other test users on today's roles (informational: they change only if reassigned in the runbook)
         print('--- other persona-* test users, same roles as today (informational)')

@@ -22,10 +22,11 @@ import type { SessionUserLike } from '../assistant/privileges';
  * matching none sees every button). A matched persona without a policy block counts as permissive (never hide on missing
  * data).
  *
- * Wired now (display only): note types and visit diagnoses in New note, sign = none (and sign = cosign until cycle 4
- * builds cosign, BUG-0225: orderEntry / COSIGN_BUILT) hides the order entry points,
+ * Wired now (display only): note types and visit diagnoses in New note, sign = none hides the order entry points and
+ * sign = cosign turns them into Send for cosign (BUG-0225, TASK-0070: orderEntry / COSIGN_BUILT),
  * acknowledge scope keys (TASK-0066: which /agenticmrs/orderack scopes Acknowledge order and the Tasks list use).
- * Exposed only (later cycles, TASK-0061 4-5): cosign, supervisor.
+ * order types (TASK-0067: the New order tabs, the order entry buttons and Stop / Renew / Order again per order row).
+ * Exposed only (later cycles, TASK-0061 5): can-cosign-for (the server decides who may cosign), supervisor.
  */
 // SEC[P3|AUTHZ|SEC-1330]: persona policies (order sign mode, note types, visit diagnoses, cosign / supervisor / acknowledge scope) are UI-only, resolved from the cached session's role names like the button matrix (SEC-0484): hiding the Referral tab, the visit-diagnoses field or a note kind is not access control. The server must reject clinical note types and visit diagnoses from non-clinical personas (PERSONAS.md 10) and order writes from sign = none / cosign personas (PERSONAS.md 5, cycle 4) before production (owner: security/setup; roles = human approval)
 export type SignMode = 'direct' | 'cosign' | 'none';
@@ -144,16 +145,17 @@ export function resolvePersonaPolicy(raw: unknown, roleNames: Array<string>): Pe
 export const ORDER_ENTRY_IDS: ReadonlyArray<string> = ['order.new', 'order.sign', 'order.stop', 'medicine.add', 'medicine.stop', 'referral.save'];
 
 /**
- * BUG-0225: is the cosign flow (cycle 4: pending orders a doctor signs) built? Until it is, a persona whose merged sign
- * mode is `cosign` (nurse, pharmacist) would build an order and reach "Review and sign" with no Sign button (a dead
- * end), so it gets the same treatment as sign = none: no order entry point anywhere (New order, Add medicine, renew /
- * change dose / order again / review, the assistant order cards, Finish visit "Prescribe"; the New order route says
- * "Not available for your role."). Cycle 4 switches this ONE flag (and adds the "Send for cosign" button on the review
- * screen); nothing else is keyed on persona ids. A user who also matches a direct-signing persona keeps direct signing
- * (the merge takes the most permissive mode), so a doctor + nurse login still orders.
+ * BUG-0225 / TASK-0070 (cycle 4): the cosign flow is built (pending orders a doctor cosigns, episodes module 1.4.0). A
+ * persona whose merged sign mode is `cosign` (nurse) gets order entry again, and every entry point ends in "Send for
+ * cosign" instead of "Sign order" (New order review step, the assistant order cards). Before cycle 4 this flag was off
+ * and such a persona got no order entry at all (a dead end at "Review and sign" with no Sign button). A user who also
+ * matches a direct-signing persona keeps direct signing (the merge takes the most permissive mode), so a doctor + nurse
+ * login still signs. The cosign entry points also need the `order.submitForCosign` switch, its privilege
+ * ("AgenticMRS: Submit Orders For Cosign") and the module answering (shell/buttons.ts useShowButton), so on a server
+ * without module 1.4.0 or roles v8 nothing changes on the phone.
  */
-// SEC[P3|AUTHZ|SEC-1420]: hiding order entry for sign = cosign personas is display only (refs SEC-1354: v6 removes Add Orders from Organizational: Nurse / Pharmacist so the server refuses their order writes; until cycle 4 the server has no pending / cosign state, so any role that still holds Add Orders signs directly over REST). Cycle 4 must enforce cosign server-side before COSIGN_BUILT turns on (owner: setup/schema; clinical logic + roles = human approval)
-export const COSIGN_BUILT = false;
+// SEC[P4|AUTHZ|SEC-1420]: hiding direct order writes (Sign, Stop, Save referral) for sign = cosign personas and routing their orders to Send for cosign is display only. Server-side cosign is live (episodes 1.4.1 + roles v8, 2026-12-19): the nurse holds no Add Orders and the cosign rules are enforced on the server (SEC-REVIEW-2026-12-19b). Re-rated P3 -> P4 by security: what remains is keeping Add Orders off cosign roles, which gen_v4.py V8_RULES checks and the roles-verify gate (SEC-1271) must enforce in gates-prod (owner: setup)
+export const COSIGN_BUILT = true;
 
 /** How this policy may place orders on the phone: sign them, send them for cosign (cycle 4), or not at all. */
 export type OrderEntry = 'sign' | 'cosign' | 'none';
@@ -164,8 +166,89 @@ export function orderEntry(policy: Pick<PersonaPolicy, 'sign'>, cosignBuilt: boo
   return policy.sign === 'cosign' && cosignBuilt ? 'cosign' : 'none';
 }
 
+/**
+ * TASK-0070: the order entry points that open New order. For a cosign persona their privilege is the submit privilege
+ * (the nurse holds no Add Orders; New order ends in Send for cosign), not the order-save privileges (shell/buttons.ts).
+ */
+export const COSIGN_ENTRY_IDS: ReadonlyArray<string> = ['order.new', 'medicine.add'];
+/**
+ * TASK-0070: buttons that write orders (or the referral letter) directly. A cosign persona never sees them, whatever its
+ * `show` says (PERSONAS.md §5: Stop needs a "Request stop" through the pending-order path, not built).
+ */
+export const DIRECT_ORDER_WRITE_IDS: ReadonlyArray<string> = ['order.sign', 'order.stop', 'medicine.stop', 'referral.save'];
+
+/**
+ * TASK-0067: order type filtering (`order_policy.order_types`, merged as the union). The first persona that uses it is
+ * the pharmacist (owner 2026-12-19: medication orders only, `['drug']`). Every other persona file lists all types, and a
+ * user matching no persona gets all of them (DEFAULT_POLICY), so doctor, mid-level and admin see what they saw before.
+ *
+ * New order tab -> the persona order type it needs. `consult` has no tab (cycle 5 consults).
+ */
+export type NewOrderKind = 'lab' | 'set' | 'drug' | 'other' | 'referral';
+export const NEW_ORDER_KIND_TYPE: Record<NewOrderKind, (typeof ORDER_TYPES)[number]> = {
+  lab: 'lab',
+  set: 'order_set',
+  drug: 'drug',
+  other: 'other',
+  referral: 'referral',
+};
+/** Tab order on the phone (New order). */
+export const NEW_ORDER_KINDS: ReadonlyArray<NewOrderKind> = ['lab', 'set', 'drug', 'other', 'referral'];
+
+/** May this policy place an order of this persona order type? */
+export function orderTypeAllowed(policy: Pick<PersonaPolicy, 'orderTypes'>, type: string): boolean {
+  return policy.orderTypes.includes(type);
+}
+
+/** The New order tabs this policy allows, phone order (before the screen drops tabs it cannot offer, e.g. no Sets). */
+export function newOrderKindsFor(policy: Pick<PersonaPolicy, 'orderTypes'>): Array<NewOrderKind> {
+  return NEW_ORDER_KINDS.filter((k) => orderTypeAllowed(policy, NEW_ORDER_KIND_TYPE[k]));
+}
+
+/**
+ * The tab New order opens on: the wanted one (a `?kind=` link, an assistant draft, an existing order) if it is allowed,
+ * else the first allowed tab (pharmacist: Medicines). `available` = the tabs the screen offers now.
+ */
+export function newOrderStartKind(want: NewOrderKind | undefined, available: ReadonlyArray<NewOrderKind>): NewOrderKind {
+  if (want && available.includes(want)) {
+    return want;
+  }
+  return available.includes('lab') ? 'lab' : (available[0] ?? 'lab');
+}
+
+/**
+ * Orders list groups (resources/chart-lists.resource.ts OrderKind: labs / meds / other) -> persona order type. Stop,
+ * Renew, Change dose and Order again on a row are offered only when the type is allowed (pharmacist: drug orders only).
+ */
+const LIST_KIND_TYPE: Record<'labs' | 'meds' | 'other', string> = { labs: 'lab', meds: 'drug', other: 'other' };
+export function orderListKindAllowed(policy: Pick<PersonaPolicy, 'orderTypes'>, kind: 'labs' | 'meds' | 'other'): boolean {
+  return orderTypeAllowed(policy, LIST_KIND_TYPE[kind]);
+}
+
+/**
+ * The order type an order entry button needs: medicines need `drug`, Save referral needs `referral`; New order, Sign
+ * order and Stop order need any type with a New order tab (the screen then shows only the allowed tabs and rows).
+ */
+const BUTTON_ORDER_TYPES: Record<string, ReadonlyArray<string>> = {
+  'medicine.add': ['drug'],
+  'medicine.stop': ['drug'],
+  'referral.save': ['referral'],
+  'order.new': NEW_ORDER_KINDS.map((k) => NEW_ORDER_KIND_TYPE[k]),
+  'order.sign': NEW_ORDER_KINDS.map((k) => NEW_ORDER_KIND_TYPE[k]),
+  'order.stop': NEW_ORDER_KINDS.map((k) => NEW_ORDER_KIND_TYPE[k]),
+};
+
+// SEC[P2|AUTHZ|SEC-1430]: the pharmacist's drug-only ordering (order_policy.order_types ['drug'], TASK-0067) is display only: the phone hides the Labs / Sets / Other / Refer tabs and Stop / Renew / Order again on non-drug rows, but Add Orders is not scoped by order type on the server, so a pharmacist login can POST a test or other order over REST (refs SEC-1330, SEC-1420). Before production add a server-side order-type check for pharmacist roles (module OrderService save handler / AOP, or a drug-only order endpoint) (owner: setup/schema; roles = human approval)
 export function policyAllowsButton(policy: PersonaPolicy, id: string): boolean {
-  return !(orderEntry(policy) === 'none' && ORDER_ENTRY_IDS.includes(id));
+  const entry = orderEntry(policy);
+  if (entry === 'none' && ORDER_ENTRY_IDS.includes(id)) {
+    return false;
+  }
+  if (entry === 'cosign' && DIRECT_ORDER_WRITE_IDS.includes(id)) {
+    return false;
+  }
+  const types = BUTTON_ORDER_TYPES[id];
+  return !types || types.some((ty) => orderTypeAllowed(policy, ty));
 }
 
 /** New note kinds on the phone and the persona note types that allow each (TASK-0062). */

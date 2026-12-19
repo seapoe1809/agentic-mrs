@@ -10,7 +10,7 @@ All four must say yes, otherwise nothing is shown and nothing is asked:
 1. persona switch `order.acknowledge` = 1 (`knowledgebase/ui/<persona>.json` `show`; switch default 0 for unmatched users);
 2. session privileges `Get Orders` + `AgenticMRS: Acknowledge Orders` (`shell/button-privileges.ts`);
 3. a scope from the persona file: `acknowledge_scope_keys` (merge = union of the matched personas whose switch is 1);
-4. the module answers: one probe per session, `GET /agenticmrs/orderack?order=00000000-0000-4000-8000-000000000000` (200 = on, 404 = older module, off).
+4. the module answers: one probe per session, `GET /agenticmrs/orderack?order=00000000-0000-4000-8000-000000000000&limit=1&v=ref` (200 `{"results":[]}` = on, module >= 1.3.0; 404 = older module, off). Sent only when 1-3 pass (no privilege = no request). A 404 is remembered for the browser session per user (sessionStorage), so it is asked once, not on every app load; the browser still prints that one 404 line itself (BUG-0210). A 5xx / no answer is not remembered.
 
 | Persona | Switch | Scope keys | Means |
 |---|---|---|---|

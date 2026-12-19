@@ -296,4 +296,144 @@
                              constraintName="agenticmrs_order_ack_voided_by_fk"
                              referencedTableName="users" referencedColumnNames="user_id"/>
   </changeSet>
+
+  <!-- TASK-0070 (1.4.0): pending orders + cosign (PERSONAS.md §5, hold_until_cosigned). Additive, idempotent; core tables untouched. -->
+  <changeSet id="agenticmrsepisodes-20261219-11-create-pending-order" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_pending_order"/></not>
+    </preConditions>
+    <comment>An order basket waiting for a cosign (not an OpenMRS order): patient, visit / location context, submitter (user + provider), named cosigner (provider), status PENDING / COSIGNED / RETURNED / WITHDRAWN, the basket JSON (encounter payload with orders) as submitted and as cosigned, the edit diff, note, return reason, who decided and when, the cosigned encounter and created order uuids, the returned row it resends. Classification: PHI.</comment>
+    <createTable tableName="agenticmrs_pending_order">
+      <column name="pending_order_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_pending_order_uuid"/></column>
+      <column name="patient_id" type="int"><constraints nullable="false"/></column>
+      <column name="visit_id" type="int"/>
+      <column name="location_id" type="int"/>
+      <column name="submitted_by" type="int"><constraints nullable="false"/></column>
+      <column name="submitter_provider_id" type="int"><constraints nullable="false"/></column>
+      <column name="cosigner_provider_id" type="int"><constraints nullable="false"/></column>
+      <column name="status" type="varchar(20)"><constraints nullable="false"/></column>
+      <column name="basket_json" type="mediumtext"><constraints nullable="false"/></column>
+      <column name="cosigned_basket_json" type="mediumtext"/>
+      <column name="changes_json" type="text"/>
+      <column name="note" type="varchar(1024)"/>
+      <column name="date_submitted" type="datetime"><constraints nullable="false"/></column>
+      <column name="date_decided" type="datetime"/>
+      <column name="decided_by" type="int"/>
+      <column name="decided_provider_id" type="int"/>
+      <column name="return_reason" type="varchar(1024)"/>
+      <column name="cosigned_encounter_id" type="int"/>
+      <column name="created_orders" type="text"/>
+      <column name="previous_pending_order_id" type="int"/>
+      <column name="creator" type="int"><constraints nullable="false"/></column>
+      <column name="date_created" type="datetime"><constraints nullable="false"/></column>
+      <column name="changed_by" type="int"/>
+      <column name="date_changed" type="datetime"/>
+      <column name="voided" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <column name="voided_by" type="int"/>
+      <column name="date_voided" type="datetime"/>
+      <column name="void_reason" type="varchar(255)"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261219-12-pending-order-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_pending_order" indexName="agenticmrs_pending_order_cosigner_status_idx"/></not>
+    </preConditions>
+    <comment>Inbox lookups (cosigner + status, submitter + status, patient + status); FKs to core tables (referenced only, not altered) and to itself (resubmission).</comment>
+    <createIndex tableName="agenticmrs_pending_order" indexName="agenticmrs_pending_order_cosigner_status_idx">
+      <column name="cosigner_provider_id"/>
+      <column name="status"/>
+      <column name="date_submitted"/>
+    </createIndex>
+    <createIndex tableName="agenticmrs_pending_order" indexName="agenticmrs_pending_order_submitter_status_idx">
+      <column name="submitted_by"/>
+      <column name="status"/>
+      <column name="date_submitted"/>
+    </createIndex>
+    <createIndex tableName="agenticmrs_pending_order" indexName="agenticmrs_pending_order_patient_status_idx">
+      <column name="patient_id"/>
+      <column name="status"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order" baseColumnNames="patient_id"
+                             constraintName="agenticmrs_pending_order_patient_fk"
+                             referencedTableName="patient" referencedColumnNames="patient_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order" baseColumnNames="visit_id"
+                             constraintName="agenticmrs_pending_order_visit_fk"
+                             referencedTableName="visit" referencedColumnNames="visit_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order" baseColumnNames="location_id"
+                             constraintName="agenticmrs_pending_order_location_fk"
+                             referencedTableName="location" referencedColumnNames="location_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order" baseColumnNames="submitted_by"
+                             constraintName="agenticmrs_pending_order_submitted_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order" baseColumnNames="submitter_provider_id"
+                             constraintName="agenticmrs_pending_order_submitter_provider_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order" baseColumnNames="cosigner_provider_id"
+                             constraintName="agenticmrs_pending_order_cosigner_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order" baseColumnNames="decided_by"
+                             constraintName="agenticmrs_pending_order_decided_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order" baseColumnNames="decided_provider_id"
+                             constraintName="agenticmrs_pending_order_decided_provider_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order" baseColumnNames="cosigned_encounter_id"
+                             constraintName="agenticmrs_pending_order_encounter_fk"
+                             referencedTableName="encounter" referencedColumnNames="encounter_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order" baseColumnNames="previous_pending_order_id"
+                             constraintName="agenticmrs_pending_order_previous_fk"
+                             referencedTableName="agenticmrs_pending_order" referencedColumnNames="pending_order_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order" baseColumnNames="creator"
+                             constraintName="agenticmrs_pending_order_creator_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order" baseColumnNames="changed_by"
+                             constraintName="agenticmrs_pending_order_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order" baseColumnNames="voided_by"
+                             constraintName="agenticmrs_pending_order_voided_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261219-13-create-pending-order-event" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_pending_order_event"/></not>
+    </preConditions>
+    <comment>Append-only audit of each pending-order transition: SUBMITTED / EDITED / COSIGNED / RETURNED / WITHDRAWN, who (user + provider), when, detail (reason, edit diff JSON, or the cosigned encounter uuid). Classification: PHI.</comment>
+    <createTable tableName="agenticmrs_pending_order_event">
+      <column name="pending_order_event_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_pending_order_event_uuid"/></column>
+      <column name="pending_order_id" type="int"><constraints nullable="false"/></column>
+      <column name="action" type="varchar(20)"><constraints nullable="false"/></column>
+      <column name="user_id" type="int"><constraints nullable="false"/></column>
+      <column name="provider_id" type="int"/>
+      <column name="date_occurred" type="datetime"><constraints nullable="false"/></column>
+      <column name="detail" type="text"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261219-14-pending-order-event-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_pending_order_event" indexName="agenticmrs_pending_order_event_order_date_idx"/></not>
+    </preConditions>
+    <comment>Events of one pending order in time order; FKs (core tables referenced only).</comment>
+    <createIndex tableName="agenticmrs_pending_order_event" indexName="agenticmrs_pending_order_event_order_date_idx">
+      <column name="pending_order_id"/>
+      <column name="date_occurred"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order_event" baseColumnNames="pending_order_id"
+                             constraintName="agenticmrs_pending_order_event_pending_order_fk"
+                             referencedTableName="agenticmrs_pending_order" referencedColumnNames="pending_order_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order_event" baseColumnNames="user_id"
+                             constraintName="agenticmrs_pending_order_event_user_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_pending_order_event" baseColumnNames="provider_id"
+                             constraintName="agenticmrs_pending_order_event_provider_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+  </changeSet>
 </databaseChangeLog>

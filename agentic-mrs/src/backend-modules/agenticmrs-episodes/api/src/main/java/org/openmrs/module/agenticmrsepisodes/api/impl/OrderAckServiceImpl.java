@@ -180,7 +180,7 @@ public class OrderAckServiceImpl extends BaseOpenmrsService implements OrderAckS
 		if (Boolean.TRUE.equals(order.getVoided())) {
 			throw new ValidationException("cannot acknowledge a voided order");
 		}
-		// SEC[P2|AUTHZ|SEC-1372]: the scope is chosen by the caller, so any holder of "AgenticMRS: Acknowledge Orders" can acknowledge in any scope (e.g. a nurse can record a "pharmacist" verification that Dispense will trust); bind each scope to the user's persona / role (or one privilege per scope) when cycle 2 roles land (owner: schema + setup)
+		// SEC[P2|AUTHZ|SEC-1372]: the scope is chosen by the caller, so any holder of "AgenticMRS: Acknowledge Orders" can acknowledge in any scope (e.g. a nurse can record a "pharmacist" verification that Dispense will trust); bind each scope to the user's persona / role (or one privilege per scope) when cycle 2 roles land Confirmed live on roles v8 by security 2026-12-19 (SEC-REVIEW-2026-12-19b): nurse and lab tech hold the privilege and pass it for scope=pharmacist (only the order-kind check answers 400 on a test order), so a nurse can record a "pharmacist" verification on any drug order; P2 kept. (owner: schema + setup)
 		String s = normaliseScope(scope);
 		if (!fitsScope(order, s)) {
 			throw new ValidationException("the " + s + " scope acknowledges " + scopeWhat(s) + " only");
@@ -275,7 +275,7 @@ public class OrderAckServiceImpl extends BaseOpenmrsService implements OrderAckS
 		return CriticalResultAckServiceImpl.locationsUnder(location);
 	}
 
-	// SEC[P2|PHI-ACCESS|SEC-1370]: the pending list returns orders (patient name, order details) across ALL patients for the given scope; the location is chosen by the caller and is not checked against the user's own locations / care team, and the pharmacist / lab / clerk lists are hospital-wide when no location is sent. Scope the list to the user's assigned locations (and persona) before production (owner: schema + security)
+	// SEC[P2|PHI-ACCESS|SEC-1370]: the pending list returns orders (patient name, order details) across ALL patients for the given scope; the location is chosen by the caller and is not checked against the user's own locations / care team, and the pharmacist / lab / clerk lists are hospital-wide when no location is sent. Scope the list to the user's assigned locations (and persona) before production Confirmed live on roles v8 (SEC-REVIEW-2026-12-19b): nurse and lab tech read the clinic-wide pharmacist list (19 drug orders), the pharmacist reads the nurse list of any location they name; this is cross-patient listing that core Get Orders does not give, so P2 kept. (owner: schema + security)
 	@Override
 	public List<Order> getPendingOrders(String scope, Location location, int startIndex, int limit) {
 		requireAcknowledge();

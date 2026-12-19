@@ -78,7 +78,7 @@ services:
       - ./initializer/relationshiptypes:/openmrs/distribution/openmrs_config/relationshiptypes/zz-agenticmrs:ro
       # TASK-0057 roles mount (./initializer/roles -> openmrs_config/roles/zz-agenticmrs) ROLLED BACK 2026-12-17: the
       # ui-tester persona re-run found 3 S1 refusals (BUG-0110/0111/0112). Roles restored over REST from
-      # docker/initializer/roles-tools/live-roles-20261216.json; v2 CSV kept as agenticmrs-roles.csv.v2-rolledback
+      # docker/initializer/roles-tools/archive/live-roles-20261216.json; v2 CSV kept as archive/agenticmrs-roles.csv.v2-rolledback
       # (not loaded). v3 proposal in TASK-0057; re-add the mount only with an approved v3.
       # TASK-0064 v4 (-nopending) was applied 2026-12-19 01:45Z and ROLLED BACK the same run: the runbook smoke failed
       # 2 of 3 S1 paths (front desk POST /visit 403; lab tech result save 403 "Privileges required: Get Beds"). Roles
@@ -91,17 +91,25 @@ services:
       # privileges mount creates Get Patient Program Attribute Types (core checks it, no changeset creates it; Initializer
       # loads privileges before roles). Fast rollback to v5: agenticmrs-roles.csv = .v5-draft-nopending, remove the
       # privileges mount line (the privilege row stays, harmless).
+      # SEC[P2|AUTHZ|SEC-1444]: Initializer checksum trap: the roles CSV is re-applied only when its md5 differs from configuration_checksums/roles/zz-agenticmrs_agenticmrs-roles.checksum, so a REST rollback or admin role edit is never corrected on restart (live drifts silently from this CSV), while copying an older draft over agenticmrs-roles.csv (v2/v4/v5/v6 drafts sit in the same mounted dir) or deleting the checksum quietly re-applies whatever it says, incl. Privilege Level: High. Production: only the approved CSV in the mounted dir, CSV sha256 + checksum recorded in the release, SEC-1440 run after every backend start (owner: setup)
       - ./initializer/roles:/openmrs/distribution/openmrs_config/roles/zz-agenticmrs:ro
       - ./initializer/privileges:/openmrs/distribution/openmrs_config/privileges/zz-agenticmrs:ro
+      # TASK-0071: encounter role "Supervising provider" (uuid 5c0a1f57-0071-4a10-9a05-000000000001 = the module's GP
+      # default agenticmrsepisodes.supervisor.encounterRoleUuid). Without it every mid-level order / note save is refused.
+      - ./initializer/encounterroles:/openmrs/distribution/openmrs_config/encounterroles/zz-agenticmrs:ro
       # TASK-0031: agenticmrsepisodes module (table agenticmrs_episode_encounter, REST /agenticmrs/episodeencounter).
       # Built by src/backend-modules/agenticmrs-episodes/build.sh, which copies the .omod into docker/modules/.
       # 1.1.0 (TASK-0039 item 5): + table agenticmrs_critical_result_ack, REST /agenticmrs/criticalresult(ack); version bump so core runs the new changesets.
       # 1.1.1 (TASK-0040): + cross-patient critical list, acknowledger person name; no schema change (file name bump only).
       # 1.2.0 (TASK-0041): + tables agenticmrs_med_review(_item), REST /agenticmrs/medreview.
       # 1.2.1 (TASK-0043): criticalresult ?category=laboratory; no schema change (file name bump only).
-      - ./modules/agenticmrsepisodes-1.2.1.omod:/openmrs/distribution/openmrs_modules/agenticmrsepisodes-1.2.1.omod:ro
+      # 1.4.1 (TASK-0070): pending orders + cosign + order ack. 1.5.1 (TASK-0071, ADR 0016): supervising doctor for
+      # mid-levels (SupervisorGuard advice on EncounterService / OrderService); no changeSet. Needs the encounter role below.
+      - ./modules/agenticmrsepisodes-1.5.1.omod:/openmrs/distribution/openmrs_modules/agenticmrsepisodes-1.5.1.omod:ro
   # SEC[P2|SECRETS|SEC-0007]: DB user/password and MySQL root password default to "openmrs" (upstream env defaults) — inject from a secret store, no defaults, separate root credential
   # SEC[P2|PHI-AT-REST|SEC-0009]: db-data volume unencrypted (no InnoDB/volume encryption), no encrypted backups, backend->db JDBC without TLS
+  # SEC[P2|PHI-AT-REST|SEC-1445]: dev DB dumps (openmrs-*.sql.gz) and data tarballs in docker/data/backups are plain gzip, mode 664 (readable by every local user), kept with no retention, and carry the whole record plus every clinician's plaintext Nostr secret key (user_property, SEC-0213 / SEC-0219). Owner rule 2026-12-19: do not encrypt yet (Synthea only). Production: encrypted dumps (age / GPG or an encrypted volume), mode 600, retention + restore test, off-host copy (owner: setup; TASK-0069)
+  # SEC[P3|SECRETS|SEC-1446]: the DB password is passed on command lines: the upstream db healthcheck (src/distro/docker-compose.yml, `mysql --password=...` every interval, visible in ps / docker inspect) and the hand-run backup command in the runbooks (`mysqldump -uroot -p"${MYSQL_ROOT_PASSWORD:-openmrs}"`), next to db-shell (SEC-0010). Production: option file or MYSQL_PWD from a secret, overlay healthcheck without the password, backups by a script as a least-privilege dump user (owner: setup)
   db:
     ports:
       # SEC[P3|PHI-ACCESS|SEC-0008]: full PHI database reachable from any local process with default creds — drop host port in production; read-only least-privilege account for tooling

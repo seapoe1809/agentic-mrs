@@ -8,7 +8,13 @@
     "a11y": "playwright test a11y/",
     "all": "playwright test",
     "fast": "playwright test --project=phone-360x800-light",
-    "task-0018": "playwright test --grep @task-0018"
+    "task-0018": "playwright test --grep @task-0018",
+    "persona-matrix": "playwright test e2e/specs/persona-matrix.spec.ts --project=phone-390x844-light",
+    "perf-cls": "playwright test e2e/specs/perf-cls.spec.ts --project=phone-390x844-light",
+    "sheets-nav": "playwright test e2e/specs/sheets-nav.spec.ts --project=phone-390x844-light",
+    "load-order": "playwright test e2e/specs/load-order.spec.ts",
+    "writes": "playwright test e2e/specs/writes.spec.ts --project=phone-390x844-light",
+    "uploads": "playwright test e2e/specs/uploads.spec.ts --project=phone-390x844-light"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.10.1",

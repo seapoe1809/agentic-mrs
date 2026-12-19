@@ -77,6 +77,37 @@
     <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
   </bean>
 
+  <!-- TASK-0070: pending orders + cosign (PERSONAS.md §5) -->
+  <bean id="agenticmrsepisodes.PendingOrderDao" class="org.openmrs.module.agenticmrsepisodes.api.db.PendingOrderDao">
+    <property name="sessionFactory" ref="dbSessionFactory"/>
+  </bean>
+
+  <bean id="agenticmrsepisodes.PendingOrderService"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+    <property name="target">
+      <bean class="org.openmrs.module.agenticmrsepisodes.api.impl.PendingOrderServiceImpl">
+        <property name="dao" ref="agenticmrsepisodes.PendingOrderDao"/>
+      </bean>
+    </property>
+    <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
+    <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
+  </bean>
+
+  <!-- TASK-0071: supervising doctor for mid-level providers (PERSONAS.md §6, ADR 0016). The save enforcement is the
+       config.xml advice org.openmrs.module.agenticmrsepisodes.api.guard.SupervisorGuard, which calls this service. -->
+  <bean id="agenticmrsepisodes.SupervisorService"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+    <property name="target">
+      <bean class="org.openmrs.module.agenticmrsepisodes.api.impl.SupervisorServiceImpl">
+        <property name="dao" ref="agenticmrsepisodes.PendingOrderDao"/>
+      </bean>
+    </property>
+    <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
+    <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
+  </bean>
+
   <!-- BUG-0017/0018: one open enrollment per patient for the programs in GP agenticmrsepisodes.singleOpenProgramUuids.
        Picked up by core validation (HandlerUtil finds every Validator bean whose @Handler supports PatientProgram). -->
   <bean id="agenticmrsepisodes.SingleOpenEnrollmentValidator"
@@ -119,6 +150,24 @@
       <list>
         <value>org.openmrs.module.agenticmrsepisodes.api.OrderAckService</value>
         <ref bean="agenticmrsepisodes.OrderAckService"/>
+      </list>
+    </property>
+  </bean>
+
+  <bean parent="serviceContext">
+    <property name="moduleService">
+      <list>
+        <value>org.openmrs.module.agenticmrsepisodes.api.PendingOrderService</value>
+        <ref bean="agenticmrsepisodes.PendingOrderService"/>
+      </list>
+    </property>
+  </bean>
+
+  <bean parent="serviceContext">
+    <property name="moduleService">
+      <list>
+        <value>org.openmrs.module.agenticmrsepisodes.api.SupervisorService</value>
+        <ref bean="agenticmrsepisodes.SupervisorService"/>
       </list>
     </property>
   </bean>

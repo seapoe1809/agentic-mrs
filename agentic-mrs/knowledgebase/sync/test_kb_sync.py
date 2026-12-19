@@ -353,7 +353,7 @@ class PersonaFiles(unittest.TestCase):
         self.assert_fails(lambda d: d["proposed_show"].__setitem__("referral.save", 1), "not in proposed-buttons.json")
 
     def test_proposed_show_missing_id_fails(self):
-        self.assert_fails(lambda d: d["proposed_show"].pop("order.cosign"), "proposed_show is missing")
+        self.assert_fails(lambda d: d["proposed_show"].pop("consult.request"), "proposed_show is missing")
 
     def test_bad_sign_fails(self):
         self.assert_fails(lambda d: d["order_policy"].__setitem__("sign", "maybe"), "order_policy.sign must be one of")

@@ -32,9 +32,55 @@ export const PENDING_PAGE = 25;
 export const UNDO_REASON = 'Undone by the acknowledger';
 
 export const orderAckBase = (path: string | undefined) => `${ackBase(path)}/orderack`;
-export const orderAcksUrl = (path: string | undefined, orderUuid: string) =>
-  `${orderAckBase(path)}?order=${encodeURIComponent(orderUuid)}&v=default`;
-export const orderAckProbeUrl = (path: string | undefined) => orderAcksUrl(path, ORDER_ACK_PROBE_ORDER);
+export const orderAcksUrl = (path: string | undefined, orderUuid: string) => `${orderAckBase(path)}?order=${encodeURIComponent(orderUuid)}&v=default`;
+/**
+ * BUG-0210: the lightest question the module answers: "acks of no order", one row at most, ref representation. The
+ * server looks the order up by uuid, finds none and returns 200 {"results":[]} without reading any acknowledgement
+ * (OrderAckResource.search; live 1.4.1 checked 2026-12-19). An older module answers 404.
+ */
+export const orderAckProbeUrl = (path: string | undefined) => `${orderAckBase(path)}?order=${encodeURIComponent(ORDER_ACK_PROBE_ORDER)}&limit=1&v=ref`;
+
+// BUG-0210: a 404 (module older than 1.3.0) is remembered for the browser session (this tab: sessionStorage, plus
+// memory when storage is blocked), so the probe is sent at most once per session and user, not once per app load or
+// per SWR dedupe window. The browser itself still prints one "Failed to load resource: 404" line for that one request;
+// no script can silence it, so the only fix is not to ask again. Signing out or closing the tab forgets it.
+const PROBE_MISSING_PREFIX = 'agenticmrs.orderack.missing:';
+const probeMissingMemory = new Set<string>();
+const probeKey = (path: string | undefined, who: string | undefined) => `${PROBE_MISSING_PREFIX}${path ?? ''}:${who ?? ''}`;
+
+export function probeKnownMissing(path: string | undefined, who: string | undefined): boolean {
+  const k = probeKey(path, who);
+  if (probeMissingMemory.has(k)) {
+    return true;
+  }
+  try {
+    return window.sessionStorage?.getItem(k) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function rememberProbeMissing(path: string | undefined, who: string | undefined) {
+  const k = probeKey(path, who);
+  probeMissingMemory.add(k);
+  try {
+    window.sessionStorage?.setItem(k, '1');
+  } catch {
+    // storage blocked (private mode): memory only
+  }
+}
+
+/** Tests only: forget the remembered 404s. */
+export function resetOrderAckProbeCache() {
+  probeMissingMemory.clear();
+  try {
+    Object.keys(window.sessionStorage ?? {})
+      .filter((k) => k.startsWith(PROBE_MISSING_PREFIX))
+      .forEach((k) => window.sessionStorage.removeItem(k));
+  } catch {
+    // ignore
+  }
+}
 
 /**
  * The pending list for one scope. Only the nurse scope is per location (the server requires it: patients with an active
@@ -52,17 +98,35 @@ export type AckAvailability = 'checking' | 'available' | 'missing' | 'unknown';
 
 /**
  * Is the order acknowledgement module there? One shared probe per session (SWR dedupes it across rows and screens).
- * `missing` = 404 (older module) or a refused read (403: no Get Orders): hidden, no message. `unknown` = no answer
- * (offline, 5xx): also hidden for now, asked again on the next screen open. Not asked at all when `enabled` is false
- * (persona switch off or privilege missing), so a doctor's phone never sends it.
+ * `missing` = 404 (older module; remembered for the session, BUG-0210) or a refused read (403: no Get Orders): hidden,
+ * no message, nothing logged by the app. `unknown` = no answer (offline, 5xx): also hidden for now, asked again on the
+ * next screen open. Not asked at all when `enabled` is false (persona switch off or privilege missing: the caller gates
+ * on show('order.acknowledge') = Get Orders + "AgenticMRS: Acknowledge Orders"), so a doctor's phone never sends it.
+ * `who` (the user uuid) keys the remembered 404, so another sign-in on the same tab asks again.
  */
-export function useOrderAckAvailability(path: string | undefined, enabled: boolean): AckAvailability {
+export function useOrderAckAvailability(path: string | undefined, enabled: boolean, who?: string): AckAvailability {
+  const knownMissing = enabled && probeKnownMissing(path, who);
   const { data, error } = useSWR<unknown, Error>(
-    enabled ? orderAckProbeUrl(path) : null,
-    (url: string) => openmrsFetch(url).then((r) => r.data),
-    { shouldRetryOnError: false, revalidateOnFocus: false, revalidateIfStale: false, dedupingInterval: 10 * 60 * 1000 },
+    enabled && !knownMissing ? orderAckProbeUrl(path) : null,
+    (url: string) =>
+      openmrsFetch(url).then(
+        (r) => r.data ?? {},
+        (e) => {
+          if (httpStatus(e) === 404) {
+            rememberProbeMissing(path, who);
+          }
+          throw e;
+        },
+      ),
+    {
+      shouldRetryOnError: false,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      revalidateIfStale: false,
+      dedupingInterval: 10 * 60 * 1000,
+    },
   );
-  if (!enabled) {
+  if (!enabled || knownMissing) {
     return 'missing';
   }
   if (data !== undefined) {
@@ -110,10 +174,7 @@ export function mapOrderAcks(raw: { results?: Array<RawAck> } | undefined): Arra
 }
 
 export function useOrderAcks(path: string | undefined, orderUuid: string | undefined, enabled: boolean) {
-  return useTrackedSWR<{ results?: Array<RawAck> }, Array<OrderAckRecord>>(
-    enabled && orderUuid ? orderAcksUrl(path, orderUuid) : null,
-    mapOrderAcks,
-  );
+  return useTrackedSWR<{ results?: Array<RawAck> }, Array<OrderAckRecord>>(enabled && orderUuid ? orderAcksUrl(path, orderUuid) : null, mapOrderAcks);
 }
 
 // ---------------- which scope covers an order ----------------
@@ -166,13 +227,7 @@ export type AckOutcome =
  * One Acknowledge tap. Sends the tap's client uuid; never resends by itself (a resend is the user's next tap, with the
  * same uuid after an unknown outcome).
  */
-export async function acknowledgeOrder(
-  path: string | undefined,
-  order: string,
-  scope: AckScopeKey,
-  uuid: string,
-  signal?: AbortSignal,
-): Promise<AckOutcome> {
+export async function acknowledgeOrder(path: string | undefined, order: string, scope: AckScopeKey, uuid: string, signal?: AbortSignal): Promise<AckOutcome> {
   try {
     const res = await openmrsFetch<{ uuid?: string }>(orderAckBase(path), {
       method: 'POST',
@@ -206,7 +261,9 @@ export async function acknowledgeOrder(
 
 /** Undo (void) one acknowledgement. Resolves, or rejects with the server error. */
 export async function undoOrderAck(path: string | undefined, ackUuid: string) {
-  await openmrsFetch(`${orderAckBase(path)}/${encodeURIComponent(ackUuid)}?reason=${encodeURIComponent(UNDO_REASON)}`, { method: 'DELETE' });
+  await openmrsFetch(`${orderAckBase(path)}/${encodeURIComponent(ackUuid)}?reason=${encodeURIComponent(UNDO_REASON)}`, {
+    method: 'DELETE',
+  });
 }
 
 // ---------------- pending list (Tasks) ----------------

@@ -59,6 +59,7 @@ const ALL: Array<Cfg> = [
   { w: 390, h: 844, theme: 'light' },
   { w: 430, h: 932, theme: 'light' },
   { w: 390, h: 844, theme: 'dark' },
+  { w: 360, h: 800, theme: 'dark' }, // from its VERIFY16 copy (TASK-0068)
 ];
 const cfgName = (c: Cfg) => `${c.w}x${c.h}-${c.theme}`;
 const WANT = (process.env.FV_CONFIGS ?? '').split(',').filter(Boolean);

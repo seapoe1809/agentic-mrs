@@ -5,7 +5,7 @@
 # Copyright (C) AgenticMRS contributors.
 """TASK-0064 v6 runbook step 8 (extended): every persona login's real phone write paths as REST calls, allowed AND refused.
 
-v6 (2026-12-19, after ui-tester VERIFY25) on top of smoke_v5.py: every REST call sends Accept: application/json like the
+v6 (2026-12-19, after ui-tester VERIFY25) on top of smoke_v5.py (archive/, TASK-0068): every REST call sends Accept: application/json like the
 phone (curl's */* hid the clerk attachment 500, BUG-0228); episode start + care plan add WITH attributes and episode end
 (BUG-0222); emrapi ADT config + inpatient lists as the login (types must not be null) and ward admission request / admit
 / transfer request / transfer accept / discharge incl. freeing the bed (BUG-0224); clerk admin note / Records upload

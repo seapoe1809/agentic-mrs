@@ -49,6 +49,7 @@ import { matchMedicine } from '../chart/medicines.component';
 import { formatDisplayDate, isoDatesInWords } from '../utils/format';
 import styles from './assistant.scss';
 import { type ButtonId, useShowButton } from '../shell/buttons';
+import { type PersonaPolicy, orderTypeAllowed, usePersonaPolicy } from '../shell/persona-policy';
 
 const PATIENT_SCOPED = new Set([
   'open_checkout',
@@ -152,7 +153,7 @@ function SourceLine({
   );
 }
 
-function actionButtonLabel(a: AssistAction, t: (k: string, d: string, o?: Record<string, unknown>) => string) {
+function actionButtonLabel(a: AssistAction, t: (k: string, d: string, o?: Record<string, unknown>) => string, sendForCosign = false) {
   switch (a.tool) {
     case 'open_patient':
       return t('actOpenPatient', 'Open patient');
@@ -172,6 +173,12 @@ function actionButtonLabel(a: AssistAction, t: (k: string, d: string, o?: Record
       return t('actReviewClinicalNote', 'Review note');
     case 'draft_order':
       // TASK-0039 #8: a grouped card opens one basket with every test
+      // TASK-0070: a cosign persona's order cards end in Send for cosign, never Sign
+      if (sendForCosign) {
+        return a.args.more?.length
+          ? t('actReviewNOrdersCosign', 'Review {{count}} orders to send for cosign', { count: a.args.more.length + 1 })
+          : t('actReviewOrderCosign', 'Review order to send for cosign');
+      }
       return a.args.more?.length
         ? t('actReviewNOrders', 'Review {{count}} orders to sign', { count: a.args.more.length + 1 })
         : t('actReviewOrder', 'Review order to sign');
@@ -180,7 +187,9 @@ function actionButtonLabel(a: AssistAction, t: (k: string, d: string, o?: Record
     case 'change_medication':
       return a.args.change === 'stop'
         ? t('actOpenMedicines', 'Open medicines to stop')
-        : t('actReviewOrder', 'Review order to sign');
+        : sendForCosign
+          ? t('actReviewOrderCosign', 'Review order to send for cosign')
+          : t('actReviewOrder', 'Review order to sign');
     case 'add_allergy':
       return t('actOpenAllergies', 'Open allergies to add');
     case 'start_episode':
@@ -274,19 +283,30 @@ export function allergyAlertParts(action: AssistAction): { drug?: string; allerg
   return { drug, allergen, summary: summary || action.summary };
 }
 
+/** TASK-0070: the New order this card opens can end: Sign order, or Send for cosign (cosign persona). */
+const finishes = (show: (id: ButtonId) => boolean) => show('order.sign') || show('order.submitForCosign');
+/** TASK-0070: this user's order cards end in Send for cosign (no Sign order, Send for cosign available). */
+export const cardsSendForCosign = (show: (id: ButtonId) => boolean) => !show('order.sign') && show('order.submitForCosign');
+
 /**
  * BUG-0225: the persona switch a write card's screen needs (the same switches as the buttons it stands for; catalogue
  * assistant.draftOrder / assistant.changeMedication). A card whose switch is off for this user (persona `show`, the
- * privilege map, or the persona order policy: sign = none, and sign = cosign until cycle 4) keeps its words but gets
+ * privilege map, or the persona order policy: sign = none; sign = cosign ends in Send for cosign, TASK-0070) keeps its words but gets
  * "Not available for your role." instead of a button that would open a dead end. Other cards: no switch here (the
  * screen they open checks its own buttons).
  */
-export function cardAllowed(action: AssistAction, show: (id: ButtonId) => boolean): boolean {
+export function cardAllowed(
+  action: AssistAction,
+  show: (id: ButtonId) => boolean,
+  policy?: Pick<PersonaPolicy, 'orderTypes'>,
+): boolean {
   if (action.tool === 'draft_order') {
-    return show(action.args.kind === 'drug' ? 'medicine.add' : 'order.new') && show('order.sign');
+    // TASK-0067: a test draft needs the 'lab' order type too (the pharmacist orders medicines only); no policy = any type
+    const typeOk = action.args.kind === 'drug' || !policy || orderTypeAllowed(policy, 'lab');
+    return typeOk && show(action.args.kind === 'drug' ? 'medicine.add' : 'order.new') && finishes(show);
   }
   if (action.tool === 'change_medication') {
-    return action.args.change === 'stop' ? show('medicine.stop') : show('order.new') && show('order.sign');
+    return action.args.change === 'stop' ? show('medicine.stop') : show('order.new') && finishes(show);
   }
   return true;
 }
@@ -299,6 +319,7 @@ function ActionCard({
   meds,
   allergies,
   notForRole = false,
+  sendForCosign = false,
 }: {
   action: AssistAction;
   stale: boolean;
@@ -306,6 +327,8 @@ function ActionCard({
   onRun: () => void;
   /** BUG-0225: this user may not do what the card opens (cardAllowed): no button, one plain line. */
   notForRole?: boolean;
+  /** TASK-0070: order cards say "send for cosign" (a cosign persona). */
+  sendForCosign?: boolean;
   /** TASK-0038 #7: the chart's drug orders (dosing for renew / change dose / stop). */
   meds?: Array<MedicineRow>;
   /** TASK-0038 #7: the open chart's allergens (compact chip on medicine proposals). */
@@ -389,7 +412,7 @@ function ActionCard({
         </p>
       ) : (
         <Button variant={review ? 'primary' : 'moss'} size="sm" onClick={onRun} disabled={running}>
-          {running ? t('working', 'Working…') : actionButtonLabel(action, t)}
+          {running ? t('working', 'Working…') : actionButtonLabel(action, t, sendForCosign)}
         </Button>
       )}
     </div>
@@ -508,6 +531,7 @@ export function changesAnswer(c: ChartChanges | undefined, patientUuid: string, 
 export default function AssistantSheet() {
   const { t } = useTranslation();
   const showButton = useShowButton();
+  const personaPolicy = usePersonaPolicy();
   const { assistantOpen, messages, draftInput } = useUiStore();
   const deps = useAssistantDeps();
   const navigate = useNavigate();
@@ -953,7 +977,8 @@ export default function AssistantSheet() {
                   onRun={() => run(m, a, key)}
                   meds={medHistory.data}
                   allergies={allergens}
-                  notForRole={!cardAllowed(a, showButton)}
+                  notForRole={!cardAllowed(a, showButton, personaPolicy)}
+                  sendForCosign={cardsSendForCosign(showButton)}
                 />
               );
             })}

@@ -310,11 +310,6 @@ export async function endQueueEntry(entryUuid: string, now: Date = new Date(), s
   }
 }
 
-/** Undo of "add to queue" (assistant Undo, human tap): voids the new entry, as service-queues "Remove patient". */
-export async function voidQueueEntry(entryUuid: string) {
-  return openmrsFetch(`${restBaseUrl}/queue-entry/${entryUuid}`, { method: 'DELETE' });
-}
-
 export function isQueueKey(key: unknown): boolean {
   const hit = (s: unknown) => typeof s === 'string' && s.includes('/queue-entry');
   return Array.isArray(key) ? key.some(hit) : hit(key);

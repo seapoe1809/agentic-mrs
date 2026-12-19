@@ -18,13 +18,23 @@ The baton between runs. Every run (human session or the 3-day cron, `harness/cro
 ---
 
 ## Status
-Phase 1, mobile clinical MVP; persona-based build (TASK-0061). Last run: 2026-12-18 (interactive #13, orchestrator). **Live:** phone bundle `ed2b9ecfefe4` (persona cycle 1 + queue admin + speed fixes + upload fix BUG-0211 + v6-aligned buttons; cycle 3 ack UI included but hidden: module 1.2.1 → 404), 7 personas served from `knowledgebase/ui/*.json`, episodes omod **1.2.1** (1.3.0 built, not deployed), roles = **v6 native persona roles (TASK-0064, live + VERIFY26 pass)**: doctor 98, midlevel 98, nurse 85, pharmacist 72, lab_tech 71, clerk 48 privileges; gateway attachment limit 6 MB, gateway HTTP/2 on :8443. Rollback copies: `docker/data/backups/ui-dist-*-20261218-*.tar.gz` + `agenticmrs-config-*.json`; DB backups pre-task0063, pre-bug0172.
-- **Persona logins (TASK-0063):** username = persona id (doctor, nurse, midlevel, pharmacist, lab_tech, clerk, super_admin), same password as persona-* (untracked `tests/e2e/.personas.local`); `make seed-personas`, check `tests/e2e/personas/verify_logins.py`.
-- **Checks:** `make gates` 7 pass / 4 skip / 0 fail. UI jest **1721/1721** (136 suites), tsc clean. kb-check 71 py tests. Episodes mvn 115/115 (1.3.0). VERIFY26 (live, v6): 0 server refusals of shown buttons ×7 logins, 22/22 refusals, uploads 140/140; open P1 in register 5 → 2 (SEC-REVIEW-2026-12-19), axe 0 serious on 212 scans, :80 allergies 2.45 s, :8443 vitals 2.7 s.
+Phase 1, mobile clinical MVP; persona-based build (TASK-0061, cycles 1-5 live). Last run: 2026-12-19 (interactive #13, orchestrator). **Live:** phone bundle `5e387e5590ab`, episodes omod **1.5.1** (order-ack, cosign, supervising provider), roles **v8** (doctor 100, midlevel 100, nurse 88, pharmacist 77, lab_tech 75, clerk 88, super_admin 311 privileges), Initializer privileges + encounterroles ("Supervising provider") CSVs, gateway HTTP/2 :8443 + 6 MB /attachment. Frontend deploys now copy a dist snapshot (a plain `npm run build` no longer goes live). Backups: `docker/data/backups/` (DB dumps per change, ui-dist + config per deploy, old omods).
+- **Persona logins:** username = persona id, same password as persona-* (untracked `tests/e2e/.personas.local`); `tests/e2e/personas/verify_logins.py`.
+- **Roles tooling:** `docker/initializer/roles-tools/` gen_v4.py `--version v8`, dryrun_v4.py `--live`, drift_v4.py, smoke_v7/v8/v9.py, write-path-privileges.json; runbook in TASK-0064.
+- **Checks:** `make gates` 7/4/0. UI jest 1810/1810 (140 suites), tsc clean. Episodes mvn 192/192. VERIFY30 (live): 0 persona mismatches ×7, axe 0, supervisor + cosign + order-ack flows pass. Register: 141 tags (P1 2).
+- **Stable e2e specs:** persona-matrix, writes, uploads, perf-cls, sheets-nav, load-order, cosign, order-ack, verify30-supervisor (`E2E_RUN=<name>`).
+
 - **Never run plain `make kb-sync` / `make gates` during a live ui-tester run:** they rewrite the bind-mounted frontend config; use `KB_SYNC_OUT=<scratch>`.
 - **Published:** public repo https://github.com/seapoe1809/agentic-mrs. All work since 2026-12-07 is unpublished until the owner says "push".
 - **Owner rules:** never wait on owner answers (research/best guess, log in DEFERRED); chart first, phone first; tag security only until prod; **max 7 agents in parallel** (rule 7).
 - **Tooling:** node via `docker run ... node:20-bookworm-slim` (repo mounted at its own path, `--user 1000:1000 --env HOME=/tmp --env TZ=UTC`); Playwright via `mcr.microsoft.com/playwright:v1.49.1-jammy --network host`. **Each ui-tester lane uses its own `--output` dir and a reserved BUG-number range** (worked today: 0110-0119, 0120-0129, 0130-0139, 0140-0149, 0150-0159). **Subagents must run in the foreground** (background subagents can't get Bash approvals; the first deploy attempt and the first mvn run failed that way). Use one simple command per Bash call; host `curl` needs approval, so use `docker exec agenticmrs-gateway-1 curl ...`. Role assignment over REST must use role **uuids** (names return 200 but store nothing). Frontend deploy: `npm run build` in the node container, then `docker compose --project-directory docker -f src/distro/docker-compose.yml -f docker/compose.agenticmrs.yml up -d --force-recreate --no-deps frontend`.
+
+## Today: 2026-12-19, late (achieved)
+- [x] Roles v7 (owner: read-for-all, clerk ward/register/obs, pharmacist drug orders) + v8 (cosign/ack privileges) live; VERIFY27 PASS.
+- [x] Cleanup TASK-0068 (45 superseded specs, ~3 GB artifacts, dead frontend code −860 lines, old role drafts, 120 orphan files). Production checklist TASK-0069 (26 items + V7-V9).
+- [x] Cycle 3 order acknowledge + cycle 4 cosign (owner: type-ahead cosigner box) live: module 1.4.0 rolled back on a cosign 500 → 1.4.1 fixed; VERIFY28/29 PASS. Security reviews 2026-12-19b/c: SEC-1473/1474/1483 (basket integrity) fixed in 1.5.x.
+- [x] Cycle 5 supervising doctor (module 1.5.1 + phone) live; VERIFY30 PASS. Dev checkpoint commit `ece3cd6`.
+- Open: BUG-0311 (S3, stale supervisor in signed-in sessions), BUG-0310 (S3, admin listed as supervisor = SEC-1480 policy), SEC-1481 (note writes via FHIR bypass supervisor), SEC-1484 (stock REST nested-object write, unverified).
 
 ## Today: 2026-12-19 (achieved, continued run)
 - [x] Dev baseline commit `932b8c5` (owner OK); distro pushed `82dec0fd` (owner OK).
@@ -41,10 +51,10 @@ Phase 1, mobile clinical MVP; persona-based build (TASK-0061). Last run: 2026-12
 - [~] Cycle 3 TASK-0065 order-ack backend (module 1.3.0, mvn 115/115) + TASK-0066 phone side (jest green). Built, not deployed; hidden until 1.3.0 + cycle 2 roles.
 - [x] Distro screenshots refreshed (2026-12-18 + 4 persona shots); distro packaged, committed and pushed to seapoe1809/agentic-mrs this run (owner OK 2026-12-18).
 
-## Next run (proposed 2026-12-18)
-1. **SEC-1421** stack traces off (Initializer globalproperties) + BUG-0240/0241; 120 leftover synthetic smoke files in complex_obs await owner OK to delete.
-2. **Deploy cycle 3** (episodes 1.3.0 per TASK-0065 deploy steps, kb-sync, frontend), switch to the full v4 variant, ui-tester order-ack persona run; security review SEC-1370..1372 / 1380 / 1381.
-3. **BUG-0210** (probe module version before /orderack), then cycle 4 design (pending orders + cosign: schema + security; clinical logic = owner approval).
+## Next run (proposed 2026-12-19)
+1. BUG-0311 (read supervisor fresh from DB) + SEC-1421 stack traces off (Initializer globalproperties).
+2. Cycle 6 consults (`consult.request` / `consult.respond`, PERSONAS.md §9) — backend + phone.
+3. Cycle 7 `order.complete`; `medicine.administer` needs owner design (MAR).
 
 ## Sign-off
 - Item 1: pending
@@ -52,6 +62,7 @@ Phase 1, mobile clinical MVP; persona-based build (TASK-0061). Last run: 2026-12
 - Item 3: pending
 
 ## Blocked / questions for the human
+- **2026-12-19 owner decisions open:** SEC-1480/BUG-0310 who may supervise (clinical doctor role only? notify/attest?); SEC-1484 run the rollback-only test of stock REST nested-object writes?; K3 e-signature at Sign/Cosign (re-enter password; DEA EPCS needs 2FA for controlled substances); SEC-1449 read-for-all accepted for production?; gate changes (roles-verify in gates-prod, scan docker/).
 - **2026-12-18 cycle 2 roles (TASK-0064, SEC-REVIEW-2026-12-18):** owner go to apply v4 in dev (runbook in TASK-0064); accept for dev SEC-1354 (nurse/pharmacist keep Add Orders until cosign), SEC-1352/1353 (bed privileges on visit-ending roles); option: hide pharmacist medicine.add/order.new so Add Orders comes off now. Therapist persona has no file (F7).
 - **2026-12-18 persona decisions (DEFERRED 2026-12-18b..e):** clerk `baseline_read` clinical reads left out (minimum necessary); clerk order.acknowledge hidden until a ReferralOrder type exists; doctor/midlevel patient.register/edit = 0 now also blocks those routes; nurse/pharmacist notes still save as Visit Note encounters; doctors don't see "Acknowledged by" lines yet.
 - **2026-12-18 repo baseline:** the dev tree has no git commits, so rollback relies on backups only. Owner: allow a first local commit?

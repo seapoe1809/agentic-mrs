@@ -328,10 +328,53 @@ Flow: phone (user's own O3 session) → REST `relationship` (Guardian/Ward, Pare
 | I | Voided record file stays on disk, plus an orphan copy | retention / purge of voided complex obs | missing | SEC-1422 (P3), SEC-0472 |
 | T | Any Add Observations holder attaches a file to any patient (REST upload skips Create Attachments) | module-side check / upstream fix | missing | SEC-1383 (P3) (docker/, unscanned) |
 | I | Photo uploaded with EXIF (GPS) | re-encode / strip EXIF | missing | SEC-1390 (P3) |
+| E | Roles regress silently (re-pinned / older CSV, REST role edit, Initializer checksum skips a corrected CSV) and production still ships | roles-verify + live dry run + drift in `make gates-prod`; only the approved CSV in the mounted dir, sha256 in the release | missing (TASK-0069 A1) | SEC-1440..1444 (P2) (Makefile / docker/, unscanned) |
+| I | DB dumps in `docker/data/backups` are plain gzip, mode 664, no retention, and carry every clinician's nsec | encrypted dumps, 600, retention + restore test (owner rule 2026-12-19: not before production) | missing | SEC-1445 (P2), SEC-0009 (docker/, unscanned) |
+| I | DB password on command lines (upstream healthcheck, runbook mysqldump, db-shell) | option file / MYSQL_PWD from a secret | missing | SEC-1446 (P3), SEC-0010 |
+| E / I | Roles v7 (TASK-0067): pharmacist Add Orders not limited to drug orders on the server; clerk core-wide obs write; read-for-all widens PHI read to every persona | module order-type check; encounter-type scoped writes; read matrix + read audit or owner acceptance | upcoming (ids reserved, tag when v7 lands) | SEC-1447 / 1448 / 1449 (P2), SEC-1450 (P3) |
+
+## 13j. Cosign (pending orders) and order acknowledgement live: episodes 1.4.1 + roles v8: added 2026-12-19 (SEC-REVIEW 2026-12-19b)
+
+New PHI tables: `agenticmrs_pending_order`, `agenticmrs_pending_order_event`, `agenticmrs_order_ack`. Trust boundary: the
+submitter (nurse, no Add Orders) writes a basket that becomes signed orders under the cosigner's name, so the basket is
+attacker-controlled input to the cosigner's signature.
+
+| STRIDE | Threat | Mitigation | Status | SEC |
+|---|---|---|---|---|
+| E | Nurse signs orders directly, or names herself / an ineligible user as cosigner | no Add Orders on the nurse (live); cosigner must hold Cosign Orders + Add Orders (server filter + submit check); self = 400; own submission = 403 at cosign | done (live probes + smoke_v8 87/87) | SEC-1420 (P3 -> P4) |
+| S / R | Submitter sets the orderer or another patient | orderer forced to the acting provider + re-checked on every built order; basket / order patient must match; `onlyFields` on every body | done | n/a |
+| T | Basket smuggles order fields the cosigner never sees (fulfillerStatus COMPLETED, free-text dosingInstructions, scheduledDate, accessionNumber, orderType ...) | allow-list order keys; lines describe every clinical field | missing | SEC-1473 (P2) |
+| T / E | REVISE line names another patient's active order as previousOrder; core stops it without a patient check, so the cosign stops another patient's medicine | previousOrder = active order of this patient, same orderable, checked at submit and cosign; lines show what is replaced | missing | SEC-1474 (P2) |
+| E / R | Admin (Cosign Any Order) cosigns anyone's request silently | reason required, flagged event, notice to the named cosigner | missing (privilege = admin chain only, live) | SEC-1461 / 1472 (P2) |
+| S | Shared / unlocked phone cosigns as the doctor in one tap | e-signature decision shared with Sign order | owner decision | SEC-1471 / SEC-0320 (P2) |
+| I | Non-party clinicians read any patient's pending orders | readers = nurse / doctor / mid-level / admin, who already read the chart; follow B3 chart scoping | accepted for dev (parity with chart) | SEC-1460 / 1470 (P2 -> P3) |
+| I / R | Basket JSON outside order-table controls, kept forever; reads not audited; event rows not tamper-evident | retention + encryption at rest (C3); read audit (W-20); hash-chained events | missing | SEC-1462 / 1463 (P2) |
+| T / R | Any acknowledger records a "pharmacist" verification (scope chosen by the caller) | bind scope to role or one privilege per scope | missing, confirmed live on v8 | SEC-1372 / 1380 (P2) |
+| I | Clinic-wide acknowledgement lists across patients, caller-chosen location | scope lists to the user's locations | missing, confirmed live | SEC-1370 / 1381 (P2) |
+| T | Cosign races (double cosign, cosign vs withdraw) | `SELECT ... FOR UPDATE` on the row; repeat = `alreadyCosigned`; one transaction for encounter + row | done | n/a |
+| I | Search injection in `cosigners?q=` | wildcards / escapes stripped, HQL bound parameters, min 2 / max 50 chars, max 20 rows; quote probe = 0 rows | done | n/a |
+
+## 13k. Mid-level supervising doctor (TASK-0071, ADR 0016) + basket integrity fixes: episodes 1.5.0 (built, not deployed): added 2026-12-19 (SEC-REVIEW 2026-12-19c)
+
+Trust boundary: a mid-level (holds Add Orders + Cosign Orders) saves orders and notes; the server must record an eligible
+supervising doctor on each. The supervisor is recorded, not asked. The control is a module AOP advice on the
+EncounterService / OrderService proxies, so any write path that skips those proxies skips the rule.
+
+| STRIDE | Threat | Mitigation | Status | SEC |
+|---|---|---|---|---|
+| E | Mid-level saves an order with no supervisor (REST /encounter, /order, discontinue, order group, cosign) | `SupervisorGuard` on both service proxies, nested saveOrder skipped by thread-local identity; cosign adds the supervisor before build | done (source review, 186 tests) | n/a |
+| E | Mid-level saves a NOTE through ObsService, fhir2 Encounter / Observation (Hibernate `saveOrUpdate`, no service proxy) or a VisitService cascade | ObsService advice + Hibernate-level check, or deny fhir2 writes to mid-levels | missing (orders are not creatable through these) | SEC-1481 (P3) |
+| S / R | Mid-level names any doctor (or an admin account) without that doctor's knowledge; reuses an old encounter's supervisor for new orders | clinical-role eligibility, notice + "signed under my supervision" review, team / location scope | missing | SEC-1480 (P2) |
+| E | Super user, daemon or missing role turns the rule off | `hasRole(r, true)` (super-user shortcut off); daemon = `Daemon.isDaemonThread` / daemon user only; missing / retired encounter role = 400 for every mid-level save (fail closed). Renaming the "Organizational: Mid-level Provider" role turns the rule off (fail open, admin-only) | done / accepted | n/a |
+| I | Staff directory enumeration via `/supervisor/candidates` | every caller already holds Get Providers (stock /provider?q=) | accepted for dev | SEC-1482 (P3 -> P4) |
+| T | Basket smuggles order keys (SEC-1473) / cross-patient REVISE (SEC-1474) | key allow-list per type, Simple dosing, ROUTINE / STAT, TestOrder-class orderType; previousOrder = active order of this patient, same class and orderable, at submit and cosign; stored baskets re-validated at cosign; lines show every field + "replaces" | done in 1.5.0 (source review) | SEC-1473 / 1474 closed |
+| T / E | Basket reference given as an object `{"uuid": .., "<prop>": ..}`: the REST conversion loads the entity and sets the other keys, under the cosigner's session, invisible in lines | uuid strings only for every reference | missing | SEC-1483 (P2) |
+| T / E | Same nested-object write on every stock REST POST (obs concept / order / person ...) without Manage / Edit privileges | verify (rollback-only test); reject non-uuid keys in nested refs | unverified, platform | SEC-1484 (P2, P1 if confirmed) |
 
 ## 14. Open questions (human)
 - Hosting model (single-tenant vs multi-tenant) changes isolation threats for §5/§6.
 - Accepting the dev-only P3 DB host port (SEC-0008) is a risk acceptance → human sign-off required if kept beyond Phase 0.
 - Nostr key custody (SEC-0213/0219/0401) and PHI in DMs (SEC-0216): owner must pick device keystore vs NIP-46 signer, and whether PHI is allowed in DMs at all, before any real data.
 - Server roles: replacing the `Privilege Level: High` inheritance (SEC-1271) is a roles/privileges change → owner approval. Approved 2026-12-16, applied 2026-12-17 (TASK-0057 v2), rolled back 2026-12-18 05:40Z (3 × S1); open: v3 decision (Edit Admission Locations on visit roles, see SEC-REVIEW-2026-12-17 addendum), narrow the stock roles (SEC-0401/SEC-1308), and a roles-verify gate (gate change). 2026-12-18: v3 superseded by TASK-0064 v4 (draft, not applied); security verdict go-with-changes (SEC-REVIEW-2026-12-18); risk acceptances SEC-1352/1353/1354 need the owner's sign-off; SEC-0482 (scan docker/) still blocks these tags from the register. 2026-12-19: v6 applied and kept (owner go 2026-12-18); SEC-1271 -> P2, SEC-1270 -> P3, SEC-0401 -> P2 (SEC-REVIEW-2026-12-19); open: roles-verify gate, SEC-0482, clerk core-wide obs read (SEC-1401 P2).
+- SEC-1484 (stock REST nested-object writes): if a rollback-only test confirms the flush, it is P1 for production and the owner decides between a servlet filter and patching the REST module (ADR).
 - India DPDP Act 2023 obligations alongside HIPAA (consent, breach notice) — needs a control map like `hipaa-controls.md`.

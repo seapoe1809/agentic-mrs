@@ -178,22 +178,6 @@ export function validateConditionInput(i: ConditionInput): 'missing' | 'both' | 
 }
 
 /**
- * FHIR Condition for a CODED diagnosis: the shape esm-patient-conditions-app posts. Not used for writes since TASK-0052
- * (fhir2 4.3.0 ignores a client id; see buildRestCodedCondition). Kept for the FHIR export shape.
- */
-export function buildFhirCondition(patientUuid: string, i: ConditionInput, recorderProviderUuid?: string) {
-  return {
-    resourceType: 'Condition',
-    clinicalStatus: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/condition-clinical', code: i.status }] },
-    code: { coding: [{ code: i.concept!.uuid, display: i.concept!.display }] },
-    ...(i.onsetDate ? { onsetDateTime: i.onsetDate } : {}),
-    ...(recorderProviderUuid ? { recorder: { reference: `Practitioner/${recorderProviderUuid}` } } : {}),
-    recordedDate: new Date().toISOString(),
-    subject: { reference: `Patient/${patientUuid}` },
-  };
-}
-
-/**
  * TASK-0052: core REST condition for a CODED diagnosis (verified live 2026-12-16: the client uuid is kept; a retry gets
  * a duplicate-key reply). The recorder and recorded date are the server's creator and date created, as with FHIR.
  */

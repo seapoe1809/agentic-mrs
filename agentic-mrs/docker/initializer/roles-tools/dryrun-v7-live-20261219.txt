@@ -1,0 +1,27 @@
+pending privileges not on the server yet: ['AgenticMRS: Acknowledge Orders']
+login        roles after                              before after  buttons  result
+doctor       Organizational: Doctor                      307    99  43/43    OK
+   write paths held: 57/57
+nurse        Organizational: Nurse                       307    86  27/28+1P OK
+   HIDDEN (cosign, BUG-0225; no Add Orders): ['medicine.add', 'order.new']
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 36/37
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+midlevel     Organizational: Mid-level Provider          307    99  43/43    OK
+   write paths held: 57/57
+pharmacist   Organizational: Pharmacist                  311    76  19/20+1P OK
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 27/28
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   DISPLAY-ONLY ORDER_CREATE_TEST allowed by the server, hidden on the phone: SEC-1447: Add Orders is not order-type scoped; the phone limits New order to drug orders (order_types ["drug"]), a lab / test order save over REST is accepted
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+lab_tech     Organizational: Lab Technician              305    74   7/8 +1P OK
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 11/12
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+clerk        Organizational: Registration Clerk          306    88  22/22    OK
+   write paths held: 33/33
+super_admin  System Developer, Organizational: System Administrator    306   307  64/64    OK (superuser: System Developer holds every privilege)
+RESULT OK

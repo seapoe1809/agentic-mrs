@@ -83,7 +83,7 @@ import { addConditions, conditionsOutcome, useDiagnosisSearch } from '../resourc
 import { buildAllergyPayload, saveAllergy, useAllergenOptions, useAllergyStatus, useReactionOptions } from '../resources/allergies.resource';
 import { buildImmunizationPayload, findSavedImmunization, immunizationKey, saveImmunization, useImmunizations, useVaccineOptions } from '../resources/immunizations.resource';
 import { useVisitNotes } from '../resources/notes.resource';
-import { discontinueOrderOnce } from '../resources/orders.resource';
+import { useStopOrder } from '../chart/use-stop-order';
 import { useOrderBlocker } from '../chart/order-blocker';
 import AllergySheet from './allergy-sheet.component';
 import DiagnosesSheet from './diagnoses-sheet.component';
@@ -91,11 +91,12 @@ import ImmunizationsSection, { ImmunizationSheet } from './immunizations-section
 import NotesTimelineSection from './notes-timeline-section.component';
 import AttachmentsSection from './attachments-section.component';
 import { useShowButton } from '../shell/buttons';
+import { orderTypeAllowed, usePersonaPolicy } from '../shell/persona-policy';
 // TASK-0029: photo + identity, care plan, family, episodes of care
 import { usePatientPhoto, uploadPatientPhoto } from '../resources/patient-photo.resource';
 import { createPersonOnce, setCareTeamLinkOnce, useCareTeam, useProviderSearch } from '../resources/relationships.resource';
 import { renewAfter, saveOnceAndRenew } from '../utils/client-uuid';
-import { useClientUuid, useKeyedClientUuids, useLookBeforeResend, useSaveOutcomeCopy } from '../hooks/useClientUuid';
+import { useClientUuid, useLookBeforeResend, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { ownedBy, verifyAllergy, verifyObs } from '../resources/verify.resource';
 import { changeEpisodeStart, endEnrollment, groupByEpisode, startEpisodeChecked, useEpisodeLinks, useEpisodes } from '../resources/episodes.resource';
 import { useRecentEncounters } from '../resources/care-team.resource';
@@ -348,6 +349,7 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
   const { t } = useTranslation();
   const config = useConfig<AgenticConfig>();
   const show = useShowButton();
+  const policy = usePersonaPolicy();
   const billsDuringVisit = useBillsDuringVisit(); // BUG-0095
   const online = useOnline();
   const navigate = useNavigate();
@@ -480,7 +482,7 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
   const [allergyUuid, renewAllergy, allergyIds] = useClientUuid(patientUuid);
   const [episodeUuid, renewEpisode] = useClientUuid(patientUuid);
   const [photoUuid, renewPhoto, photoIds] = useClientUuid(patientUuid);
-  const stopIds = useKeyedClientUuids(patientUuid);
+  const stopOrder = useStopOrder(patientUuid, visit.data?.uuid);
   const immunizationLook = useLookBeforeResend();
   const outcome = useSaveOutcomeCopy();
 
@@ -1018,16 +1020,8 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
           deceased || !show('medicine.stop')
             ? undefined
             : async (m, reason) => {
-                // TASK-0052: the stop's encounter + DISCONTINUE order uuids, the same on every retry of this stop
-                const res = await discontinueOrderOnce(
-                  { patientUuid, visitUuid: visit.data!.uuid, providerUuid: providerUuid!, locationUuid: session?.sessionLocation?.uuid, cfg: config.orders },
-                  m.id, // FHIR MedicationRequest id = the drug order uuid
-                  reason,
-                  { encounterUuid: stopIds.get(m.id, 'enc'), orderUuid: stopIds.get(m.id, 'order'), renew: () => stopIds.renew(m.id) },
-                );
-                await revalidate(patientUuid);
-                // S4 copy (VERIFY14): a retry whose first try had reached the server says so (copy guide §3.1)
-                outcome.announce(res?.outcome ?? 'saved', false, t('medicineStopped', 'Medicine stopped.'));
+                // BUG-0260: the one stop flow (chart/use-stop-order.ts); FHIR MedicationRequest id = the drug order uuid
+                await stopOrder(m.id, reason, t('medicineStopped', 'Medicine stopped.'));
               }
         }
         stopBlocked={!online ? t('offlineStop', 'Offline. Connect to stop an order.') : orderBlocked}
@@ -1074,7 +1068,8 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
         lookback={config.criticalResultsLookbackCount}
         savedAtStamp={offlineStamp}
         onAll={() => navigate(`/patient/${encodeURIComponent(patientUuid)}/results`)}
-        onOrderLab={deceased || !show('order.new') ? undefined : () => navigate(`/patient/${encodeURIComponent(patientUuid)}/orders/new`)}
+        // TASK-0067: "Order a test" only for a persona that may order tests (not the pharmacist)
+        onOrderLab={deceased || !show('order.new') || !orderTypeAllowed(policy, 'lab') ? undefined : () => navigate(`/patient/${encodeURIComponent(patientUuid)}/orders/new`)}
       />
       <ConditionsSection
         result={conditions}

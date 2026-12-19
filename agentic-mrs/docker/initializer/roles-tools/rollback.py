@@ -6,7 +6,8 @@
 """TASK-0057 fast rollback (roles only): restore every role in the rolled-back CSV to its pre-change values.
 
 usage: python3 -I rollback.py <csv> [--apply]
-Pre-change values = live-roles-20261216.json (admin GET /role?v=full dump, next to this file).
+Pre-change values = --from <dump>; default live-roles-pre-v4-20261218.json (admin GET /role?v=full dump, next to this
+file; = the 2026-12-16 values + the 4 inert TASK-0057 roles). The 2026-12-16 dump is in archive/ (TASK-0068).
 Roles in the CSV that exist in the dump: POST /role/{uuid} {description, privileges, inheritedRoles} (exact replace).
 Roles in the CSV that are not in the dump (new TASK-0057 roles): made inert (no privileges/inherited roles; core
 roles cannot be retired), never purged.
@@ -22,8 +23,9 @@ GW = 'agenticmrs-gateway-1'
 BASE = 'http://localhost/openmrs/ws/rest/v1/'
 here = os.path.dirname(os.path.abspath(__file__))
 # TASK-0064: --from <dump> restores another admin dump (v4 rollback: live-roles-pre-v4-20261218.json = the live state
-# before v4, i.e. this file's 2026-12-16 values + the 4 inert TASK-0057 roles). Default unchanged.
-pre_path = sys.argv[sys.argv.index('--from') + 1] if '--from' in sys.argv else os.path.join(here, 'live-roles-20261216.json')
+# before v4, i.e. this file's 2026-12-16 values + the 4 inert TASK-0057 roles). TASK-0068: that is now also the default
+# (live-roles-20261216.json moved to archive/).
+pre_path = sys.argv[sys.argv.index('--from') + 1] if '--from' in sys.argv else os.path.join(here, 'live-roles-pre-v4-20261218.json')
 pre = {x['display']: x for x in json.load(open(pre_path))['results']}
 rows = list(csv.DictReader(open(sys.argv[1])))
 apply = '--apply' in sys.argv
@@ -34,7 +36,7 @@ USERS = {'persona-labtech': ['Application: Uses Patient Summary'], 'persona-cash
 # inert description: names what was rolled back (the CSV file) and to which dump; the default (no --from) keeps the
 # TASK-0057 text it was written for.
 INERT_DESC = ('RETIRED (inert): TASK-0057 rolled back 2026-12-17, assigned to nobody; v2 values in '
-              'docker/initializer/roles/agenticmrs-roles.csv.v2-rolledback') if '--from' not in sys.argv else (
+              'docker/initializer/roles-tools/archive/agenticmrs-roles.csv.v2-rolledback') if '--from' not in sys.argv else (
     f'RETIRED (inert): {os.path.basename(sys.argv[1])} rolled back to {os.path.basename(pre_path)} on '
     f'{__import__("datetime").datetime.now(__import__("datetime").timezone.utc):%Y-%m-%d}, assigned to nobody; '
     f'draft values in docker/initializer/roles/')

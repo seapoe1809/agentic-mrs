@@ -106,5 +106,3 @@ export function AlertBadge({ level, children, className }: { level: AlertLevel; 
     </span>
   );
 }
-
-export default Alert;

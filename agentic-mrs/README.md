@@ -9,9 +9,10 @@ agents: `CLAUDE.md`.
 
 ## Screenshots (phone)
 
-Phone app on Synthea synthetic patients (no real data), captured 2026-12-18 by `tests/e2e/specs/18-screens.spec.ts`
+Phone app on Synthea synthetic patients (no real data), captured 2026-12-19 by `tests/e2e/specs/18-screens.spec.ts`
 at 390×844 (light) and 360×800 (dark). Full-length captures of all 49 screens per theme, with touch-target/contrast
-audits: `docs/design/screens/2026-12-18/`. Persona shots: `tests/e2e/specs/ui-tester-screens-personas.spec.ts`.
+audits: `docs/design/screens/2026-12-19/`. Persona shots: `tests/e2e/specs/ui-tester-screens-personas.spec.ts` and
+`tests/e2e/specs/ui-tester-screens-cosign.spec.ts`.
 
 | Today | Patients | Queue | Patient summary |
 |---|---|---|---|
@@ -30,14 +31,21 @@ Personas (each signed in as that role):
 | <img src="docs/screenshots/light-12-manage-queues.png" width="200"> | <img src="docs/screenshots/light-13-clerk-note.png" width="200"> | <img src="docs/screenshots/light-14-lab-tech-bar.png" width="200"> | <img src="docs/screenshots/light-15-role-gate.png" width="200"> |
 | super_admin: Queue → Manage queues | clerk: desk note, no clinical fields | lab_tech: Laboratory · Queue · Ask | clerk opens New order by link: "Not available for your role." |
 
+Cosign & supervision:
+
+| Send for cosign | Awaiting cosign | Orders to acknowledge | Supervising doctor |
+|---|---|---|---|
+| <img src="docs/screenshots/light-16-send-for-cosign.png" width="200"> | <img src="docs/screenshots/light-17-awaiting-cosign.png" width="200"> | <img src="docs/screenshots/light-18-orders-to-acknowledge.png" width="200"> | <img src="docs/screenshots/light-19-supervisor-pick.png" width="200"> |
+| nurse: New order review, type 2 letters to pick the cosigning doctor | doctor: the nurse's order with Cosign, Edit and cosign, Return | nurse: Tasks lists new orders to acknowledge | midlevel at sign-in: "Who is supervising you today?" |
+
 Dark theme:
 
 | Today | Queue | Patient summary | Chart assistant |
 |---|---|---|---|
 | <img src="docs/screenshots/dark-01-today.png" width="200"> | <img src="docs/screenshots/dark-04-queue.png" width="200"> | <img src="docs/screenshots/dark-10-summary.png" width="200"> | <img src="docs/screenshots/dark-11b-chart-assistant.png" width="200"> |
 
-Refresh after UI changes: `SCREENS_DIR=docs/design/screens/<date>` with the screens spec (phone projects only), then
-re-crop the gallery images in `docs/screenshots/`.
+Refresh after UI changes: `SCREENS_DIR=docs/design/screens/<date>` with the screens spec (phone projects only) and the
+two persona specs, then re-crop the gallery images: `python3 tests/e2e/tools/gallery_crop.py docs/design/screens/<date>`.
 
 ## How it sits on the upstream distro
 

@@ -74,7 +74,8 @@ def main():
             "owning_module": ann["module"],
             "classification": cls,
             "source_system": ann.get("source", "openmrs"),
-            "retention": "TBD (TASK-0003, per policy)",
+            # retention_note (seed): hand note kept across regenerations, e.g. the SEC tag that owns the gap
+            "retention": "TBD (TASK-0003, per policy%s)" % ("; " + ann["retention_note"] if ann.get("retention_note") else ""),
             "migration_id": ann.get("migration") or ("core liquibase" if ann["module"] == "openmrs-core" else f"{ann['module']} module liquibase"),
             "status": "seeded",  # seeded = generated + table-level classification (TASK-0014); reviewed = TASK-0003 per-column sign-off
             "approx_rows_dev": int(rows.get(t, 0) or 0),

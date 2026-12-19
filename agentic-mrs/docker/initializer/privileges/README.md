@@ -9,3 +9,9 @@ Mounted as `openmrs_config/privileges/zz-agenticmrs` (see `docker/compose.agenti
   the REST conversion of `POST /programenrollment {attributes}` calls it, but no core changeset creates the privilege,
   so only a superuser could pass the check. Rollback note: Initializer never deletes a privilege; removing the file
   leaves the row (harmless: no role holds it after a roles rollback).
+- `AgenticMRS: Acknowledge Orders` and `AgenticMRS: Submit Orders For Cosign` (TASK-0070, setup, 2026-12-19). The
+  agenticmrsepisodes 1.4.0 `config.xml` declares both, but their descriptions are 256 and 262 characters and core's
+  privilege validator allows 250, so core's module privilege loop throws ("Error while setting core privileges",
+  `description: This value exceeds the maximum length of 250`) and neither row is created. These rows create them
+  with shorter text. Once they exist, core skips them. Handoff to schema: shorten both descriptions in `config.xml`
+  (the rows here can then stay or go; Initializer never deletes a privilege).

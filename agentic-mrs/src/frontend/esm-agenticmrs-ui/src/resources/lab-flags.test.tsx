@@ -8,7 +8,7 @@
 import React from 'react';
 import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { type LabRanges, flagSymbol, interpretLabValue, interpretationCode, rangeText } from './lab-flags';
+import { type LabRanges, flagSymbol, interpretLabValue, rangeText } from './lab-flags';
 import { mapLabTrend } from './lab-trend.resource';
 import { mapCriticalResults } from './patient-summary.resource';
 import { LabTrendView } from '../components/lab-trend.component';
@@ -33,9 +33,6 @@ describe('lab flag while typing (research §1)', () => {
     expect(interpretLabValue(5.1, K)).toBe('normal'); // = normal limit is normal
     expect(interpretLabValue(3.4, K)).toBe('low');
     expect(interpretLabValue(4.2, K)).toBe('normal');
-    expect(interpretationCode('critical-high')).toBe('HH');
-    expect(interpretationCode('low')).toBe('L');
-    expect(interpretationCode('impossible-high')).toBeUndefined();
   });
 
   it('one-sided ranges flag only that side; no range is never invented', () => {

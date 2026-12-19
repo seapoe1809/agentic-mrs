@@ -8,7 +8,7 @@
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
 import { useTrackedSWR } from './use-tracked-swr';
-import { ENROLMENT_REP, patientEnrolmentsUrl } from './programs.resource';
+import { patientEnrolmentsUrl } from './programs.resource';
 import { saveOnce } from '../utils/client-uuid';
 import { ownedBy, verifyEnrolment } from './verify.resource';
 
@@ -63,8 +63,6 @@ interface RawEnrollment {
 }
 
 // TASK-0042: the same key as Programs (one read per chart open); the rep is the union, defined in programs.resource.ts
-export const ENROLLMENT_REP = ENROLMENT_REP;
-
 export const enrollmentsUrl = patientEnrolmentsUrl;
 
 const day = (s?: string | null) => (s ? s.slice(0, 10) : undefined);

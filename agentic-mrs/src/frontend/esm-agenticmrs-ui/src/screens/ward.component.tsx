@@ -1055,5 +1055,3 @@ export function WardScreen() {
     />
   );
 }
-
-export default WardsScreen;

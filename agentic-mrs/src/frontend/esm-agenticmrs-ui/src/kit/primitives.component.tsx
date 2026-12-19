@@ -192,12 +192,4 @@ export function Label({ children, className, as: Tag = 'span' }: { children: Rea
   return <Tag className={classNames(styles.label, className)}>{children}</Tag>;
 }
 
-export function VisuallyHidden({ children, ...rest }: React.HTMLAttributes<HTMLSpanElement>) {
-  return (
-    <span className={styles.srOnly} {...rest}>
-      {children}
-    </span>
-  );
-}
-
 export { styles as kitStyles };

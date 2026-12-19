@@ -9,11 +9,11 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { useLayoutType } from '@openmrs/esm-framework';
 import OfflineBanner from './offline-banner.component';
-import ClinicalValue, { flagLevel } from './clinical-value.component';
-import PatientBannerCompact, { displayIdentifier, displayName } from './patient-banner-compact.component';
+import { flagLevel } from './clinical-value.component';
+import { displayIdentifier, displayName } from './patient-banner-compact.component';
 import MoneyAmount from './money-amount.component';
 import MobileSummaryLink from '../patient-summary/mobile-summary-link.extension';
-import { PATIENT_UUID, fakePatient } from '../test-utils/fixtures';
+import { PATIENT_UUID } from '../test-utils/fixtures';
 
 describe('shared components', () => {
   it('OfflineBanner: words + icon, with and without cached data', () => {
@@ -28,20 +28,6 @@ describe('shared components', () => {
     expect(flagLevel('LL', ['HH', 'LL'])).toBe('critical-low');
     expect(flagLevel('H', ['HH'])).toBe('high');
     expect(flagLevel(undefined, ['HH'])).toBe('none');
-  });
-
-  it('ClinicalValue shows the status word, not colour alone', () => {
-    render(<ClinicalValue label="K" value="6.9" unit="mmol/L" level="critical-high" />);
-    expect(screen.getByText('6.9 mmol/L')).toBeInTheDocument();
-    expect(screen.getByText('Critical high')).toBeInTheDocument();
-  });
-
-  it('PatientBannerCompact: name, sex, age, DOB, ID; loading skeleton', () => {
-    const { rerender } = render(<PatientBannerCompact patient={fakePatient} />);
-    expect(screen.getByText('Asha Example')).toBeInTheDocument();
-    expect(screen.getByText(/F · \d+ y · 14 Feb 1991 · TEST-000123/)).toBeInTheDocument();
-    rerender(<PatientBannerCompact isLoading />);
-    expect(screen.getByRole('banner')).toHaveAttribute('aria-busy', 'true');
   });
 
   it('never shows a national ID in full and never prints "Unknown" for a missing family name', () => {

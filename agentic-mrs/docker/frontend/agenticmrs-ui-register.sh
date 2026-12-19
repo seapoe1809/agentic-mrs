@@ -22,9 +22,29 @@ if [ ! -f "$MAIN" ] || [ ! -f "$SRC/routes.json" ]; then
   exit 0
 fi
 
-HASH=$(cat "$SRC"/*.js "$SRC"/*.css 2>/dev/null | md5sum | cut -c1-12)  # whole bundle: chunks change without the entry file
+# TASK-0070 (orchestrator decision 2026-12-19): each registration COPIES dist/ into the hashed folder (a snapshot)
+# instead of symlinking the live build output, so a later `npm run build` on the host does not go live until the
+# frontend is recreated (a deploy). The copy goes to a temp folder first and the hash is taken from the copy, so the
+# folder name always matches its content even if a build runs meanwhile; then it is renamed into place.
+TMP="$HTML/.agenticmrs-ui-staging"
+rm -rf "$TMP"
+mkdir -p "$TMP"
+cp -R "$SRC"/. "$TMP"/
+if [ ! -f "$TMP/agenticmrs-esm-agenticmrs-ui.js" ] || [ ! -f "$TMP/routes.json" ]; then
+  echo "agenticmrs-ui: dist/ changed while copying (build in progress?); skipping registration"
+  rm -rf "$TMP"
+  echo '{}' > "$HTML/agenticmrs-ui-config.json"
+  exit 0
+fi
+HASH=$(cat "$TMP"/*.js "$TMP"/*.css 2>/dev/null | md5sum | cut -c1-12)  # whole bundle: chunks change without the entry file
 DIR="agenticmrs-esm-agenticmrs-ui-$HASH"
-ln -sfn "$SRC" "$HTML/$DIR"
+if [ -L "$HTML/$DIR" ] || [ ! -d "$HTML/$DIR" ]; then
+  rm -rf "${HTML:?}/$DIR"  # a symlink from an older version of this script, or nothing yet
+  mv "$TMP" "$HTML/$DIR"
+else
+  rm -rf "$TMP"  # same content already registered (container restart): keep it
+fi
+SRC="$HTML/$DIR"  # everything below reads the snapshot, not the live build output
 
 if ! grep -q "\"$NAME\"" "$HTML/importmap.json"; then
   sed -i -e "s|\"imports\": *{|&\"$NAME\":\"./$DIR/agenticmrs-esm-agenticmrs-ui.js\",|" "$HTML/importmap.json"

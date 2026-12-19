@@ -10,7 +10,6 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useConfig, useSession } from '@openmrs/esm-framework';
 import AppShell from './app-shell.component';
-import { buildDesktopLinks } from './desktop-links';
 import { uiStore } from '../assistant/assistant-store';
 import { rememberPatient, clearRecentPatients } from '../resources/patients.resource';
 import { renderInApp } from '../test-utils/render';
@@ -18,27 +17,6 @@ import { testConfig } from '../test-utils/fixtures';
 
 // Synthetic only.
 const P1 = '00000000-0000-4000-8000-000000000001';
-const registry = {
-  routes: {
-    '@openmrs/esm-appointments-app': {
-      extensions: [
-        { name: 'x', slot: 'homepage-dashboard-slot', meta: { name: 'appointments', title: 'Appointments' } },
-      ],
-    },
-    '@openmrs/esm-billing-app': {
-      extensions: [{ name: 'b', slot: 'homepage-dashboard-slot', meta: { name: 'billing', title: 'billing' } }],
-    },
-    '@openmrs/esm-ward-app': {
-      extensions: [{ name: 'w', slot: 'homepage-dashboard-slot', meta: { name: 'ward', title: 'Wards' } }],
-    },
-    '@openmrs/esm-new-thing-app': {
-      extensions: [{ name: 'n', slot: 'homepage-dashboard-slot', meta: { name: 'new-thing', title: 'new thing' } }],
-    },
-    '@openmrs/esm-home-app': {},
-    '@openmrs/esm-system-admin-app': {},
-    '@openmrs/esm-implementer-tools-app': {},
-  },
-};
 
 beforeEach(() => {
   uiStore.reset();
@@ -50,43 +28,7 @@ beforeEach(() => {
     sessionLocation: { uuid: 'l1', display: 'OPD Block A' },
   });
   (useConfig as jest.Mock).mockReturnValue(testConfig());
-  global.fetch = jest.fn(async () => ({ ok: true, json: async () => registry })) as unknown as typeof fetch;
-});
-
-describe('desktop links (from the distro registry + config)', () => {
-  it('keeps configured apps whose module is installed, adds unlisted home dashboards, splits groups', () => {
-    const links = buildDesktopLinks(testConfig().navigation.desktopLinks, registry);
-    const ids = links.map((l) => l.id);
-    expect(ids).toEqual(
-      expect.arrayContaining([
-        'appointments',
-        'billing',
-        'ward',
-        'home',
-        'system-administration',
-        'implementer-tools',
-        'home-new-thing',
-      ]),
-    );
-    expect(ids).not.toContain('laboratory'); // module not in this registry
-    expect(links.find((l) => l.id === 'home-new-thing')).toMatchObject({
-      label: 'New thing',
-      href: '/openmrs/spa/home/new-thing',
-      group: 'clinic',
-    });
-    expect(links.find((l) => l.id === 'appointments')?.href).toBe('/openmrs/spa/home/appointments');
-    expect(links.filter((l) => l.group === 'system').map((l) => l.id)).toEqual([
-      'home',
-      'system-administration',
-      'implementer-tools',
-    ]);
-  });
-
-  it('without a registry, shows the whole configured list', () => {
-    expect(buildDesktopLinks(testConfig().navigation.desktopLinks, null).length).toBe(
-      testConfig().navigation.desktopLinks.length,
-    );
-  });
+  global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ routes: {} }) })) as unknown as typeof fetch;
 });
 
 describe('top-left menu (drawer)', () => {

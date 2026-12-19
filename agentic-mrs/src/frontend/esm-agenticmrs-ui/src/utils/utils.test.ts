@@ -7,7 +7,7 @@
  */
 import { formatAge, formatClinicalDateTime, formatDisplayDate, formatValueUnit } from './format';
 import { formatMoney, parseBillingKeyValues, sameAmount } from './money';
-import { patientPath, phonePatientPath, resolveSpaTemplate } from './paths';
+import { patientPath, phonePatientPath } from './paths';
 import { httpStatus } from './errors';
 import { testKeyValues } from '../test-utils/fixtures';
 
@@ -74,13 +74,7 @@ describe('phonePatientPath (TASK-0036 follow-up)', () => {
   });
 });
 
-describe('resolveSpaTemplate (BUG-0033): exactly one slash after the SPA base', () => {
-  it.each(['/openmrs/spa/', '/openmrs/spa', '/openmrs/spa//'])('base %s', (base) => {
-    expect(resolveSpaTemplate('${openmrsSpaBase}/home/appointments', base)).toBe('/openmrs/spa/home/appointments');
-    expect(resolveSpaTemplate('${openmrsSpaBase}home/appointments', base)).toBe('/openmrs/spa/home/appointments');
-    expect(resolveSpaTemplate(phonePatientPath('p1', 'summary'), base)).toBe('/openmrs/spa/agenticmrs/patient/p1/summary');
-    expect(resolveSpaTemplate('${openmrsSpaBase}', base)).toBe('/openmrs/spa/');
-  });
+describe('phone paths (BUG-0033): exactly one slash after the SPA base', () => {
   it('the framework way (base trimmed, then substituted) also gives one slash for every phone path', () => {
     for (const base of ['/openmrs/spa/', '/openmrs/spa']) {
       const trimmed = base.replace(/\/$/, '');

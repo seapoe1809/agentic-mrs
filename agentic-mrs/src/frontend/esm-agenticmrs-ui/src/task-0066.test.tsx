@@ -24,7 +24,9 @@ import {
   acknowledgeOrder,
   mapOrderAcks,
   mapPendingOrder,
+  orderAckProbeUrl,
   pendingUrl,
+  resetOrderAckProbeCache,
   scopeForOrder,
   undoOrderAck,
 } from './resources/order-ack.resource';
@@ -49,10 +51,17 @@ const buttons = readJson('buttons.json');
 /** Same shape as kb_sync.py buttons_config. */
 const KB_CFG = {
   default: buttons.default,
-  defaults: Object.fromEntries(buttons.buttons.filter((b: { default?: number }) => b.default === 0 || b.default === 1).map((b: { id: string; default: number }) => [b.id, b.default])),
+  defaults: Object.fromEntries(
+    buttons.buttons.filter((b: { default?: number }) => b.default === 0 || b.default === 1).map((b: { id: string; default: number }) => [b.id, b.default]),
+  ),
   personas: files.map((p) => ({
-    id: p.id, roles: p.roles, show: p.show, order_policy: p.order_policy, note_policy: p.note_policy,
-    acknowledge_scope: p.acknowledge_scope, acknowledge_scope_keys: p.acknowledge_scope_keys,
+    id: p.id,
+    roles: p.roles,
+    show: p.show,
+    order_policy: p.order_policy,
+    note_policy: p.note_policy,
+    acknowledge_scope: p.acknowledge_scope,
+    acknowledge_scope_keys: p.acknowledge_scope_keys,
   })),
 };
 const ROLE = {
@@ -69,7 +78,10 @@ const TEST = 'type-test';
 const BASE = '/ws/rest/v1/agenticmrs/orderack';
 
 const transport = () => new Error('Failed to fetch');
-const status = (s: number, message?: string) => ({ response: { status: s }, responseBody: message ? { error: { message } } : undefined });
+const status = (s: number, message?: string) => ({
+  response: { status: s },
+  responseBody: message ? { error: { message } } : undefined,
+});
 
 const feature = (over: Partial<OrderAckFeature> = {}): OrderAckFeature => ({
   on: true,
@@ -92,6 +104,7 @@ const wrap = (ui: React.ReactElement, route = '/patient/p1/orders') =>
 beforeEach(() => {
   fetchMock.mockReset();
   configMock.mockReset();
+  resetOrderAckProbeCache();
 });
 
 describe('TASK-0066 config: order.acknowledge is a switch; scope keys in the persona files', () => {
@@ -106,7 +119,13 @@ describe('TASK-0066 config: order.acknowledge is a switch; scope keys in the per
     }
     // clerk = 0 for now (SEC-REVIEW-2026-12-18 R1), scope key kept
     expect(Object.fromEntries(files.map((p) => [p.id, p.show['order.acknowledge']]))).toEqual({
-      doctor: 0, nurse: 1, midlevel: 0, pharmacist: 1, lab_tech: 1, clerk: 0, admin: 1,
+      doctor: 0,
+      nurse: 1,
+      midlevel: 0,
+      pharmacist: 1,
+      lab_tech: 1,
+      clerk: 0,
+      admin: 1,
     });
     expect(files.find((p) => p.id === 'clerk').acknowledge_scope_keys).toEqual(['clerk']);
   });
@@ -132,7 +151,10 @@ describe('TASK-0066 config: order.acknowledge is a switch; scope keys in the per
     expect(buttonVisible(KB_CFG, [ROLE.doctor], 'order.acknowledge')).toBe(false);
     expect(buttonVisible(KB_CFG, [ROLE.clerk], 'order.acknowledge')).toBe(false);
     expect(buttonVisible(KB_CFG, ['Some Other Role'], 'order.acknowledge')).toBe(false);
-    const user = (privileges: Array<string>) => ({ roles: [{ display: ROLE.nurse }], privileges: privileges.map((display) => ({ display })) });
+    const user = (privileges: Array<string>) => ({
+      roles: [{ display: ROLE.nurse }],
+      privileges: privileges.map((display) => ({ display })),
+    });
     expect(buttonAllowed(user(['Get Orders']), 'order.acknowledge')).toBe(false);
     expect(buttonAllowed(user(ACK_PRIVS), 'order.acknowledge')).toBe(true);
   });
@@ -159,15 +181,39 @@ describe('TASK-0066 resource (TASK-0065 contract)', () => {
   it('maps acks (active only, newest first, person name) and pending orders', () => {
     const acks = mapOrderAcks({
       results: [
-        { uuid: 'a1', scope: 'nurse', dateAcknowledged: '2026-12-18T08:00:00.000+0000', acknowledgedBy: { uuid: 'u1', display: 'nurse', person: { display: 'Asha Exmple' } } },
+        {
+          uuid: 'a1',
+          scope: 'nurse',
+          dateAcknowledged: '2026-12-18T08:00:00.000+0000',
+          acknowledgedBy: { uuid: 'u1', display: 'nurse', person: { display: 'Asha Exmple' } },
+        },
         { uuid: 'a2', scope: 'lab', voided: true },
-        { uuid: 'a3', scope: 'pharmacist', dateAcknowledged: '2026-12-18T09:00:00.000+0000', acknowledgedBy: { uuid: 'u2', display: 'pharm' } },
+        {
+          uuid: 'a3',
+          scope: 'pharmacist',
+          dateAcknowledged: '2026-12-18T09:00:00.000+0000',
+          acknowledgedBy: { uuid: 'u2', display: 'pharm' },
+        },
       ],
     });
-    expect(acks.map((a) => [a.uuid, a.byName])).toEqual([['a3', 'pharm'], ['a1', 'Asha Exmple']]);
+    expect(acks.map((a) => [a.uuid, a.byName])).toEqual([
+      ['a3', 'pharm'],
+      ['a1', 'Asha Exmple'],
+    ]);
     expect(
-      mapPendingOrder({ uuid: 'o1', concept: { display: 'Complete blood count' }, patient: { uuid: 'p1', display: '1000EUU - Zzsc Zzscretry' }, orderer: { display: 'Dr Kim - Clinician' } }),
-    ).toMatchObject({ name: 'Complete blood count', patientUuid: 'p1', patientId: '1000EUU', patientName: 'Zzsc Zzscretry', orderer: 'Dr Kim' });
+      mapPendingOrder({
+        uuid: 'o1',
+        concept: { display: 'Complete blood count' },
+        patient: { uuid: 'p1', display: '1000EUU - Zzsc Zzscretry' },
+        orderer: { display: 'Dr Kim - Clinician' },
+      }),
+    ).toMatchObject({
+      name: 'Complete blood count',
+      patientUuid: 'p1',
+      patientId: '1000EUU',
+      patientName: 'Zzsc Zzscretry',
+      orderer: 'Dr Kim',
+    });
   });
 
   it('POST carries order, scope and the client uuid; outcomes per status', async () => {
@@ -190,16 +236,27 @@ describe('TASK-0066 resource (TASK-0065 contract)', () => {
   it('Undo = DELETE /orderack/{uuid}?reason=', async () => {
     fetchMock.mockResolvedValueOnce({ data: null });
     await undoOrderAck('agenticmrs', 'ack-1');
-    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/ack-1?reason=Undone%20by%20the%20acknowledger`, { method: 'DELETE' });
+    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/ack-1?reason=Undone%20by%20the%20acknowledger`, {
+      method: 'DELETE',
+    });
   });
 });
 
 describe('TASK-0066 useOrderAckFeature: hidden on 404 and without the privilege', () => {
   const as = (privileges: Array<string>) => {
-    configMock.mockReturnValue({ buttons: KB_CFG, criticalAck: { path: 'agenticmrs' }, orders: { drugOrderTypeUuid: DRUG, testOrderTypeUuid: TEST } });
+    configMock.mockReturnValue({
+      buttons: KB_CFG,
+      criticalAck: { path: 'agenticmrs' },
+      orders: { drugOrderTypeUuid: DRUG, testOrderTypeUuid: TEST },
+    });
     sessionMock.mockReturnValue({
       authenticated: true,
-      user: { uuid: 'u-n', display: 'nurse', roles: [{ display: ROLE.nurse }], privileges: privileges.map((display) => ({ display })) },
+      user: {
+        uuid: 'u-n',
+        display: 'nurse',
+        roles: [{ display: ROLE.nurse }],
+        privileges: privileges.map((display) => ({ display })),
+      },
     });
   };
   const hook = () =>
@@ -221,7 +278,40 @@ describe('TASK-0066 useOrderAckFeature: hidden on 404 and without the privilege'
     const { result } = hook();
     await waitFor(() => expect(result.current.availability).toBe('missing'));
     expect(result.current.on).toBe(false);
-    expect(fetchMock).toHaveBeenCalledWith(`${BASE}?order=${ORDER_ACK_PROBE_ORDER}&v=default`);
+    expect(fetchMock).toHaveBeenCalledWith(`${BASE}?order=${ORDER_ACK_PROBE_ORDER}&limit=1&v=ref`);
+  });
+
+  it('BUG-0210: the probe is the lightest read (no order, one row, ref)', () => {
+    expect(orderAckProbeUrl('agenticmrs')).toBe(`${BASE}?order=${ORDER_ACK_PROBE_ORDER}&limit=1&v=ref`);
+  });
+
+  it('BUG-0210: a 404 is remembered for the session: the next app load (fresh SWR cache) sends no probe', async () => {
+    as(ACK_PRIVS);
+    fetchMock.mockRejectedValue(status(404));
+    const first = hook();
+    await waitFor(() => expect(first.result.current.availability).toBe('missing'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    first.unmount();
+    fetchMock.mockClear();
+    const again = hook();
+    expect(again.result.current.availability).toBe('missing');
+    expect(again.result.current.on).toBe(false);
+    await act(async () => {});
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem('agenticmrs.orderack.missing:agenticmrs:u-n')).toBe('1');
+  });
+
+  it('BUG-0210: a 5xx / no answer is not remembered (asked again on the next load)', async () => {
+    as(ACK_PRIVS);
+    fetchMock.mockRejectedValue(status(503));
+    const first = hook();
+    await waitFor(() => expect(first.result.current.availability).toBe('unknown'));
+    first.unmount();
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue({ data: { results: [] } });
+    const again = hook();
+    await waitFor(() => expect(again.result.current.on).toBe(true));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('module 1.3.0 (probe 200): on, with the persona keys', async () => {
@@ -234,7 +324,12 @@ describe('TASK-0066 useOrderAckFeature: hidden on 404 and without the privilege'
 });
 
 describe('TASK-0066 OrderAckControl (chart Orders row)', () => {
-  const nurseAck = { uuid: 'a1', scope: 'nurse', dateAcknowledged: '2026-12-18T08:00:00.000+0000', acknowledgedBy: { uuid: 'u2', person: { display: 'Asha Exmple' } } };
+  const nurseAck = {
+    uuid: 'a1',
+    scope: 'nurse',
+    dateAcknowledged: '2026-12-18T08:00:00.000+0000',
+    acknowledgedBy: { uuid: 'u2', person: { display: 'Asha Exmple' } },
+  };
 
   it('shows "Acknowledged by {name} (role) · time"; no button once the scope is acknowledged', async () => {
     fetchMock.mockResolvedValue({ data: { results: [nurseAck] } });
@@ -265,7 +360,11 @@ describe('TASK-0066 OrderAckControl (chart Orders row)', () => {
     expect(post?.[1].body.uuid).toMatch(UUID_V4);
     expect(await screen.findByText('Acknowledged. Saved with your name and the time.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Undo acknowledgement of Ceftriaxone' }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`${BASE}/ack-9?reason=Undone%20by%20the%20acknowledger`, { method: 'DELETE' }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(`${BASE}/ack-9?reason=Undone%20by%20the%20acknowledger`, {
+        method: 'DELETE',
+      }),
+    );
     expect(await screen.findByText('Acknowledgement undone. Ceftriaxone is back on the list.')).toBeInTheDocument();
   });
 
@@ -346,7 +445,10 @@ describe('TASK-0066 Dispense warning (PERSONAS.md §7: warn, never block)', () =
     wrap(<DispenseAckWarning feature={feature({ keys: ['pharmacist'] })} orderUuid="rx1" name="Amoxicillin 500 mg" online />, '/dispensing');
     expect(await screen.findByText('Not verified by a pharmacist yet.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Acknowledge Amoxicillin 500 mg as verified' }));
-    expect(fetchMock.mock.calls.find((c) => c[1]?.method === 'POST')?.[1].body).toMatchObject({ order: 'rx1', scope: 'pharmacist' });
+    expect(fetchMock.mock.calls.find((c) => c[1]?.method === 'POST')?.[1].body).toMatchObject({
+      order: 'rx1',
+      scope: 'pharmacist',
+    });
     await waitFor(() => expect(screen.queryByText('Not verified by a pharmacist yet.')).not.toBeInTheDocument());
   });
 
@@ -359,7 +461,16 @@ describe('TASK-0066 Dispense warning (PERSONAS.md §7: warn, never block)', () =
 
   it('verified: shows who verified, no warning', async () => {
     fetchMock.mockResolvedValue({
-      data: { results: [{ uuid: 'a', scope: 'pharmacist', dateAcknowledged: '2026-12-18T08:00:00.000+0000', acknowledgedBy: { person: { display: 'Ravi Exmple' } } }] },
+      data: {
+        results: [
+          {
+            uuid: 'a',
+            scope: 'pharmacist',
+            dateAcknowledged: '2026-12-18T08:00:00.000+0000',
+            acknowledgedBy: { person: { display: 'Ravi Exmple' } },
+          },
+        ],
+      },
     });
     wrap(<DispenseAckWarning feature={feature({ keys: ['pharmacist'] })} orderUuid="rx1" name="Amoxicillin 500 mg" online />, '/dispensing');
     expect(await screen.findByTestId('dispense-verified')).toHaveTextContent('Acknowledged by Ravi Exmple (pharmacist)');
@@ -370,7 +481,16 @@ describe('TASK-0066 Dispense warning (PERSONAS.md §7: warn, never block)', () =
 describe('TASK-0066 Tasks: Orders to acknowledge', () => {
   const list = (over: Partial<PendingOrders> = {}): PendingOrders => ({
     data: [
-      { uuid: 'o1', name: 'Complete blood count', orderType: 'Test Order', patientUuid: 'p1', patientName: 'Zzsc Zzscretry', patientId: '1000EUU', activated: '2026-12-18T08:00:00.000+0000', urgency: 'STAT' },
+      {
+        uuid: 'o1',
+        name: 'Complete blood count',
+        orderType: 'Test Order',
+        patientUuid: 'p1',
+        patientName: 'Zzsc Zzscretry',
+        patientId: '1000EUU',
+        activated: '2026-12-18T08:00:00.000+0000',
+        urgency: 'STAT',
+      },
     ],
     total: 3,
     error: undefined,
@@ -436,7 +556,11 @@ describe('TASK-0066 Tasks: Orders to acknowledge', () => {
     const onScope = jest.fn();
     const { unmount } = view({ feature: feature({ keys: ['nurse', 'pharmacist', 'lab', 'clerk'] }), onScope });
     const picker = screen.getByRole('group', { name: 'Whose orders to acknowledge' });
-    expect(within(picker).getAllByRole('button').map((b) => b.textContent)).toEqual(['Nurse', 'Pharmacist', 'Lab', 'Front desk']);
+    expect(
+      within(picker)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Nurse', 'Pharmacist', 'Lab', 'Front desk']);
     await user.click(within(picker).getByRole('button', { name: 'Pharmacist' }));
     expect(onScope).toHaveBeenCalledWith('pharmacist');
     unmount();
@@ -448,8 +572,22 @@ describe('TASK-0066 Tasks: Orders to acknowledge', () => {
 describe('TASK-0066 on the screens (chart Orders, Dispensing)', () => {
   const ok = <T,>(data: T) => ({ data, error: undefined, isLoading: false, savedAt: undefined, retry: jest.fn() });
   const orders: Array<OrderItem> = [
-    { uuid: 'o-amox', type: 'Drug Order', name: 'Amoxicillin', orderTypeUuid: DRUG, conceptUuid: 'c-amox', activated: '2026-12-18T08:00:00Z' },
-    { uuid: 'o-cbc', type: 'Test Order', name: 'Complete blood count', orderTypeUuid: TEST, conceptUuid: 't-cbc', activated: '2026-12-18T08:00:00Z' },
+    {
+      uuid: 'o-amox',
+      type: 'Drug Order',
+      name: 'Amoxicillin',
+      orderTypeUuid: DRUG,
+      conceptUuid: 'c-amox',
+      activated: '2026-12-18T08:00:00Z',
+    },
+    {
+      uuid: 'o-cbc',
+      type: 'Test Order',
+      name: 'Complete blood count',
+      orderTypeUuid: TEST,
+      conceptUuid: 't-cbc',
+      activated: '2026-12-18T08:00:00Z',
+    },
   ];
   const ordersView = (ack?: OrderAckFeature) =>
     wrap(
@@ -481,8 +619,16 @@ describe('TASK-0066 on the screens (chart Orders, Dispensing)', () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValue({ data: { results: [] } });
     const rx = {
-      uuid: 'rx1', patientUuid: 'p1', patientName: 'Zzsc Zzscretry', drug: 'Amoxicillin 500 mg', authored: '2026-12-18T08:00:00Z',
-      quantity: { value: 30, unit: 'Capsule' }, status: 'toDispense', dispenses: [], dispensed: 0, raw: {},
+      uuid: 'rx1',
+      patientUuid: 'p1',
+      patientName: 'Zzsc Zzscretry',
+      drug: 'Amoxicillin 500 mg',
+      authored: '2026-12-18T08:00:00Z',
+      quantity: { value: 30, unit: 'Capsule' },
+      status: 'toDispense',
+      dispenses: [],
+      dispensed: 0,
+      raw: {},
     } as unknown as Prescription;
     const loaded = <T,>(data: T) => ({ data, error: undefined, isLoading: false, retry: jest.fn() });
     wrap(

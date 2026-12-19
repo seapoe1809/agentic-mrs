@@ -47,6 +47,8 @@ import { useOnline } from '../hooks/useOnline';
 import { SafetyFlagsProvider } from '../resources/safety-flags.resource';
 
 import { useListScope } from '../resources/scope';
+import { useCosignFeature } from '../components/cosign.component';
+import { CosignTiles } from './cosign-lists.component';
 import { formatWait } from '../utils/format';
 
 type Filter = 'all' | TodayStatus;
@@ -69,13 +71,15 @@ export interface TodayViewProps {
   scopeChips?: React.ReactNode;
   /** "Appointments today" with check-in (W-09, front desk). */
   appointmentsSection?: React.ReactNode;
+  /** TASK-0070: "Awaiting your cosign" / "Sent for cosign" tiles (absent = feature off). */
+  cosignTiles?: React.ReactNode;
 }
 
 /**
  * Today (TASK-0011 screen 2): clinic overview for the shift. Hero = patients today + 7-day bars; KPI tiles
  * (waiting, in consult, to bill, critical results); chips filter today's list; FAB "Find patient".
  */
-export function TodayView({ locationName, visits, queue, history, bills, critical, criticalSource, statusNames, now = new Date(), scopeChips, appointmentsSection }: TodayViewProps) {
+export function TodayView({ locationName, visits, queue, history, bills, critical, criticalSource, statusNames, now = new Date(), scopeChips, appointmentsSection, cosignTiles }: TodayViewProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>('all');
@@ -305,6 +309,8 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
 
       {critIncomplete && critical.page ? <CriticalCheckIncomplete page={critical.page} onRetry={critical.retry} source={criticalSource} /> : null}
 
+      {cosignTiles}
+
       {appointmentsSection}
 
       {model && model.total > 0 ? <ChipFilter<Filter> label={t('filterPatients', 'Filter patients')} options={chips} value={filter} onChange={setFilter} /> : null}
@@ -375,6 +381,7 @@ export default function TodayScreen() {
   const appointments = useAppointmentsOn(new Date(), scope.location, showAppts);
   const checkIn = useCheckIn();
   const online = useOnline();
+  const cosign = useCosignFeature();
   const uuids = [
     ...(visits.data ?? []).map((v) => v.patient.uuid),
     ...(queue.data ?? []).map((q) => q.patient.uuid),
@@ -401,6 +408,7 @@ export default function TodayScreen() {
       criticalSource={critical.source}
       statusNames={config.queueStatus}
       scopeChips={<ScopeChips scope={scope.scope} onChange={scope.setScope} canScope={scope.canScope} locationName={sessionLoc?.display} />}
+      cosignTiles={<CosignTiles feature={cosign} />}
     />
     </SafetyFlagsProvider>
   );

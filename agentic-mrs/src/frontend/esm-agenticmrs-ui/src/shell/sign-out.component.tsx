@@ -13,6 +13,7 @@ import { clearRecentPatients } from '../resources/patients.resource';
 import { resetListScope } from '../resources/scope';
 import { uiStore } from '../assistant/assistant-store';
 import { setDesktopOptOut } from './phone-redirect';
+import { clearSessionSupervisor } from '../resources/supervisor-session';
 
 /** Sign out: wipe what this phone holds in memory (recent patients, assistant conversation), then O3 logout. */
 export function signOut() {
@@ -20,6 +21,7 @@ export function signOut() {
   resetListScope();
   uiStore.reset();
   setDesktopOptOut(false);
+  clearSessionSupervisor(); // TASK-0071
   window.location.assign(`${window.getOpenmrsSpaBase()}logout`);
 }
 

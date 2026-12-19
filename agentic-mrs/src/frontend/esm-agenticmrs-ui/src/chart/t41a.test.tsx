@@ -27,9 +27,10 @@ import { VisitDiagnosesField, problemListAdditions, type VisitDiagnosis } from '
 import { buildRecordCaption, mapAttachments, parseRecordCaption } from '../resources/attachments.resource';
 import { RecordsView } from './records.component';
 import { buildMedReviewPayload, mapLatestReview, mapReviewMedicines, supplyEstimate } from '../resources/med-review.resource';
-import { MedReviewSheet, reviewStampText } from './med-review-sheet.component';
+import { MedReviewSheet } from './med-review-sheet.component';
+import { reviewStampText } from './med-review-strip.component';
 import { mapVisitSummary, patientLines, visitSummaryHtml, useSummaryWords } from './visit-summary.component';
-import { parseSbarText, sbarHasContent, sbarNoteText } from '../resources/clinical-note.resource';
+import { sbarHasContent, sbarNoteText } from '../resources/clinical-note.resource';
 import { ok } from '../design-gallery/fixtures';
 import { renderInApp } from '../test-utils/render';
 import { renderHook } from '@testing-library/react';
@@ -432,7 +433,7 @@ describe('#8 visit summary', () => {
 });
 
 describe('#16 hand-over (SBAR)', () => {
-  it('four headings, ticked facts under Assessment / Recommendation, parse back', () => {
+  it('four headings, ticked facts under Assessment / Recommendation', () => {
     expect(sbarHasContent({})).toBe(false);
     const text = sbarNoteText(
       { situation: 'Febrile, HR 118', background: 'T2DM', assessment: 'Possible sepsis', recommendation: 'Review in 1 h' },
@@ -441,12 +442,5 @@ describe('#16 hand-over (SBAR)', () => {
     expect(text).toBe(
       ['Hand-over (SBAR)', 'Situation: Febrile, HR 118', 'Background: T2DM', 'Assessment: Possible sepsis', '- HR 118 (high)', 'Recommendation: Review in 1 h', '- CBC ordered'].join('\n'),
     );
-    expect(parseSbarText(text)).toEqual({
-      situation: 'Febrile, HR 118',
-      background: 'T2DM',
-      assessment: 'Possible sepsis\n- HR 118 (high)',
-      recommendation: 'Review in 1 h\n- CBC ordered',
-    });
-    expect(parseSbarText('Plain note')).toBeNull();
   });
 });

@@ -30,6 +30,9 @@ export const FHIR = `${BASE}/ws/fhir2/R4`;
 /** Reference-distro Outpatient Clinic (same default as docker/seed/seed_workflow.py SEED_LOCATION). */
 export const LOCATION = process.env.SEED_LOCATION ?? '44c3efb0-2583-4c80-a79e-1f756a03c0a1';
 export const ARTIFACTS = path.join(__dirname, 'artifacts');
+/** Run folder of the maintained specs (persona-*, perf-cls, sheets-nav, load-order, retries-*, signin-again, writes,
+ * uploads): artifacts/$E2E_RUN, default `latest`. Set E2E_RUN=ut-verify27 (etc.) to keep a round's evidence apart. */
+export const RUN_OUT = path.join(ARTIFACTS, process.env.E2E_RUN || 'latest');
 
 // SEC[P2|SECRETS|SEC-0185]: dev default admin credentials for test data lookups/cleanup (dev server only); CI must inject them from a secret store
 const ADMIN_USER = process.env.AGENTICMRS_USER ?? 'admin';

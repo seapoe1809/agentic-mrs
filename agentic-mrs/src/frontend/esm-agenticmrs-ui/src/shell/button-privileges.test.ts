@@ -19,8 +19,9 @@ import { useSession } from '../utils/server-text';
 import effectiveV6 from '../../../../../docker/initializer/roles-tools/effective-v6-nopending.json';
 import writePaths from '../../../../../docker/initializer/roles-tools/write-path-privileges.json';
 import expectations from '../../../../../docker/initializer/roles-tools/persona-expectations-v6.json';
-// TASK-0057 roles: only the Cashier role (empty in live, kept for the billing-only check)
-import effective from '../../../../../docker/initializer/roles-tools/effective.json';
+// TASK-0057 roles: only the Cashier role (empty in live, kept for the billing-only check). TASK-0068: the file moved
+// to roles-tools/archive/ (superseded generator output, kept as cited evidence).
+import effective from '../../../../../docker/initializer/roles-tools/archive/effective.json';
 
 jest.mock('../utils/server-text', () => ({ ...jest.requireActual('../utils/server-text'), useSession: jest.fn() }));
 

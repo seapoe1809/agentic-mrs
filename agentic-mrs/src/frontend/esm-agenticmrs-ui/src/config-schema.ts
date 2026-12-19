@@ -285,12 +285,6 @@ export const configSchema = {
     _description:
       'Medication concept UUIDs sorted first (anticoagulants, insulin ...). Clinical config: needs clinical sign-off; empty by default.',
   },
-  summaryPrimaryAction: {
-    _type: Type.String,
-    _default: 'vitals',
-    _description:
-      'Deprecated, ignored (TASK-0013): the summary now has the patient bottom bar (Summary · Vitals · Assistant · Notes · Bill). Kept so existing configs still validate.',
-  },
   chartBasePath: {
     _type: Type.String,
     _default: '${openmrsSpaBase}/patient/${patientUuid}/chart',
@@ -587,128 +581,6 @@ export const configSchema = {
       'Stock O3 patient chart dashboard paths (patient-chart-dashboard-slot meta.path), appended to chartBasePath for "This patient" links in the menu.',
   },
   navigation: {
-    desktopLinks: {
-      _type: Type.Array,
-      _elements: {
-        _type: Type.Object,
-        _properties: {
-          id: { _type: Type.String },
-          label: { _type: Type.String },
-          path: { _type: Type.String },
-          group: { _type: Type.String },
-          module: { _type: Type.String },
-        },
-      },
-      _default: [
-        {
-          id: 'appointments',
-          label: 'Appointments',
-          path: '${openmrsSpaBase}/home/appointments',
-          group: 'clinic',
-          module: '@openmrs/esm-appointments-app',
-        },
-        {
-          id: 'service-queues',
-          label: 'Service queues',
-          path: '${openmrsSpaBase}/home/service-queues',
-          group: 'clinic',
-          module: '@openmrs/esm-service-queues-app',
-        },
-        {
-          id: 'patient-registration',
-          label: 'Patient registration',
-          path: '${openmrsSpaBase}/patient-registration',
-          group: 'clinic',
-          module: '@openmrs/esm-patient-registration-app',
-        },
-        {
-          id: 'billing',
-          label: 'Billing',
-          path: '${openmrsSpaBase}/home/billing',
-          group: 'clinic',
-          module: '@openmrs/esm-billing-app',
-        },
-        {
-          id: 'laboratory',
-          label: 'Laboratory',
-          path: '${openmrsSpaBase}/home/laboratory',
-          group: 'clinic',
-          module: '@openmrs/esm-laboratory-app',
-        },
-        {
-          id: 'dispensing',
-          label: 'Dispensing',
-          path: '${openmrsSpaBase}/dispensing',
-          group: 'clinic',
-          module: '@openmrs/esm-dispensing-app',
-        },
-        {
-          id: 'ward',
-          label: 'Wards',
-          path: '${openmrsSpaBase}/home/ward',
-          group: 'clinic',
-          module: '@openmrs/esm-ward-app',
-        },
-        {
-          id: 'stock',
-          label: 'Stock',
-          path: '${openmrsSpaBase}/stock-management',
-          group: 'clinic',
-          module: '@openmrs/esm-stock-management-app',
-        },
-        {
-          id: 'bed-management',
-          label: 'Bed management',
-          path: '${openmrsSpaBase}/bed-management',
-          group: 'clinic',
-          module: '@openmrs/esm-bed-management-app',
-        },
-        {
-          id: 'patient-lists',
-          label: 'Patient lists',
-          path: '${openmrsSpaBase}/home/patient-lists',
-          group: 'clinic',
-          module: '@openmrs/esm-patient-list-management-app',
-        },
-        {
-          id: 'forms',
-          label: 'Forms (data entry)',
-          path: '${openmrsSpaBase}/forms',
-          group: 'clinic',
-          module: '@openmrs/esm-fast-data-entry-app',
-        },
-        {
-          id: 'home',
-          label: 'Home (desktop)',
-          path: '${openmrsSpaBase}/home',
-          group: 'system',
-          module: '@openmrs/esm-home-app',
-        },
-        {
-          id: 'reports',
-          label: 'Reports',
-          path: '${openmrsSpaBase}/reports',
-          group: 'system',
-          module: '@openmrs/esm-reports-app',
-        },
-        {
-          id: 'system-administration',
-          label: 'System administration',
-          path: '${openmrsSpaBase}/system-administration',
-          group: 'system',
-          module: '@openmrs/esm-system-admin-app',
-        },
-        {
-          id: 'implementer-tools',
-          label: 'Implementer tools',
-          path: '${openmrsSpaBase}/home',
-          group: 'system',
-          module: '@openmrs/esm-implementer-tools-app',
-        },
-      ],
-      _description:
-        'Stock O3 apps in the top-left menu (group "clinic" or "system"). Hidden when `module` is not in the running routes.registry.json; home dashboards found in the registry (homepage-dashboard-slot) are added automatically. Opening one turns the phone redirect off for the tab ("full desktop view").',
-    },
     showDesignGallery: {
       _type: Type.Boolean,
       _default: false,
@@ -1050,14 +922,6 @@ export interface VitalsConceptConfig {
   bmi: string;
 }
 
-export interface DesktopLinkConfig {
-  id: string;
-  label: string;
-  path: string;
-  group: 'clinic' | 'system' | string;
-  module?: string;
-}
-
 /** L-12 limited-mode entry (config access.limitedEntries). */
 export interface AccessEntry {
   key: string;
@@ -1123,7 +987,6 @@ export interface AgenticConfig {
     valueSets?: Partial<{ pauseReason: string; closeReason: string; substitutionType: string; substitutionReason: string }>;
   };
   highAlertMedicationConceptUuids: Array<string>;
-  summaryPrimaryAction: 'vitals' | 'checkout';
   chartBasePath: string;
   billing: {
     keyValues: Record<string, string>;
@@ -1179,7 +1042,7 @@ export interface AgenticConfig {
     groupsSetUuid?: string;
   };
   chartDashboards: Record<'summary' | 'allergies' | 'medications' | 'results' | 'visits', string>;
-  navigation: { desktopLinks: Array<DesktopLinkConfig>; showDesignGallery: boolean };
+  navigation: { showDesignGallery: boolean };
   notesAi?: { maxDictationSeconds: number; attachmentMaxMb: number; attachmentTypes: Array<string>; photoUploadMaxMb?: number; photoUploadMaxPx?: number };
   assistant: {
     enabled: boolean;

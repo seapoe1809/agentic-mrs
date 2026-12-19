@@ -785,3 +785,17 @@ Owner (2026-12-16, in session): admin keeps access to everything clinical and fr
 - Clerk gets **Get Observations** (owner's clerk.json `baseline_read` asks for it; fixes BUG-0228 note save / Records upload 500 / patient photo). Clerk still gets no core Get Orders (SEC-REVIEW-2026-12-18 R1), so clerk `instructions.open` stays hidden (BUG-0226).
 - Until cycle 4 (cosign) exists, personas with `order_policy.sign = cosign` (nurse, pharmacist) get no order entry points on the phone (BUG-0225: they reached "Review and sign" with no Sign button). v6 therefore **removes Add Orders from nurse and pharmacist now**, so SEC-1354 closes early. Pharmacist pause/close keep working through Edit Orders.
 - Family link "Add as a person" is hidden without **Add People** (BUG-0223); clinicians are not given Add People.
+
+## 2026-12-19 · TASK-0067 · humanizer judgement calls (owner may change)
+- Clerk `record.delete` stays **0**: deleting a record voids its obs (DELETE /attachment needs Edit Observations). The server can't limit that to the clerk's own uploads, and Edit Observations would let the front desk change any clinical obs. Mis-scans are removed by a clinician or the admin. To change it: set 1 in clerk.json and grant Edit Observations.
+- Pharmacist New order with one allowed tab shows **no tab row**. A `?kind=lab` / referral link, an assistant test draft or a lab "Order again" falls back to Medicines. An existing order of another type says "This type of order is not available for your role. Nothing was copied." The summary's "Order a test" is hidden for personas without the `lab` type.
+- `baseline_read` is the same for every persona: the TASK-0067 §1 clinical reads plus the metadata reads in button-privileges.ts / the v6 "Uses Patient Summary" role (visit / encounter / program / order metadata, Get Diagnoses, Get Notes, Get Forms, Get Queue Rooms, View Appointment Services, View Metadata Via Mapping).
+
+## 2026-12-19 · TASK-0070 · humanizer judgement calls, cosign phone side (owner may change)
+- **Admin `order.submitForCosign` = 1** (the caller listed admin as cosign + inbox only). The owner's 2026-12-04 rule "admin: every switch 1" and TASK-0070 "admin both" win. No visible effect: Send for cosign only appears for a sign = cosign persona, and the admin signs directly.
+- **Rows are 48 px**, not the 44 px asked: ADR 0008 (≥ 48) is binding and also meets 44.
+- **Mid-level cosigns** (switches 1, `can_cosign_for` ["nurse"]): the server lists every eligible holder of Cosign Orders + Add Orders, and roles v8 gives mid-level Cosign Orders.
+- **Cosigner second line = "{role} · {provider id}"**: the server has no team / location for a cosigner yet (handoff to schema). The id tells two people with the same name apart.
+- **Admin override list**: the server has no "all pending" list, so the admin reaches other doctors' requests from the patient's chart Orders ("Awaiting cosign" section). `/cosign` shows only the admin's own and says so.
+- **The nurse has no menu item** (`nav.cosignInbox` = 0 for the nurse, as asked): "Sent for cosign" sits on Tasks, with a top alert and a Today tile while one is returned.
+- **Cosign is one tap** on the request screen (like Sign order, after the lines, note and allergy alert are shown); no confirm sheet. Return needs a reason (3+ letters); Withdraw's reason is optional.
