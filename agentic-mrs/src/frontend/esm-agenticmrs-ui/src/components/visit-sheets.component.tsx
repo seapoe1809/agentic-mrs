@@ -351,20 +351,35 @@ export function EndVisitSheet({
         {items.map((i) => (
           <li key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minHeight: 48 }} data-testid={`finish-${i.id}`}>
             <span style={{ flex: '1 1 8rem', minWidth: 0, fontWeight: 600 }}>{i.label}</span>
-            {i.done === undefined ? (
-              <span className={kitStyles.small}>{checklist.error || appointments.error ? t('finishNotChecked', 'Not checked') : t('finishChecking', 'Checking…')}</span>
-            ) : i.done ? (
-              <AlertBadge level="success">{i.doneText || t('finishSaved', 'Saved')}</AlertBadge>
-            ) : (
-              <>
+            {/* BUG-0161 (2026-12-18e): the answer sits in one cell with a hidden copy of the widest answer ("Not yet" +
+                its action), so the row has its final width and line count while "Checking…": a row that wraps at
+                360 px / 200 % text wraps from the first frame and does not move the rows under it when it answers. */}
+            <span style={{ display: 'inline-grid', maxWidth: '100%' }} data-testid={`finish-${i.id}-status`}>
+              <span style={finishCell} aria-hidden="true" data-testid={`finish-${i.id}-reserve`}>
                 <AlertBadge level="neutral">{t('finishNotYet', 'Not yet')}</AlertBadge>
                 {i.path ? (
-                  <Button variant="ghost" size="sm" onClick={() => go(i.path!)} aria-label={`${i.action}: ${i.label}`}>
+                  <Button variant="ghost" size="sm" tabIndex={-1}>
                     {i.action}
                   </Button>
                 ) : null}
-              </>
-            )}
+              </span>
+              <span style={{ ...finishCell, visibility: 'visible' }}>
+                {i.done === undefined ? (
+                  <span className={kitStyles.small}>{checklist.error || appointments.error ? t('finishNotChecked', 'Not checked') : t('finishChecking', 'Checking…')}</span>
+                ) : i.done ? (
+                  <AlertBadge level="success">{i.doneText || t('finishSaved', 'Saved')}</AlertBadge>
+                ) : (
+                  <>
+                    <AlertBadge level="neutral">{t('finishNotYet', 'Not yet')}</AlertBadge>
+                    {i.path ? (
+                      <Button variant="ghost" size="sm" onClick={() => go(i.path!)} aria-label={`${i.action}: ${i.label}`}>
+                        {i.action}
+                      </Button>
+                    ) : null}
+                  </>
+                )}
+              </span>
+            </span>
           </li>
         ))}
       </ul>
@@ -388,6 +403,17 @@ export function EndVisitSheet({
     </Sheet>
   );
 }
+
+/** BUG-0161 (2026-12-18e): one answer cell of a Finish visit row (the hidden reserve and the shown answer share it). */
+const finishCell: React.CSSProperties = {
+  gridArea: '1 / 1',
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 8,
+  minWidth: 0,
+  visibility: 'hidden',
+};
 
 /**
  * BUG-0161: the line under the Finish visit checklist. Its space is there from the first frame: both texts sit in the

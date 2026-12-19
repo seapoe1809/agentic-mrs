@@ -291,8 +291,10 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
           // nothing that stays on screen moves)
           key={held.current ? (arrived.current ? 'arrived' : 'waiting') : 'body'}
           ref={bodyRef}
-          className={classNames(styles.stack, { [styles.sheetBody]: full })}
-          {...(full ? { role: 'region', 'aria-labelledby': titleId, tabIndex: 0 } : {})}
+          // BUG-0200: a held sheet's body scrolls on its own too (between the title and the docked footer)
+          className={classNames(styles.stack, { [styles.sheetBody]: full || held.current })}
+          data-scroll-body={full || held.current ? 'true' : undefined}
+          {...(full || held.current ? { role: 'region', 'aria-labelledby': titleId, tabIndex: 0 } : {})}
           {...(placeholder ? { 'aria-busy': true } : {})}
         >
           {children}
@@ -301,7 +303,12 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
           full ? (
             <div className={styles.sheetDock}>{footer}</div>
           ) : (
-            <div className={styles.grid2} style={{ marginTop: 16 }}>
+            // BUG-0200: in a held sheet the footer is the last flex child, docked under the scrolling body
+            <div
+              className={classNames(styles.grid2, { [styles.sheetHeldFoot]: held.current })}
+              style={held.current ? undefined : { marginTop: 16 }}
+              data-sheet-foot="true"
+            >
               {footer}
             </div>
           )

@@ -1015,20 +1015,33 @@
 // one height for that opening: its top (title) and its footer (Cancel / primary, thumb zone) never move when the
 // options land; the body fills the space between them and a longer body scrolls inside the sheet, as it does at
 // max-height. rem: grows with the text size (200 % text), never beyond the usual 86dvh.
+// BUG-0200 (2026-12-18e): the body is the scroller (it also gets `.sheetBody`: a focusable named region, BUG-0052).
+// It fills the space and may shrink below its content (`min-height: 0`), so a body taller than the held height scrolls
+// between the title and the footer instead of pushing the footer below the sheet. The sheet itself no longer scrolls,
+// so the footer and the sheet's bottom padding (thumb zone) are always on screen.
 .sheetHeld {
   height: min(86vh, 37.5rem);
   height: min(86dvh, 37.5rem);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 
   > * {
     flex-shrink: 0;
   }
 
   > .stack {
-    flex: 1 0 auto;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
     align-content: start;
   }
+}
+// BUG-0200: the held sheet's footer (Cancel / primary), the last flex child: never shrinks, never scrolls away.
+// 4px + the body's 12px bottom padding = the 16px gap a natural-height sheet has above its footer.
+.sheetHeldFoot {
+  flex: 0 0 auto;
+  margin-top: 4px;
 }
 .sheetDock {
   margin: 0 calc(var(--gutter) * -1);

@@ -18,27 +18,27 @@ The baton between runs. Every run (human session or the 3-day cron, `harness/cro
 ---
 
 ## Status
-Phase 1, mobile clinical MVP; persona-based build (TASK-0061). Last run: 2026-12-18 (interactive #13, orchestrator). **Live:** phone bundle `8c66a8652e95` (persona cycle 1 + queue admin + speed fixes), 7 personas served from `knowledgebase/ui/*.json`, episodes omod **1.2.1** (1.3.0 built, not deployed), roles = **pre-TASK-0057 (wide, SEC-1270/1271 P1)**, gateway HTTP/2 on :8443. Rollback copies: `docker/data/backups/ui-dist-*-20261218-*.tar.gz` + `agenticmrs-config-*.json`; DB backups pre-task0063, pre-bug0172.
+Phase 1, mobile clinical MVP; persona-based build (TASK-0061). Last run: 2026-12-18 (interactive #13, orchestrator). **Live:** phone bundle `520fbee8b1bd` (persona cycle 1 + queue admin + speed fixes + held-sheet scroll; cycle 3 ack UI included but hidden: module 1.2.1 → 404), 7 personas served from `knowledgebase/ui/*.json`, episodes omod **1.2.1** (1.3.0 built, not deployed), roles = **pre-TASK-0057 (wide, SEC-1270/1271 P1)**, gateway HTTP/2 on :8443. Rollback copies: `docker/data/backups/ui-dist-*-20261218-*.tar.gz` + `agenticmrs-config-*.json`; DB backups pre-task0063, pre-bug0172.
 - **Persona logins (TASK-0063):** username = persona id (doctor, nurse, midlevel, pharmacist, lab_tech, clerk, super_admin), same password as persona-* (untracked `tests/e2e/.personas.local`); `make seed-personas`, check `tests/e2e/personas/verify_logins.py`.
-- **Checks:** `make gates` 7 pass / 4 skip / 0 fail. UI jest **1669/1669** (132 suites), tsc clean. kb-check 71 py tests. Episodes mvn 115/115 (1.3.0). VERIFY23 (live): persona matrix 0 mismatches ×7, axe 0 serious on 212 scans, :80 allergies 2.45 s, :8443 vitals 2.7 s.
+- **Checks:** `make gates` 7 pass / 4 skip / 0 fail. UI jest **1675/1675** (133 suites), tsc clean. kb-check 71 py tests. Episodes mvn 115/115 (1.3.0). VERIFY24 (live): persona matrix 0 mismatches ×7, order.acknowledge hidden by server, axe 0 serious on 212 scans, :80 allergies 2.45 s, :8443 vitals 2.7 s.
 - **Never run plain `make kb-sync` / `make gates` during a live ui-tester run:** they rewrite the bind-mounted frontend config; use `KB_SYNC_OUT=<scratch>`.
 - **Published:** public repo https://github.com/seapoe1809/agentic-mrs. All work since 2026-12-07 is unpublished until the owner says "push".
 - **Owner rules:** never wait on owner answers (research/best guess, log in DEFERRED); chart first, phone first; tag security only until prod; **max 7 agents in parallel** (rule 7).
 - **Tooling:** node via `docker run ... node:20-bookworm-slim` (repo mounted at its own path, `--user 1000:1000 --env HOME=/tmp --env TZ=UTC`); Playwright via `mcr.microsoft.com/playwright:v1.49.1-jammy --network host`. **Each ui-tester lane uses its own `--output` dir and a reserved BUG-number range** (worked today: 0110-0119, 0120-0129, 0130-0139, 0140-0149, 0150-0159). **Subagents must run in the foreground** (background subagents can't get Bash approvals; the first deploy attempt and the first mvn run failed that way). Use one simple command per Bash call; host `curl` needs approval, so use `docker exec agenticmrs-gateway-1 curl ...`. Role assignment over REST must use role **uuids** (names return 200 but store nothing). Frontend deploy: `npm run build` in the node container, then `docker compose --project-directory docker -f src/distro/docker-compose.yml -f docker/compose.agenticmrs.yml up -d --force-recreate --no-deps frontend`.
 
 ## Today: 2026-12-18 (achieved)
-- [x] Bug rounds deployed + live-verified (VERIFY20/22/23): BUG-0106, 0123, 0124, 0131, 0140, 0141, 0142, 0150, 0160, 0170-0173, 0190, 0191 closed. Open: BUG-0161 (Add to queue early tap CLS 0.011-0.015 on :80), BUG-0200 (held sheet footer pushed off screen, S3).
+- [x] Bug rounds deployed + live-verified (VERIFY20/22/23): BUG-0106, 0123, 0124, 0131, 0140, 0141, 0142, 0150, 0160, 0170-0173, 0190, 0191 closed. BUG-0161 + BUG-0200 closed (VERIFY24). Open: BUG-0210 (S4, super_admin 404 probe logs a console error).
 - [x] TASK-0059 admin Manage queues (add/edit/retire; per-switch `default: 0` keeps it admin-only), live + verified.
 - [x] TASK-0060 full button catalogue (`knowledgebase/ui/buttons.json` v2: switches / catalogue / nav; `docs/design/button-catalogue.md` generated).
 - [x] Persona cycle 1 (TASK-0061 index): TASK-0062 persona files loaded by kb-sync + policies on the phone + referral.save switch + RoleGate; TASK-0063 persona logins on native roles. Live, VERIFY21-23 pass.
 - [~] Cycle 2 TASK-0064 roles v4 draft + dry run (7/7 both variants; security GO-WITH-CHANGES, R1-R4 applied). **Not applied: owner go needed.**
 - [~] Cycle 3 TASK-0065 order-ack backend (module 1.3.0, mvn 115/115) + TASK-0066 phone side (jest green). Built, not deployed; hidden until 1.3.0 + cycle 2 roles.
-- [x] Distro screenshots refreshed (2026-12-18 + 4 persona shots); distro packaged this run.
+- [x] Distro screenshots refreshed (2026-12-18 + 4 persona shots); distro packaged, committed and pushed to seapoe1809/agentic-mrs this run (owner OK 2026-12-18).
 
 ## Next run (proposed 2026-12-18)
 1. **Apply cycle 2 roles** (TASK-0064 runbook, `-nopending` variant until 1.3.0): backup → apply → verify → ui-tester persona run incl. pharmacist dispense journeys → keep / roll back.
 2. **Deploy cycle 3** (episodes 1.3.0 per TASK-0065 deploy steps, kb-sync, frontend), switch to the full v4 variant, ui-tester order-ack persona run; security review SEC-1370..1372 / 1380 / 1381.
-3. **BUG-0200 + BUG-0161** (held sheet scroll body; Add to queue skeleton), then cycle 4 design (pending orders + cosign: schema + security; clinical logic = owner approval).
+3. **BUG-0210** (probe module version before /orderack), then cycle 4 design (pending orders + cosign: schema + security; clinical logic = owner approval).
 
 ## Sign-off
 - Item 1: pending (owner: roles/privileges; accept SEC-1352/1353/1354 for dev)
