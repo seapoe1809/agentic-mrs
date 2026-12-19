@@ -130,7 +130,7 @@ export function SettingsView({ settings, onChoose, onRefresh }: SettingsViewProp
     <AppShell title={t('settings', 'Settings')} back={{ label: t('tabMore', 'More'), to: -1, fallback: '/more' }}>
       <Section title={t('assistantEngine', 'Assistant engine')}>
         {settings.error ? (
-          <SectionError message={t('engineLoadFailed', "Assistant settings didn't load. Try again.")} onRetry={settings.retry} />
+          <SectionError message={t('engineLoadFailed', "Assistant settings didn't load. Try again.")} onRetry={settings.retry} error={settings.error} />
         ) : !s ? (
           <SkeletonList rows={3} label={t('loadingEngines', 'Loading assistant engines')} />
         ) : (

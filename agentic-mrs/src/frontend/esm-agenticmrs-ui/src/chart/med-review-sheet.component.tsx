@@ -195,7 +195,7 @@ export function MedReviewSheet({
           ]}
         />
         {medicines.error ? (
-          <SectionError message={t('medicinesFailed', "Medicines didn't load. Try again.")} onRetry={medicines.retry} />
+          <SectionError message={t('medicinesFailed', "Medicines didn't load. Try again.")} onRetry={medicines.retry} error={medicines.error} />
         ) : !medicines.data ? (
           <SkeletonList rows={2} label={t('loadingMedicines', 'Loading medicines')} />
         ) : !meds.length ? (

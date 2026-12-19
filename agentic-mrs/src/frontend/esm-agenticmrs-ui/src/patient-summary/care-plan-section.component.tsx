@@ -91,7 +91,7 @@ function Lines<T>({
   more?: React.ReactNode;
 }) {
   if (result.error && !result.data) {
-    return <SectionError message={failed} onRetry={result.retry} />;
+    return <SectionError message={failed} onRetry={result.retry} error={result.error} />;
   }
   if (!result.data) {
     return <Skeleton height={14} />;
@@ -129,7 +129,7 @@ export function CarePlanSectionView(p: CarePlanSectionViewProps) {
   const team = p.careTeam?.data;
   const teamState = (pick: (c: CareTeam) => React.ReactNode) =>
     p.careTeam?.error && !team ? (
-      <SectionError message={t('careTeamFailed', "Care team didn't load. Try again.")} onRetry={p.careTeam.retry} />
+      <SectionError message={t('careTeamFailed', "Care team didn't load. Try again.")} onRetry={p.careTeam.retry} error={p.careTeam.error} />
     ) : !team ? (
       <Skeleton height={14} />
     ) : (
@@ -390,7 +390,7 @@ export function AddCarePlanSheet({
     >
       <div className={styles.formGrid}>
         {types.error && !types.data ? (
-          <SectionError message={t('carePlanTypesFailed', "Care plan types didn't load. Try again.")} onRetry={types.retry} />
+          <SectionError message={t('carePlanTypesFailed', "Care plan types didn't load. Try again.")} onRetry={types.retry} error={types.error} />
         ) : !types.data ? (
           <SkeletonList rows={2} label={t('loadingCarePlanTypes', 'Loading care plan types')} />
         ) : !types.data.length ? (
@@ -651,7 +651,8 @@ export function CareRoleSheet({
           </p>
           <NewPersonFields value={person} onChange={setPerson} problems={problems} showProblems={touched} disabled={saving || Boolean(created)} />
           {newName ? <p>{t('newPersonWillBeSaved', '{{name}} will be added as a person and saved as {{role}}.', { name: newName, role: roleWord })}</p> : null}
-          {created ? <Alert level="warning" role="status" title={t('personAddedNotLinked', '{{name}} was added but not linked yet. Tap Add and save again.', { name: created.name })} /> : null}
+          {/* BUG-0220: only once the link step really failed, never while it is still saving */}
+          {created && !saving ? <Alert level="warning" role="status" title={t('personAddedNotLinked', '{{name}} was added but not linked yet. Tap Add and save again.', { name: created.name })} /> : null}
           {!online ? <p className={kitStyles.small}>{t('offlineSave', 'Offline. Connect to save.')}</p> : null}
           {state === 'failed' ? <Alert level="critical" role="alert" title={t('notSavedTryAgain', 'Not saved. The server did not respond. Try again.')} /> : null}
           {state === 'conflict' ? <Alert level="critical" role="alert" title={t('saveConflict', 'Not saved. The server could not confirm this save, so it was not sent again. Check the chart, then tap Save to try once more.')} /> : null}
@@ -662,7 +663,7 @@ export function CareRoleSheet({
         {current ? <p className={kitStyles.small}>{t('currentlyName', 'Now: {{name}}. Saving replaces it.', { name: current })}</p> : null}
         <Field label={t('searchByName', 'Search by name')} type="search" autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} hint={hint} disabled={saving} />
         {query.trim().length < 2 ? null : results.error ? (
-          <SectionError message={t('searchFailed', "Search didn't work. Check your connection and try again.")} onRetry={results.retry} />
+          <SectionError message={t('searchFailed', "Search didn't work. Check your connection and try again.")} onRetry={results.retry} error={results.error} />
         ) : !results.data ? (
           <SkeletonList rows={2} label={t('searching', 'Searching…')} />
         ) : !results.data.length ? (

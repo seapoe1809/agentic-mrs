@@ -1,0 +1,29 @@
+pending privileges not on the server yet: ['AgenticMRS: Acknowledge Orders']
+login        roles after                              before after  buttons  result
+doctor       Organizational: Doctor                      307    96  43/43    OK
+   write paths held: 51/51
+nurse        Organizational: Nurse                       307    84  29/30+1P OK
+   EXCEPTION ['Add Orders'] (cycle 4: remove with Send for cosign, SEC-1354)
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 34/35
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+midlevel     Organizational: Mid-level Provider          307    96  43/43    OK
+   write paths held: 51/51
+pharmacist   Organizational: Pharmacist                  311    73  16/17+1P OK
+   EXCEPTION ['Add Orders'] (cycle 4: remove with Send for cosign, SEC-1354)
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 24/25
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+lab_tech     Organizational: Lab Technician              305    71   7/8 +1P OK
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 11/12
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+clerk        Organizational: Registration Clerk          306    47  19/19    OK
+   write paths held: 20/21
+   KNOWN WRITE record.add -> ATTACHMENT_LIST missing [['Get Observations']]: Get Observations / View Attachments list read for the clerk = parked owner decision BUG-0113 (clerk clinical reads, minimum necessary); reported as KNOWN, not FAIL
+   INFO persona baseline_read not held: ['Get Observations', 'Get Orders', 'Get Allergies', 'Get Conditions', 'Get Patient Programs']
+super_admin  System Developer, Organizational: System Administrator    306   306  64/64    OK (superuser: System Developer holds every privilege)
+RESULT OK

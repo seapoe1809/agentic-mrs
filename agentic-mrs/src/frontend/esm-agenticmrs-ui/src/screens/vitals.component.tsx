@@ -1097,7 +1097,7 @@ export function VitalsView(props: VitalsViewProps) {
     ) : null;
     if (m.error) {
       return (
-        <SectionError message={t('customMetricsFailed', "Custom metrics didn't load. Try again.")} onRetry={m.retry} />
+        <SectionError message={t('customMetricsFailed', "Custom metrics didn't load. Try again.")} onRetry={m.retry} error={m.error} />
       );
     }
     if (!m.data) {
@@ -1279,7 +1279,7 @@ export function VitalsView(props: VitalsViewProps) {
         <SectionError
           blocking
           message={t('vitalsFormFailed', "Vitals form didn't load. Try again.")}
-          onRetry={ranges.retry}
+          onRetry={ranges.retry} error={ranges.error}
         />
       ) : (
         groups.map(renderGroup)

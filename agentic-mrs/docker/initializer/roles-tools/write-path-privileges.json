@@ -1,0 +1,1136 @@
+{
+ "_comment": "TASK-0064 v5 (+ v6 2026-12-19: REST-response reads, program attributes, emrapi ADT config): privileges the SERVER checks on each phone write path, read from the deployed omods / core jar with javap (scratch copies, read only, 2026-12-19). 'requires' = every group must be held; a group is a list of alternatives (any one). Checked per persona login by dryrun_v4.py (WRITE check) against session privileges + the implicit Authenticated role. Only traced checks are listed; REST-conversion reads not traced here are covered by the live smoke (smoke_v5.py). MPL 2.0 + Healthcare Disclaimer (LICENSE). Copyright (C) AgenticMRS contributors.",
+ "stack": {
+  "core": "openmrs-api 2.9.0-SNAPSHOT",
+  "modules": [
+   "agenticmrsepisodes 1.2.1",
+   "appointments 2.1.0",
+   "attachments 4.1.0",
+   "bedmanagement 7.2.0",
+   "billing 2.5.0",
+   "emrapi 3.5.1",
+   "fhir2 4.3.0",
+   "idgen 6.0.0",
+   "metadatamapping 2.0.0",
+   "patientflags 3.0.10",
+   "queue 3.1.1",
+   "webservices.rest 3.6.0"
+  ]
+ },
+ "not_privilege_checks": [
+  "patientflags 3.0.10 AOP advice on Encounter/Obs/Order/Patient/Condition/ProgramWorkflow services: PatientFlagTask runs in a Daemon thread (Daemon.runInDaemonThread), so no user privilege is checked",
+  "queue 3.1.1 VisitWithQueueEntriesSaveHandler (visit end / void): adds proxy privileges Get Queue Entries + Manage Queue Entries itself",
+  "agenticmrsepisodes 1.2.1 SingleOpenEnrollmentValidator (PatientProgram): adds proxy privileges Get Global Properties + Get Patient Programs itself",
+  "appointments 2.1.0 AppointmentEventsAdvice / RecurringAppointmentEventsAdvice: event publishing, no service call with @Authorized",
+  "billing 2.5.0 BillReceiptNumberHandler (Bill save): no service call with @Authorized",
+  "fhir2 4.3.0 DAO createOrUpdate saves through the Hibernate session (no core service), so no core save handler / validator runs on FHIR MedicationDispense / MedicationRequest writes",
+  "emrapi 3.5.1 EmrApiVisitAssignmentHandler (visits.assignmentHandler GP): beforeCreateEncounter only for a NEW encounter without a visit; reads GPs (Authenticated) + VisitService.getVisits (Get Visits)"
+ ],
+ "paths": {
+  "VISIT_CREATE": {
+   "calls": [
+    "POST /visit"
+   ],
+   "requires": [
+    [
+     "Add Visits"
+    ],
+    [
+     "Get Admission Locations"
+    ],
+    [
+     "Get Beds"
+    ],
+    [
+     "Get Visits"
+    ],
+    [
+     "Get Visit Attribute Types"
+    ],
+    [
+     "Get Visit Types"
+    ],
+    [
+     "Get Patients"
+    ],
+    [
+     "Get Locations"
+    ]
+   ],
+   "evidence": [
+    "VisitService.saveVisit @Authorized(any Add Visits, Edit Visits); VisitServiceImpl.saveVisit Context.requirePrivilege(Add Visits) for a new visit",
+    "bedmanagement VisitWithBedPatientAssignmentValidator.validate (every Visit save, new or existing) -> BedManagementService.getBedPatientAssignmentByVisit @Authorized(requireAll Get Admission Locations, Get Beds)  [BUG-0110 + the v4 smoke 403]",
+    "core VisitValidator -> VisitService.getVisits / getVisitByUuid (Get Visits), getAllVisitAttributeTypes (Get Visit Attribute Types)",
+    "REST conversion: VisitService.getVisitTypeByUuid (Get Visit Types), PatientService.getPatientByUuid (Get Patients), LocationService.getLocationByUuid (Get Locations, Authenticated)"
+   ]
+  },
+  "VISIT_UPDATE": {
+   "calls": [
+    "POST /visit/{uuid} (any change, e.g. reopen = stopDatetime null)"
+   ],
+   "requires": [
+    [
+     "Edit Visits"
+    ],
+    [
+     "Get Admission Locations"
+    ],
+    [
+     "Get Beds"
+    ],
+    [
+     "Get Visits"
+    ],
+    [
+     "Get Encounters"
+    ],
+    [
+     "Get Visit Attribute Types"
+    ],
+    [
+     "Get Queue Entries"
+    ]
+   ],
+   "evidence": [
+    "VisitServiceImpl.saveVisit Context.requirePrivilege(Edit Visits) for an existing visit",
+    "bedmanagement VisitWithBedPatientAssignmentValidator (requireAll Get Admission Locations, Get Beds)",
+    "core VisitValidator -> EncounterService.getEncountersByVisit (Get Encounters), VisitService.getVisits (Get Visits)",
+    "queue VisitWithQueueEntriesValidator.validate (visit id != null) -> QueueEntryService.getQueueEntries (Get Queue Entries), no proxy privilege"
+   ]
+  },
+  "VISIT_END": {
+   "calls": [
+    "POST /visit/{uuid} {stopDatetime}"
+   ],
+   "includes": [
+    "VISIT_UPDATE"
+   ],
+   "requires": [
+    [
+     "Assign Beds"
+    ],
+    [
+     "Edit Admission Locations"
+    ]
+   ],
+   "evidence": [
+    "bedmanagement VisitWithBedPatientAssignmentSaveHandler.handle (visitId != null and stopDatetime != null, bed or no bed) -> BedManagementService.unAssignBedsInEndedVisit @Authorized(requireAll Assign Beds, Edit Admission Locations)  [BUG-0111]",
+    "queue VisitWithQueueEntriesSaveHandler ends open queue entries with its own proxy privileges"
+   ]
+  },
+  "VISIT_VOID": {
+   "calls": [
+    "DELETE /visit/{uuid} (assistant Undo of a visit start)"
+   ],
+   "requires": [
+    [
+     "Delete Visits"
+    ]
+   ],
+   "evidence": [
+    "VisitResource1_9.delete -> VisitService.voidVisit @Authorized(Delete Visits)"
+   ]
+  },
+  "ENCOUNTER_CREATE": {
+   "calls": [
+    "POST /encounter {obs} (new encounter: note, vitals, form, immunization, referral, ward ADT)"
+   ],
+   "requires": [
+    [
+     "Add Encounters"
+    ],
+    [
+     "Add Observations"
+    ],
+    [
+     "Get Encounter Types"
+    ],
+    [
+     "Get Visits"
+    ],
+    [
+     "Get Concepts"
+    ],
+    [
+     "Get Observations"
+    ]
+   ],
+   "evidence": [
+    "EncounterService.saveEncounter @Authorized(any Add Encounters, Edit Encounters); EncounterServiceImpl.requirePrivilege(encounter) = Add Encounters for a new encounter",
+    "EncounterServiceImpl.saveEncounter -> ObsService.saveObs per obs; ObsServiceImpl.ensureRequirePrivilege = Add Observations for a new obs",
+    "bedmanagement EncounterWithBedPatientAssignmentSaveHandler: skipped for a new encounter (encounterId == null)",
+    "no encounter type in this distro sets edit_privilege / view_privilege (DB read 2026-12-19), so failIfDeniedToEdit adds nothing",
+    "REST conversion: EncounterService.getEncounterTypeByUuid (Get Encounter Types, Authenticated), VisitService.getVisitByUuid (Get Visits), ConceptService.getConceptByUuid (Get Concepts)",
+    "v6 (BUG-0228, VERIFY25): REST conversion of the encounter's obs as the session user: clerk without it got 400 '[obs on class org.openmrs.Encounter => Privileges required: Get Observations]'"
+   ]
+  },
+  "ENCOUNTER_UPDATE": {
+   "calls": [
+    "POST /encounter/{uuid} {obs} (lab result into the order's existing encounter)"
+   ],
+   "requires": [
+    [
+     "Edit Encounters"
+    ],
+    [
+     "Get Admission Locations"
+    ],
+    [
+     "Get Beds"
+    ],
+    [
+     "Add Observations"
+    ],
+    [
+     "Get Encounters"
+    ],
+    [
+     "Get Observations"
+    ]
+   ],
+   "evidence": [
+    "EncounterServiceImpl.requirePrivilege(encounter) = Edit Encounters for an existing encounter",
+    "bedmanagement EncounterWithBedPatientAssignmentSaveHandler.handle (encounterId != null) -> BedManagementService.getBedPatientAssignmentByEncounter @Authorized(requireAll Get Admission Locations, Get Beds)  [BUG-0112 + the v4 smoke 403 'Privileges required: Get Beds']",
+    "EncounterServiceImpl.saveEncounter -> ObsService.saveObs (Add Observations, new obs) and ObsService.getObs (Get Observations, existing obs)"
+   ]
+  },
+  "ENCOUNTER_VOID": {
+   "calls": [
+    "DELETE /encounter/{uuid} (cleanup; no persona button)"
+   ],
+   "requires": [
+    [
+     "Edit Encounters"
+    ],
+    [
+     "Get Admission Locations"
+    ],
+    [
+     "Get Beds"
+    ],
+    [
+     "Edit Observations"
+    ]
+   ],
+   "evidence": [
+    "EncounterService.voidEncounter @Authorized(Edit Encounters) -> ObsService.voidObs (Edit Observations), OrderService.voidOrder (Delete Orders, only when the encounter has orders), saveEncounter -> bedmanagement handler getBedPatientAssignmentByEncounter (Get Admission Locations + Get Beds)"
+   ]
+  },
+  "OBS_CREATE": {
+   "calls": [
+    "POST /obs (lab result as obs, patient photo, guardian consent)"
+   ],
+   "requires": [
+    [
+     "Add Observations"
+    ],
+    [
+     "Get Concepts"
+    ],
+    [
+     "Get Patients"
+    ],
+    [
+     "Get Observations"
+    ]
+   ],
+   "evidence": [
+    "ObsResource1_8.save -> ObsService.saveObs; ObsServiceImpl.ensureRequirePrivilege = Add Observations (new) / Edit Observations (existing, + Get Observations + voidObs with proxy Delete Observations)",
+    "v6 (BUG-0228): the response representation of the saved obs (ObsResource1_8) is built through ObsService reads; clerk without Get Observations got 500 'class java.lang.Object cannot be cast to SimpleObject' on the multipart photo POST"
+   ]
+  },
+  "OBS_VOID": {
+   "calls": [
+    "DELETE /obs/{uuid}"
+   ],
+   "requires": [
+    [
+     "Edit Observations"
+    ]
+   ],
+   "evidence": [
+    "ObsResource1_8.delete -> ObsService.voidObs @Authorized(Edit Observations)"
+   ]
+  },
+  "ORDER_CREATE": {
+   "calls": [
+    "POST /encounter {orders: [testorder | drugorder]} (order basket, new encounter)"
+   ],
+   "includes": [
+    "ENCOUNTER_CREATE"
+   ],
+   "requires": [
+    [
+     "Add Orders"
+    ],
+    [
+     "Get Care Settings"
+    ],
+    [
+     "Get Providers"
+    ],
+    [
+     "Get Order Types"
+    ]
+   ],
+   "evidence": [
+    "EncounterServiceImpl.saveEncounter -> OrderService.saveOrder @Authorized(any Edit Orders, Add Orders)",
+    "OrderServiceImpl.getNewOrderNumber -> OrderService.getNextOrderNumberSeedSequenceValue @Authorized(Add Orders): a NEW order needs Add Orders itself, Edit Orders is not enough",
+    "REST conversion: OrderService.getCareSettingByUuid (Get Care Settings), ProviderService.getProviderByUuid (Get Providers, orderer), order type (Get Order Types, Authenticated)"
+   ]
+  },
+  "ORDER_DISCONTINUE": {
+   "calls": [
+    "POST /encounter {orders: [{action: DISCONTINUE, previousOrder}]}"
+   ],
+   "includes": [
+    "ORDER_CREATE"
+   ],
+   "requires": [
+    [
+     "Get Orders"
+    ]
+   ],
+   "evidence": [
+    "a DISCONTINUE is a new order (saveOrder + getNextOrderNumberSeedSequenceValue = Add Orders); OrderService.getOrderByUuid (Get Orders) for previousOrder"
+   ]
+  },
+  "ORDER_FULFILLER": {
+   "calls": [
+    "POST /order/{uuid}/fulfillerdetails/ {fulfillerStatus}"
+   ],
+   "requires": [
+    [
+     "Edit Orders"
+    ],
+    [
+     "Get Orders"
+    ]
+   ],
+   "evidence": [
+    "OrderService.updateOrderFulfillerStatus @Authorized(Edit Orders); OrderService.getOrderByUuid (Get Orders)"
+   ]
+  },
+  "MEDREQ_FULFILLER_PATCH": {
+   "calls": [
+    "PATCH /ws/fhir2/R4/MedicationRequest/{uuid} (merge-patch fulfiller-status extension)"
+   ],
+   "requires": [
+    [
+     "Add Orders",
+     "Edit Orders"
+    ],
+    [
+     "Get Orders"
+    ]
+   ],
+   "evidence": [
+    "fhir2 FhirMedicationRequestDao.createOrUpdate @Authorized(any Add Orders, Edit Orders); get = Get Orders"
+   ]
+  },
+  "DISPENSE_CREATE": {
+   "calls": [
+    "POST /ws/fhir2/R4/MedicationDispense (dispense / substitute / pause = on-hold / close = declined)"
+   ],
+   "requires": [
+    [
+     "Edit Medication Dispense"
+    ],
+    [
+     "Get Orders"
+    ]
+   ],
+   "evidence": [
+    "fhir2 FhirMedicationDispenseDao.createOrUpdate @Authorized(Edit Medication Dispense); authorizingPrescription -> FhirMedicationRequestDao.get (Get Orders); reads = Get Medication Dispense"
+   ]
+  },
+  "DISPENSE_READ": {
+   "calls": [
+    "GET /ws/fhir2/R4/MedicationDispense?prescription="
+   ],
+   "requires": [
+    [
+     "Get Medication Dispense"
+    ]
+   ],
+   "evidence": [
+    "fhir2 FhirMedicationDispenseDao.get / getSearchResults @Authorized(Get Medication Dispense)"
+   ]
+  },
+  "ALLERGY_SAVE": {
+   "calls": [
+    "POST /patient/{p}/allergy",
+    "POST /patient/{p}/allergy/{a}"
+   ],
+   "requires": [
+    [
+     "Add Allergies",
+     "Edit Allergies"
+    ],
+    [
+     "Get Allergies"
+    ],
+    [
+     "Get Patients"
+    ],
+    [
+     "Get Concepts"
+    ]
+   ],
+   "evidence": [
+    "PatientAllergyResource2_0.save -> PatientService.saveAllergy @Authorized(any Add Allergies, Edit Allergies) + getAllergyByUuid (Get Allergies)"
+   ]
+  },
+  "ALLERGY_VOID": {
+   "calls": [
+    "DELETE /patient/{p}/allergy/{a}"
+   ],
+   "requires": [
+    [
+     "Remove Allergies"
+    ],
+    [
+     "Get Allergies"
+    ],
+    [
+     "Get Patients"
+    ]
+   ],
+   "evidence": [
+    "PatientAllergyResource2_0.delete -> PatientService.getPatientByUuid (Get Patients), getAllergies (Get Allergies), voidAllergy @Authorized(Remove Allergies)"
+   ]
+  },
+  "CONDITION_SAVE": {
+   "calls": [
+    "POST /condition",
+    "POST /condition/{uuid}"
+   ],
+   "requires": [
+    [
+     "Edit Conditions"
+    ]
+   ],
+   "evidence": [
+    "ConditionResource2_2.save -> ConditionService.saveCondition @Authorized(Edit Conditions)"
+   ]
+  },
+  "CONDITION_VOID": {
+   "calls": [
+    "DELETE /condition/{uuid}"
+   ],
+   "requires": [
+    [
+     "Edit Conditions"
+    ]
+   ],
+   "evidence": [
+    "ConditionResource2_2.delete -> ConditionService.voidCondition @Authorized(Edit Conditions)"
+   ]
+  },
+  "ATTACHMENT_UPLOAD": {
+   "calls": [
+    "POST /attachment multipart {fileCaption, patient, file} (no visit: encounterless)"
+   ],
+   "requires": [
+    [
+     "Add Observations"
+    ],
+    [
+     "Get Patients"
+    ],
+    [
+     "Get Concepts"
+    ],
+    [
+     "Get Observations"
+    ]
+   ],
+   "evidence": [
+    "AttachmentResource.upload -> PatientService.getPatientByUuid (Get Patients), AttachmentsContext.getConceptComplex (Get Concepts), ComplexObsSaver -> AttachmentResource.save -> ObsService.saveObs (Add Observations)",
+    "AttachmentsService.save @Authorized(Create Attachments) is NOT on this path (SEC-1383): Create Attachments gates the phone button only",
+    "v6 (BUG-0228): the attachment representation (complex obs) needs Get Observations: without it the obs is stored but the reply is 500 'Could not find acceptable representation' (Accept: application/json, what the phone sends) or 201 '<object/>' (Accept */*, which is why the v5 curl smoke passed)"
+   ]
+  },
+  "ATTACHMENT_UPLOAD_VISIT": {
+   "calls": [
+    "POST /attachment multipart {fileCaption, patient, visit, file}"
+   ],
+   "includes": [
+    "ATTACHMENT_UPLOAD"
+   ],
+   "requires": [
+    [
+     "Get Visits"
+    ],
+    [
+     "Add Encounters"
+    ],
+    [
+     "Get Encounter Types"
+    ],
+    [
+     "Get Encounter Roles"
+    ],
+    [
+     "Get Providers"
+    ]
+   ],
+   "evidence": [
+    "AttachmentResource.upload -> VisitService.getVisitByUuid (Get Visits), ProviderService.getProviderByUuid (Get Providers)",
+    "AttachmentsContext.getAttachmentEncounter -> getEncounterTypeByUuid (Get Encounter Types), getEncounterRoleByUuid (Get Encounter Roles), EncounterService.saveEncounter for a NEW 'Attachment Upload' encounter (Add Encounters; the bed handler skips new encounters)"
+   ]
+  },
+  "ATTACHMENT_LIST": {
+   "calls": [
+    "GET /attachment?patient=&includeEncounterless=true"
+   ],
+   "requires": [
+    [
+     "View Attachments"
+    ],
+    [
+     "Get Observations"
+    ],
+    [
+     "Get Encounters"
+    ]
+   ],
+   "evidence": [
+    "AttachmentsService.getAttachments @Authorized(View Attachments) -> ObsService.getObservations (Get Observations), EncounterService.getEncounters (Get Encounters)"
+   ]
+  },
+  "ATTACHMENT_BYTES": {
+   "calls": [
+    "GET /attachment/{uuid}/bytes"
+   ],
+   "requires": [
+    [
+     "Get Observations"
+    ]
+   ],
+   "evidence": [
+    "ObsService.getComplexObs @Authorized(Get Observations)"
+   ]
+  },
+  "ATTACHMENT_VOID": {
+   "calls": [
+    "DELETE /attachment/{uuid}"
+   ],
+   "requires": [
+    [
+     "Edit Observations"
+    ]
+   ],
+   "evidence": [
+    "AttachmentResource.delete -> ObsService.voidObs @Authorized(Edit Observations)"
+   ]
+  },
+  "QUEUE_ADD": {
+   "calls": [
+    "POST /visit-queue-entry {visit, queueEntry}"
+   ],
+   "requires": [
+    [
+     "Manage Queue Entries"
+    ],
+    [
+     "Get Queues"
+    ],
+    [
+     "Get Visits"
+    ]
+   ],
+   "evidence": [
+    "queue Legacy1xRestController.postVisitQueueEntry -> QueueEntryService.saveQueueEntry @Authorized(Manage Queue Entries); QueueService.getQueueByUuid (Get Queues)"
+   ]
+  },
+  "QUEUE_TRANSITION": {
+   "calls": [
+    "POST /queue-entry/transition {queueEntryToTransition, newStatus}"
+   ],
+   "requires": [
+    [
+     "Manage Queue Entries"
+    ],
+    [
+     "Get Queue Entries"
+    ],
+    [
+     "Get Queues"
+    ]
+   ],
+   "evidence": [
+    "QueueEntryTransitionRestController.transitionQueueEntry -> getQueueEntryByUuid (Get Queue Entries), getQueueByUuid (Get Queues), transitionQueueEntry @Authorized(Manage Queue Entries)"
+   ]
+  },
+  "QUEUE_END": {
+   "calls": [
+    "POST /queue-entry/{uuid} {endedAt}"
+   ],
+   "requires": [
+    [
+     "Manage Queue Entries"
+    ],
+    [
+     "Get Queue Entries"
+    ]
+   ],
+   "evidence": [
+    "QueueEntryService.saveQueueEntry @Authorized(Manage Queue Entries)"
+   ]
+  },
+  "QUEUE_VOID": {
+   "calls": [
+    "DELETE /queue-entry/{uuid}",
+    "DELETE /queue-entry/transition (undo)"
+   ],
+   "requires": [
+    [
+     "Manage Queue Entries"
+    ]
+   ],
+   "evidence": [
+    "QueueEntryService.voidQueueEntry / undoTransition @Authorized(Manage Queue Entries)"
+   ]
+  },
+  "PROGRAM_ENROL": {
+   "calls": [
+    "POST /programenrollment"
+   ],
+   "requires": [
+    [
+     "Add Patient Programs",
+     "Edit Patient Programs"
+    ],
+    [
+     "Get Patients"
+    ]
+   ],
+   "evidence": [
+    "ProgramWorkflowService.savePatientProgram @Authorized(any Add Patient Programs, Edit Patient Programs); agenticmrsepisodes SingleOpenEnrollmentValidator uses proxy privileges"
+   ]
+  },
+  "PROGRAM_UPDATE": {
+   "calls": [
+    "POST /programenrollment/{uuid} {dateCompleted | states | dateEnrolled}"
+   ],
+   "requires": [
+    [
+     "Add Patient Programs",
+     "Edit Patient Programs"
+    ],
+    [
+     "Get Patient Programs"
+    ]
+   ],
+   "evidence": [
+    "ProgramWorkflowService.savePatientProgram @Authorized(any Add Patient Programs, Edit Patient Programs)"
+   ]
+  },
+  "RELATIONSHIP_SAVE": {
+   "calls": [
+    "POST /relationship"
+   ],
+   "requires": [
+    [
+     "Add Relationships",
+     "Edit Relationships"
+    ],
+    [
+     "Get People"
+    ]
+   ],
+   "evidence": [
+    "PersonService.saveRelationship @Authorized(any Add Relationships, Edit Relationships)"
+   ]
+  },
+  "RELATIONSHIP_END": {
+   "calls": [
+    "POST /relationship/{uuid} {endDate} (replace PCP / proxy, unlink)"
+   ],
+   "requires": [
+    [
+     "Add Relationships",
+     "Edit Relationships"
+    ]
+   ],
+   "evidence": [
+    "PersonService.saveRelationship @Authorized(any Add Relationships, Edit Relationships)"
+   ]
+  },
+  "RELATIONSHIP_VOID": {
+   "calls": [
+    "DELETE /relationship/{uuid}?reason= (family.unlink 'Linked by mistake')"
+   ],
+   "requires": [
+    [
+     "Delete Relationships"
+    ]
+   ],
+   "evidence": [
+    "PersonService.voidRelationship @Authorized(Delete Relationships) (button-privileges.ts maps family.unlink to Edit Relationships only)"
+   ]
+  },
+  "APPOINTMENT_SAVE": {
+   "calls": [
+    "POST /appointment",
+    "POST /appointments/{uuid}/status-change"
+   ],
+   "requires": [
+    [
+     "Manage Appointments",
+     "Manage Own Appointments"
+    ]
+   ],
+   "evidence": [
+    "appointments AppointmentsService.validateAndSave / changeStatus @Authorized(any Manage Appointments, Manage Own Appointments)"
+   ]
+  },
+  "BILL_SAVE": {
+   "calls": [
+    "POST /cashier/bill"
+   ],
+   "requires": [
+    [
+     "Manage Cashier Bills"
+    ]
+   ],
+   "evidence": [
+    "billing BillService.saveBill @Authorized(Manage Cashier Bills)"
+   ]
+  },
+  "PATIENT_CREATE": {
+   "calls": [
+    "POST /idgen/.../identifier",
+    "POST /patient"
+   ],
+   "requires": [
+    [
+     "Add Patients"
+    ],
+    [
+     "Add People"
+    ],
+    [
+     "Edit Patient Identifiers"
+    ]
+   ],
+   "evidence": [
+    "PatientService.savePatient @Authorized(any Add Patients, Edit Patients); idgen IdentifierSourceService.generateIdentifier @Authorized(Edit Patient Identifiers)"
+   ]
+  },
+  "PERSON_SAVE": {
+   "calls": [
+    "POST /person/{uuid}",
+    "POST /patient/{uuid}"
+   ],
+   "requires": [
+    [
+     "Edit People",
+     "Add People"
+    ]
+   ],
+   "evidence": [
+    "PersonService.savePerson @Authorized(any Add People, Edit People)"
+   ]
+  },
+  "BED_ASSIGN": {
+   "calls": [
+    "POST /beds/{id} (ward admit / transfer)"
+   ],
+   "requires": [
+    [
+     "Assign Beds"
+    ],
+    [
+     "Edit Admission Locations"
+    ],
+    [
+     "Get Beds"
+    ],
+    [
+     "Get Admission Locations"
+    ]
+   ],
+   "evidence": [
+    "bedmanagement BedManagementService.assignPatientToBed @Authorized(requireAll Assign Beds, Edit Admission Locations); reads getBed* (Get Beds + Get Admission Locations)"
+   ]
+  },
+  "BED_UNASSIGN": {
+   "calls": [
+    "DELETE /beds/{id}?patientUuid= (ward discharge)"
+   ],
+   "requires": [
+    [
+     "Assign Beds"
+    ],
+    [
+     "Edit Admission Locations"
+    ]
+   ],
+   "evidence": [
+    "bedmanagement BedManagementService.unAssignPatientFromBed @Authorized(requireAll Assign Beds, Edit Admission Locations)"
+   ]
+  },
+  "ORDER_ACK": {
+   "calls": [
+    "POST /agenticmrs/orderack (episodes module 1.3.x, TASK-0065)"
+   ],
+   "requires": [
+    [
+     "Get Orders"
+    ],
+    [
+     "AgenticMRS: Acknowledge Orders"
+    ]
+   ],
+   "evidence": [
+    "TASK-0065 design (module not deployed: privilege PENDING)"
+   ]
+  },
+  "ADMIN_LOCATION": {
+   "calls": [
+    "POST /location"
+   ],
+   "requires": [
+    [
+     "Manage Locations"
+    ]
+   ],
+   "evidence": [
+    "LocationService.saveLocation"
+   ]
+  },
+  "ADMIN_QUEUE": {
+   "calls": [
+    "POST /queue",
+    "DELETE /queue/{uuid}"
+   ],
+   "requires": [
+    [
+     "Manage Queues"
+    ]
+   ],
+   "evidence": [
+    "queue QueueService.saveQueue @Authorized(Manage Queues)"
+   ]
+  },
+  "ADMIN_CONCEPT": {
+   "calls": [
+    "POST /concept"
+   ],
+   "requires": [
+    [
+     "Manage Concepts"
+    ]
+   ],
+   "evidence": [
+    "ConceptService.saveConcept"
+   ]
+  },
+  "PROGRAM_ENROL_ATTRS": {
+   "calls": [
+    "POST /programenrollment {attributes: [{attributeType, value}]} (episode title, care plan description / goals)"
+   ],
+   "includes": [
+    "PROGRAM_ENROL"
+   ],
+   "requires": [
+    [
+     "Get Patient Program Attribute Types"
+    ],
+    [
+     "Get Programs"
+    ],
+    [
+     "Get Patient Programs"
+    ]
+   ],
+   "evidence": [
+    "webservices.rest 3.6.0 PatientProgramAttributeResource2_2.setAttributeType -> ProgramAttributeTypeResource2_2.getByUniqueId -> ProgramWorkflowService.getProgramAttributeTypeByUuid @Authorized(Get Patient Program Attribute Types) (core 2.9.0-SNAPSHOT; the privilege is not created by any core changeset: docker/initializer/privileges, TASK-0064 v6) [BUG-0222: 400 'attributeType ... Privileges required: Get Patient Program Attribute Types']",
+    "ProgramResource getByUniqueId -> getProgramByUuid (Get Programs); agenticmrsepisodes 1.2.1 SingleOpenEnrollmentValidator: proxy Get Patient Programs + Get Global Properties (no session check); the phone re-reads the enrollments first (GET /programenrollment?patient= = Get Patient Programs)"
+   ]
+  },
+  "ADT_CONFIG_READ": {
+   "calls": [
+    "GET /emrapi/configuration (ADT encounter types, clinician encounter role, dispositions)",
+    "GET /emrapi/inpatient/admission",
+    "GET /emrapi/inpatient/request?dispositionType=ADMIT,TRANSFER"
+   ],
+   "requires": [
+    [
+     "View Metadata Via Mapping"
+    ],
+    [
+     "Get Visits"
+    ],
+    [
+     "Get Encounters"
+    ],
+    [
+     "Get Patients"
+    ],
+    [
+     "Get Concepts"
+    ]
+   ],
+   "evidence": [
+    "emrapi 3.5.1 EmrApiProperties.getAdmissionEncounterType / getTransferWithinHospitalEncounterType / getExitFromInpatientEncounterType / getTransferRequestEncounterType / getClinicianEncounterRole -> getEmrApiMetadataByCode -> metadatamapping 2.0.0 MetadataMappingService.getMetadataItem @Authorized(View Metadata Via Mapping)",
+    "AdtServiceImpl.getInpatientAdmissions / getInpatientRequests build their HQL from those encounter types: without the privilege the config answers null types and both lists answer 200 with 0 rows (BUG-0224: 'Admission requests are not set up', ward 'Patients 0'; read-only probe 2026-12-19: admin 3 admissions / 2 requests, doctor / nurse / midlevel 0 / 0)",
+    "dispositionDescriptor: ConceptService.getConceptsByMapping (Get Concepts); InpatientAdmission / InpatientRequest conversion: visit, patient, encounters"
+   ]
+  },
+  "WARD_READ": {
+   "calls": [
+    "GET /admissionLocation?v=custom:(ward,totalBeds,occupiedBeds)",
+    "GET /admissionLocation/{ward}?v=custom:(bedLayouts...)"
+   ],
+   "requires": [
+    [
+     "Get Admission Locations"
+    ],
+    [
+     "Get Beds"
+    ]
+   ],
+   "evidence": [
+    "bedmanagement 7.2.0 BedManagementService.getAdmissionLocations / getAdmissionLocationByLocation @Authorized(any Get Admission Locations, Get Beds); bed layout reads getBed* requireAll Get Admission Locations + Get Beds"
+   ]
+  }
+ },
+ "buttons": {
+  "visit.start": [
+   "VISIT_CREATE"
+  ],
+  "visit.end": [
+   "VISIT_END"
+  ],
+  "queue.add": [
+   "QUEUE_ADD"
+  ],
+  "queue.callIn": [
+   "QUEUE_TRANSITION"
+  ],
+  "queue.callNext": [
+   "QUEUE_TRANSITION"
+  ],
+  "queue.done": [
+   "QUEUE_END"
+  ],
+  "allergy.add": [
+   "ALLERGY_SAVE"
+  ],
+  "allergy.edit": [
+   "ALLERGY_SAVE"
+  ],
+  "allergy.delete": [
+   "ALLERGY_VOID"
+  ],
+  "diagnosis.add": [
+   "CONDITION_SAVE"
+  ],
+  "condition.edit": [
+   "CONDITION_SAVE"
+  ],
+  "condition.delete": [
+   "CONDITION_VOID"
+  ],
+  "immunization.add": [
+   "ENCOUNTER_CREATE"
+  ],
+  "vitals.record": [
+   "ENCOUNTER_CREATE"
+  ],
+  "vitals.save": [
+   "ENCOUNTER_CREATE"
+  ],
+  "note.write": [
+   "ENCOUNTER_CREATE"
+  ],
+  "note.save": [
+   "ENCOUNTER_CREATE"
+  ],
+  "note.aiDraft": [
+   "ENCOUNTER_CREATE"
+  ],
+  "note.dictate": [
+   "ENCOUNTER_CREATE"
+  ],
+  "form.fill": [
+   "ENCOUNTER_CREATE"
+  ],
+  "referral.save": [
+   "ENCOUNTER_CREATE"
+  ],
+  "ward.admit": [
+   "ADT_CONFIG_READ",
+   "WARD_READ",
+   "ENCOUNTER_CREATE",
+   "BED_ASSIGN"
+  ],
+  "ward.transfer": [
+   "ADT_CONFIG_READ",
+   "WARD_READ",
+   "ENCOUNTER_CREATE",
+   "BED_ASSIGN"
+  ],
+  "ward.discharge": [
+   "ADT_CONFIG_READ",
+   "WARD_READ",
+   "ENCOUNTER_CREATE",
+   "BED_UNASSIGN"
+  ],
+  "result.add": [
+   "ENCOUNTER_CREATE",
+   "ATTACHMENT_UPLOAD_VISIT",
+   "ATTACHMENT_LIST"
+  ],
+  "record.add": [
+   "ATTACHMENT_UPLOAD_VISIT",
+   "ATTACHMENT_LIST"
+  ],
+  "record.delete": [
+   "ATTACHMENT_VOID"
+  ],
+  "patient.photo": [
+   "OBS_CREATE"
+  ],
+  "medicine.add": [
+   "ORDER_CREATE"
+  ],
+  "order.new": [
+   "ORDER_CREATE"
+  ],
+  "order.sign": [
+   "ORDER_CREATE"
+  ],
+  "medicine.stop": [
+   "ORDER_DISCONTINUE"
+  ],
+  "order.stop": [
+   "ORDER_DISCONTINUE"
+  ],
+  "lab.start": [
+   "ORDER_FULFILLER"
+  ],
+  "lab.decline": [
+   "ORDER_FULFILLER"
+  ],
+  "lab.enterResults": [
+   "ORDER_FULFILLER",
+   "ENCOUNTER_UPDATE",
+   "OBS_CREATE"
+  ],
+  "dispense.dispense": [
+   "DISPENSE_CREATE",
+   "DISPENSE_READ",
+   "MEDREQ_FULFILLER_PATCH"
+  ],
+  "dispense.substitute": [
+   "DISPENSE_CREATE",
+   "DISPENSE_READ",
+   "MEDREQ_FULFILLER_PATCH"
+  ],
+  "dispense.pause": [
+   "DISPENSE_CREATE",
+   "DISPENSE_READ",
+   "MEDREQ_FULFILLER_PATCH"
+  ],
+  "dispense.close": [
+   "DISPENSE_CREATE",
+   "DISPENSE_READ",
+   "MEDREQ_FULFILLER_PATCH"
+  ],
+  "program.enrol": [
+   "PROGRAM_ENROL"
+  ],
+  "episode.start": [
+   "PROGRAM_ENROL_ATTRS"
+  ],
+  "carePlan.add": [
+   "PROGRAM_ENROL_ATTRS"
+  ],
+  "program.complete": [
+   "PROGRAM_UPDATE"
+  ],
+  "program.changeState": [
+   "PROGRAM_UPDATE"
+  ],
+  "episode.end": [
+   "PROGRAM_UPDATE"
+  ],
+  "pcp.edit": [
+   "RELATIONSHIP_SAVE",
+   "RELATIONSHIP_END"
+  ],
+  "proxy.edit": [
+   "RELATIONSHIP_SAVE",
+   "RELATIONSHIP_END"
+  ],
+  "careTeam.add": [
+   "RELATIONSHIP_SAVE"
+  ],
+  "family.link": [
+   "RELATIONSHIP_SAVE"
+  ],
+  "family.unlink": [
+   "RELATIONSHIP_END",
+   "RELATIONSHIP_VOID"
+  ],
+  "appointment.book": [
+   "APPOINTMENT_SAVE"
+  ],
+  "appointment.checkIn": [
+   "APPOINTMENT_SAVE"
+  ],
+  "checkout.takePayment": [
+   "BILL_SAVE"
+  ],
+  "checkout.addItem": [
+   "BILL_SAVE"
+  ],
+  "patient.register": [
+   "PATIENT_CREATE"
+  ],
+  "patient.edit": [
+   "PERSON_SAVE"
+  ],
+  "contact.edit": [
+   "PERSON_SAVE"
+  ],
+  "order.acknowledge": [
+   "ORDER_ACK"
+  ],
+  "location.add": [
+   "ADMIN_LOCATION"
+  ],
+  "queue.create": [
+   "ADMIN_QUEUE"
+  ],
+  "queue.edit": [
+   "ADMIN_QUEUE"
+  ],
+  "queue.retire": [
+   "ADMIN_QUEUE"
+  ],
+  "vitals.addMetric": [
+   "ADMIN_CONCEPT"
+  ],
+  "assistant.open": [],
+  "assistant.voice": [],
+  "message.new": [],
+  "message.send": [],
+  "carePlan.aiSummary": []
+ },
+ "known_gaps": {
+  "admin:*": "System Developer = superuser"
+ },
+ "cosign_hidden": {
+  "_comment": "v6 (BUG-0225 / SEC-1354, orchestrator 2026-12-19): personas with order_policy.sign = cosign get no order entry on the phone until cycle 4 (Send for cosign); the server refuses their order save (no Add Orders). dryrun_v4.py --version v6 reports these buttons HIDDEN (cosign) when the login lacks Add Orders, and FAILs if it still holds it.",
+  "buttons": [
+   "order.new",
+   "medicine.add",
+   "order.sign"
+  ]
+ }
+}

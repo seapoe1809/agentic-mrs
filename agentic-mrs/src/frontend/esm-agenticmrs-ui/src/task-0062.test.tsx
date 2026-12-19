@@ -82,7 +82,9 @@ describe('persona files (one source)', () => {
 
   it('referral.save is a switch (doctor, mid-level, admin = 1); Print follows it; gone from proposed', () => {
     expect(BUTTON_IDS).toContain('referral.save');
-    expect(BUTTON_PRIVILEGES['referral.save']).toEqual([['Add Encounters', 'Add Observations']]);
+    // TASK-0064 v5: a new encounter = Add Encounters + Add Observations + the REST reads Get Visits + Get Concepts;
+    // v6 (BUG-0228): + Get Observations (the reply reads the new obs)
+    expect(BUTTON_PRIVILEGES['referral.save']).toEqual([['Add Encounters', 'Add Observations', 'Get Visits', 'Get Concepts', 'Get Observations']]);
     const sw = buttons.buttons.find((b: { id: string }) => b.id === 'referral.save');
     expect(sw.gated).toBe(true);
     expect(buttons.catalogue.find((b: { id: string }) => b.id === 'referral.save')).toBeUndefined();
@@ -109,8 +111,8 @@ describe('resolvePersonaPolicy (PERSONAS.md 2.5)', () => {
 
   it('doctor + nurse: signs directly, union of order and note types, diagnoses offered', () => {
     const p = resolvePersonaPolicy(KB_CFG, [ROLE.nurse, ROLE.doctor]);
-    // Organizational: Doctor also matches midlevel (same role until a mid-level role exists)
-    expect(p.personas).toEqual(['doctor', 'nurse', 'midlevel']);
+    // TASK-0064 v5: midlevel.json now keys on its own role (Organizational: Mid-level Provider), so Doctor no longer matches it
+    expect(p.personas).toEqual(['doctor', 'nurse']);
     expect(p.sign).toBe('direct');
     expect(p.orderTypes.sort()).toEqual(['consult', 'drug', 'lab', 'order_set', 'other', 'referral']);
     expect(p.noteTypes).toEqual(expect.arrayContaining(['visit', 'nursing', 'hand-over']));
@@ -147,7 +149,7 @@ describe('resolvePersonaPolicy (PERSONAS.md 2.5)', () => {
 });
 
 describe('wired: sign = none hides order entry points even where show has 1', () => {
-  it('a persona with show 1 but sign none sees no order button; direct/cosign keep theirs', () => {
+  it('a persona with show 1 but sign none (or cosign, until cycle 4: BUG-0225) sees no order button; direct keeps its own', () => {
     const cfg = {
       personas: [
         { id: 'x', roles: ['X'], show: Object.fromEntries(BUTTON_IDS.map((id) => [id, 1])), order_policy: { sign: 'none', order_types: [] } },
@@ -162,9 +164,9 @@ describe('wired: sign = none hides order entry points even where show has 1', ()
     }
     expect(none('note.write')).toBe(true);
     (useSession as jest.Mock).mockReturnValue({ authenticated: true, user: { roles: [{ display: 'C' }] } });
-    expect(renderHook(() => useShowButton()).result.current('order.new')).toBe(true);
+    expect(renderHook(() => useShowButton()).result.current('order.new')).toBe(false);
     (useSession as jest.Mock).mockReturnValue({ authenticated: true, user: { roles: [{ display: 'X' }, { display: 'C' }] } });
-    expect(renderHook(() => useShowButton()).result.current('order.new')).toBe(true);
+    expect(renderHook(() => useShowButton()).result.current('order.new')).toBe(false);
   });
 });
 

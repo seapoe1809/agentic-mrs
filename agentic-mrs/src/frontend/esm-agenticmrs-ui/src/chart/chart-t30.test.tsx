@@ -337,6 +337,16 @@ describe('TASK-0030 Results: critical + latest first, groups from config, pendin
     expect((add.onUpload.mock.calls[0] as unknown as [File, string])[1]).toBe('CBC from City Lab');
   });
 
+  it('BUG-0211: a session that cannot upload goes straight from Add result to "Which test?" (no photo / PDF)', async () => {
+    const base = results();
+    cleanup();
+    results({ add: { ...base, canUpload: false } });
+    await userEvent.click(screen.getByRole('button', { name: 'Add result' }));
+    expect(await screen.findByRole('dialog', { name: 'Which test?' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Add a result' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /Take a photo/ })).not.toBeInTheDocument();
+  });
+
   it('PDF accepts only PDFs; view-only (no add) shows no Add result; empty state offers Add', async () => {
     results();
     await userEvent.click(screen.getByRole('button', { name: 'Add result' }));

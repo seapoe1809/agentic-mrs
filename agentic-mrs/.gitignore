@@ -32,3 +32,6 @@ docker/data/
 .harness-tmp/
 harness/cron/logs/
 knowledgebase/sync/generated/
+
+# Upstream distro clone (its own git repo; packaged by make package, pushed separately)
+src/distro/

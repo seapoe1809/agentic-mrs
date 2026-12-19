@@ -187,7 +187,7 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
           </Alert>
         ) : null}
         {episodes.error && !episodes.data ? (
-          <SectionError message={t('episodesFailed', "Episodes didn't load. Try again.")} onRetry={episodes.retry} />
+          <SectionError message={t('episodesFailed', "Episodes didn't load. Try again.")} onRetry={episodes.retry} error={episodes.error} />
         ) : !episodes.data ? (
           <SkeletonList rows={2} label={t('loadingEpisodes', 'Loading episodes')} />
         ) : mode === 'start' ? (

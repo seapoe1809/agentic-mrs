@@ -106,7 +106,7 @@ export function AppointmentList({ result, onOpen, onCheckIn, showDate, forPatien
     return <Alert level="warning" title={t('noAppointmentsAccess', "You don't have access to appointments. Ask your clinic admin if you need it.")} />;
   }
   if (result.error) {
-    return <SectionError message={t('appointmentsFailed', "Appointments didn't load. Try again.")} onRetry={result.retry} />;
+    return <SectionError message={t('appointmentsFailed', "Appointments didn't load. Try again.")} onRetry={result.retry} error={result.error} />;
   }
   if (!result.data) {
     return <SkeletonList rows={3} label={t('loadingAppointments', 'Loading appointments')} />;
@@ -423,7 +423,7 @@ export function BookAppointmentSheet({
         />
       ) : null}
       {services.error ? (
-        <SectionError message={t('servicesFailed', "Services didn't load. Try again.")} onRetry={services.retry} />
+        <SectionError message={t('servicesFailed', "Services didn't load. Try again.")} onRetry={services.retry} error={services.error} />
       ) : !services.data ? (
         <SkeletonList rows={3} label={t('loadingServices', 'Loading services')} />
       ) : list.length === 0 ? (

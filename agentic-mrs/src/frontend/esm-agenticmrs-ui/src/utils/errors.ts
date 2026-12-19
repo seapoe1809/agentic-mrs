@@ -68,10 +68,14 @@ export function isForbidden(error: unknown): boolean {
   return privilegeText(error);
 }
 
-const privilegeText = (error: unknown) =>
-  /Privileges? required|doesn't have the relevant privilege|not authorized|insufficient privileges/i.test(
-    serverMessage(error, { raw: true }) ?? '',
-  );
+const PRIVILEGE_WORDS = /Privileges? required|doesn't have the relevant privilege|not authorized|insufficient privileges|APIAuthenticationException/i;
+// BUG-0227: a REST 400 / 500 can wrap the privilege refusal in a generic message ("Invalid Submission", "Unable to
+// convert ...") and carry the real cause in `error.detail` (the exception text) or a global error: read those too
+const privilegeText = (error: unknown) => {
+  const e = restBody(error)?.error;
+  const detail = typeof (e as { detail?: unknown } | undefined)?.detail === 'string' ? ((e as { detail: string }).detail).slice(0, 2000) : '';
+  return [serverMessage(error, { raw: true }) ?? '', typeof e?.message === 'string' ? e.message : '', detail].some((x) => PRIVILEGE_WORDS.test(x));
+};
 
 /**
  * TASK-0057: the server refused for lack of a PRIVILEGE (signed in, role too narrow): REST 403, or the FHIR module's
@@ -86,3 +90,10 @@ export function isPermissionDenied(error: unknown): boolean {
   }
   return status !== 401 && privilegeText(error);
 }
+
+/**
+ * BUG-0227: the error a read hook reports when it did not send its request because the session lacks the privilege
+ * (shell/button-privileges.ts readAllowed). Looks like the server's own refusal (403), so every screen shows it the same
+ * way: "Not available for your role.", never "didn't load". One shared instance (stable for React / SWR).
+ */
+export const NOT_FOR_ROLE: Error = Object.assign(new Error('Privileges required (not sent: this role may not read it)'), { status: 403 });

@@ -91,7 +91,7 @@ export function ManageQueuesView({ queues, services, locations, sessionLocation,
   } else if (httpStatus(queues.error) === 404) {
     body = <EmptyLine>{t('queueNotInstalled', 'Queues are not set up on this server.')}</EmptyLine>;
   } else if (queues.error) {
-    body = <SectionError message={t('queuesFailed', "Queues didn't load. Try again.")} onRetry={queues.retry} />;
+    body = <SectionError message={t('queuesFailed', "Queues didn't load. Try again.")} onRetry={queues.retry} error={queues.error} />;
   } else if (!queues.data) {
     body = <SkeletonList rows={4} label={t('loadingQueues', 'Loading queues')} />;
   } else if (!list.length) {
@@ -299,7 +299,7 @@ export function QueueFormSheet({ queue, queues, services, locations, defaultLoca
               isPermissionDenied(services.error) ? (
                 <Alert level="warning" title={t('queueServicesNoAccess', "You don't have access to the list of services. Ask your system admin.")} />
               ) : (
-                <SectionError message={t('queueServicesFailed', "Services didn't load. Try again.")} onRetry={services.retry} />
+                <SectionError message={t('queueServicesFailed', "Services didn't load. Try again.")} onRetry={services.retry} error={services.error} />
               )
             ) : !services.data ? (
               <SkeletonList rows={2} label={t('loadingServices', 'Loading services')} />
@@ -416,7 +416,7 @@ export function RetireQueueSheet({ queue, online, onClose }: { queue: AdminQueue
         />
       ) : null}
       {open.error ? (
-        <SectionError message={t('queueCountFailed', "Couldn't check who is in this queue. Try again.")} onRetry={open.retry} />
+        <SectionError message={t('queueCountFailed', "Couldn't check who is in this queue. Try again.")} onRetry={open.retry} error={open.error} />
       ) : !ready ? (
         <p className={kitStyles.small} role="status">
           {t('queueCountChecking', 'Checking who is in this queue…')}

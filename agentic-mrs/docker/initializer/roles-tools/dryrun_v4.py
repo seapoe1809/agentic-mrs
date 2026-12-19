@@ -6,8 +6,8 @@
 """TASK-0064 dry run of the v4 roles draft, per persona login. Writes nothing on the server.
 
 usage:
-  python3 -I dryrun_v4.py [--csv PATH] [--dump PATH] [--catalog PATH] [--simulate OUT.json] [--json OUT.jsonl]
-      offline: applies the CSV on top of the role dump (default: live-roles-pre-v4-20261218.json) the way Initializer
+  python3 -I dryrun_v4.py [--version v4|v5|v6] [--csv PATH] [--dump PATH] [--catalog PATH] [--simulate OUT.json] [--json OUT.jsonl]
+      offline: applies the CSV on top of the role dump (default: live-roles-after-v5-20261219.json; pre-v4 baseline: --dump live-roles-pre-v4-20261218.json) the way Initializer
       does (replace own privileges + inherited roles) and checks every persona login.
       --simulate OUT.json also writes the simulated post-apply dump, so verify.py can be dry-run on it.
   python3 -I dryrun_v4.py --live
@@ -28,7 +28,17 @@ Checks per login (persona files knowledgebase/ui/*.json, map src/frontend/esm-ag
           Locations + Get Admission Locations), BUG-0112 (Edit Encounters -> Get Admission Locations)
   NARROW  after is a subset of today's set (pending module privileges excepted)          [offline]
   FORBID  no admin privilege, no exception (R2: the pharmacist no longer inherits Inventory Dispensing / Get Users)
-  EXPECT  equals persona-expectations-v4.json (second implementation, gen_v4.py)
+  EXPECT  equals persona-expectations-<version>.json (second implementation, gen_v4.py)
+  WRITE   (v5, 2026-12-19) every show: 1 button's SERVER write path(s) from write-path-privileges.json (privileges read
+          from the deployed omods: save handlers, validators, @Authorized), not only the button-privileges.ts entry.
+          A button with no entry there FAILs (map it, [] = no server write). A path missing only a PENDING privilege
+          that is not on the server is PENDING; an entry in known_gaps ('<persona>:<PATH>') is KNOWN, not FAIL.
+--version v5 reads persona-expectations-v5.json and defaults --csv to agenticmrs-roles.csv.v5-draft.
+--version v6 (2026-12-19): no Add Orders exception any more (SEC-1354 closed: MUSTNOT fails if nurse / pharmacist hold
+          it); COSIGN: a persona with order_policy.sign = cosign shows no order entry (write-path-privileges.json
+          cosign_hidden buttons) while it lacks Add Orders: those buttons are reported HIDDEN, not checked (BUG-0225); if
+          the login still holds Add Orders it FAILs. NARROW accepts the login's approvedGrants from
+          persona-expectations-v6.json (the v6 additions over live v5), nothing else.
 Exit 1 on any FAIL.
 """
 import ast, base64, csv, json, os, re, sys, urllib.error, urllib.parse, urllib.request
@@ -36,13 +46,27 @@ import ast, base64, csv, json, os, re, sys, urllib.error, urllib.parse, urllib.r
 H = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(H, '..', '..', '..'))
 arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
-CSV = arg('--csv', os.path.join(H, '..', 'roles', 'agenticmrs-roles.csv.v4-draft'))
-DUMP = arg('--dump', os.path.join(H, 'live-roles-pre-v4-20261218.json'))
+VERSION = arg('--version', 'v4')
+CSV = arg('--csv', os.path.join(H, '..', 'roles', f'agenticmrs-roles.csv.{VERSION}-draft'))
+DUMP = arg('--dump', os.path.join(H, 'live-roles-after-v5-20261219.json'))
 LIVE = '--live' in sys.argv
 CATALOG = arg('--catalog', os.path.join(H, 'privs-pre-v4-20261218.json'))
-EXP = json.load(open(os.path.join(H, 'persona-expectations-v4.json')))
+EXP = json.load(open(os.path.join(H, f'persona-expectations-{VERSION}.json')))
+WP = json.load(open(os.path.join(H, 'write-path-privileges.json')))
+
+
+def path_reqs(path, seen=()):
+    """requirement groups of a write path, includes resolved (each group: any one privilege of the list)."""
+    if path in seen:
+        return []
+    p = WP['paths'][path]
+    out = []
+    for inc in p.get('includes', []):
+        out += path_reqs(inc, seen + (path,))
+    return out + [list(g) for g in p['requires']]
 PENDING = set(EXP['pending'])
-EXCEPTIONS = {('nurse', 'Add Orders'), ('pharmacist', 'Add Orders')}  # SEC-1354, until cycle 4 (cosign)
+EXCEPTIONS = {('nurse', 'Add Orders'), ('pharmacist', 'Add Orders')} if VERSION in ('v4', 'v5') else set()  # SEC-1354 (v4/v5); v6 removes Add Orders
+COSIGN_HIDDEN = set((WP.get('cosign_hidden') or {}).get('buttons') or []) if VERSION not in ('v4', 'v5') else set()
 FORBID = {"Manage Roles", "Manage Privileges", "Edit User Passwords", "Add Users", "Delete Users",
           "Manage Global Properties", "Manage Modules", "Manage RESTWS", "Manage Providers", "Edit Users", "Get Users",
           "Manage Scheduler"}
@@ -53,11 +77,17 @@ BEFORE_BASELINE = {'doctor': 307, 'nurse': 307, 'midlevel': 307, 'pharmacist': 3
 
 def button_map():
     src = open(os.path.join(ROOT, 'src/frontend/esm-agenticmrs-ui/src/shell/button-privileges.ts')).read()
-    ne = ast.literal_eval(re.search(r"const NEW_ENCOUNTER = (\[.*?\]);", src).group(1))
+    # every top-level `const NAME = [...]` / `export const NAME = [...]` string list (NEW_ENCOUNTER, BUG-0211
+    # ATTACHMENT_UPLOAD, ...), substituted by whole-word name, longest first
+    consts = {m.group(1): ast.literal_eval(m.group(2)) for m in
+              re.finditer(r"^(?:export )?const ([A-Z][A-Z0-9_]*) = (\[[^\]]*\]);", src, re.M)}
     body = src.split('BUTTON_PRIVILEGES', 1)[1].split('};', 1)[0]
     out = {}
     for m in re.finditer(r"^\s*'([\w.]+)':\s*(\[.*\]),\s*$", body, re.M):
-        out[m.group(1)] = ast.literal_eval(m.group(2).replace('NEW_ENCOUNTER', repr(ne)))
+        expr = m.group(2)
+        for name in sorted(consts, key=len, reverse=True):
+            expr = re.sub(r'\b%s\b' % name, repr(consts[name]), expr)
+        out[m.group(1)] = ast.literal_eval(expr)
     return out
 
 
@@ -181,7 +211,11 @@ def main():
         if LIVE and got_roles != set(e['roles']):
             f.append(f"ROLES live {sorted(got_roles)} != expected {e['roles']}")
         # BUTTON
-        shown = [b for b, v in p['show'].items() if v == 1 and b in bmap]
+        cosign = (p.get('order_policy') or {}).get('sign') == 'cosign'
+        hidden_cosign = sorted(b for b, v in p['show'].items() if v == 1 and cosign and b in COSIGN_HIDDEN)
+        if hidden_cosign and 'Add Orders' in after and not su:
+            f.append(f"COSIGN sign = cosign persona still holds Add Orders ({hidden_cosign} would stay usable, BUG-0225)")
+        shown = [b for b, v in p['show'].items() if v == 1 and b in bmap and b not in hidden_cosign]
         unusable = [b for b in shown if not su and not any(set(alt) <= after for alt in bmap[b])]
         pend_btn = [b for b in unusable if any(set(alt) <= after | absent for alt in bmap[b])]
         broken = [b for b in unusable if b not in pend_btn]
@@ -199,12 +233,35 @@ def main():
                 f.append('BUG-0111 Edit Visits without Assign Beds + Edit/Get Admission Locations')
             if 'Edit Encounters' in server and 'Get Admission Locations' not in server:
                 f.append('BUG-0112 Edit Encounters without Get Admission Locations')
+            # v5: the same bedmanagement validator / save handler is requireAll Get Admission Locations + Get Beds
+            if ({'Add Visits', 'Edit Visits', 'Edit Encounters'} & server) and 'Get Beds' not in server:
+                f.append('GETBEDS Add/Edit Visits or Edit Encounters without Get Beds (bedmanagement requireAll, v4 smoke 403)')
+        # WRITE (v5): server write paths per shown button
+        wr_ok = wr_n = 0
+        pend_write, known_write = [], []
+        if not su:
+            for b in sorted(x for x, v in p['show'].items() if v == 1 and x not in hidden_cosign):
+                if b not in WP['buttons']:
+                    f.append(f'WRITE {b}: no entry in write-path-privileges.json buttons')
+                    continue
+                for path in WP['buttons'][b]:
+                    wr_n += 1
+                    miss = [g for g in path_reqs(path) if not set(g) & server]
+                    if not miss:
+                        wr_ok += 1
+                    elif all(set(g) & absent for g in miss):
+                        pend_write.append(f'{b} -> {path} (pending {miss})')
+                    elif f'{pid}:{path}' in WP.get('known_gaps', {}):
+                        known_write.append(f'{b} -> {path} missing {miss}: {WP["known_gaps"][pid + ":" + path]}')
+                    else:
+                        f.append(f'WRITE {b} -> {path} missing {miss}')
         # FORBID
         fb = (after & FORBID) - KNOWN_FORBID.get(pid, set())
         if fb and not su:
             f.append(f"FORBID {sorted(fb)}")
         # NARROW (offline)
-        added = sorted(after - before - PENDING) if before is not None else []
+        added = sorted(after - before - PENDING - set(e.get('approvedGrants') or [])) if before is not None else []
+        granted = sorted((after - before) & set(e.get('approvedGrants') or [])) if before is not None else []
         if added and not su:
             f.append(f"NARROW adds {added}")
         # EXPECT
@@ -229,10 +286,20 @@ def main():
             print('   FAIL', x)
         if exc:
             print('   EXCEPTION', exc, '(cycle 4: remove with Send for cosign, SEC-1354)')
+        if hidden_cosign:
+            print(f'   HIDDEN (cosign, BUG-0225; no Add Orders): {hidden_cosign}')
+        if before is not None and granted and not su:
+            print(f'   APPROVED GRANT (over the --dump baseline): {granted}')
         if pend:
             print('   PENDING', pend, '(exists after agenticmrs-episodes 1.3.x deploy)')
         for b in pend_btn:
             print(f'   PENDING BUTTON {b}: usable once {sorted(absent)} exists on the server and is held (not a FAIL)')
+        if not su:
+            print(f'   write paths held: {wr_ok}/{wr_n}')
+        for x in pend_write:
+            print('   PENDING WRITE', x)
+        for x in known_write:
+            print('   KNOWN WRITE', x)
         if after & FORBID and not su:
             print('   KNOWN', sorted(after & FORBID))
         if miss_fsb:
@@ -243,8 +310,9 @@ def main():
             print(f"   removed vs today: {len(before - after)}")
         report.append({'login': login, 'roles': e['roles'], 'before': b4, 'after': len(after),
                        'afterWithoutPending': len(after - PENDING), 'buttonsShown': len(shown), 'buttonsBroken': broken,
-                       'buttonsPending': pend_btn,
-                       'exceptions': exc, 'pending': pend, 'missingForShownButtons': miss_fsb,
+                       'buttonsPending': pend_btn, 'writePathsHeld': wr_ok, 'writePaths': wr_n,
+                       'writePending': pend_write, 'writeKnown': known_write,
+                       'exceptions': exc, 'hiddenCosign': hidden_cosign, 'pending': pend, 'missingForShownButtons': miss_fsb,
                        'missingBaselineRead': miss_read, 'fails': f})
     if not LIVE:
         # other test users on today's roles (informational: they change only if reassigned in the runbook)

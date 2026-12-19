@@ -78,6 +78,8 @@ collapsed "Details" line for support. Never show stack traces, SQL, or patient d
 | Session expired | "You were signed out for safety. Unlock to continue. Nothing you entered is lost." | "You were signed out. Sign in again to continue." |
 | Payment failed | "UPI payment not received. Ask the patient to check their UPI app, then tap Check again." | "We did not get your payment. Please check your UPI app." |
 | Permission | "You don't have access to billing. Ask your clinic admin if you need it." | — |
+| Upload refused: too large (BUG-0211; gateway 413 or the attachments size check) | "Not uploaded. The file is too large. Take the photo again, or split the PDF into smaller files." | — |
+| Upload refused: file unreadable / wrong type (BUG-0211) | "Not uploaded. The file could not be read. Save it again as a JPG, PNG or PDF, then try again." | — |
 | Biometric failed | "Fingerprint not recognised. Try again or use your password." | — |
 
 Error UI: inline field errors use Carbon `TextInput`/`NumberInput` `invalid` + `invalidText`. Errors affecting the whole screen use a block `Alert` (`patterns/alerts.md`; critical for safety or money, warning otherwise) at the top of the content (not a toast, because it must stay visible). On stock O3 screens Carbon `InlineNotification` is re-skinned to the same pattern. Focus moves to the first error.

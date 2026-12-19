@@ -180,7 +180,7 @@ export function SendToQueueSheet({
         />
       ) : null}
       {queues.error ? (
-        <SectionError message={t('queuesFailed', "Queues didn't load. Try again.")} onRetry={queues.retry} />
+        <SectionError message={t('queuesFailed', "Queues didn't load. Try again.")} onRetry={queues.retry} error={queues.error} />
       ) : !queues.data ? (
         <SkeletonList rows={2} label={t('loadingQueues', 'Loading queues')} />
       ) : list.length === 0 ? (

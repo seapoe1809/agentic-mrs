@@ -37,7 +37,7 @@ import { useCriticalWorklist } from '../resources/critical-worklist.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import type { PagedResult } from '../resources/paging';
 import { CriticalCheckIncomplete, ListCapNotice, useCheckedLine, useCriticalWindowHours } from '../components/paging-notes.component';
-import { httpStatus } from '../utils/errors';
+import { httpStatus, isPermissionDenied } from '../utils/errors';
 import PatientRow from './patient-row.component';
 import ScopeChips from '../components/scope-chips.component';
 import { useCheckIn } from '../appointments/check-in';
@@ -124,6 +124,9 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
   const queueValue = (n: number | undefined) => (queueMissing || queue.error ? dash : n === undefined ? dash : `${n}${more(queue)}`);
   const more = (r: PagedResult<unknown>) => (r.page && !r.page.complete ? '+' : '');
   const billCount = bills.data ? `${bills.data.length}${more(bills)}` : undefined;
+  // BUG-0227: a read refused for this role (or not sent: the session lacks the privilege) is not "didn't load"
+  const billsNotForRole = Boolean(bills.error && !bills.data && isPermissionDenied(bills.error));
+  const criticalNotForRole = Boolean(critical.error && !critical.data && isPermissionDenied(critical.error));
   const critCount = critical.data?.length;
   const critIncomplete = Boolean(critical.page && !critical.page.complete);
   const checkedLine = useCheckedLine(criticalSource)(critical.page);
@@ -164,7 +167,7 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
       httpStatus(visits.error) === 403 ? (
         <Alert level="warning" role="alert" title={t('noVisitAccess', "You don't have access to today's visits. Ask your clinic admin if you need it.")} />
       ) : (
-        <SectionError message={t('todayFailed', "Today's list didn't load. Check your connection and try again.")} onRetry={visits.retry} />
+        <SectionError message={t('todayFailed', "Today's list didn't load. Check your connection and try again.")} onRetry={visits.retry} error={visits.error} />
       );
   } else if (!model) {
     list = <SkeletonList rows={5} label={t('loadingToday', "Loading today's patients")} />;
@@ -251,6 +254,12 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
           >
             <ProgressBar value={total ? (model?.counts.consult ?? 0) / total : 0} />
           </Tile>
+          {billsNotForRole ? (
+            // BUG-0227: refused for this role (View Cashier Bills): a plain line, not a failure, and nothing to open
+            <Tile label={t('toBill', 'To bill')} value={dash} tone="var(--accent)" ariaLabel={t('tileBillsNotForRole', 'To bill: not available for your role.')}>
+              <span className={kitStyles.small}>{t('notForYourRole', 'Not available for your role.')}</span>
+            </Tile>
+          ) : (
           <Tile
             label={t('toBill', 'To bill')}
             value={bills.error ? dash : billCount ?? dash}
@@ -261,6 +270,13 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
           >
             <ProgressBar value={total && bills.data ? Math.min(1, bills.data.length / total) : 0} />
           </Tile>
+          )}
+          {criticalNotForRole ? (
+            // BUG-0227: refused for this role (Get Observations): a plain line, not "didn't load"
+            <Tile label={t('criticalResults', 'Critical results')} value={dash} ariaLabel={t('tileCriticalNotForRole', 'Critical results: not available for your role.')}>
+              <span className={kitStyles.small}>{t('notForYourRole', 'Not available for your role.')}</span>
+            </Tile>
+          ) : (
           <Tile
             label={t('criticalResults', 'Critical results')}
             value={critical.error ? dash : critCount === undefined ? dash : `${critCount}${critIncomplete ? '+' : ''}`}
@@ -283,6 +299,7 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
               {unacked ? t('notAcknowledgedWindow', 'Not acknowledged · last {{hours}} h', { hours }) : checkedLine ?? t('labsWindow', 'Lab results, last {{hours}} h', { hours })}
             </span>
           </Tile>
+          )}
         </div>
       )}
 

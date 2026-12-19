@@ -251,7 +251,7 @@ export default function Checkout({ patientUuid }: { patientUuid: string }) {
 
       <Section id="amrs-modes" title={t('paymentModes', 'Payment modes')} meta={t('takenInBilling', 'Taken in Billing')}>
         {modes.error ? (
-          <SectionError message={t('modesFailed', "Payment modes didn't load. Try again.")} onRetry={modes.retry} />
+          <SectionError message={t('modesFailed', "Payment modes didn't load. Try again.")} onRetry={modes.retry} error={modes.error} />
         ) : modes.isLoading || !modes.data ? (
           <SectionSkeleton lines={2} label={t('loadingModes', 'Loading payment modes')} />
         ) : modes.data.length === 0 ? (

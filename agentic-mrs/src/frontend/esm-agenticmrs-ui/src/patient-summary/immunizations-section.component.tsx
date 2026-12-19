@@ -118,7 +118,7 @@ export function ImmunizationSheet({ open, onClose, online, hasVisit, hasProvider
       </div>
     );
   } else if (vaccines.error) {
-    vaccineBlock = <SectionError message={t('vaccinesFailed', "The vaccine list didn't load. Try again.")} onRetry={vaccines.retry} />;
+    vaccineBlock = <SectionError message={t('vaccinesFailed', "The vaccine list didn't load. Try again.")} onRetry={vaccines.retry} error={vaccines.error} />;
   } else if (!vaccines.data) {
     vaccineBlock = <SkeletonList rows={3} label={t('loadingVaccines', 'Loading vaccines')} />;
   } else if (vaccines.data.length === 0) {

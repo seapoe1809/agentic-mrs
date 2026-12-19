@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { saveOnceAndRenew } from '../utils/client-uuid';
+import { serverErrorCodes } from '../utils/errors';
 import { useKeyedClientUuids, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { ownedBy, verifyEnrolment } from '../resources/verify.resource';
 import React, { useEffect, useState } from 'react';
@@ -34,7 +35,9 @@ import {
   type ProgramOption,
   availablePrograms,
   changeProgramState,
+  COMPLETED_BEFORE_ENROLLED,
   completeEnrolment,
+  completionDateFor,
   enrolInProgram,
   hiddenProgramUuids,
   nextStates,
@@ -152,7 +155,7 @@ export function EnrolSheet({
 
   let body: React.ReactNode;
   if (programs.error) {
-    body = <SectionError message={t('programsFailed', "The program list didn't load. Try again.")} onRetry={programs.retry} />;
+    body = <SectionError message={t('programsFailed', "The program list didn't load. Try again.")} onRetry={programs.retry} error={programs.error} />;
   } else if (!options) {
     body = <SkeletonList rows={3} label={t('loadingPrograms', 'Loading programs')} />;
   } else if (!options.length) {
@@ -252,11 +255,14 @@ export function CompleteSheet({
   const [date, setDate] = useState(today);
   const [touched, setTouched] = useState(false);
   const { saving, error, setError, run } = useSave(onClose);
+  // BUG-0221: the server's "completion before enrolment" refusal in plain words (never "The server said: Invalid Submission")
+  const [beforeEnrolment, setBeforeEnrolment] = useState(false);
   useEffect(() => {
     if (enrolment) {
       setDate(today);
       setTouched(false);
       setError(null);
+      setBeforeEnrolment(false);
     }
   }, [enrolment, today, setError]);
   const min = datePart(enrolment?.enrolled);
@@ -266,7 +272,13 @@ export function CompleteSheet({
     if (!enrolment || dp || !online) {
       return;
     }
-    run(() => onComplete(enrolment, date));
+    setBeforeEnrolment(false);
+    run(() =>
+      onComplete(enrolment, date).catch((e: unknown) => {
+        setBeforeEnrolment(serverErrorCodes(e).includes(COMPLETED_BEFORE_ENROLLED));
+        throw e;
+      }),
+    );
   };
   return (
     <Sheet
@@ -301,9 +313,13 @@ export function CompleteSheet({
         />
         {!online ? <OfflineNote text={t('offlineProgram', 'Offline. Connect to change programs.')} /> : null}
         <SaveErrorAlert
-          error={error}
+          error={beforeEnrolment && error ? { ...error, detail: undefined } : error}
           forbidden={t('noProgramAccess', "You don't have access to manage programs. Ask your clinic admin if you need it.")}
-          failed={t('programNotSaved', 'Not saved. Your entries are kept. Try again.')}
+          failed={
+            beforeEnrolment
+              ? t('programCompletedBeforeEnrolled', "Not saved. The completion date can't be before the enrolment date. Choose the enrolment day or later.")
+              : t('programNotSaved', 'Not saved. Your entries are kept. Try again.')
+          }
         />
       </div>
     </Sheet>
@@ -523,7 +539,7 @@ export function ProgramsView({
 
   let body: React.ReactNode;
   if (enrolments.error) {
-    body = <SectionError blocking message={t('enrolmentsFailed', "Programs didn't load. Try again.")} onRetry={enrolments.retry} />;
+    body = <SectionError blocking message={t('enrolmentsFailed', "Programs didn't load. Try again.")} onRetry={enrolments.retry} error={enrolments.error} />;
   } else if (!enrolments.data) {
     body = <SkeletonList rows={3} label={t('loadingEnrolments', 'Loading programs')} />;
   } else if (!rows.length) {
@@ -632,7 +648,8 @@ export default function ProgramsScreen({ patientUuid }: { patientUuid: string })
         outcome.announce(res.outcome, false, t('enrolledToast', 'Enrolled.'));
       }}
       onComplete={async (e, date) => {
-        await completeEnrolment(e.uuid, date);
+        // BUG-0221: a same-day completion carries a time not earlier than the enrolment's
+        await completeEnrolment(e.uuid, completionDateFor(date, e.enrolled, new Date(), todayIso()));
         await after(t('programCompletedToast', 'Program completed.'));
       }}
       onChangeState={async (e, stateUuid, date) => {

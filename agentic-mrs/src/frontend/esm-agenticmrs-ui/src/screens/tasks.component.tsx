@@ -105,7 +105,7 @@ export function TasksView({ critical, criticalSource, queue, bills, criticalCode
           meta={critical.data ? `${critical.data.length}${critical.page && !critical.page.complete ? '+' : ''}` : undefined}
         >
           {critical.error ? (
-            <SectionError blocking message={t('criticalFailed', "Critical results didn't load. Check the lab list in the full chart, and try again.")} onRetry={critical.retry} />
+            <SectionError blocking message={t('criticalFailed', "Critical results didn't load. Check the lab list in the full chart, and try again.")} onRetry={critical.retry} error={critical.error} />
           ) : !critical.data ? (
             <SkeletonList rows={2} label={t('loadingCritical', 'Loading critical results')} />
           ) : (
@@ -166,7 +166,7 @@ export function TasksView({ critical, criticalSource, queue, bills, criticalCode
           {httpStatus(queue.error) === 404 ? (
             <EmptyLine>{t('queueNotInstalled', 'Queues are not set up on this server.')}</EmptyLine>
           ) : queue.error ? (
-            <SectionError message={t('queueFailed', "The queue didn't load. Try again.")} onRetry={queue.retry} />
+            <SectionError message={t('queueFailed', "The queue didn't load. Try again.")} onRetry={queue.retry} error={queue.error} />
           ) : !queue.data ? (
             <SkeletonList rows={2} label={t('loadingQueue', 'Loading queue')} />
           ) : waiting.length === 0 ? (
@@ -199,7 +199,7 @@ export function TasksView({ critical, criticalSource, queue, bills, criticalCode
           {httpStatus(bills.error) === 403 ? (
             <EmptyLine>{t('noBillingAccess', "You don't have access to billing. Ask your clinic admin if you need it.")}</EmptyLine>
           ) : bills.error ? (
-            <SectionError message={t('billsFailed', "Bills didn't load. Try again.")} onRetry={bills.retry} />
+            <SectionError message={t('billsFailed', "Bills didn't load. Try again.")} onRetry={bills.retry} error={bills.error} />
           ) : !bills.data ? (
             <SkeletonList rows={2} label={t('loadingBills', 'Loading bills')} />
           ) : bills.data.length === 0 ? (

@@ -1,0 +1,28 @@
+pending privileges not on the server yet: ['AgenticMRS: Acknowledge Orders']
+login        roles after                              before after  buttons  result
+doctor       Organizational: Doctor                      307    98  43/43    OK
+   write paths held: 57/57
+nurse        Organizational: Nurse                       307    85  27/28+1P OK
+   HIDDEN (cosign, BUG-0225; no Add Orders): ['medicine.add', 'order.new']
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 36/37
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+midlevel     Organizational: Mid-level Provider          307    98  43/43    OK
+   write paths held: 57/57
+pharmacist   Organizational: Pharmacist                  311    72  14/15+1P OK
+   HIDDEN (cosign, BUG-0225; no Add Orders): ['medicine.add', 'order.new']
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 22/23
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+lab_tech     Organizational: Lab Technician              305    71   7/8 +1P OK
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 11/12
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+clerk        Organizational: Registration Clerk          306    48  19/19    OK
+   write paths held: 21/21
+   INFO persona baseline_read not held: ['Get Orders', 'Get Allergies', 'Get Conditions', 'Get Patient Programs']
+super_admin  System Developer, Organizational: System Administrator    306   306  64/64    OK (superuser: System Developer holds every privilege)
+RESULT OK

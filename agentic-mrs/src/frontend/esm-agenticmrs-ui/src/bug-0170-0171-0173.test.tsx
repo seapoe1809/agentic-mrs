@@ -90,11 +90,16 @@ describe('BUG-0170: hidden-entry routes follow the persona switches', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/patient/p1/orders');
   });
 
-  it('doctor, nurse (cosign) and pharmacist (medicines) still open New order; no persona = open (default 1)', () => {
-    for (const roles of [[ROLE.doctor], [ROLE.nurse], [ROLE.pharmacist], ['Some other role']]) {
+  it('doctor and no persona open New order; nurse and pharmacist (sign = cosign) are turned away until cycle 4 (BUG-0225)', () => {
+    for (const [roles, want] of [
+      [[ROLE.doctor], true],
+      [['Some other role'], true],
+      [[ROLE.nurse], false],
+      [[ROLE.pharmacist], false],
+    ] as Array<[Array<string>, boolean]>) {
       useAs(roles);
       const show = renderHook(() => useShowButton()).result.current;
-      expect({ roles, allowed: screenAllowed(show, 'newOrder') }).toEqual({ roles, allowed: true });
+      expect({ roles, allowed: screenAllowed(show, 'newOrder') }).toEqual({ roles, allowed: want });
     }
   });
 
@@ -123,10 +128,15 @@ describe('BUG-0170: hidden-entry routes follow the persona switches', () => {
     expect(screen.getByText('Not available for your role.')).toBeInTheDocument();
   });
 
-  it('allowed: the screen itself renders', () => {
+  it('allowed: the screen itself renders (doctor); the nurse (sign = cosign) is turned away until cycle 4 (BUG-0225)', () => {
+    useAs([ROLE.doctor]);
+    const { unmount } = at('newOrder', '/patient/p1/orders/new', '/patient/:patientUuid/orders/new');
+    expect(screen.getByText('the form')).toBeInTheDocument();
+    unmount();
     useAs([ROLE.nurse]);
     at('newOrder', '/patient/p1/orders/new', '/patient/:patientUuid/orders/new');
-    expect(screen.getByText('the form')).toBeInTheDocument();
+    expect(screen.queryByText('the form')).not.toBeInTheDocument();
+    expect(screen.getByText('Not available for your role.')).toBeInTheDocument();
   });
 });
 
@@ -212,7 +222,8 @@ describe('BUG-0171: New note is named for the persona note type', () => {
 
 // ---------------------------------------------------------------------------------------------------------------
 describe('BUG-0173: lab-only mode shows what lab_tech.json turns on', () => {
-  const LAB_PRIVS = ['Get Patients', 'Get Orders', 'Edit Orders', 'Manage Queue Entries'];
+  // TASK-0064 v5: the queue call-in / done writes also read the entry and the queue (Get Queue Entries, Get Queues)
+  const LAB_PRIVS = ['Get Patients', 'Get Orders', 'Edit Orders', 'Manage Queue Entries', 'Get Queue Entries', 'Get Queues'];
   const access = () => testConfig().access;
 
   it('appAccess: the lab entry opens Queue + Assistant from show; Messages route kept; others still go to /lab', () => {

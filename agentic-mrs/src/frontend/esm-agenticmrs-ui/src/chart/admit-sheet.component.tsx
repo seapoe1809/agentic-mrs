@@ -119,8 +119,8 @@ export function AdmitSheetView({ open, onClose, patientName, hasVisit, stay, war
       }
     >
       <div className={styles.t42aAdmitForm}>
-        {config.error ? <SectionError message={t('wardConfigFailed', "Admit, transfer and discharge settings didn't load. Try again.")} onRetry={config.retry} /> : null}
-        {wards.error ? <SectionError message={t('wardsFailed', "Wards didn't load. Try again.")} onRetry={wards.retry} /> : null}
+        {config.error ? <SectionError message={t('wardConfigFailed', "Admit, transfer and discharge settings didn't load. Try again.")} onRetry={config.retry} error={config.error} /> : null}
+        {wards.error ? <SectionError message={t('wardsFailed', "Wards didn't load. Try again.")} onRetry={wards.retry} error={wards.error} /> : null}
         {blocked ? <Alert level="info" role="status" title={blocked} /> : null}
         {!ready && !config.error && !wards.error ? (
           <SkeletonList rows={3} label={t('loadingWards', 'Loading wards')} />

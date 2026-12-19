@@ -210,7 +210,7 @@ export function ResultsSheet({
 
   let body: React.ReactNode;
   if (def.error) {
-    body = <SectionError message={t('labTestFailed', "The test's fields didn't load. Try again.")} onRetry={def.retry} />;
+    body = <SectionError message={t('labTestFailed', "The test's fields didn't load. Try again.")} onRetry={def.retry} error={def.error} />;
   } else if (!def.data) {
     body = <SkeletonList rows={3} label={t('loadingLabTest', 'Loading test fields')} />;
   } else if (!def.data.fields.length) {
@@ -474,7 +474,7 @@ function RequestSheet({
             <OrderAckControl feature={ack.feature} orderUuid={r.uuid} name={r.test} scope="lab" online={online} mode="lines" now={now} />
           ) : null}
           {notices.error ? (
-            <SectionError message={t('labToldFailed', "Couldn't check who was told about a critical value. Try again.")} onRetry={notices.retry} />
+            <SectionError message={t('labToldFailed', "Couldn't check who was told about a critical value. Try again.")} onRetry={notices.retry} error={notices.error} />
           ) : null}
           {canOpenPatient || canTellAgain || (r.status === 'todo' && can.decline && !declining) ? (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -606,7 +606,7 @@ export function LabView({
 
   let body: React.ReactNode;
   if (worklist.error) {
-    body = <SectionError blocking message={t('labFailed', "Lab requests didn't load. Try again.")} onRetry={worklist.retry} />;
+    body = <SectionError blocking message={t('labFailed', "Lab requests didn't load. Try again.")} onRetry={worklist.retry} error={worklist.error} />;
   } else if (!worklist.data) {
     body = <SkeletonList rows={5} label={t('loadingLab', 'Loading lab requests')} />;
   } else if (!shown.length && q) {

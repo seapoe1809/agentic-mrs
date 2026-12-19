@@ -194,6 +194,16 @@ export function ListRow({ lead, title, subtitle, end, endSub, extra, onClick, hr
       </li>
     );
   }
+  if (trailing) {
+    // BUG-0229: a row that can't be tapped keeps its trailing action (Family: "Unlink" on a relative who is not a
+    // patient), laid out like the tappable row's: the row content, then the action under it (or on the side)
+    return (
+      <li id={id} className={classNames(trailingSide ? styles.rowWithTrailingSide : styles.rowWithTrailing, li)} aria-label={ariaLabel}>
+        <div className={cls}>{inner}</div>
+        <span className={trailingSide ? styles.rowTrailingSide : styles.rowTrailing}>{trailing}</span>
+      </li>
+    );
+  }
   return (
     <li id={id} className={classNames(cls, li)} aria-label={ariaLabel}>
       {inner}

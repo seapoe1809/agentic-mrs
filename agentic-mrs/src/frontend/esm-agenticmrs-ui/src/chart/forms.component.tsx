@@ -70,7 +70,7 @@ export function FormsView({ patientUuid, patient, patientLoading, activeVisit, f
 
   let body: React.ReactNode;
   if (forms.error) {
-    body = <SectionError blocking message={t('formsFailed', "The form list didn't load. Try again.")} onRetry={forms.retry} />;
+    body = <SectionError blocking message={t('formsFailed', "The form list didn't load. Try again.")} onRetry={forms.retry} error={forms.error} />;
   } else if (!forms.data) {
     body = <SkeletonList rows={4} label={t('loadingForms', 'Loading forms')} />;
   } else if (!rows.length) {

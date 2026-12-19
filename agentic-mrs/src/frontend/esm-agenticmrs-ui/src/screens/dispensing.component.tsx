@@ -305,7 +305,7 @@ function PrescriptionSheet({
     <fieldset className={editStyles.group}>
       <legend>{label}</legend>
       {list.error ? (
-        <SectionError message={t('dispReasonsFailed', "The list didn't load. Try again.")} onRetry={list.retry} />
+        <SectionError message={t('dispReasonsFailed', "The list didn't load. Try again.")} onRetry={list.retry} error={list.error} />
       ) : !list.data ? (
         <SkeletonList rows={3} label={t('loadingList', 'Loading list')} />
       ) : (
@@ -501,7 +501,7 @@ export function DispensingView({ worklist, days, online, can, hooks, valueSets, 
       </Alert>
     );
   } else if (worklist.error) {
-    body = <SectionError blocking message={t('dispFailed', "Prescriptions didn't load. Try again.")} onRetry={worklist.retry} />;
+    body = <SectionError blocking message={t('dispFailed', "Prescriptions didn't load. Try again.")} onRetry={worklist.retry} error={worklist.error} />;
   } else if (!worklist.data) {
     body = <SkeletonList rows={5} label={t('loadingDispensing', 'Loading prescriptions')} />;
   } else if (!shown.length) {

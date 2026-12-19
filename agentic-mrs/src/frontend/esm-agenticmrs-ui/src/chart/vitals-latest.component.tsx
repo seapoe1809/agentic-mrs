@@ -112,7 +112,7 @@ export function LatestVitals({
   const bodyId = useId();
   let body: React.ReactNode;
   if (latest.error) {
-    body = <SectionError message={t('vitalsFailed', "Vitals didn't load. Try again.")} onRetry={latest.retry} />;
+    body = <SectionError message={t('vitalsFailed', "Vitals didn't load. Try again.")} onRetry={latest.retry} error={latest.error} />;
   } else if (!data) {
     body = (
       <Card aria-busy="true" role="status" aria-label={t('loadingVitals', 'Loading vitals')} className={styles.latestCard}>

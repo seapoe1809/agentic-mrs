@@ -182,6 +182,10 @@
   "attachEmpty": "Take a photo or choose a file first.",
   "attachFailed": "Not uploaded. The server did not accept the file. Try again.",
   "attachForbidden": "You don't have access to add records. Ask your clinic admin.",
+  "attachTooLarge": "Not uploaded. The file is too large. Take the photo again, or split the PDF into smaller files.",
+  "attachBadFile": "Not uploaded. The file could not be read. Save it again as a JPG, PNG or PDF, then try again.",
+  "attachPreparing": "Preparing the photo…",
+  "noTestMatchNoUpload": "No test matches \"{{q}}\". Check the spelling or try another name.",
   "attachNote": "Uploads to the patient record now, separate from the note. Visible to everyone who can open this chart.",
   "attachOffline": "Offline. Connect to upload.",
   "attachSize": "This file is larger than {{mb}} MB. Take the photo again at a lower resolution, or split the PDF.",
@@ -2650,5 +2654,9 @@
   "loadingMore": "Loading…",
   "ackShowMore": "Show more ({{shown}} of {{total}})",
   "ackScopePicker": "Whose orders to acknowledge",
-  "ackOpenOrders": "open orders"
+  "ackOpenOrders": "open orders",
+  "tileBillsNotForRole": "To bill: not available for your role.",
+  "tileCriticalNotForRole": "Critical results: not available for your role.",
+  "programCompletedBeforeEnrolled": "Not saved. The completion date can't be before the enrolment date. Choose the enrolment day or later.",
+  "noGuardianMatchesNoAdd": "No one matches. Check the spelling."
 }

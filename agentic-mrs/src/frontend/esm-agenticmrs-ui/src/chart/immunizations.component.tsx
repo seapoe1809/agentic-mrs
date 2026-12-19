@@ -677,7 +677,7 @@ export function ImmunizationsView(p: ImmunizationsViewProps) {
 
   let historyBlock: React.ReactNode;
   if (p.history.error) {
-    historyBlock = <SectionError message={t('immunizationsFailed', "Immunizations didn't load. Try again.")} onRetry={p.history.retry} />;
+    historyBlock = <SectionError message={t('immunizationsFailed', "Immunizations didn't load. Try again.")} onRetry={p.history.retry} error={p.history.error} />;
   } else if (!p.history.data) {
     historyBlock = <SectionSkeleton lines={3} label={t('loadingImmunizations', 'Loading immunizations')} />;
   } else if (!history.length) {

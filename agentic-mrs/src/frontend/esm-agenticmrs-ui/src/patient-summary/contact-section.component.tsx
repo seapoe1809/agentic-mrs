@@ -64,7 +64,7 @@ export function ContactSectionView({ contact, online, canEdit = true, savedAtSta
 
   let body: React.ReactNode;
   if (contact.error && !c) {
-    body = <SectionError message={t('contactFailed', "Contact details didn't load. Try again.")} onRetry={contact.retry} />;
+    body = <SectionError message={t('contactFailed', "Contact details didn't load. Try again.")} onRetry={contact.retry} error={contact.error} />;
   } else if (!c) {
     body = <SectionSkeleton lines={2} label={t('loadingContact', 'Loading contact details')} />;
   } else {

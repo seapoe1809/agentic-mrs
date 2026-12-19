@@ -201,7 +201,7 @@ export function QueueView({
   if (httpStatus(queues.error) === 404 || httpStatus(entries.error) === 404) {
     body = <EmptyLine>{t('queueNotInstalled', 'Queues are not set up on this server.')}</EmptyLine>;
   } else if (queues.error) {
-    body = <SectionError message={t('queuesFailed', "Queues didn't load. Try again.")} onRetry={queues.retry} />;
+    body = <SectionError message={t('queuesFailed', "Queues didn't load. Try again.")} onRetry={queues.retry} error={queues.error} />;
   } else if (!queues.data) {
     body = <SkeletonList rows={4} label={t('loadingQueue', 'Loading queue')} />;
   } else if (!list.length) {
@@ -262,7 +262,7 @@ export function QueueView({
           />
         ) : null}
         {entries.error ? (
-          <SectionError message={t('queueFailed', "The queue didn't load. Try again.")} onRetry={entries.retry} />
+          <SectionError message={t('queueFailed', "The queue didn't load. Try again.")} onRetry={entries.retry} error={entries.error} />
         ) : !entries.data ? (
           <SkeletonList rows={4} label={t('loadingQueue', 'Loading queue')} />
         ) : (
@@ -705,7 +705,7 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
         />
       ) : null}
       {queues.error ? (
-        <SectionError message={t('queuesFailed', "Queues didn't load. Try again.")} onRetry={queues.retry} />
+        <SectionError message={t('queuesFailed', "Queues didn't load. Try again.")} onRetry={queues.retry} error={queues.error} />
       ) : !queues.data ? (
         // BUG-0161: the content's shape (Queue rows + the Priority row), so nothing moves when the queues land
         <AddToQueueSkeletonBody shape={addToQueueShape(undefined, undefined)} hasVisit label={t('loadingQueues', 'Loading queues')} />

@@ -1904,10 +1904,15 @@
       "screen": "Patient chart \u203a Orders",
       "route": "/patient/:uuid/orders",
       "location": "Orders / Medicines / New order \u2192 For the patient",
-      "function": "Opens plain-language instructions for the patient (medicines, tests, next visit).",
+      "function": "Opens plain-language instructions for the patient (medicines, tests, next visit). Hidden on purpose for a session that may not read orders (BUG-0226: the front desk has no Get Orders / Get Care Settings, orchestrator 2026-12-19); the phone checks the read privileges below (button-privileges.ts READ_PRIVILEGES).",
       "writes": "read only",
-      "endpoint": "none",
-      "privileges": [],
+      "endpoint": "GET /order, FHIR MedicationRequest (reads only)",
+      "privileges": [
+        [
+          "Get Orders",
+          "Get Care Settings"
+        ]
+      ],
       "gated": false,
       "also_on": [
         "Patient chart \u203a Medicines",

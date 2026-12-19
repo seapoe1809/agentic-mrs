@@ -10,6 +10,7 @@ import { useTranslation } from '../utils/i18n';
 import dayjs from 'dayjs';
 import { Alert } from './alert.component';
 import { useOnline } from '../hooks/useOnline';
+import { isPermissionDenied } from '../utils/errors';
 import { Button } from '../kit/primitives.component';
 import { SectionHead, Skeleton } from '../kit/collections.component';
 import styles from './section.scss';
@@ -66,11 +67,29 @@ export function SectionSkeleton({ lines = 3, label }: { lines?: number; label: s
 }
 
 /** Copy guide 3.1: what happened, then what to do. Retry is a real 44 px pill. Uses the one alert design. */
-export function SectionError({ message, onRetry, blocking = false }: { message: string; onRetry: () => void; blocking?: boolean }) {
+export function SectionError({
+  message,
+  onRetry,
+  blocking = false,
+  error,
+}: {
+  message: string;
+  onRetry: () => void;
+  blocking?: boolean;
+  /**
+   * BUG-0227: the read's error. A refusal for this role (utils/errors.ts isPermissionDenied: REST 403, or a 500 / 400
+   * that wraps "Privileges required") is not a load failure: "Not available for your role.", no Try again (retrying
+   * cannot help; the BUG-0113 pattern), wherever a section, tile list or sheet uses this one helper.
+   */
+  error?: unknown;
+}) {
   const { t } = useTranslation();
+  const online = useOnline();
+  if (error !== undefined && error !== null && isPermissionDenied(error)) {
+    return <SectionNoAccess />;
+  }
   // TASK-0044 #3: offline, "Try again" cannot work yet; say why and that it reloads by itself (SWR revalidates every
   // mounted key on reconnect). Try again stays for the moment the connection is back.
-  const online = useOnline();
   return (
     <Alert
       level={blocking ? 'critical' : 'warning'}

@@ -427,7 +427,7 @@ export function NotesListView({
         meta={notes.data ? t('countNotes', '{{count}} shown', { count: notes.data.length }) : undefined}
       >
         {notes.error ? (
-          <SectionError message={t('notesFailed', "Notes didn't load. Try again.")} onRetry={notes.retry} />
+          <SectionError message={t('notesFailed', "Notes didn't load. Try again.")} onRetry={notes.retry} error={notes.error} />
         ) : !notes.data ? (
           <SkeletonList rows={3} label={t('loadingNotes', 'Loading notes')} />
         ) : notes.data.length === 0 ? (

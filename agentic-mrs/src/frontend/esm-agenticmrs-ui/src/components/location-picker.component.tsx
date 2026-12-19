@@ -86,7 +86,7 @@ export default function LocationPicker({
   let panel: React.ReactNode = null;
   if (open) {
     panel = locations.error ? (
-      <SectionError message={t('locationsFailed', "Locations didn't load. Try again.")} onRetry={locations.retry} />
+      <SectionError message={t('locationsFailed', "Locations didn't load. Try again.")} onRetry={locations.retry} error={locations.error} />
     ) : !locations.data ? (
       <SkeletonList rows={4} label={t('loadingLocations', 'Loading locations')} />
     ) : (
@@ -269,7 +269,7 @@ export function AddLocationSheet({ onClose, onAdded }: { onClose: () => void; on
       />
       <p className={kitStyles.label}>{t('locationTags', 'Used for')}</p>
       {tags.error ? (
-        <SectionError message={t('tagsFailed', "Location types didn't load. Try again.")} onRetry={tags.retry} />
+        <SectionError message={t('tagsFailed', "Location types didn't load. Try again.")} onRetry={tags.retry} error={tags.error} />
       ) : !tags.data ? (
         <SkeletonList rows={2} label={t('loadingTags', 'Loading location types')} />
       ) : (

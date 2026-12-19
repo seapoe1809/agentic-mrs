@@ -190,7 +190,7 @@ function DiagnosisRow({
           ) : (
             <>
               {search.error ? (
-                <SectionError message={t('diagnosisSearchFailed', "Diagnosis search didn't work. Try again.")} onRetry={search.retry} />
+                <SectionError message={t('diagnosisSearchFailed', "Diagnosis search didn't work. Try again.")} onRetry={search.retry} error={search.error} />
               ) : !search.data ? (
                 <SkeletonList rows={2} label={t('searchingDiagnoses', 'Searching diagnoses')} />
               ) : search.data.length ? (

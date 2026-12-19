@@ -203,7 +203,7 @@ export function AllergiesView({
 
   let body: React.ReactNode;
   if (records.error) {
-    body = <SectionError blocking message={t('allergiesFailed', "Allergies didn't load. Try again.")} onRetry={records.retry} />;
+    body = <SectionError blocking message={t('allergiesFailed', "Allergies didn't load. Try again.")} onRetry={records.retry} error={records.error} />;
   } else if (!records.data) {
     body = <SkeletonList rows={3} label={t('loadingAllergies', 'Loading allergies')} />;
   } else if (!rows.length) {
@@ -582,7 +582,7 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
 
   let body: React.ReactNode;
   if (records.error) {
-    body = <SectionError blocking message={t('conditionsFailed', "Problems didn't load. Try again.")} onRetry={records.retry} />;
+    body = <SectionError blocking message={t('conditionsFailed', "Problems didn't load. Try again.")} onRetry={records.retry} error={records.error} />;
   } else if (!records.data) {
     body = <SkeletonList rows={3} label={t('loadingConditions', 'Loading problems')} />;
   } else if (!rows.length) {

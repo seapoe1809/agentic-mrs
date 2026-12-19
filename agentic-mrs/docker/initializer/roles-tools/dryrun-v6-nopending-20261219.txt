@@ -1,0 +1,66 @@
+pending privileges not on the server yet: ['AgenticMRS: Acknowledge Orders']
+login        roles after                              before after  buttons  result
+doctor       Organizational: Doctor                       96    98  43/43    OK
+   APPROVED GRANT (over the --dump baseline): ['Get Patient Program Attribute Types', 'View Metadata Via Mapping']
+   write paths held: 57/57
+   removed vs today: 0
+nurse        Organizational: Nurse                        84    85  27/28+1P OK
+   HIDDEN (cosign, BUG-0225; no Add Orders): ['medicine.add', 'order.new']
+   APPROVED GRANT (over the --dump baseline): ['Get Patient Program Attribute Types', 'View Metadata Via Mapping']
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 36/37
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+   removed vs today: 1
+midlevel     Organizational: Mid-level Provider           96    98  43/43    OK
+   APPROVED GRANT (over the --dump baseline): ['Get Patient Program Attribute Types', 'View Metadata Via Mapping']
+   write paths held: 57/57
+   removed vs today: 0
+pharmacist   Organizational: Pharmacist                   73    72  14/15+1P OK
+   HIDDEN (cosign, BUG-0225; no Add Orders): ['medicine.add', 'order.new']
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 22/23
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+   removed vs today: 1
+lab_tech     Organizational: Lab Technician               71    71   7/8 +1P OK
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   write paths held: 11/12
+   PENDING WRITE order.acknowledge -> ORDER_ACK (pending [['AgenticMRS: Acknowledge Orders']])
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+   removed vs today: 0
+clerk        Organizational: Registration Clerk           47    48  19/19    OK
+   APPROVED GRANT (over the --dump baseline): ['Get Observations']
+   write paths held: 21/21
+   INFO persona baseline_read not held: ['Get Orders', 'Get Allergies', 'Get Conditions', 'Get Patient Programs']
+   removed vs today: 0
+super_admin  System Developer, Organizational: System Administrator    306   306  64/64    OK (superuser: System Developer holds every privilege)
+--- other persona-* test users, same roles as today (informational)
+   persona-physician      Organizational: Doctor                                    96 ->   98
+   persona-nurse          Organizational: Nurse                                     84 ->   85
+   persona-therapist      Application: Uses Patient Summary, Application: Writes Clinical Notes   74 ->   74
+   persona-frontdesk      Organizational: Registration Clerk                        47 ->   48
+   persona-cashier        Organizational: Registration Clerk                        47 ->   48
+   persona-labtech        Organizational: Lab Technician                            71 ->   71
+   persona-pharmacist     Organizational: Pharmacist                                73 ->   72
+   persona-clinicadmin    Organizational: System Administrator                     306 ->  306
+   persona-noaccess       -                                                          0 ->    0
+   test-clinician-a       Organizational: Doctor                                    96 ->   98
+   test-clinician-b       Organizational: Doctor                                    96 ->   98
+--- CSV roles reaching Privilege Level: High after apply
+   Application: Uses Patient Summary          no  effective 61
+   Application: Writes Clinical Notes         no  effective 13
+   Application: Records Allergies             no  effective 2
+   Application: Enters ADT Events             no  effective 8
+   Application: Enters Vitals                 no  effective 4
+   Application: Edits Existing Encounters     no  effective 4
+   Application: Registers Patients            no  effective 39
+   Organizational: Doctor                     no  effective 98
+   Organizational: Mid-level Provider         no  effective 98
+   Organizational: Nurse                      no  effective 85
+   Organizational: Pharmacist                 no  effective 72
+   Organizational: Lab Technician             no  effective 71
+   Organizational: Registration Clerk         no  effective 48
+   Organizational: System Administrator       High via Application: Configures Forms > Privilege Level: High > Application: Configures Metadata  effective 306
+wrote simulated dump /tmp/task0064-v6/sim-v6-nopending.json
+RESULT OK

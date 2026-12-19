@@ -18,6 +18,8 @@ import chartStyles from '../chart/chart.scss';
 import headerStyles from '../components/patient-banner-compact.scss';
 import { useConfig } from '@openmrs/esm-framework';
 import { usePatient, useSession } from '../utils/server-text';
+import { personAddAllowed } from '../shell/button-privileges';
+import type { SessionUserLike } from '../assistant/privileges';
 import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { useAddToQueue } from '../queue/add-to-queue';
@@ -1337,7 +1339,8 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
           current={careTeam.data?.pcp?.person.name}
           online={online}
           useSearch={searchProviders}
-          onCreatePerson={(input, uuid) => createPersonOnce(input, config.patientDetails?.phoneAttributeTypeUuid, uuid)}
+          // BUG-0223: "Add an outside doctor" only for a session that may create a person (Add People)
+          onCreatePerson={personAddAllowed(session?.user as SessionUserLike | undefined) ? (input, uuid) => createPersonOnce(input, config.patientDetails?.phoneAttributeTypeUuid, uuid) : undefined}
           onSave={async (p, uuid) => {
             const res = await setCareTeamLinkOnce({ patientUuid, personUuid: p.personUuid, typeUuid: pc!.pcpRelationshipTypeUuid, replace: careTeam.data?.pcp?.uuid, startDate: todayIso(), uuid });
             await revalidate(patientUuid);

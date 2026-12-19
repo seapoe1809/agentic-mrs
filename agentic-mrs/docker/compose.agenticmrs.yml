@@ -80,6 +80,19 @@ services:
       # ui-tester persona re-run found 3 S1 refusals (BUG-0110/0111/0112). Roles restored over REST from
       # docker/initializer/roles-tools/live-roles-20261216.json; v2 CSV kept as agenticmrs-roles.csv.v2-rolledback
       # (not loaded). v3 proposal in TASK-0057; re-add the mount only with an approved v3.
+      # TASK-0064 v4 (-nopending) was applied 2026-12-19 01:45Z and ROLLED BACK the same run: the runbook smoke failed
+      # 2 of 3 S1 paths (front desk POST /visit 403; lab tech result save 403 "Privileges required: Get Beds"). Roles
+      # restored over REST from docker/initializer/roles-tools/live-roles-pre-v4-20261218.json. Re-add the mount
+      # (./initializer/roles -> openmrs_config/roles/zz-agenticmrs) only with a corrected v5 (TASK-0064).
+      # TASK-0064 v5 (-nopending, + Get Beds on the visit / existing-encounter roles) applied 2026-12-19 (owner go
+      # 2026-12-18): Initializer loads only agenticmrs-roles.csv (= .v5-draft-nopending); the draft files are ignored.
+      # TASK-0064 v6 (2026-12-19): + Get Patient Program Attribute Types / View Metadata Via Mapping on Doctor, Mid-level,
+      # Nurse; + Get Observations on Registration Clerk; - Add Orders on Nurse, Pharmacist (= .v6-draft-nopending). The
+      # privileges mount creates Get Patient Program Attribute Types (core checks it, no changeset creates it; Initializer
+      # loads privileges before roles). Fast rollback to v5: agenticmrs-roles.csv = .v5-draft-nopending, remove the
+      # privileges mount line (the privilege row stays, harmless).
+      - ./initializer/roles:/openmrs/distribution/openmrs_config/roles/zz-agenticmrs:ro
+      - ./initializer/privileges:/openmrs/distribution/openmrs_config/privileges/zz-agenticmrs:ro
       # TASK-0031: agenticmrsepisodes module (table agenticmrs_episode_encounter, REST /agenticmrs/episodeencounter).
       # Built by src/backend-modules/agenticmrs-episodes/build.sh, which copies the .omod into docker/modules/.
       # 1.1.0 (TASK-0039 item 5): + table agenticmrs_critical_result_ack, REST /agenticmrs/criticalresult(ack); version bump so core runs the new changesets.

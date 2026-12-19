@@ -11,6 +11,8 @@ import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
 import { useSession } from '../utils/server-text';
+import { personAddAllowed } from '../shell/button-privileges';
+import type { SessionUserLike } from '../assistant/privileges';
 import type { AgenticConfig } from '../config-schema';
 import { showToast } from '../kit/overlays.component';
 import { usePatientAppointments } from '../resources/appointments.resource';
@@ -182,7 +184,8 @@ export default function CarePlanCard({
           online={online}
           useSearch={role === 'proxy' ? people : providers}
           // TASK-0034: an outside doctor as PCP, or a relative as proxy, who is not in the record yet
-          onCreatePerson={role === 'specialist' ? undefined : (input, uuid) => createPersonOnce(input, config.patientDetails?.phoneAttributeTypeUuid, uuid)}
+          // BUG-0223: not offered to a session that may not create a person (Add People)
+          onCreatePerson={role === 'specialist' || !personAddAllowed(session?.user as SessionUserLike | undefined) ? undefined : (input, uuid) => createPersonOnce(input, config.patientDetails?.phoneAttributeTypeUuid, uuid)}
           onSave={async (p, uuid) => {
             const res = await setCareTeamLinkOnce({ patientUuid, personUuid: p.personUuid, typeUuid: roleType!, replace: current?.uuid, startDate: todayIso(), uuid });
             await revalidate(patientUuid);

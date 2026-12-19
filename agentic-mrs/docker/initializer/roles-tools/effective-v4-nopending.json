@@ -501,6 +501,7 @@
  "Organizational: Lab Technician": [
   "Add Encounters",
   "Add Observations",
+  "Create Attachments",
   "Edit Encounters",
   "Edit Observations",
   "Edit Orders",
@@ -607,6 +608,7 @@
   "Patient Dashboard - View Demographics Section",
   "View Appointment Services",
   "View Appointments",
+  "View Attachments",
   "View Cashier Bills",
   "View Cashier Metadata",
   "View Concepts",

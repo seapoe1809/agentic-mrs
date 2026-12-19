@@ -9,7 +9,10 @@ import { useCallback, useState } from 'react';
 import dayjs from 'dayjs';
 import useSWR from 'swr';
 import { fhirBaseUrl, restBaseUrl } from '@openmrs/esm-framework';
-import { openmrsFetch } from '../utils/server-text';
+import { openmrsFetch, useSession } from '../utils/server-text';
+import { NOT_FOR_ROLE } from '../utils/errors';
+import { readAllowed } from '../shell/button-privileges';
+import type { SessionUserLike } from '../assistant/privileges';
 import type { FhirObservation } from './fhir-types';
 import { PAGE_SIZE, type PagedResult, usePagedSWR } from './paging';
 import { mapObservation, type ObservationItem } from './patient-summary.resource';
@@ -213,12 +216,16 @@ export interface PendingBill {
  * esm-billing. Clinic-wide: the bill search has no location filter.
  */
 export function usePendingBills({ maxPages = 5 }: ListOptions = {}): PagedResult<Array<PendingBill>> {
-  return usePagedSWR<{ uuid: string; dateCreated?: string; voided?: boolean; patient?: RestPatientLite }, Array<PendingBill>>(
-    `${restBaseUrl}/billing/bill?status=PENDING&limit=${PAGE_SIZE}&totalCount=true&v=custom:(uuid,dateCreated,voided,${PATIENT_LITE_REP})`,
+  // BUG-0227: a session without View Cashier Bills does not ask (the server refuses with 403 every time); the result
+  // says "refused for this role" (NOT_FOR_ROLE) so Today and Tasks show "Not available for your role."
+  const allowed = readAllowed(useSession()?.user as SessionUserLike | undefined, 'bills.pending');
+  const res = usePagedSWR<{ uuid: string; dateCreated?: string; voided?: boolean; patient?: RestPatientLite }, Array<PendingBill>>(
+    allowed ? `${restBaseUrl}/billing/bill?status=PENDING&limit=${PAGE_SIZE}&totalCount=true&v=custom:(uuid,dateCreated,voided,${PATIENT_LITE_REP})` : null,
     'rest',
     maxPages,
     (results) => results.filter((b) => !b.voided).map((b) => ({ uuid: b.uuid, created: b.dateCreated, patient: mapPatientLite(b.patient) })),
   );
+  return allowed ? res : { ...res, error: NOT_FOR_ROLE };
 }
 
 // ---------------- critical results ----------------

@@ -22,7 +22,8 @@ import type { SessionUserLike } from '../assistant/privileges';
  * matching none sees every button). A matched persona without a policy block counts as permissive (never hide on missing
  * data).
  *
- * Wired now (display only): note types and visit diagnoses in New note, sign = none hides the order entry points,
+ * Wired now (display only): note types and visit diagnoses in New note, sign = none (and sign = cosign until cycle 4
+ * builds cosign, BUG-0225: orderEntry / COSIGN_BUILT) hides the order entry points,
  * acknowledge scope keys (TASK-0066: which /agenticmrs/orderack scopes Acknowledge order and the Tasks list use).
  * Exposed only (later cycles, TASK-0061 4-5): cosign, supervisor.
  */
@@ -142,8 +143,29 @@ export function resolvePersonaPolicy(raw: unknown, roleNames: Array<string>): Pe
  */
 export const ORDER_ENTRY_IDS: ReadonlyArray<string> = ['order.new', 'order.sign', 'order.stop', 'medicine.add', 'medicine.stop', 'referral.save'];
 
+/**
+ * BUG-0225: is the cosign flow (cycle 4: pending orders a doctor signs) built? Until it is, a persona whose merged sign
+ * mode is `cosign` (nurse, pharmacist) would build an order and reach "Review and sign" with no Sign button (a dead
+ * end), so it gets the same treatment as sign = none: no order entry point anywhere (New order, Add medicine, renew /
+ * change dose / order again / review, the assistant order cards, Finish visit "Prescribe"; the New order route says
+ * "Not available for your role."). Cycle 4 switches this ONE flag (and adds the "Send for cosign" button on the review
+ * screen); nothing else is keyed on persona ids. A user who also matches a direct-signing persona keeps direct signing
+ * (the merge takes the most permissive mode), so a doctor + nurse login still orders.
+ */
+// SEC[P3|AUTHZ|SEC-1420]: hiding order entry for sign = cosign personas is display only (refs SEC-1354: v6 removes Add Orders from Organizational: Nurse / Pharmacist so the server refuses their order writes; until cycle 4 the server has no pending / cosign state, so any role that still holds Add Orders signs directly over REST). Cycle 4 must enforce cosign server-side before COSIGN_BUILT turns on (owner: setup/schema; clinical logic + roles = human approval)
+export const COSIGN_BUILT = false;
+
+/** How this policy may place orders on the phone: sign them, send them for cosign (cycle 4), or not at all. */
+export type OrderEntry = 'sign' | 'cosign' | 'none';
+export function orderEntry(policy: Pick<PersonaPolicy, 'sign'>, cosignBuilt: boolean = COSIGN_BUILT): OrderEntry {
+  if (policy.sign === 'direct') {
+    return 'sign';
+  }
+  return policy.sign === 'cosign' && cosignBuilt ? 'cosign' : 'none';
+}
+
 export function policyAllowsButton(policy: PersonaPolicy, id: string): boolean {
-  return !(policy.sign === 'none' && ORDER_ENTRY_IDS.includes(id));
+  return !(orderEntry(policy) === 'none' && ORDER_ENTRY_IDS.includes(id));
 }
 
 /** New note kinds on the phone and the persona note types that allow each (TASK-0062). */

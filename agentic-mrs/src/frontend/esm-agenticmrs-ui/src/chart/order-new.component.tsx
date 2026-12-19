@@ -1089,7 +1089,7 @@ export function NewOrderView({
   let picker: React.ReactNode;
   if (kind === 'lab') {
     picker = labTests.error ? (
-      <SectionError message={t('testsFailed', "The test list didn't load. Try again.")} onRetry={labTests.retry} />
+      <SectionError message={t('testsFailed', "The test list didn't load. Try again.")} onRetry={labTests.retry} error={labTests.error} />
     ) : !labTests.data ? (
       <SkeletonList rows={3} label={t('loadingTests', 'Loading tests')} />
     ) : test ? (
@@ -1172,7 +1172,7 @@ export function NewOrderView({
         {query.trim().length < 2 ? (
           <p className={kitStyles.small}>{t('typeToSearch', 'Type at least 2 letters.')}</p>
         ) : drugs.error ? (
-          <SectionError message={t('drugsFailed', "Medicines didn't load. Try again.")} onRetry={drugs.retry} />
+          <SectionError message={t('drugsFailed', "Medicines didn't load. Try again.")} onRetry={drugs.retry} error={drugs.error} />
         ) : !drugs.data ? (
           <SkeletonList rows={3} label={t('searchingDrugs', 'Searching medicines')} />
         ) : drugs.data.length ? (
@@ -1291,7 +1291,7 @@ export function NewOrderView({
   } else {
     // order sets
     picker = !orderSets ? null : orderSets.error ? (
-      <SectionError message={t('orderSetsFailed', "Order sets didn't load. Try again.")} onRetry={orderSets.retry} />
+      <SectionError message={t('orderSetsFailed', "Order sets didn't load. Try again.")} onRetry={orderSets.retry} error={orderSets.error} />
     ) : !orderSets.data ? (
       <SkeletonList rows={3} label={t('loadingOrderSets', 'Loading order sets')} />
     ) : !orderSets.data.length ? (
@@ -1425,7 +1425,7 @@ export function NewOrderView({
       orderConfig.error ? (
         <SectionError
           message={t('orderConfigFailed', "Dose units, routes and frequencies didn't load. Try again.")}
-          onRetry={orderConfig.retry}
+          onRetry={orderConfig.retry} error={orderConfig.error}
         />
       ) : !cfg ? (
         <SkeletonList rows={3} label={t('loadingOrderOptions', 'Loading order options')} />
@@ -1729,7 +1729,7 @@ export function NewOrderView({
       {prefill?.order.error ? (
         <SectionError
           message={t('prefillFailed', "The order didn't load. Try again, or place a new order.")}
-          onRetry={prefill.order.retry}
+          onRetry={prefill.order.retry} error={prefill.order.error}
         />
       ) : prefill && !prefill.order.data ? (
         <SkeletonList rows={3} label={t('loadingTheOrder', 'Loading the order')} />

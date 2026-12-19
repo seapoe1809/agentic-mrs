@@ -225,7 +225,7 @@ function EncounterSheet({
   let body: React.ReactNode;
   if (obs.error) {
     body = (
-      <SectionError message={t('encounterFailed', "This encounter didn't load. Try again.")} onRetry={obs.retry} />
+      <SectionError message={t('encounterFailed', "This encounter didn't load. Try again.")} onRetry={obs.retry} error={obs.error} />
     );
   } else if (!obs.data) {
     body = <SkeletonList rows={4} label={t('loadingEncounter', 'Loading encounter')} />;
@@ -430,7 +430,7 @@ export function VisitsView({
   let body: React.ReactNode;
   if (visits.error) {
     body = (
-      <SectionError blocking message={t('visitsFailed', "Visits didn't load. Try again.")} onRetry={visits.retry} />
+      <SectionError blocking message={t('visitsFailed', "Visits didn't load. Try again.")} onRetry={visits.retry} error={visits.error} />
     );
   } else if (visits.isLoading || !visits.data) {
     body = <SkeletonList rows={4} label={t('loadingVisits', 'Loading visits')} />;

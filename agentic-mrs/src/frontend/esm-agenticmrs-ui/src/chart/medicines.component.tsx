@@ -204,7 +204,7 @@ export function MedicinesView({
 
   let body: React.ReactNode;
   if (medicines.error) {
-    body = <SectionError blocking message={t('medicinesFailed', "Medicines didn't load. Try again.")} onRetry={medicines.retry} />;
+    body = <SectionError blocking message={t('medicinesFailed', "Medicines didn't load. Try again.")} onRetry={medicines.retry} error={medicines.error} />;
   } else if (!medicines.data) {
     body = <SkeletonList rows={4} label={t('loadingMedicines', 'Loading medicines')} />;
   } else if (!rows.length) {

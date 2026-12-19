@@ -175,7 +175,7 @@ export function RegisterView({
       <SectionError
         blocking
         message={t('registerSetupFailed', "Registration didn't load. Try again.")}
-        onRetry={auto.retry}
+        onRetry={auto.retry} error={auto.error}
       />
     );
   } else if (!edit && auto.data === undefined) {
@@ -570,7 +570,7 @@ export function EditPatientScreen({ patientUuid }: { patientUuid: string }) {
           <SectionError
             blocking
             message={t('patientDetailsFailed', "Patient details didn't load. Try again.")}
-            onRetry={details.retry}
+            onRetry={details.retry} error={details.error}
           />
         ) : (
           <div

@@ -193,7 +193,7 @@ export function GrowthSection({
   let content: React.ReactNode;
   let bare = false;
   if (tables.error) {
-    content = <SectionError message={t('growthFailed', "Growth reference didn't load. Try again.")} onRetry={tables.retry} />;
+    content = <SectionError message={t('growthFailed', "Growth reference didn't load. Try again.")} onRetry={tables.retry} error={tables.error} />;
   } else if (!tables.data || !latest) {
     content = <SectionSkeleton lines={2} label={t('loadingGrowth', 'Loading growth')} />;
   } else {
@@ -260,7 +260,7 @@ export function GrowthCard({
   const sex = sexOf(patient?.gender)!;
   let body: React.ReactNode;
   if (tables.error) {
-    body = <SectionError message={t('growthFailed', "Growth reference didn't load. Try again.")} onRetry={tables.retry} />;
+    body = <SectionError message={t('growthFailed', "Growth reference didn't load. Try again.")} onRetry={tables.retry} error={tables.error} />;
   } else if (!tables.data || !history) {
     body = <SectionSkeleton lines={3} label={t('loadingGrowth', 'Loading growth')} />;
   } else {

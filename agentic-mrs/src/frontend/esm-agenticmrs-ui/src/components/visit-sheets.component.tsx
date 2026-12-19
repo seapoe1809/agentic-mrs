@@ -168,7 +168,7 @@ export function StartVisitSheet({
       </p>
       {error ? <Alert level="critical" role="alert" title={errText(error, 'start')} /> : null}
       {visitTypes.error ? (
-        <SectionError message={t('visitTypesFailed', "Visit types didn't load. Try again.")} onRetry={visitTypes.retry} />
+        <SectionError message={t('visitTypesFailed', "Visit types didn't load. Try again.")} onRetry={visitTypes.retry} error={visitTypes.error} />
       ) : !visitTypes.data ? (
         <SkeletonList rows={3} label={t('loadingVisitTypes', 'Loading visit types')} />
       ) : types.length === 0 ? (

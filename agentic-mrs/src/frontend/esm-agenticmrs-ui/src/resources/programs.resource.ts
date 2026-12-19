@@ -256,6 +256,39 @@ export function enrolInProgram(patientUuid: string, i: EnrolInput) {
   return post(`${restBaseUrl}/programenrollment`, buildEnrolPayload(patientUuid, i));
 }
 
+/** The validation code core sends when the completion is earlier than the enrolment (PatientProgramValidator). */
+export const COMPLETED_BEFORE_ENROLLED = 'error.patientProgram.enrolledDateShouldBeBeforecompletionDate';
+
+const restTime = (ms: number) => new Date(ms).toISOString().replace('Z', '+0000');
+/** "2026-12-19T02:53:06.000+0000" -> ms (the REST offset has no colon; normalised so every engine parses it). */
+const parseRest = (iso: string | undefined) => {
+  if (!iso || !/T\d{2}:\d{2}/.test(iso)) {
+    return Number.NaN;
+  }
+  return Date.parse(iso.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
+};
+
+/**
+ * BUG-0221: what the Complete sheet sends as `dateCompleted` for the chosen calendar day. The server refuses a
+ * completion earlier than the enrolment (400 "Invalid Submission", COMPLETED_BEFORE_ENROLLED), and an enrolment made
+ * today usually has a time ("now", or 00:00 + the time of a REST enrolment), while the day alone means 00:00. So:
+ * - a later day than the enrolment day: the day alone, as before (00:00 of that day is after the enrolment);
+ * - the enrolment day, and it is today: now (one minute back, so a phone clock slightly ahead of the server is not "in
+ *   the future"), never earlier than the enrolment time;
+ * - the enrolment day, in the past: the enrolment time itself (the same instant is accepted).
+ * `today` = the sheet's local today (YYYY-MM-DD). Not a clinical rule: it only keeps the chosen day valid.
+ */
+export function completionDateFor(day: string, enrolled: string | undefined, now: Date, today: string): string {
+  const enrolledMs = parseRest(enrolled);
+  if (!enrolled || day !== enrolled.slice(0, 10) || Number.isNaN(enrolledMs)) {
+    return day;
+  }
+  if (day === today) {
+    return restTime(Math.max(now.getTime() - 60_000, enrolledMs));
+  }
+  return restTime(enrolledMs);
+}
+
 /** The ONE write of the Complete sheet (the server ends the open states on that date). */
 export function completeEnrolment(enrolmentUuid: string, dateCompleted: string) {
   return post(`${restBaseUrl}/programenrollment/${enrolmentUuid}`, { dateCompleted });

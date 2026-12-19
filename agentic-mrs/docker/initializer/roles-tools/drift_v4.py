@@ -5,8 +5,9 @@
 # Copyright (C) AgenticMRS contributors.
 """TASK-0064 runbook step 1 (drift check, R4c of SEC-REVIEW 2026-12-18). Read-only: admin GETs only, writes local files.
 
-usage: python3 -I drift_v4.py [--out DIR]
-  1. roles:      GET /role?v=full -> DIR/roles-now.json, compared with live-roles-pre-v4-20261218.json (compare.py)
+usage: python3 -I drift_v4.py [--out DIR] [--baseline ROLES_DUMP]
+  1. roles:      GET /role?v=full -> DIR/roles-now.json, compared with --baseline (default live-roles-pre-v4-20261218.json;
+                 v6 apply on top of live v5: --baseline live-roles-after-v5-20261219.json) (compare.py)
   2. privileges: GET /privilege (paged by 100) -> DIR/privs-now.json, compared with privs-pre-v4-20261218.json
   3. users:      GET /user roles -> DIR/users-now.json, compared with tests/e2e/personas/personas.json (the
                  TASK-0063 mapping until apply step 6)
@@ -18,6 +19,7 @@ import json, os, subprocess, sys, urllib.parse
 H = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(H, '..', '..', '..'))
 OUT = sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else os.path.join(ROOT, 'tests/e2e/artifacts/setup-roles-v4')
+BASELINE = sys.argv[sys.argv.index('--baseline') + 1] if '--baseline' in sys.argv else os.path.join(H, 'live-roles-pre-v4-20261218.json')
 # SEC[P3|SECRETS|SEC-1382]: dev default admin credentials in a tool script (same as rollback.py / probe.py); read-only GETs through the gateway container. Before production read them from the untracked env (owner: setup)
 AUTH = os.environ.get('AGENTICMRS_ADMIN_AUTH', 'admin:Admin123')
 GW = 'agenticmrs-gateway-1'
@@ -36,7 +38,7 @@ def main():
     rp = os.path.join(OUT, 'roles-now.json')
     json.dump(roles, open(rp, 'w'))
     r = subprocess.run([sys.executable, '-I', os.path.join(H, 'compare.py'),
-                        os.path.join(H, 'live-roles-pre-v4-20261218.json'), rp], capture_output=True, text=True)
+                        BASELINE, rp], capture_output=True, text=True)
     lines = [x for x in r.stdout.splitlines() if not x.startswith('MATCH')]
     print('roles:', 'all MATCH' if r.returncode == 0 else 'DRIFT', *lines, sep='\n  ')
     bad += r.returncode != 0

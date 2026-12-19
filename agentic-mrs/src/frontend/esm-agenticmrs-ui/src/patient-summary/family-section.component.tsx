@@ -44,6 +44,9 @@ import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { ownedBy, verifyObs, verifyRelationship } from '../resources/verify.resource';
 import { useDiscardGuard } from '../components/discard-guard.component';
 import { useShowButton } from '../shell/buttons';
+import { personAddAllowed } from '../shell/button-privileges';
+import { useSession } from '../utils/server-text';
+import type { SessionUserLike } from '../assistant/privileges';
 import styles from './patient-chart.scss';
 
 // Family (TASK-0029): other patients in the record linked as parent, child, sibling, spouse… (core relationships).
@@ -53,7 +56,8 @@ const todayIso = () => new Date().toISOString().slice(0, 10);
 
 function personLine(p: FamilyMember['person'] | PersonLite, t: TFunction) {
   const sex = p.gender ? p.gender.charAt(0).toUpperCase() : '';
-  return [sex, p.age !== undefined ? t('ageYears', '{{age}} y', { age: p.age }) : '', p.identifier].filter(Boolean).join(' · ');
+  // BUG-0229: a person saved without age / year of birth comes back with age null ("F · y" before); no age = no age part
+  return [sex, typeof p.age === 'number' && Number.isFinite(p.age) ? t('ageYears', '{{age}} y', { age: p.age }) : '', p.identifier].filter(Boolean).join(' · ');
 }
 
 export interface FamilySectionViewProps {
@@ -84,7 +88,7 @@ export function FamilySectionView({ patientName, family, online, canLink, canUnl
 
   let body: React.ReactNode;
   if (family.error && !list) {
-    body = <SectionError message={t('familyFailed', "Family links didn't load. Try again.")} onRetry={family.retry} />;
+    body = <SectionError message={t('familyFailed', "Family links didn't load. Try again.")} onRetry={family.retry} error={family.error} />;
   } else if (!list) {
     body = <SectionSkeleton lines={2} label={t('loadingFamily', 'Loading family')} />;
   } else if (!list.length) {
@@ -292,7 +296,7 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
 
   const relationChoice = (who: string) =>
     types.error && !types.data ? (
-      <SectionError message={t('relTypesFailed', "Relation types didn't load. Try again.")} onRetry={types.retry} />
+      <SectionError message={t('relTypesFailed', "Relation types didn't load. Try again.")} onRetry={types.retry} error={types.error} />
     ) : !types.data ? (
       <SkeletonList rows={3} label={t('loadingRelTypes', 'Loading relation types')} />
     ) : (
@@ -358,7 +362,8 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
                 })
               : t('pickRelation', 'Choose what this person is to the patient.')}
           </p>
-          {created ? <Alert level="warning" role="status" title={t('personAddedNotLinkedFamily', '{{name}} was added but not linked yet. Tap Add and link again.', { name: created.name })} /> : null}
+          {/* BUG-0220: only once the link step really failed, never while it is still saving */}
+          {created && !saving ? <Alert level="warning" role="status" title={t('personAddedNotLinkedFamily', '{{name}} was added but not linked yet. Tap Add and link again.', { name: created.name })} /> : null}
           {errors}
         </div>
       ) : !other ? (
@@ -376,7 +381,7 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
             }
           />
           {!searchable(query) ? null : results.error ? (
-            <SectionError message={t('searchFailed', "Search didn't work. Check your connection and try again.")} onRetry={results.retry} />
+            <SectionError message={t('searchFailed', "Search didn't work. Check your connection and try again.")} onRetry={results.retry} error={results.error} />
           ) : !results.data ? (
             <SkeletonList rows={2} label={t('searching', 'Searching…')} />
           ) : candidates.length === 0 ? (
@@ -465,6 +470,9 @@ export default function FamilySection({
   const others: TrackedResult<Array<FamilyMember>> = child && family.data ? { ...family, data: family.data.filter((m) => !guardianRels.has(m.uuid)) } : family;
   const afterGuardianChange = (personUuid: string) => Promise.all([revalidate(patientUuid), revalidate(personUuid)]);
   const outcome = useSaveOutcomeCopy();
+  // BUG-0223: "Add as a person" / "Add name and phone" only for a session that may create a person (Add People)
+  const session = useSession();
+  const canAddPerson = personAddAllowed(session?.user as SessionUserLike | undefined);
   return (
     <>
       <FamilySectionView
@@ -526,7 +534,7 @@ export default function FamilySection({
         types={types}
         linked={(family.data ?? []).map((m) => m.person.uuid)}
         useSearch={usePatientSearch}
-        onCreatePerson={(input, uuid) => createPersonOnce(input, config.patientDetails?.phoneAttributeTypeUuid, uuid)}
+        onCreatePerson={canAddPerson ? (input, uuid) => createPersonOnce(input, config.patientDetails?.phoneAttributeTypeUuid, uuid) : undefined}
         onLink={async (other, opt, uuid) => {
           const res = await addRelationshipOnce(patientUuid, other.uuid, opt, todayIso(), uuid);
           await Promise.all([revalidate(patientUuid), revalidate(other.uuid)]);
@@ -547,7 +555,7 @@ export default function FamilySection({
           online={online}
           linked={guardians.map((g) => g.person.uuid)}
           useSearch={usePersonSearch}
-          onCreatePerson={(input, uuid) => createPersonOnce(input, gcfg.phoneAttributeType, uuid)}
+          onCreatePerson={canAddPerson ? (input, uuid) => createPersonOnce(input, gcfg.phoneAttributeType, uuid) : undefined}
           onLink={async (p, typeId, uuid) => {
             const type = gcfg.relationshipTypes.find((x) => x.id === typeId)!;
             await saveOnce({

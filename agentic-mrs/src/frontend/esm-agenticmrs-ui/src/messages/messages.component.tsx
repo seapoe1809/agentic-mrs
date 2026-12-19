@@ -108,7 +108,7 @@ export function ColleaguePicker({
     <Sheet open={open} onClose={onClose} title={t('newMessage', 'New message')} kicker={t('chooseColleague', 'Choose a colleague')}>
       <Field label={t('searchColleagues', 'Search colleagues')} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('colleaguePh', 'Name, ID or role')} autoComplete="off" />
       {colleagues.error ? (
-        <SectionError message={t('colleaguesFailed', "The staff list didn't load. Try again.")} onRetry={colleagues.retry} />
+        <SectionError message={t('colleaguesFailed', "The staff list didn't load. Try again.")} onRetry={colleagues.retry} error={colleagues.error} />
       ) : !colleagues.data ? (
         <SkeletonList rows={3} label={t('loadingColleagues', 'Loading colleagues')} />
       ) : shown.length === 0 ? (

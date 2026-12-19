@@ -183,7 +183,7 @@ export function VisitDiagnosesField({
         hint={value.length ? undefined : t('visitDxHint', 'Saved with this note, in the same visit. The first one is the primary diagnosis.')}
       />
       {q.length < 2 ? null : search.error ? (
-        <SectionError message={t('dxSearchFailed', "Diagnoses didn't load. Try again.")} onRetry={search.retry} />
+        <SectionError message={t('dxSearchFailed', "Diagnoses didn't load. Try again.")} onRetry={search.retry} error={search.error} />
       ) : !search.data ? (
         <SkeletonList rows={2} label={t('searchingDiagnoses', 'Searching diagnoses')} />
       ) : options.length ? (

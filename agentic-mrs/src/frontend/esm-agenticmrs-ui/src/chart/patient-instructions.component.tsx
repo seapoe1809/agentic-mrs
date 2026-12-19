@@ -11,6 +11,8 @@ import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import { useTranslation } from '../utils/i18n';
 import { startOfTomorrow } from '../resources/clinical-note.resource';
 import { openmrsFetch, useSession } from '../utils/server-text';
+import { readAllowed } from '../shell/button-privileges';
+import type { SessionUserLike } from '../assistant/privileges';
 import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
@@ -861,7 +863,7 @@ export function PatientInstructionsSheet({
           </p>
         ) : null}
         {lines.error ? (
-          <SectionError message={t('rxFailed', "Medicines didn't load. Try again.")} onRetry={lines.retry} />
+          <SectionError message={t('rxFailed', "Medicines didn't load. Try again.")} onRetry={lines.retry} error={lines.error} />
         ) : !lines.data ? (
           <SkeletonList rows={2} label={t('loadingMedicines', 'Loading medicines')} />
         ) : !lines.data.length ? (
@@ -954,9 +956,17 @@ export function PatientPrintControls({ value, onChange }: { value: PatientPrintO
   );
 }
 
-/** Entry button (Orders, Medicines): opens the sheet. */
+/**
+ * Entry button (Orders, Medicines): opens the sheet. BUG-0226: not shown to a session that may not read the patient's
+ * orders (shell/button-privileges.ts READ_PRIVILEGES instructions.open: Get Orders + Get Care Settings; the front desk on
+ * purpose, orchestrator 2026-12-19), so it is hidden by its own read rule, not by a load failure.
+ */
 export function ForThePatientButton({ onClick }: { onClick: () => void }) {
   const { t } = useTranslation();
+  const session = useSession();
+  if (!readAllowed(session?.user as SessionUserLike | undefined, 'instructions.open')) {
+    return null;
+  }
   return (
     <Button
       variant="secondary"

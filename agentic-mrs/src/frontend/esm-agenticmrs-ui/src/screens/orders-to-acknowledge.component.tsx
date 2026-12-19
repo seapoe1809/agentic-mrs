@@ -95,7 +95,7 @@ export function OrdersToAcknowledgeView({ feature, scope, onScope, list, online,
   } else if (status === 403) {
     body = <Alert level="warning" role="status" title={t('notForRole', 'Not available for your role.')} />;
   } else if (list.error && !list.data) {
-    body = <SectionError message={t('ackListFailed', "Orders to acknowledge didn't load. Try again.")} onRetry={list.retry} />;
+    body = <SectionError message={t('ackListFailed', "Orders to acknowledge didn't load. Try again.")} onRetry={list.retry} error={list.error} />;
   } else if (!list.data) {
     body = <SkeletonList rows={2} label={t('loadingAckList', 'Loading orders to acknowledge')} />;
   } else if (!list.data.length) {

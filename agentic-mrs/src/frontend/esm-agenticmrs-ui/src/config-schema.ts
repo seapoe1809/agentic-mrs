@@ -729,6 +729,17 @@ export const configSchema = {
       _default: 5,
       _description: 'Largest scanned record / photo the phone uploads, in MB (server: attachments.maxUploadFileSize).',
     },
+    photoUploadMaxMb: {
+      _type: Type.Number,
+      _default: 0.9,
+      _description:
+        'BUG-0211: a result / record photo bigger than this (MB) is resized and saved as JPEG on the phone before upload (keeps it under the gateway body limit and quick on slow networks). JPG / PNG already smaller are sent as taken.',
+    },
+    photoUploadMaxPx: {
+      _type: Type.Number,
+      _default: 2048,
+      _description: 'BUG-0211: long side (pixels) of a photo resized before upload; 2048 keeps a printed report readable.',
+    },
     attachmentTypes: {
       _type: Type.Array,
       _elements: { _type: Type.String },
@@ -1169,7 +1180,7 @@ export interface AgenticConfig {
   };
   chartDashboards: Record<'summary' | 'allergies' | 'medications' | 'results' | 'visits', string>;
   navigation: { desktopLinks: Array<DesktopLinkConfig>; showDesignGallery: boolean };
-  notesAi?: { maxDictationSeconds: number; attachmentMaxMb: number; attachmentTypes: Array<string> };
+  notesAi?: { maxDictationSeconds: number; attachmentMaxMb: number; attachmentTypes: Array<string>; photoUploadMaxMb?: number; photoUploadMaxPx?: number };
   assistant: {
     enabled: boolean;
     baseUrl: string;

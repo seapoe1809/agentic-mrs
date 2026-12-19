@@ -16,13 +16,16 @@ import {
   type AttachmentItem,
   type AttachmentProblem,
   type AttachmentRules,
+  type UploadFailure,
   attachmentBytesUrl,
   checkAttachment,
+  preparePickedFile,
+  uploadFailure,
 } from '../resources/attachments.resource';
+import { UploadFailureAlert } from '../notes-ai/attachments.component';
 import type { LabRequest } from '../resources/lab-worklist.resource';
 import type { LabTest } from '../resources/orders.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { httpStatus, serverMessage } from '../utils/errors';
 import { formatClinicalDateTime } from '../utils/format';
 import notesStyles from '../notes-ai/notes-ai.scss';
 import styles from './vitals-sections.scss';
@@ -33,8 +36,21 @@ import styles from './vitals-sections.scss';
 
 export type AddMode = 'menu' | 'type' | 'photo' | 'pdf';
 
-/** First sheet: how the result arrives. */
-export function AddResultMenu({ open, onClose, onChoose }: { open: boolean; onClose: () => void; onChoose: (m: Exclude<AddMode, 'menu'>) => void }) {
+/**
+ * First sheet: how the result arrives. BUG-0211: Take a photo / Upload a PDF only when the session may upload
+ * (`canUpload`, shell/button-privileges attachmentUploadAllowed); with only "Type" left the caller skips this sheet.
+ */
+export function AddResultMenu({
+  open,
+  onClose,
+  onChoose,
+  canUpload = true,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onChoose: (m: Exclude<AddMode, 'menu'>) => void;
+  canUpload?: boolean;
+}) {
   const { t } = useTranslation();
   return (
     <Sheet open={open} onClose={onClose} title={t('addResult', 'Add a result')}>
@@ -45,8 +61,12 @@ export function AddResultMenu({ open, onClose, onChoose }: { open: boolean; onCl
           onChange={onChoose}
           options={[
             { key: 'type', label: t('addResultType', 'Type the values'), sub: t('addResultTypeSub', 'For an ordered test or an outside report') },
-            { key: 'photo', label: t('addResultPhoto', 'Take a photo'), sub: t('addResultPhotoSub', 'Of a printed report or film') },
-            { key: 'pdf', label: t('addResultPdf', 'Upload a PDF'), sub: t('addResultPdfSub', 'A report from a lab or hospital') },
+            ...(canUpload
+              ? [
+                  { key: 'photo' as const, label: t('addResultPhoto', 'Take a photo'), sub: t('addResultPhotoSub', 'Of a printed report or film') },
+                  { key: 'pdf' as const, label: t('addResultPdf', 'Upload a PDF'), sub: t('addResultPdfSub', 'A report from a lab or hospital') },
+                ]
+              : []),
           ]}
         />
       </div>
@@ -63,12 +83,15 @@ export function TypeResultPicker({
   canEnterOrdered,
   onPickOrder,
   onPickTest,
+  canUpload = true,
 }: {
   open: boolean;
   onClose: () => void;
   pending: TrackedResult<Array<LabRequest>>;
   labTests: TrackedResult<Array<LabTest>>;
   canEnterOrdered: boolean;
+  /** BUG-0211: no "take a photo instead" advice for a session that cannot upload. */
+  canUpload?: boolean;
   onPickOrder: (r: LabRequest) => void;
   onPickTest: (test: LabTest) => void;
 }) {
@@ -112,7 +135,7 @@ export function TypeResultPicker({
           onChange={(e) => setQ(e.target.value)}
         />
         {labTests.error ? (
-          <SectionError message={t('testsFailed', "The test list didn't load. Try again.")} onRetry={labTests.retry} />
+          <SectionError message={t('testsFailed', "The test list didn't load. Try again.")} onRetry={labTests.retry} error={labTests.error} />
         ) : !labTests.data ? (
           <SkeletonList rows={2} label={t('loadingTests', 'Loading tests')} />
         ) : q.trim().length < 2 ? (
@@ -133,7 +156,9 @@ export function TypeResultPicker({
           />
         ) : (
           <p className={kitStyles.small} style={{ margin: 0 }}>
-            {t('noTestMatchResult', 'No test matches "{{q}}". Take a photo or upload the PDF instead.', { q: q.trim(), interpolation: { escapeValue: false } })}
+            {canUpload
+              ? t('noTestMatchResult', 'No test matches "{{q}}". Take a photo or upload the PDF instead.', { q: q.trim(), interpolation: { escapeValue: false } })
+              : t('noTestMatchNoUpload', 'No test matches "{{q}}". Check the spelling or try another name.', { q: q.trim(), interpolation: { escapeValue: false } })}
           </p>
         )}
       </div>
@@ -159,8 +184,8 @@ export function UploadResultSheet({
   const [file, setFile] = useState<File | null>(null);
   const [what, setWhat] = useState('');
   const [problem, setProblem] = useState<AttachmentProblem | null>(null);
-  const [state, setState] = useState<'idle' | 'uploading' | 'failed' | 'forbidden'>('idle');
-  const [detail, setDetail] = useState<string | undefined>();
+  // BUG-0211: 'preparing' = a photo is being resized; failures are plain words (uploadFailure), never server text
+  const [state, setState] = useState<'idle' | 'preparing' | 'uploading' | UploadFailure>('idle');
   const [preview, setPreview] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const open = mode !== null;
@@ -176,7 +201,6 @@ export function UploadResultSheet({
       setWhat('');
       setProblem(null);
       setState('idle');
-      setDetail(undefined);
     }
   }, [open]);
   useEffect(() => {
@@ -188,13 +212,17 @@ export function UploadResultSheet({
     setPreview(null);
   }, [file]);
 
-  const pick = (f: File | undefined) => {
-    if (!f) {
+  const pick = async (picked: File | undefined) => {
+    if (!picked) {
       return;
     }
+    setState('preparing');
+    // BUG-0211: a camera photo (2-6 MB) is resized under the photo limit first; a PDF is checked as it is
+    const f = await preparePickedFile(picked, modeRules);
     const p = checkAttachment(f, 'x', modeRules);
     setProblem(p);
     setFile(p ? null : f);
+    setState('idle');
   };
   const upload = async () => {
     const p = checkAttachment(file, what, modeRules);
@@ -207,8 +235,7 @@ export function UploadResultSheet({
       await onUpload(file, what.trim());
       onClose();
     } catch (e) {
-      setDetail(serverMessage(e));
-      setState(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setState(uploadFailure(e));
     }
   };
   const mb = Math.round(rules.maxBytes / 1048576);
@@ -229,7 +256,7 @@ export function UploadResultSheet({
           <Button onClick={onClose} disabled={state === 'uploading'}>
             {t('cancel', 'Cancel')}
           </Button>
-          <Button variant="primary" onClick={upload} disabled={!online || state === 'uploading' || !file}>
+          <Button variant="primary" onClick={upload} disabled={!online || state === 'uploading' || state === 'preparing' || !file}>
             {state === 'uploading' ? t('uploading', 'Uploading…') : t('upload', 'Upload')}
           </Button>
         </>
@@ -237,7 +264,7 @@ export function UploadResultSheet({
     >
       <div style={{ display: 'grid', gap: 10 }}>
         <div className={styles.uploadPick}>
-          <Button variant="moss" onClick={() => inputRef.current?.click()} disabled={state === 'uploading'}>
+          <Button variant="moss" onClick={() => inputRef.current?.click()} disabled={state === 'uploading' || state === 'preparing'}>
             {mode === 'pdf' ? t('choosePdf', 'Choose PDF') : file ? t('retakePhoto', 'Take again') : t('takePhoto', 'Take photo')}
           </Button>
           {mode === 'photo' ? (
@@ -270,13 +297,13 @@ export function UploadResultSheet({
           {t('resultUploadNote', 'Added to the patient record now and listed under Results. The values are not read from the file: type them too if they should be flagged.')}
         </p>
         {!online ? <p className={kitStyles.small}>{t('attachOffline', 'Offline. Connect to upload.')}</p> : null}
-        {problem ? <Alert level="warning" role="alert" title={problemText[problem]} /> : null}
-        {state === 'failed' ? (
-          <Alert level="critical" role="alert" title={t('attachFailed', 'Not uploaded. The server did not accept the file. Try again.')}>
-            {detail ?? null}
-          </Alert>
+        {state === 'preparing' ? (
+          <p className={kitStyles.small} role="status" style={{ margin: 0 }}>
+            {t('attachPreparing', 'Preparing the photo…')}
+          </p>
         ) : null}
-        {state === 'forbidden' ? <Alert level="critical" role="alert" title={t('attachForbidden', "You don't have access to add records. Ask your clinic admin.")} /> : null}
+        {problem ? <Alert level="warning" role="alert" title={problemText[problem]} /> : null}
+        <UploadFailureAlert failure={state} />
       </div>
     </Sheet>
   );

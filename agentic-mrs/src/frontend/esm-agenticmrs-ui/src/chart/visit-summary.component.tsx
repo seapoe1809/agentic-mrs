@@ -696,7 +696,7 @@ export function VisitSummarySheet({
       >
         <div className={styles.rx} data-testid="visit-summary">
           {doc.error ? (
-            <SectionError message={t('vsFailed', "The visit didn't load. Try again.")} onRetry={doc.retry} />
+            <SectionError message={t('vsFailed', "The visit didn't load. Try again.")} onRetry={doc.retry} error={doc.error} />
           ) : !d ? (
             <SkeletonList rows={3} label={t('vsLoading', 'Loading the visit')} />
           ) : (
@@ -745,7 +745,7 @@ export function VisitSummarySheet({
                 <Card className={styles.rxCard}>
                   <p className={styles.rxName}>{w.homeMeds}</p>
                   {home.error ? (
-                    <SectionError message={t('vsHomeMedsFailed', "Medicines didn't load. Try again.")} onRetry={home.retry} />
+                    <SectionError message={t('vsHomeMedsFailed', "Medicines didn't load. Try again.")} onRetry={home.retry} error={home.error} />
                   ) : !home.data ? (
                     <SkeletonList rows={2} label={t('vsHomeMedsLoading', 'Loading medicines')} />
                   ) : homeMeds.length ? (

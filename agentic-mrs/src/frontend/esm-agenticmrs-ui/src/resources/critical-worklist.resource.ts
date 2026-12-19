@@ -9,8 +9,10 @@ import { useMemo } from 'react';
 import useSWR from 'swr';
 import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import type { AgenticConfig } from '../config-schema';
-import { openmrsFetch } from '../utils/server-text';
-import { httpStatus } from '../utils/errors';
+import { openmrsFetch, useSession } from '../utils/server-text';
+import { NOT_FOR_ROLE, httpStatus } from '../utils/errors';
+import { readAllowed } from '../shell/button-privileges';
+import type { SessionUserLike } from '../assistant/privileges';
 import { type PagedResult, usePagedSWR } from './paging';
 import { ackBase } from './results.resource';
 import { type CriticalResultRow, useCriticalResultsToday } from './today.resource';
@@ -165,7 +167,10 @@ export function useCriticalWorklist({ location }: { location?: string } = {}): W
   const maxPages = config?.paging?.criticalResultsMaxPages ?? 50;
   const base = ackBase(config?.criticalAck?.path);
   const exclude = useMemo(() => new Set(Object.values(config?.vitals ?? {}).filter(Boolean) as Array<string>), [config?.vitals]);
-  const labOnly = usePagedSWR<RawWorkRow, Array<RawWorkRow>>(criticalWorklistUrl(base, hours, location), 'rest', maxPages, (items) => items);
+  // BUG-0227: a session without Get Observations does not ask (403 every time, on Today and Tasks); the result says
+  // "refused for this role" (NOT_FOR_ROLE): "Not available for your role.", never "didn't load"
+  const allowed = readAllowed(useSession()?.user as SessionUserLike | undefined, 'results.critical');
+  const labOnly = usePagedSWR<RawWorkRow, Array<RawWorkRow>>(allowed ? criticalWorklistUrl(base, hours, location) : null, 'rest', maxPages, (items) => items);
   const refused = httpStatus(labOnly.error) === 400;
   const plain = usePagedSWR<RawWorkRow, Array<RawWorkRow>>(
     refused ? criticalWorklistUrl(base, hours, location, false) : null,
@@ -194,6 +199,9 @@ export function useCriticalWorklist({ location }: { location?: string } = {}): W
       data: scan.data?.map((o) => ({ ...o, count: 1, name: (o.conceptUuid && names?.[o.conceptUuid]) || o.name })),
       source: scan.data ? 'scan' : undefined,
     };
+  }
+  if (!allowed) {
+    return { ...served, data: undefined, error: NOT_FOR_ROLE, source: undefined };
   }
   return { ...served, data: rows, source: rows ? 'ack' : undefined };
 }

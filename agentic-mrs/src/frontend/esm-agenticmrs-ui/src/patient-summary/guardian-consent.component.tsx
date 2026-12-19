@@ -218,7 +218,7 @@ export function GuardianBlock({
         {t('consentAdvisory', 'A record only. Care never waits for it. Messages, sharing and AI do not check it yet.')}
       </p>
       {consent.error && !consent.data ? (
-        <SectionError message={t('consentFailed', "Consent didn't load. Try again.")} onRetry={consent.retry} />
+        <SectionError message={t('consentFailed', "Consent didn't load. Try again.")} onRetry={consent.retry} error={consent.error} />
       ) : !consent.data ? (
         <SkeletonList rows={2} label={t('loadingConsent', 'Loading consent')} />
       ) : (
@@ -414,7 +414,8 @@ export interface LinkGuardianSheetProps {
   linked: Array<string>;
   useSearch: (q: string) => TrackedResult<Array<PersonPick>>;
   /** `uuid` (TASK-0052): client uuids from the sheet, the same on every retry (the link's is per person and type). */
-  onCreatePerson: (input: NewPersonInput, uuid: string) => Promise<{ uuid: string; name: string }>;
+  /** Absent (BUG-0223: the session may not add people) = find someone already in the record only. */
+  onCreatePerson?: (input: NewPersonInput, uuid: string) => Promise<{ uuid: string; name: string }>;
   onLink: (person: { uuid: string; name: string }, typeId: string, uuid: string) => Promise<void>;
 }
 
@@ -457,7 +458,7 @@ export function LinkGuardianSheet({ open, onClose, childName, childUuid, cfg, on
   const save = async () => {
     if (creating) {
       setTouched(true);
-      if (!type || (!created && incomplete)) {
+      if (!type || !onCreatePerson || (!created && incomplete)) {
         return;
       }
     } else if (!picked || !type) {
@@ -466,7 +467,7 @@ export function LinkGuardianSheet({ open, onClose, childName, childUuid, cfg, on
     const ok = await run(setState, async () => {
       let p: { uuid: string; name: string };
       if (creating) {
-        p = created ?? (await onCreatePerson(person, ids.child('person')));
+        p = created ?? (await onCreatePerson!(person, ids.child('person')));
         setCreated(p);
       } else {
         p = { uuid: picked!.personUuid, name: picked!.name };
@@ -516,7 +517,8 @@ export function LinkGuardianSheet({ open, onClose, childName, childUuid, cfg, on
           </p>
           <NewPersonFields value={person} onChange={setPerson} problems={problems} showProblems={touched} disabled={saving || Boolean(created)} phoneRequired />
           {typeChoice}
-          {created ? (
+          {/* BUG-0220: only once the link step really failed, never while it is still saving */}
+          {created && !saving ? (
             <Alert level="warning" role="status" title={t('guardianAddedNotLinked', '{{name}} was added but not linked yet. Tap Save again.', { name: created.name })} />
           ) : null}
           <SaveErrors state={state} online={online} t={t} />
@@ -549,11 +551,15 @@ export function LinkGuardianSheet({ open, onClose, childName, childUuid, cfg, on
             hint={t('findGuardianHint', 'Searches everyone in the record, patients or not. Type 3 letters or more.')}
           />
           {query.trim().length < 3 ? null : results.error ? (
-            <SectionError message={t('searchFailed', "Search didn't work. Check your connection and try again.")} onRetry={results.retry} />
+            <SectionError message={t('searchFailed', "Search didn't work. Check your connection and try again.")} onRetry={results.retry} error={results.error} />
           ) : !results.data ? (
             <SkeletonList rows={2} label={t('searching', 'Searching…')} />
           ) : candidates.length === 0 ? (
-            <p className={kitStyles.small}>{t('noGuardianMatches', 'No one matches. Check the spelling, or add them below.')}</p>
+            <p className={kitStyles.small}>
+              {onCreatePerson
+                ? t('noGuardianMatches', 'No one matches. Check the spelling, or add them below.')
+                : t('noGuardianMatchesNoAdd', 'No one matches. Check the spelling.')}
+            </p>
           ) : (
             <List label={t('matches', 'Matches')}>
               {candidates.slice(0, 10).map((p) => (
@@ -568,18 +574,20 @@ export function LinkGuardianSheet({ open, onClose, childName, childUuid, cfg, on
               ))}
             </List>
           )}
-          <div>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setState('idle');
-                setCreating(true);
-              }}
-            >
-              {t('addGuardianButton', 'Not in the record? Add name and phone')}
-            </Button>
-          </div>
+          {onCreatePerson ? (
+            <div>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setState('idle');
+                  setCreating(true);
+                }}
+              >
+                {t('addGuardianButton', 'Not in the record? Add name and phone')}
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
     </Sheet>

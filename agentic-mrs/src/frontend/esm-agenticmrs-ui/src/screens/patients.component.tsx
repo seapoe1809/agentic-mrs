@@ -156,7 +156,7 @@ export function PatientsView({
           ) : (
             <SectionError
               message={t('searchFailed', "Search didn't work. Check your connection and try again.")}
-              onRetry={results.retry}
+              onRetry={results.retry} error={results.error}
             />
           )
         ) : !results.data ? (
@@ -237,7 +237,7 @@ export function PatientsView({
             {today.error ? (
               <SectionError
                 message={t('todayFailed', "Today's list didn't load. Check your connection and try again.")}
-                onRetry={today.retry}
+                onRetry={today.retry} error={today.error}
               />
             ) : !today.data ? (
               <SkeletonList rows={3} label={t('loadingToday', "Loading today's patients")} />

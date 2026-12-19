@@ -8,6 +8,8 @@
 import { withinWindow } from '../utils/client-uuid';
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
+import { httpStatus, isPermissionDenied, serverMessage } from '../utils/errors';
+import { prepareImageForUpload } from '../utils/image';
 import { useTrackedSWR } from './use-tracked-swr';
 
 // Patient attachments / scanned records (TASK-0023) through the O3 attachments module REST API, the same calls
@@ -16,6 +18,11 @@ import { useTrackedSWR } from './use-tracked-swr';
 // &includeEncounterless=true -> [{uuid, dateTime, filename, comment, bytesMimeType, bytesContentFamily}];
 // GET /attachment/{uuid}/bytes -> the file. The server enforces attachments.allowedFileExtensions (jpeg,jpg,png,pdf),
 // attachments.maxUploadFileSize (5 MB) and attachments.allowNoCaption=false; the phone checks the same first.
+// BUG-0211 (attachments omod 4.1.0, read 2026-12-19): POST /attachment reads the multipart parts patient, visit, encounter,
+// provider, fileCaption, instructions, file (or base64Content); checks size, the file NAME's extension, Tika's content type
+// and (images) that ImageIO can read it; then saves an obs (Add Observations) in a NEW "Attachment Upload" encounter when a
+// visit is given (Add Encounters), encounterless otherwise. The caption is obs.comment (varchar 255). The gateway in
+// front (nginx, no client_max_body_size on /openmrs/) refused bigger bodies with 413 before the server saw them.
 
 export interface AttachmentItem {
   uuid: string;
@@ -75,6 +82,7 @@ export function buildRecordCaption(type: RecordType | undefined, documentDate: s
 }
 
 // SEC[P2|AUTHZ|SEC-1041]: "Delete record" voids the attachment obs with the server's obs privileges only (buttons are display only); no reason is asked and nothing beyond core's void audit is kept. Review with W-20 (audit) before production
+// SEC[P3|PHI-AT-REST|SEC-1422]: a void keeps the scanned file in /openmrs/data/storage/complex_obs and leaves one more copy with no obs row (ui-tester VERIFY25 note a, VERIFY26 cleanup), so a "deleted" record stays on disk twice and only an admin purge removes the file — define retention / purge of voided complex obs with SEC-0472 before production (owner: setup/schema)
 /** TASK-0041 #9: the ONE write of "Delete record" (DELETE /attachment/{uuid} voids the obs; verified live 2026-12-10). */
 export function deleteAttachment(uuid: string) {
   return openmrsFetch(`${restBaseUrl}/attachment/${uuid}`, { method: 'DELETE' });
@@ -83,6 +91,10 @@ export function deleteAttachment(uuid: string) {
 export interface AttachmentRules {
   maxBytes: number;
   mimeTypes: Array<string>;
+  /** BUG-0211: photos bigger than this are resized on the phone before upload (absent = maxBytes). */
+  photoMaxBytes?: number;
+  /** BUG-0211: long side of a resized photo (absent = 2048). */
+  photoMaxPx?: number;
 }
 
 export const ATTACHMENT_MIME_EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'application/pdf': 'pdf' };
@@ -128,6 +140,18 @@ export const attachmentBytesUrl = (uuid: string) => `${window.openmrsBase ?? '/o
 
 export type AttachmentProblem = 'type' | 'size' | 'empty' | 'caption';
 
+/**
+ * BUG-0211: the file as it will be uploaded: standard type, and a photo resized under the photo limit (see
+ * prepareImageForUpload). PDFs and files the browser cannot decode come back unchanged; checkAttachment then decides.
+ */
+export async function preparePickedFile(file: File, rules: AttachmentRules): Promise<File> {
+  const f = normalizeFileType(file) as File;
+  if (!f.type.startsWith('image/')) {
+    return f;
+  }
+  return prepareImageForUpload(f, { maxBytes: Math.min(rules.photoMaxBytes ?? rules.maxBytes, rules.maxBytes), maxPx: rules.photoMaxPx ?? 2048 });
+}
+
 /** Client-side checks before upload (the server checks again). */
 export function checkAttachment(file: { type: string; size: number } | null, caption: string, rules: AttachmentRules): AttachmentProblem | null {
   if (!file || file.size === 0) {
@@ -154,6 +178,68 @@ export function uploadName(file: { name?: string; type: string }): string {
 
 /** Caption sent when none was typed: the cleaned file name ("record.pdf" if it has none). */
 export const defaultCaption = (file: { name?: string; type: string }) => uploadName(file);
+
+/** BUG-0211: obs.comment holds 255 characters. */
+export const CAPTION_MAX = 255;
+// the server's XSS filter stores & < > " ' as entities (TASK-0034), so they count as their encoded length
+const ENCODED_LENGTH: Record<string, number> = { '&': 5, '<': 4, '>': 4, '"': 6, "'": 6 };
+
+/**
+ * BUG-0211: a caption longer than the column (a long description plus the "[Discharge summary 2026-12-02] " prefix, or
+ * text with many "&") failed on the server ("Data too long"). Cut it so the STORED text fits, never mid-character.
+ */
+export function clampCaption(caption: string, max = CAPTION_MAX): string {
+  let used = 0;
+  let out = '';
+  for (const ch of Array.from(caption)) {
+    const n = ENCODED_LENGTH[ch] ?? ch.length;
+    if (used + n > max) {
+      return out.trimEnd();
+    }
+    used += n;
+    out += ch;
+  }
+  return out;
+}
+
+/** BUG-0211: what a refused upload means for the person (copy guide 3.1: never the server's own words). */
+export type UploadFailure = 'tooLarge' | 'badFile' | 'forbidden' | 'failed';
+
+export function uploadFailure(error: unknown): UploadFailure {
+  const status = httpStatus(error);
+  // 413 = the gateway's body limit (nginx), before the attachments module sees the file
+  if (status === 413) {
+    return 'tooLarge';
+  }
+  if (isPermissionDenied(error)) {
+    return 'forbidden';
+  }
+  if (status === 400) {
+    const text = serverMessage(error, { raw: true }) ?? '';
+    if (/exceeds the maximum size/i.test(text)) {
+      return 'tooLarge';
+    }
+    if (/extension .* is not valid|content type .* is not allowed|invalid content|file name is not valid|detect the file content type/i.test(text)) {
+      return 'badFile';
+    }
+  }
+  return 'failed';
+}
+
+const MIME_BY_EXT: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf', heic: 'image/heic', heif: 'image/heif', webp: 'image/webp' };
+
+/**
+ * BUG-0211: some phone browsers give a camera or file-picker file an empty type, or "image/jpg". Use the standard type
+ * (from the name when the browser gave none) so the checks and the server agree. Same file otherwise.
+ */
+export function normalizeFileType<F extends Blob & { name?: string; type: string }>(file: F): F | File {
+  const ext = (file.name ?? '').toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? '';
+  const type = file.type === 'image/jpg' || file.type === 'image/pjpeg' ? 'image/jpeg' : file.type || MIME_BY_EXT[ext] || '';
+  if (type === file.type || typeof File !== 'function') {
+    return file;
+  }
+  return new File([file], file.name ?? 'record', { type });
+}
 
 /**
  * ONE POST /attachment (multipart). Called only from the human's Upload tap. The caller revalidates lists
@@ -184,7 +270,7 @@ export async function uploadAttachment(args: {
 
 /** The caption the upload sends (record type + document date prefix, or the file name when none was typed). */
 export function uploadCaption(args: Pick<Parameters<typeof uploadAttachment>[0], 'recordType' | 'documentDate' | 'caption' | 'file'>): string {
-  return buildRecordCaption(args.recordType, args.documentDate, args.caption.trim() || defaultCaption(args.file));
+  return clampCaption(buildRecordCaption(args.recordType, args.documentDate, args.caption.trim() || defaultCaption(args.file)));
 }
 
 /**

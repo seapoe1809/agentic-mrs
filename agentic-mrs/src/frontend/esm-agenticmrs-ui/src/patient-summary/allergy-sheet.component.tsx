@@ -224,7 +224,7 @@ export default function AllergySheet({ open, onClose, online, existing, allergen
       </>
     );
   } else if (allergens.error) {
-    allergenBlock = <SectionError message={t('allergensFailed', "The allergen list didn't load. Try again.")} onRetry={allergens.retry} />;
+    allergenBlock = <SectionError message={t('allergensFailed', "The allergen list didn't load. Try again.")} onRetry={allergens.retry} error={allergens.error} />;
   } else if (!allergens.data) {
     allergenBlock = <SkeletonList rows={3} label={t('loadingAllergens', 'Loading allergens')} />;
   } else {
@@ -307,7 +307,7 @@ export default function AllergySheet({ open, onClose, online, existing, allergen
             {t('reactions', 'Reactions')} <span className={styles.required}>{t('optional', '(optional)')}</span>
           </legend>
           {reactions.error ? (
-            <SectionError message={t('reactionsFailed', "The reaction list didn't load. Try again.")} onRetry={reactions.retry} />
+            <SectionError message={t('reactionsFailed', "The reaction list didn't load. Try again.")} onRetry={reactions.retry} error={reactions.error} />
           ) : !reactions.data ? (
             <SkeletonList rows={2} label={t('loadingReactions', 'Loading reactions')} />
           ) : (

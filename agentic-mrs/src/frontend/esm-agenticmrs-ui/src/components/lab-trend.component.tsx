@@ -45,7 +45,7 @@ export function LabTrendView({ name, trend, all, onShowAll, months, now, widened
   const { t } = useTranslation();
   const flagWord = useFlagWord();
   if (trend.error) {
-    return <SectionError message={t('trendFailed', "Earlier results didn't load. Try again.")} onRetry={trend.retry} />;
+    return <SectionError message={t('trendFailed', "Earlier results didn't load. Try again.")} onRetry={trend.retry} error={trend.error} />;
   }
   if (!trend.data) {
     return <SkeletonList rows={3} label={t('loadingTrend', 'Loading earlier results')} />;

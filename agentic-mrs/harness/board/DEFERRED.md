@@ -780,3 +780,8 @@ Owner (2026-12-16, in session): admin keeps access to everything clinical and fr
   - **Dispense warning** shows for anyone with the feature on who can dispense (button only for the pharmacist scope); never while the acks are unknown (no wrong warning).
   - **Availability probe:** `GET /agenticmrs/orderack?order=00000000-0000-4000-8000-000000000000` once per session (only when switch + privilege + scope are there); 404 or 403 = hidden.
   - **"Acknowledged by" lines** are shown only to users who have the feature (a doctor does not see them yet). Showing them read-only to doctors needs Get Orders only. Owner decision.
+
+## 2026-12-19 · TASK-0064 v6 · orchestrator decisions after VERIFY25 (owner may change)
+- Clerk gets **Get Observations** (owner's clerk.json `baseline_read` asks for it; fixes BUG-0228 note save / Records upload 500 / patient photo). Clerk still gets no core Get Orders (SEC-REVIEW-2026-12-18 R1), so clerk `instructions.open` stays hidden (BUG-0226).
+- Until cycle 4 (cosign) exists, personas with `order_policy.sign = cosign` (nurse, pharmacist) get no order entry points on the phone (BUG-0225: they reached "Review and sign" with no Sign button). v6 therefore **removes Add Orders from nurse and pharmacist now**, so SEC-1354 closes early. Pharmacist pause/close keep working through Edit Orders.
+- Family link "Add as a person" is hidden without **Add People** (BUG-0223); clinicians are not given Add People.

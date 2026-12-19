@@ -157,7 +157,7 @@ export function VitalsHistoryView({
   let body: React.ReactNode;
   if (history.error) {
     body = (
-      <SectionError blocking message={t('vitalsHistoryFailed', "Vitals history didn't load. Try again.")} onRetry={history.retry} />
+      <SectionError blocking message={t('vitalsHistoryFailed', "Vitals history didn't load. Try again.")} onRetry={history.retry} error={history.error} />
     );
   } else if (history.isLoading || !data || (history.refreshing && !keys.some((k) => (data[k]?.length ?? 0) > 0))) {
     // BUG-0082: never say "No vitals recorded" from a stale (cached) empty list; wait for the server's answer

@@ -101,7 +101,7 @@ export default function EpisodesSection({
   if (episodes.error && !list && isPermissionDenied(episodes.error)) {
     content = <SectionNoAccess />; // TASK-0057: refused for this role, not a load error
   } else if (episodes.error && !list) {
-    content = <SectionError message={t('episodesFailed', "Episodes didn't load. Try again.")} onRetry={episodes.retry} />;
+    content = <SectionError message={t('episodesFailed', "Episodes didn't load. Try again.")} onRetry={episodes.retry} error={episodes.error} />;
   } else if (!list) {
     content = <SectionSkeleton lines={2} label={t('loadingEpisodes', 'Loading episodes')} />;
   } else if (!list.length) {

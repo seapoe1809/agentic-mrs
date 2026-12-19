@@ -29,6 +29,7 @@ import {
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { useRevalidatePatient } from '../resources/revalidate';
 import { AttachmentList, AttachSheet, useRecordTypeLabel } from '../notes-ai/attachments.component';
+import { isPermissionDenied } from '../utils/errors';
 import styles from './chart.scss';
 
 // TASK-0041 #9: Records = the patient's scanned records and photos on their own screen (desktop "Attachments"):
@@ -64,6 +65,9 @@ export function RecordsView({ patientUuid, patient, patientLoading, activeVisit,
       ? [{ key: 'untyped' as Filter, label: t('recordTypeNone', 'No type'), count: count('untyped') }]
       : []),
   ];
+  // TASK-0064 v5: the list read is refused for this role (front desk, BUG-0113); AttachmentList says "Not available for
+  // your role." and Add record still uploads (toast "Record added to the patient.")
+  const noAccess = Boolean(records.error && !records.data && isPermissionDenied(records.error));
   const shown = filter === 'all' ? rows : rows.filter((r) => (filter === 'untyped' ? !r.type : r.type === filter));
   const name = patient ? displayName(patient) : '';
   return (
@@ -85,9 +89,11 @@ export function RecordsView({ patientUuid, patient, patientLoading, activeVisit,
         {rows.length > 1 && chips.length > 2 ? (
           <ChipFilter<Filter> wrap label={t('recordFilter', 'Show records of type')} value={filter} onChange={setFilter} options={chips} />
         ) : null}
-        <p className={`${kitStyles.small} ${styles.t41aRecordsHint}`}>
-          {t('recordsHint', 'Newest first. Tap a record to open it here.')}
-        </p>
+        {noAccess ? null : (
+          <p className={`${kitStyles.small} ${styles.t41aRecordsHint}`}>
+            {t('recordsHint', 'Newest first. Tap a record to open it here.')}
+          </p>
+        )}
         <AttachmentList result={records} items={shown} onDelete={can.delete ? onDelete : undefined} online={online} />
       </div>
       <AttachSheet open={adding} onClose={() => setAdding(false)} patientUuid={patientUuid} visitUuid={activeVisit?.uuid} online={online} onUploaded={onUploaded} />

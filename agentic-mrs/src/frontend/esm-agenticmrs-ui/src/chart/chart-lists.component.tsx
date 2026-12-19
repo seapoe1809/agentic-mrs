@@ -17,7 +17,7 @@ import { alertLevelForFlag, FlagBadge, flagLevel, useFlagWord } from '../compone
 import { LabTrendSheet, TrendFlagButton } from '../components/lab-trend.component';
 import { ListCapNotice } from '../components/paging-notes.component';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
-import { EmptyLine, SectionError } from '../components/section.component';
+import { EmptyLine, SectionError, SectionNoAccess } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { Sparkline } from '../kit/charts.component';
 import { ChipFilter, Field, List, ListRow, Section, Segmented, SkeletonList } from '../kit/collections.component';
@@ -51,7 +51,7 @@ import { usePatientVisits } from '../resources/visits-history.resource';
 import type { PagedResult } from '../resources/paging';
 import { type AllergyItem, useActiveVisit, useAllergies } from '../resources/patient-summary.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { httpStatus, serverMessage } from '../utils/errors';
+import { httpStatus, isPermissionDenied, serverMessage } from '../utils/errors';
 import { toSaveError } from '../patient-summary/edit-common';
 import { useKeyedClientUuids, useLookBeforeResend, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { saveOnceAndRenew } from '../utils/client-uuid';
@@ -71,6 +71,8 @@ import { inWindow } from '../resources/lab-flags';
 import { ageAt, egfrCkdEpi2021, kdigoStage } from '../utils/egfr';
 import { ForThePatientButton, PatientInstructionsSheet } from './patient-instructions.component';
 import { useShowButton } from '../shell/buttons';
+import { attachmentUploadAllowed } from '../shell/button-privileges';
+import type { SessionUserLike } from '../assistant/privileges';
 import { type OrderAckFeature, OrderAckControl, useOrderAckFeature } from '../components/order-ack.component';
 import { scopeForOrder } from '../resources/order-ack.resource';
 import vs from '../screens/vitals.scss';
@@ -406,7 +408,7 @@ export function OrdersView({
           title={t('noOrdersAccess', "You don't have access to orders. Ask your clinic admin if you need it.")}
         />
       ) : (
-        <SectionError message={t('ordersFailed', "Orders didn't load. Try again.")} onRetry={orders.retry} />
+        <SectionError message={t('ordersFailed', "Orders didn't load. Try again.")} onRetry={orders.retry} error={orders.error} />
       );
   } else if (!orders.data) {
     body = <SkeletonList rows={4} label={t('loadingOrders', 'Loading orders')} />;
@@ -560,7 +562,7 @@ export function OrdersView({
           title={t('noOrdersAccess', "You don't have access to orders. Ask your clinic admin if you need it.")}
         />
       ) : (
-        <SectionError message={t('pastOrdersFailed', "Past orders didn't load. Try again.")} onRetry={past.retry} />
+        <SectionError message={t('pastOrdersFailed', "Past orders didn't load. Try again.")} onRetry={past.retry} error={past.error} />
       )
     ) : !past.data ? (
       <SkeletonList rows={4} label={t('loadingPastOrders', 'Loading past orders')} />
@@ -1194,6 +1196,8 @@ export interface AddResultActions {
   onMarkDone: (req: LabRequest) => Promise<void>;
   onUpload: (file: File, description: string) => Promise<void>;
   rules: AttachmentRules;
+  /** BUG-0211: the session may upload files (Take a photo / Upload a PDF); false = only Type the values. */
+  canUpload?: boolean;
   /** Why a typed result can't be saved now (offline handled separately). */
   typedBlocked?: string;
 }
@@ -1373,7 +1377,7 @@ export function ResultsView({
           title={t('noResultsAccess', "You don't have access to lab results. Ask your clinic admin if you need it.")}
         />
       ) : (
-        <SectionError message={t('resultsFailed', "Lab results didn't load. Try again.")} onRetry={results.retry} />
+        <SectionError message={t('resultsFailed', "Lab results didn't load. Try again.")} onRetry={results.retry} error={results.error} />
       );
   } else if (!results.data || (results.data.length === 0 && results.refreshing)) {
     // BUG-0077: never say "No lab results" from a stale (cached) empty list; wait for the server's answer
@@ -1384,7 +1388,7 @@ export function ResultsView({
         action={
           <>
             {add ? (
-              <Button variant="moss" onClick={() => setMode('menu')}>
+              <Button variant="moss" onClick={() => setMode(add?.canUpload === false ? 'type' : 'menu')}>
                 {t('addResult', 'Add a result')}
               </Button>
             ) : null}
@@ -1537,7 +1541,7 @@ export function ResultsView({
   const pendingBlock = pending ? (
     <Section title={t('pendingResults', 'Pending')} meta={pending.data ? String(pendingRows.length) : undefined}>
       {pending.error ? (
-        <SectionError message={t('pendingFailed', "Ordered tests didn't load. Try again.")} onRetry={pending.retry} />
+        <SectionError message={t('pendingFailed', "Ordered tests didn't load. Try again.")} onRetry={pending.retry} error={pending.error} />
       ) : !pending.data ? (
         <SkeletonList rows={2} label={t('loadingPending', 'Loading ordered tests')} />
       ) : pendingRows.length ? (
@@ -1596,8 +1600,11 @@ export function ResultsView({
   const filesBlock =
     files && (files.error || fileRows.length) ? (
       <Section title={t('resultFiles', 'Result files')} meta={String(fileRows.length)}>
-        {files.error ? (
-          <SectionError message={t('recordsFailed', "Records didn't load. Try again.")} onRetry={files.retry} />
+        {files.error && isPermissionDenied(files.error) ? (
+          // TASK-0064 v5: the list read needs Get Observations (BUG-0113 pattern: no Try again, it cannot help)
+          <SectionNoAccess />
+        ) : files.error ? (
+          <SectionError message={t('recordsFailed', "Records didn't load. Try again.")} onRetry={files.retry} error={files.error} />
         ) : (
           <ResultFiles files={fileRows} prefix={filePrefix} />
         )}
@@ -1623,7 +1630,7 @@ export function ResultsView({
         }}
         fab={
           add && !nothing ? (
-            <Button variant="primary" size="lg" onClick={() => setMode('menu')}>
+            <Button variant="primary" size="lg" onClick={() => setMode(add?.canUpload === false ? 'type' : 'menu')}>
               <PlusIcon />
               {t('addResultShort', 'Add result')}
             </Button>
@@ -1657,7 +1664,7 @@ export function ResultsView({
         </p>
         {add ? (
           <>
-            <AddResultMenu open={mode === 'menu'} onClose={() => setMode(null)} onChoose={(m) => setMode(m)} />
+            <AddResultMenu open={mode === 'menu'} onClose={() => setMode(null)} onChoose={(m) => setMode(m)} canUpload={add.canUpload !== false} />
             <TypeResultPicker
               open={mode === 'type'}
               onClose={() => setMode(null)}
@@ -1666,6 +1673,7 @@ export function ResultsView({
               }
               labTests={add.labTests}
               canEnterOrdered={add.canEnterOrdered}
+              canUpload={add.canUpload !== false}
               onPickOrder={(r) => {
                 setMode(null);
                 setEntering(r);
@@ -1676,7 +1684,7 @@ export function ResultsView({
               }}
             />
             <UploadResultSheet
-              mode={mode === 'photo' || mode === 'pdf' ? mode : null}
+              mode={add.canUpload !== false && (mode === 'photo' || mode === 'pdf') ? mode : null}
               onClose={() => setMode(null)}
               online={add.online}
               rules={add.rules}
@@ -1828,6 +1836,8 @@ export function ResultsScreen({ patientUuid }: { patientUuid: string }) {
           ? {
               online,
               canEnterOrdered: show('lab.enterResults'),
+              // BUG-0211: Take a photo / Upload a PDF also need the attachment upload privileges
+              canUpload: attachmentUploadAllowed(session?.user as SessionUserLike | undefined),
               labTests,
               useDefinition: useLabTestDefinition,
               rules,

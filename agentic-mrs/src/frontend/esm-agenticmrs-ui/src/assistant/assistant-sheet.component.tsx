@@ -48,7 +48,7 @@ import { dosingLine } from '../resources/orders.resource';
 import { matchMedicine } from '../chart/medicines.component';
 import { formatDisplayDate, isoDatesInWords } from '../utils/format';
 import styles from './assistant.scss';
-import { useShowButton } from '../shell/buttons';
+import { type ButtonId, useShowButton } from '../shell/buttons';
 
 const PATIENT_SCOPED = new Set([
   'open_checkout',
@@ -274,6 +274,23 @@ export function allergyAlertParts(action: AssistAction): { drug?: string; allerg
   return { drug, allergen, summary: summary || action.summary };
 }
 
+/**
+ * BUG-0225: the persona switch a write card's screen needs (the same switches as the buttons it stands for; catalogue
+ * assistant.draftOrder / assistant.changeMedication). A card whose switch is off for this user (persona `show`, the
+ * privilege map, or the persona order policy: sign = none, and sign = cosign until cycle 4) keeps its words but gets
+ * "Not available for your role." instead of a button that would open a dead end. Other cards: no switch here (the
+ * screen they open checks its own buttons).
+ */
+export function cardAllowed(action: AssistAction, show: (id: ButtonId) => boolean): boolean {
+  if (action.tool === 'draft_order') {
+    return show(action.args.kind === 'drug' ? 'medicine.add' : 'order.new') && show('order.sign');
+  }
+  if (action.tool === 'change_medication') {
+    return action.args.change === 'stop' ? show('medicine.stop') : show('order.new') && show('order.sign');
+  }
+  return true;
+}
+
 function ActionCard({
   action,
   stale,
@@ -281,11 +298,14 @@ function ActionCard({
   onRun,
   meds,
   allergies,
+  notForRole = false,
 }: {
   action: AssistAction;
   stale: boolean;
   running: boolean;
   onRun: () => void;
+  /** BUG-0225: this user may not do what the card opens (cardAllowed): no button, one plain line. */
+  notForRole?: boolean;
   /** TASK-0038 #7: the chart's drug orders (dosing for renew / change dose / stop). */
   meds?: Array<MedicineRow>;
   /** TASK-0038 #7: the open chart's allergens (compact chip on medicine proposals). */
@@ -363,6 +383,10 @@ function ActionCard({
       ) : null}
       {stale ? (
         <p className={kitStyles.small}>{t('staleAction', 'This was for another screen or patient.')}</p>
+      ) : notForRole ? (
+        <p className={kitStyles.small} data-testid="assistant-action-not-for-role">
+          {t('notForYourRole', 'Not available for your role.')}
+        </p>
       ) : (
         <Button variant={review ? 'primary' : 'moss'} size="sm" onClick={onRun} disabled={running}>
           {running ? t('working', 'Working…') : actionButtonLabel(action, t)}
@@ -929,6 +953,7 @@ export default function AssistantSheet() {
                   onRun={() => run(m, a, key)}
                   meds={medHistory.data}
                   allergies={allergens}
+                  notForRole={!cardAllowed(a, showButton)}
                 />
               );
             })}

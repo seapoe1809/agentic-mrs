@@ -5,9 +5,9 @@
   "label": "Mid-level provider (NP / PA / clinical officer)",
   "summary": "Same as doctor, but must choose a supervising doctor; that doctor is recorded on every signed order and note. No cosign needed.",
   "roles": [
-    "Organizational: Doctor"
+    "Organizational: Mid-level Provider"
   ],
-  "roles_note": "No mid-level role exists in O3 by default. Ask the admin to create one (suggested 'Organizational: Mid-level Provider') with the same privileges as Doctor, minus cosign. Until then mid-levels match the doctor persona and see no supervisor step. Checked 2026-12-18: no mid-level role exists on the dev server; the midlevel login holds 'Organizational: Doctor' (TASK-0063). Because doctor.json lists the same role, every Doctor user matches both personas and gets the merge (PERSONAS.md 2.4 / 2.5): buttons = union (the two show maps are equal), sign = direct, requires_supervisor = false (doctor signs directly without one). The supervisor step therefore stays off until a separate mid-level role exists.",
+  "roles_note": "TASK-0064 v5 (applied in dev 2026-12-19): the server role 'Organizational: Mid-level Provider' exists (same privileges as Doctor; cosign = cycle 4, supervisor = cycle 5) and the midlevel login holds it, so mid-levels no longer match doctor.json. Before: no mid-level role; the midlevel login held 'Organizational: Doctor' and matched both personas (PERSONAS.md 2.4 / 2.5).",
   "show": {
     "patient.register": 0,
     "patient.edit": 0,

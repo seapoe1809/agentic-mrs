@@ -1,0 +1,53 @@
+pending privileges not on the server yet: ['AgenticMRS: Acknowledge Orders']
+login        roles after                              before after  buttons  result
+doctor       Organizational: Doctor                      307    96  43/43    OK
+   removed vs today: 211
+nurse        Organizational: Nurse                       307    84  29/30+1P OK
+   EXCEPTION ['Add Orders'] (cycle 4: remove with Send for cosign, SEC-1354)
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+   removed vs today: 223
+midlevel     Organizational: Mid-level Provider          307    96  43/43    OK
+   removed vs today: 211
+pharmacist   Organizational: Pharmacist                  311    73  16/17+1P OK
+   EXCEPTION ['Add Orders'] (cycle 4: remove with Send for cosign, SEC-1354)
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+   removed vs today: 238
+lab_tech     Organizational: Lab Technician              305    70   7/8 +1P OK
+   PENDING BUTTON order.acknowledge: usable once ['AgenticMRS: Acknowledge Orders'] exists on the server and is held (not a FAIL)
+   INFO persona for_shown_buttons not held: ['AgenticMRS: Acknowledge Orders']
+   removed vs today: 235
+clerk        Organizational: Registration Clerk          306    46  19/19    OK
+   INFO persona baseline_read not held: ['Get Observations', 'Get Orders', 'Get Allergies', 'Get Conditions', 'Get Patient Programs']
+   removed vs today: 260
+super_admin  System Developer, Organizational: System Administrator    306   306  64/64    OK (superuser: System Developer holds every privilege)
+--- other persona-* test users, same roles as today (informational)
+   persona-physician      Organizational: Doctor                                   307 ->   96
+   persona-nurse          Organizational: Nurse                                    307 ->   84
+   persona-therapist      Application: Uses Patient Summary, Application: Writes Clinical Notes  305 ->   73
+   persona-frontdesk      Organizational: Registration Clerk                       306 ->   46
+   persona-cashier        Organizational: Registration Clerk                       306 ->   46
+   persona-labtech        Application: Uses Patient Summary                        305 ->   61
+   persona-pharmacist     Inventory Dispensing                                       9 ->    9
+   persona-clinicadmin    Organizational: System Administrator                     306 ->  306
+   persona-noaccess       -                                                          0 ->    0
+   test-clinician-a       Organizational: Doctor                                   307 ->   96
+   test-clinician-b       Organizational: Doctor                                   307 ->   96
+--- CSV roles reaching Privilege Level: High after apply
+   Application: Uses Patient Summary          no  effective 61
+   Application: Writes Clinical Notes         no  effective 12
+   Application: Records Allergies             no  effective 2
+   Application: Enters ADT Events             no  effective 8
+   Application: Enters Vitals                 no  effective 4
+   Application: Edits Existing Encounters     no  effective 3
+   Application: Registers Patients            no  effective 38
+   Organizational: Doctor                     no  effective 96
+   Organizational: Mid-level Provider         no  effective 96
+   Organizational: Nurse                      no  effective 84
+   Organizational: Pharmacist                 no  effective 73
+   Organizational: Lab Technician             no  effective 70
+   Organizational: Registration Clerk         no  effective 46
+   Organizational: System Administrator       High via Application: Configures Forms > Privilege Level: High > Application: Configures Metadata  effective 306
+wrote simulated dump /tmp/task0064-setup/sim-v4r3-nopending.json
+RESULT OK

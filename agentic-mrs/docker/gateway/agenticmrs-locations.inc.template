@@ -139,6 +139,19 @@
     proxy_read_timeout 3600s;
     proxy_send_timeout 3600s;
   }
+  # BUG-0211: attachment upload (Results / Records photo + PDF, multipart). The nginx default body limit (1 MB) answered
+  # 413 before the backend saw the file; the attachments module allows 5 MB (GP attachments.maxUploadFileSize = 5.0), so
+  # 6m lets the module refuse oversize files itself (400 "exceeds the maximum size"). Exact match: only POST/GET on
+  # /attachment; /attachment/{uuid} etc. stay on `location /openmrs` below. Proxy settings copied from `location /openmrs`
+  # (no proxy_set_header here, so the server-level headers and proxy_http_version 1.1 are inherited, same as /openmrs).
+  # SEC[P3|INPUT|SEC-1410]: 6 MB request bodies accepted (and buffered to disk by nginx) from any client, before authentication, with no rate or connection limit — production: limit_req / limit_conn on this location and a WAF/upload quota per user
+  location = /openmrs/ws/rest/v1/attachment {
+    client_max_body_size 6m;
+    set $backend http://backend:8080;
+    proxy_read_timeout 300s;
+    proxy_pass $backend;
+  }
+  # SEC[P2|LOGGING|SEC-1421]: every REST error through location /openmrs returns a full Java stack trace in error.detail (GP webservices.rest.enableStackTraceDetails = true, read live 2026-12-19), also to unauthenticated callers (anonymous GET /user: "User is not logged in" body with AuthorizationAdvice frames) and on the attachments 400 (BUG-0211); leaks class / module / version layout and any value an exception message embeds (CWE-209) — production: set the GP to false via Initializer globalproperties and return generic error bodies (owner: setup)
   # ── end AgenticMRS ──────────────────────────────────────────────────────────────────────────────
 
   location /openmrs {

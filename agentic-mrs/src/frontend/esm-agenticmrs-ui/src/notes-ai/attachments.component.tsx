@@ -15,22 +15,25 @@ import { Alert } from '../components/alert.component';
 import { Button, buttonClass, kitStyles } from '../kit/primitives.component';
 import { ChipFilter, Field, SkeletonList } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
-import { SectionError } from '../components/section.component';
+import { SectionError, SectionNoAccess } from '../components/section.component';
 import {
   type AttachmentItem,
   type AttachmentProblem,
   type RecordType,
+  type UploadFailure,
   RECORD_TYPES,
   attachmentBytesUrl,
   checkAttachment,
+  preparePickedFile,
   uploadAttachment,
+  uploadFailure,
   findSavedAttachment,
 } from '../resources/attachments.resource';
 import { formatCalendarDate } from '../utils/calendar-date';
 import { todayIso } from '../patient-summary/edit-common';
 import chartStyles from '../chart/chart.scss';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { httpStatus } from '../utils/errors';
+import { httpStatus, isPermissionDenied } from '../utils/errors';
 import { formatClinicalDateTime, formatDisplayDate } from '../utils/format';
 import styles from './notes-ai.scss';
 
@@ -63,7 +66,25 @@ export function useAttachmentRules() {
   return {
     maxBytes: Math.round((config.notesAi?.attachmentMaxMb ?? 5) * 1024 * 1024),
     mimeTypes: config.notesAi?.attachmentTypes ?? ['image/jpeg', 'image/png', 'application/pdf'],
+    // BUG-0211: photos are resized on the phone to this before upload
+    photoMaxBytes: Math.round((config.notesAi?.photoUploadMaxMb ?? 0.9) * 1024 * 1024),
+    photoMaxPx: config.notesAi?.photoUploadMaxPx ?? 2048,
   };
+}
+
+/**
+ * BUG-0211: why an upload was refused, in plain words (copy guide 3.1: what happened, then what to do; never the
+ * server's own text). Shared by Records and Results.
+ */
+export function UploadFailureAlert({ failure }: { failure: string }) {
+  const { t } = useTranslation();
+  const title: Partial<Record<string, string>> = {
+    tooLarge: t('attachTooLarge', 'Not uploaded. The file is too large. Take the photo again, or split the PDF into smaller files.'),
+    badFile: t('attachBadFile', 'Not uploaded. The file could not be read. Save it again as a JPG, PNG or PDF, then try again.'),
+    failed: t('attachFailed', 'Not uploaded. The server did not accept the file. Try again.'),
+    forbidden: t('attachForbidden', "You don't have access to add records. Ask your clinic admin."),
+  };
+  return title[failure] ? <Alert level="critical" role="alert" title={title[failure]!} /> : null;
 }
 
 /**
@@ -90,7 +111,8 @@ export function AttachSheet({
   const [file, setFile] = useState<File | null>(null);
   const [caption, setCaption] = useState('');
   const [problem, setProblem] = useState<AttachmentProblem | null>(null);
-  const [state, setState] = useState<'idle' | 'uploading' | 'failed' | 'forbidden'>('idle');
+  // BUG-0211: 'preparing' = a photo is being resized; failures are mapped to plain words (uploadFailure)
+  const [state, setState] = useState<'idle' | 'preparing' | 'uploading' | UploadFailure>('idle');
   const [preview, setPreview] = useState<string | null>(null);
   const [recordType, setRecordType] = useState<RecordType>(lastRecordType);
   const [docDate, setDocDate] = useState('');
@@ -120,13 +142,16 @@ export function AttachSheet({
     setPreview(null);
   }, [file]);
 
-  const pick = (f: File | undefined) => {
-    if (!f) {
+  const pick = async (picked: File | undefined) => {
+    if (!picked) {
       return;
     }
+    setState('preparing');
+    const f = await preparePickedFile(picked, rules);
     const p = checkAttachment(f, 'x', rules);
     setProblem(p);
     setFile(p ? null : f);
+    setState('idle');
   };
   const look = useLookBeforeResend();
   const upload = async () => {
@@ -149,7 +174,7 @@ export function AttachSheet({
       showToast(res.outcome === 'already-saved' ? t('savedFirstTry', 'Saved. It reached the server the first time.') : t('recordUploaded', 'Record added to the patient.'));
       onClose();
     } catch (e) {
-      setState(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setState(uploadFailure(e));
     }
   };
   const problemText: Record<AttachmentProblem, string> = {
@@ -172,17 +197,17 @@ export function AttachSheet({
           <Button onClick={guard.requestClose} disabled={state === 'uploading'}>
             {t('cancel', 'Cancel')}
           </Button>
-          <Button variant="primary" onClick={upload} disabled={!online || state === 'uploading' || !file}>
+          <Button variant="primary" onClick={upload} disabled={!online || state === 'uploading' || state === 'preparing' || !file}>
             {state === 'uploading' ? t('uploading', 'Uploading…') : t('upload', 'Upload')}
           </Button>
         </>
       }
     >
       <div className={styles.attachPick}>
-        <Button variant="moss" onClick={() => cameraRef.current?.click()} disabled={state === 'uploading'}>
+        <Button variant="moss" onClick={() => cameraRef.current?.click()} disabled={state === 'uploading' || state === 'preparing'}>
           {t('takePhoto', 'Take photo')}
         </Button>
-        <Button onClick={() => fileRef.current?.click()} disabled={state === 'uploading'}>
+        <Button onClick={() => fileRef.current?.click()} disabled={state === 'uploading' || state === 'preparing'}>
           {t('chooseFile', 'Choose file')}
         </Button>
         <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden data-testid="attach-camera" onChange={(e) => pick(e.target.files?.[0])} />
@@ -222,14 +247,14 @@ export function AttachSheet({
         className={styles.attachCaption}
         value={caption}
         onChange={(e) => setCaption(e.target.value)}
-        maxLength={255}
+        maxLength={200}
         placeholder={t('recordCaptionPh', 'e.g. ECG from 2 Dec, referral letter, wound photo')}
       />
       <p className={kitStyles.small}>{t('attachNote', 'Uploads to the patient record now, separate from the note. Visible to everyone who can open this chart.')}</p>
       {!online ? <p className={kitStyles.small}>{t('attachOffline', 'Offline. Connect to upload.')}</p> : null}
       {problem ? <Alert level="warning" role="alert" title={problemText[problem]} /> : null}
-      {state === 'failed' ? <Alert level="critical" role="alert" title={t('attachFailed', 'Not uploaded. The server did not accept the file. Try again.')} /> : null}
-      {state === 'forbidden' ? <Alert level="critical" role="alert" title={t('attachForbidden', "You don't have access to add records. Ask your clinic admin.")} /> : null}
+      {state === 'preparing' ? <p className={kitStyles.small} role="status">{t('attachPreparing', 'Preparing the photo…')}</p> : null}
+      <UploadFailureAlert failure={state} />
     </Sheet>
     {guard.prompt}
     </>
@@ -416,8 +441,13 @@ export function AttachmentList({
   const { t } = useTranslation();
   const typeLabel = useRecordTypeLabel();
   const [open, setOpen] = useState<AttachmentItem | null>(null);
+  if (result.error && !result.data && isPermissionDenied(result.error)) {
+    // TASK-0064 v5: GET /attachment needs View Attachments + Get Observations + Get Encounters. Front desk may upload
+    // (Add record stays) but not read clinical obs (parked owner decision BUG-0113): one grey line, no Try again
+    return <SectionNoAccess />;
+  }
   if (result.error && !result.data) {
-    return <SectionError message={t('recordsFailed', "Records didn't load. Try again.")} onRetry={result.retry} />;
+    return <SectionError message={t('recordsFailed', "Records didn't load. Try again.")} onRetry={result.retry} error={result.error} />;
   }
   if (!result.data) {
     return <SkeletonList rows={1} label={t('loadingRecords', 'Loading records')} />;

@@ -3,6 +3,7 @@
  "pending": {
   "AgenticMRS: Acknowledge Orders": "exists after agenticmrs-episodes module 1.3.x deploy (TASK-0065)"
  },
+ "newPrivileges": {},
  "implicitAuthenticated": [
   "Get Concept Classes",
   "Get Concept Datatypes",
@@ -142,7 +143,8 @@
     "View Problems",
     "View Programs"
    ],
-   "pending": []
+   "pending": [],
+   "approvedGrants": []
   },
   "nurse": {
    "personaId": "nurse",
@@ -244,7 +246,8 @@
    ],
    "pending": [
     "AgenticMRS: Acknowledge Orders"
-   ]
+   ],
+   "approvedGrants": []
   },
   "midlevel": {
    "personaId": "midlevel",
@@ -355,7 +358,8 @@
     "View Problems",
     "View Programs"
    ],
-   "pending": []
+   "pending": [],
+   "approvedGrants": []
   },
   "pharmacist": {
    "personaId": "pharmacist",
@@ -446,7 +450,8 @@
    ],
    "pending": [
     "AgenticMRS: Acknowledge Orders"
-   ]
+   ],
+   "approvedGrants": []
   },
   "lab_tech": {
    "personaId": "lab_tech",
@@ -457,12 +462,13 @@
     "5c0a1f57-0057-4a10-9a01-000000000003"
    ],
    "superuser": false,
-   "sessionPrivileges": 70,
-   "sessionPrivilegesWithoutPending": 69,
+   "sessionPrivileges": 71,
+   "sessionPrivilegesWithoutPending": 70,
    "privileges": [
     "Add Encounters",
     "Add Observations",
     "AgenticMRS: Acknowledge Orders",
+    "Create Attachments",
     "Edit Encounters",
     "Edit Observations",
     "Edit Orders",
@@ -533,7 +539,8 @@
    ],
    "pending": [
     "AgenticMRS: Acknowledge Orders"
-   ]
+   ],
+   "approvedGrants": []
   },
   "clerk": {
    "personaId": "clerk",
@@ -544,8 +551,8 @@
     "fab43ac4-79bc-4f3d-805b-bd3a82ce41e9"
    ],
    "superuser": false,
-   "sessionPrivileges": 45,
-   "sessionPrivilegesWithoutPending": 45,
+   "sessionPrivileges": 46,
+   "sessionPrivilegesWithoutPending": 46,
    "privileges": [
     "Add Encounters",
     "Add Observations",
@@ -584,6 +591,7 @@
     "Patient Dashboard - View Demographics Section",
     "View Appointment Services",
     "View Appointments",
+    "View Attachments",
     "View Cashier Bills",
     "View Cashier Metadata",
     "View Concepts",
@@ -593,7 +601,8 @@
     "View Patients",
     "View People"
    ],
-   "pending": []
+   "pending": [],
+   "approvedGrants": []
   },
   "super_admin": {
    "personaId": "admin",
@@ -919,7 +928,8 @@
    ],
    "pending": [
     "AgenticMRS: Acknowledge Orders"
-   ]
+   ],
+   "approvedGrants": []
   }
  }
 }

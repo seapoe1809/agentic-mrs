@@ -78,7 +78,7 @@ export function WardsView({ wards, inpatients, requests, onOpen }: WardsViewProp
   const { t } = useTranslation();
   let body: React.ReactNode;
   if (wards.error) {
-    body = <SectionError blocking message={t('wardsFailed', "Wards didn't load. Try again.")} onRetry={wards.retry} />;
+    body = <SectionError blocking message={t('wardsFailed', "Wards didn't load. Try again.")} onRetry={wards.retry} error={wards.error} />;
   } else if (!wards.data) {
     body = <SkeletonList rows={4} label={t('loadingWards', 'Loading wards')} />;
   } else if (!wards.data.length) {
@@ -887,9 +887,9 @@ export function WardView({
     <AppShell title={ward?.name ?? t('ward', 'Ward')} crumb={t('wards', 'Wards')} back={{ label: t('wards', 'Wards'), to: -1, fallback: '/ward' }}>
       <ChipFilter<Tab> label={t('wardView', 'Ward view')} value={tab} onChange={setTab} options={tabs} />
       {showBeds && beds.error && tab !== 'beds' ? (
-        <SectionError message={t('wardBedsFailed', "Beds didn't load, so bed numbers are not shown and discharge waits. Try again.")} onRetry={beds.retry} />
+        <SectionError message={t('wardBedsFailed', "Beds didn't load, so bed numbers are not shown and discharge waits. Try again.")} onRetry={beds.retry} error={beds.error} />
       ) : null}
-      {config.error ? <SectionError message={t('wardConfigFailed', "Admit, transfer and discharge settings didn't load. Try again.")} onRetry={config.retry} /> : null}
+      {config.error ? <SectionError message={t('wardConfigFailed', "Admit, transfer and discharge settings didn't load. Try again.")} onRetry={config.retry} error={config.error} /> : null}
       {body}
       <PatientSheet
         ward={ward}
