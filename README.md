@@ -1,6 +1,6 @@
 # OpenMRS 3.0 Reference Application - Agentic supported by MedGemma2
 
-> **USE AT YOUR OWN RISK; THE SOFTWARE MAKES NO OR ANY IMPLIED WARRANTIES**. Our app lives in
+> **USE AT YOUR OWN RISK; THE SOFTWARE MAKER MAKES NONE OR ANY IMPLIED WARRANTIES**. Our app lives in
 > [`agentic-mrs/`](agentic-mrs/README.md); the rest of this repository is the unchanged upstream OpenMRS distro.
 > The AI assistant needs [Ollama](https://ollama.com/download) with the MedGemma 2 model (`ollama pull medgemma2`);
 > setup steps are in [`agentic-mrs/README.md`](agentic-mrs/README.md#ai-assistant-ollama--medgemma-2).
