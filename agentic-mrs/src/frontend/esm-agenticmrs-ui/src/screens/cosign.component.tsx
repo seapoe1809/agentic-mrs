@@ -10,7 +10,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
 import { useConfig } from '@openmrs/esm-framework';
 import { useTranslation } from '../utils/i18n';
-import { usePatient } from '../utils/server-text';
+import { usePatientByUuid } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
 import BottomActionBar from '../components/bottom-action-bar.component';
@@ -601,6 +601,8 @@ export function PendingOrderScreen() {
   // BUG-0280: the framework's usePatient keeps the uuid of its first render (here: none, the request was not loaded yet)
   // and falls back to the URL patient, which /cosign/... has not: the banner stayed a skeleton. Mount the patient part
   // only once the request names the patient, keyed on it, so the Patient read starts with that uuid.
+  // BUG-0320: and read it with usePatientByUuid (keyed only on that uuid): the framework hook also reset its uuid from
+  // the URL on every routing event, so an in-app reopen never loaded the banner.
   return patientUuid ? <PendingOrderWithPatient key={patientUuid} patientUuid={patientUuid} {...props} /> : <PendingOrderView {...props} />;
 }
 
@@ -608,7 +610,7 @@ function PendingOrderWithPatient({
   patientUuid,
   ...props
 }: Omit<PendingOrderViewProps, 'patient' | 'patientLoading' | 'patientError' | 'onPatientRetry' | 'allergies'> & { patientUuid: string }) {
-  const { patient, isLoading, error } = usePatient(patientUuid);
+  const { patient, isLoading, error } = usePatientByUuid(patientUuid);
   const allergies = useAllergies(patientUuid);
   const { mutate } = useSWRConfig();
   return (
@@ -617,7 +619,7 @@ function PendingOrderWithPatient({
       patient={patient as BannerPatient | undefined}
       patientLoading={isLoading || (!patient && !error)}
       patientError={error ?? undefined}
-      // the framework hook's SWR key
+      // the same SWR key as the framework hook
       onPatientRetry={() => void mutate(['patient', patientUuid])}
       allergies={allergies}
     />

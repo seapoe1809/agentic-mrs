@@ -799,3 +799,48 @@ Owner (2026-12-16, in session): admin keeps access to everything clinical and fr
 - **Admin override list**: the server has no "all pending" list, so the admin reaches other doctors' requests from the patient's chart Orders ("Awaiting cosign" section). `/cosign` shows only the admin's own and says so.
 - **The nurse has no menu item** (`nav.cosignInbox` = 0 for the nurse, as asked): "Sent for cosign" sits on Tasks, with a top alert and a Today tile while one is returned.
 - **Cosign is one tap** on the request screen (like Sign order, after the lines, note and allergy alert are shown); no confirm sheet. Return needs a reason (3+ letters); Withdraw's reason is optional.
+
+## 2026-12-19 · TASK-0072 · humanizer judgement calls, consults phone side (owner may change)
+- **Request from the chart, not a New order basket tab.** A consult is not an order (no Sign, no basket, ADR 0017 §1). Entry points: summary "Consults" section (head action Request), Menu › This patient › Consults, and a one-tap link on New order's Refer tab ("Inside this clinic? Request a consult instead"). Finish visit is unchanged.
+- **Requester news window = 72 h** (`CONSULT_NEWS_HOURS`): an answer usually arrives as CLOSED (answer + close in one call), so "answered or declined in the last 72 h" (plus any ANSWERED not yet closed) is highlighted on Today / Tasks. No server "seen" flag exists.
+- **Answer = Visit Note only**: the composer hides the hand-over kind for `?consult=` (the module accepts only the GP note types, default Visit Note).
+- **A saved note whose /answer failed** is remembered in memory only (no storage, SEC-0070); the consult screen offers "Mark answered with your note". Lost on reload: the consultant can then write answer again (a second note) or ask an admin.
+- **Feature probe = GET /consult/services**, 404 remembered for the tab session (BUG-0210 pattern, cleared on sign-out): after 1.6.1 is deployed, signed-in users see consults after their next sign-in or a new tab.
+- **Respond buttons need the note privileges too** (Add Encounters, Add Observations, Get Visits, Get Concepts, Get Observations): a consultant who cannot save the note sees no Accept / Decline either.
+
+## 2026-12-19 · TASK-0073 · humanizer judgement calls, Mark order done (owner may change)
+- **No comment sheet: Mark done is 1 tap.** Findings go in a nursing note or vitals as today; the stored comment has room for a note (" · {note}") if nurses ask for one later.
+- **Never on drug orders.** Dispense (pharmacist) and the future Medicine given (MAR, `medicine.administer`) own them; a fulfiller COMPLETED on a drug order would move it to "dispensed" on the Dispensing screen.
+- **Test orders only before the lab starts** (fulfiller none / RECEIVED), for bedside / point-of-care tests. Once the bench sets In progress the lab owns it. Clinical review welcome: a nurse "done" on a lab test moves it to the bench's Done bucket without results.
+- **"Done by {name} · {ISO time}" lives in fulfillerComment** (plain English, desktop shows it as is): core records no user or time for fulfiller updates (auditInfo.changedBy null, checked live). SEC-1520 until a server audit exists.
+- **Not on Tasks "Orders to acknowledge" rows**: the pending list has no order type or fulfiller status; the row tap opens the patient's Orders (2 taps).
+- **Doctors, mid-levels, pharmacist, lab tech, clerk = 0** (persona files' proposed values). The lab tech completes through Laboratory, the pharmacist through Dispense.
+
+## 2026-12-19 · TASK-0074 MAR · owner decisions recorded (see TASK-0074 "Owner decisions")
+CMS timing windows; doctors + mid-levels + nurses record doses; allergy soft stop with 3 reasons; no mandatory second check (configurable, default off; BCMA later); proposal defaults for the rest.
+
+## 2026-12-19 · TASK-0074 / TASK-0075 MAR backend (episodes 1.7.0) · best-guess calls, built (schema)
+- **More often than every 4 h = time-critical ±30 min** (ISMP 2011); q4h itself ±60; STAT / one-time due from the order start, overdue after 30 min; PRN by interval only (CMS excludes them).
+- **`second_check.mode` default `ai_label`** (TASK-0075 supersedes "default off"): label photo required before a high-alert Given, optional otherwise.
+- **R1:** the order must be active at the dose time AND now (a late entry against an order stopped since is refused; record it in a note).
+- **R2:** a Given may follow a Not given for the same slot (patient back from scan); nothing may follow a Given.
+- **R3:** scheduled: no Given within half the interval of another Given; a dose more than half an interval before its slot is "not due".
+- **Free-text dosing / unknown frequency:** "no set times"; any dose > 0, flagged FREE_TEXT_DOSE / NO_SET_TIMES.
+- **Ward list:** the newest Admission / Intra-Hospital Transfer / Transfer / Bed Assignment encounter of the active visit decides the ward (Discharge removes); location children included.
+- **Label compare:** whole words only; extra active words on the label (e.g. "+ clavulanate") = mismatch; salts optional on either side but must agree when both shown; spelling variants (sulphate/sulfate, paracetamol/acetaminophen ...) in the knowledgebase; a missing strength when the order has one = unreadable, never match.
+- **Concept FSNs** prefixed ("Medication not given: …", "MAR outcome: …") to avoid clashes with CIEL names; SNOMED / CIEL mappings left empty for clinical mapping.
+
+## 2026-12-19 MAR phone side (humanizer, TASK-0074 / TASK-0075) — best guesses, built, review later
+- **Route change** not on the phone in v1: the dose is recorded on the order's route; a different route is a new order (server `routeChange` still opens a reason field if it ever answers it).
+- **Second checker** (modes `optional` / `required_for_high_alert`) not recorded on the phone: no checker sign-in endpoint exists (proposal §5.4, AUTHN review). `required_for_high_alert` blocks Save with a plain line; `optional` shows info only. Default `ai_label` is unaffected.
+- **Held** sits behind Not given ("Held (clinical decision) instead"): 5 taps vs budget 4, to keep two buttons per row.
+- **Early reasons** (not in the proposal): "Patient leaving for a test or procedure", "Patient's usual time", Other. Late adds "Recorded after downtime" (§4.9).
+- **Entered-in-error reasons**: Wrong patient, Wrong medicine or order, Wrong dose time, Recorded twice, Other; "Was the dose actually given?" Yes / No / Not sure, written into the void reason text.
+- **Undo** shows only on this phone, for 10 min from the save (memory only); the server's own-record rule (24 h) covers Entered in error.
+- **Dose history** = last 72 h (server maximum), not 7 days.
+- **Read-only Due list** for personas without the switch (pharmacist, lab tech, clerk) once the module answers; they never see buttons.
+- **Label token freshness**: the phone drops a token 20 s before the server's 5-min limit and asks for a retake.
+- **Photo without a decoder** (old WebView): JPEG cleaned byte-wise (EXIF/XMP/IPTC/comments removed, ICC + Adobe kept), else refused.
+
+## 2026-12-20 · SEC-1563 · orchestrator decision (owner may change)
+Fix rather than accept: the signed label token is bound to the order + patient (BCMA practice: each scan is tied to the patient and the order). Spec in TASK-0075 "Token bound to order + patient".

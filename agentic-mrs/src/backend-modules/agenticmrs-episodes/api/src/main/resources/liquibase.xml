@@ -436,4 +436,267 @@
                              constraintName="agenticmrs_pending_order_event_provider_fk"
                              referencedTableName="provider" referencedColumnNames="provider_id"/>
   </changeSet>
+
+  <!-- TASK-0072 / ADR 0017: internal consults (episodes module 1.6.0). Additive, MARK_RAN-guarded. -->
+  <changeSet id="agenticmrsepisodes-20261219-15-create-consult" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_consult"/></not>
+    </preConditions>
+    <comment>An internal consult request: patient, visit, requester (user + provider), target = a consult service (concept) OR a named consultant (provider), the current assignee, question, urgency ROUTINE / URGENT / EMERGENCY, context note, status REQUESTED / ACCEPTED / DECLINED / ANSWERED / CLOSED / WITHDRAWN, who accepted / answered / closed and when, decline reason, the consult-note encounter that answers it. Classification: PHI.</comment>
+    <createTable tableName="agenticmrs_consult">
+      <column name="consult_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_consult_uuid"/></column>
+      <column name="patient_id" type="int"><constraints nullable="false"/></column>
+      <column name="visit_id" type="int"/>
+      <column name="requested_by" type="int"><constraints nullable="false"/></column>
+      <column name="requester_provider_id" type="int"><constraints nullable="false"/></column>
+      <column name="service_concept_id" type="int"/>
+      <column name="consultant_provider_id" type="int"/>
+      <column name="assignee_provider_id" type="int"/>
+      <column name="question" type="varchar(2048)"><constraints nullable="false"/></column>
+      <column name="urgency" type="varchar(20)"><constraints nullable="false"/></column>
+      <column name="context_note" type="varchar(2048)"/>
+      <column name="status" type="varchar(20)"><constraints nullable="false"/></column>
+      <column name="date_requested" type="datetime"><constraints nullable="false"/></column>
+      <column name="date_accepted" type="datetime"/>
+      <column name="accepted_by" type="int"/>
+      <column name="decline_reason" type="varchar(1024)"/>
+      <column name="date_answered" type="datetime"/>
+      <column name="answered_by" type="int"/>
+      <column name="response_encounter_id" type="int"/>
+      <column name="date_closed" type="datetime"/>
+      <column name="closed_by" type="int"/>
+      <column name="creator" type="int"><constraints nullable="false"/></column>
+      <column name="date_created" type="datetime"><constraints nullable="false"/></column>
+      <column name="changed_by" type="int"/>
+      <column name="date_changed" type="datetime"/>
+      <column name="voided" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <column name="voided_by" type="int"/>
+      <column name="date_voided" type="datetime"/>
+      <column name="void_reason" type="varchar(255)"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261219-16-consult-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_consult" indexName="agenticmrs_consult_assignee_status_idx"/></not>
+    </preConditions>
+    <comment>Inbox lookups (assignee + status, service + status, requester + status, patient + status, response encounter); FKs to core tables (referenced only, not altered).</comment>
+    <createIndex tableName="agenticmrs_consult" indexName="agenticmrs_consult_assignee_status_idx">
+      <column name="assignee_provider_id"/>
+      <column name="status"/>
+      <column name="date_requested"/>
+    </createIndex>
+    <createIndex tableName="agenticmrs_consult" indexName="agenticmrs_consult_service_status_idx">
+      <column name="service_concept_id"/>
+      <column name="status"/>
+      <column name="date_requested"/>
+    </createIndex>
+    <createIndex tableName="agenticmrs_consult" indexName="agenticmrs_consult_requester_status_idx">
+      <column name="requested_by"/>
+      <column name="status"/>
+      <column name="date_requested"/>
+    </createIndex>
+    <createIndex tableName="agenticmrs_consult" indexName="agenticmrs_consult_patient_status_idx">
+      <column name="patient_id"/>
+      <column name="status"/>
+    </createIndex>
+    <createIndex tableName="agenticmrs_consult" indexName="agenticmrs_consult_response_encounter_idx">
+      <column name="response_encounter_id"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="patient_id"
+                             constraintName="agenticmrs_consult_patient_fk"
+                             referencedTableName="patient" referencedColumnNames="patient_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="visit_id"
+                             constraintName="agenticmrs_consult_visit_fk"
+                             referencedTableName="visit" referencedColumnNames="visit_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="requested_by"
+                             constraintName="agenticmrs_consult_requested_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="requester_provider_id"
+                             constraintName="agenticmrs_consult_requester_provider_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="service_concept_id"
+                             constraintName="agenticmrs_consult_service_concept_fk"
+                             referencedTableName="concept" referencedColumnNames="concept_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="consultant_provider_id"
+                             constraintName="agenticmrs_consult_consultant_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="assignee_provider_id"
+                             constraintName="agenticmrs_consult_assignee_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="accepted_by"
+                             constraintName="agenticmrs_consult_accepted_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="answered_by"
+                             constraintName="agenticmrs_consult_answered_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="response_encounter_id"
+                             constraintName="agenticmrs_consult_response_encounter_fk"
+                             referencedTableName="encounter" referencedColumnNames="encounter_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="closed_by"
+                             constraintName="agenticmrs_consult_closed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="creator"
+                             constraintName="agenticmrs_consult_creator_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="changed_by"
+                             constraintName="agenticmrs_consult_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult" baseColumnNames="voided_by"
+                             constraintName="agenticmrs_consult_voided_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261219-17-create-consult-event" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_consult_event"/></not>
+    </preConditions>
+    <comment>Append-only audit of each consult transition: REQUESTED / ACCEPTED / DECLINED / ANSWERED / CLOSED / WITHDRAWN, who (user + provider), when, detail (decline / withdraw reason, or the response encounter uuid). Classification: PHI.</comment>
+    <createTable tableName="agenticmrs_consult_event">
+      <column name="consult_event_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_consult_event_uuid"/></column>
+      <column name="consult_id" type="int"><constraints nullable="false"/></column>
+      <column name="action" type="varchar(20)"><constraints nullable="false"/></column>
+      <column name="user_id" type="int"><constraints nullable="false"/></column>
+      <column name="provider_id" type="int"/>
+      <column name="date_occurred" type="datetime"><constraints nullable="false"/></column>
+      <column name="detail" type="text"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261219-18-consult-event-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_consult_event" indexName="agenticmrs_consult_event_consult_date_idx"/></not>
+    </preConditions>
+    <comment>Events of one consult in time order; FKs (core tables referenced only).</comment>
+    <createIndex tableName="agenticmrs_consult_event" indexName="agenticmrs_consult_event_consult_date_idx">
+      <column name="consult_id"/>
+      <column name="date_occurred"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult_event" baseColumnNames="consult_id"
+                             constraintName="agenticmrs_consult_event_consult_fk"
+                             referencedTableName="agenticmrs_consult" referencedColumnNames="consult_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult_event" baseColumnNames="user_id"
+                             constraintName="agenticmrs_consult_event_user_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_consult_event" baseColumnNames="provider_id"
+                             constraintName="agenticmrs_consult_event_provider_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+  </changeSet>
+
+  <!-- SEC-1504 (a), episodes 1.6.1: one note answers at most one consult, enforced by the DB. Additive (a new index
+       only; the plain agenticmrs_consult_response_encounter_idx stays). NULLs are distinct in a MariaDB / MySQL unique
+       index, so unanswered consults (response_encounter_id NULL) are unaffected. -->
+  <changeSet id="agenticmrsepisodes-20261219-19-consult-response-unique" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_consult" indexName="agenticmrs_consult_response_encounter_uq"/></not>
+    </preConditions>
+    <comment>Unique index on agenticmrs_consult.response_encounter_id (a consult-note encounter links to one consult only); the service also checks first and reports a violation as 400.</comment>
+    <createIndex tableName="agenticmrs_consult" indexName="agenticmrs_consult_response_encounter_uq" unique="true">
+      <column name="response_encounter_id"/>
+    </createIndex>
+  </changeSet>
+
+  <!-- TASK-0073 / BUG-0330 (1.7.1): Mark done / Undo audit on non-drug orders. Additive, idempotent; the orders table is
+       not altered (the module writes only orders.fulfiller_status / fulfiller_comment, as core does). -->
+  <changeSet id="agenticmrsepisodes-20261220-20-create-order-completion-event" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_order_completion_event"/></not>
+    </preConditions>
+    <comment>Append-only audit of each Mark done (COMPLETED) / Undo (UNDONE) on an order: who (user + provider), when (server time), the fulfiller status and comment before and after the step, and for an undo the completion it reverses. uuid = the client uuid of a Mark done (ADR 0014). voided only for an admin data correction. Classification: PHI (who acted on which patient's order; free-text comments).</comment>
+    <createTable tableName="agenticmrs_order_completion_event">
+      <column name="order_completion_event_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_order_completion_event_uuid"/></column>
+      <column name="order_id" type="int"><constraints nullable="false"/></column>
+      <column name="action" type="varchar(20)"><constraints nullable="false"/></column>
+      <column name="user_id" type="int"><constraints nullable="false"/></column>
+      <column name="provider_id" type="int"/>
+      <column name="date_occurred" type="datetime"><constraints nullable="false"/></column>
+      <column name="previous_status" type="varchar(50)"/>
+      <column name="previous_comment" type="varchar(1024)"/>
+      <column name="new_status" type="varchar(50)"/>
+      <column name="new_comment" type="varchar(1024)"/>
+      <column name="reverses_event_id" type="int"/>
+      <column name="creator" type="int"><constraints nullable="false"/></column>
+      <column name="date_created" type="datetime"><constraints nullable="false"/></column>
+      <column name="changed_by" type="int"/>
+      <column name="date_changed" type="datetime"/>
+      <column name="voided" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <column name="voided_by" type="int"/>
+      <column name="date_voided" type="datetime"/>
+      <column name="void_reason" type="varchar(255)"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261220-21-order-completion-event-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_order_completion_event" indexName="agenticmrs_order_completion_event_order_date_idx"/></not>
+    </preConditions>
+    <comment>Latest step per order (order_id, date_occurred); a completion is undone at most once (unique reverses_event_id; NULLs never collide in a MariaDB / MySQL unique index); FKs (core tables referenced only, not altered).</comment>
+    <createIndex tableName="agenticmrs_order_completion_event" indexName="agenticmrs_order_completion_event_order_date_idx">
+      <column name="order_id"/>
+      <column name="date_occurred"/>
+    </createIndex>
+    <createIndex tableName="agenticmrs_order_completion_event" indexName="agenticmrs_order_completion_event_reverses_uq" unique="true">
+      <column name="reverses_event_id"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_order_completion_event" baseColumnNames="order_id"
+                             constraintName="agenticmrs_order_completion_event_order_fk"
+                             referencedTableName="orders" referencedColumnNames="order_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_order_completion_event" baseColumnNames="user_id"
+                             constraintName="agenticmrs_order_completion_event_user_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_order_completion_event" baseColumnNames="provider_id"
+                             constraintName="agenticmrs_order_completion_event_provider_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_order_completion_event" baseColumnNames="reverses_event_id"
+                             constraintName="agenticmrs_order_completion_event_reverses_fk"
+                             referencedTableName="agenticmrs_order_completion_event" referencedColumnNames="order_completion_event_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_order_completion_event" baseColumnNames="creator"
+                             constraintName="agenticmrs_order_completion_event_creator_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_order_completion_event" baseColumnNames="changed_by"
+                             constraintName="agenticmrs_order_completion_event_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_order_completion_event" baseColumnNames="voided_by"
+                             constraintName="agenticmrs_order_completion_event_voided_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
+
+  <!-- SEC-1553 (1.7.1): one-use nonces of the ai-gateway's signed label-extraction token (TASK-0075). Additive. -->
+  <changeSet id="agenticmrsepisodes-20261220-22-create-label-token-nonce" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_label_token_nonce"/></not>
+    </preConditions>
+    <comment>Nonces of verified med-label tokens already used by a dose save (unique: a replayed token is refused). Rows older than 24 h are deleted by the module (a token is only accepted within 5 min of issue). No patient data: nonce, user, issue / use time. Classification: OPERATIONAL.</comment>
+    <createTable tableName="agenticmrs_label_token_nonce">
+      <column name="label_token_nonce_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="nonce" type="varchar(64)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_label_token_nonce_uq"/></column>
+      <column name="user_id" type="int"><constraints nullable="false"/></column>
+      <column name="issued_at" type="datetime"><constraints nullable="false"/></column>
+      <column name="date_used" type="datetime"><constraints nullable="false"/></column>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261220-23-label-token-nonce-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_label_token_nonce" indexName="agenticmrs_label_token_nonce_used_idx"/></not>
+    </preConditions>
+    <comment>Purge by age (date_used); FK to users (referenced only).</comment>
+    <createIndex tableName="agenticmrs_label_token_nonce" indexName="agenticmrs_label_token_nonce_used_idx">
+      <column name="date_used"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_label_token_nonce" baseColumnNames="user_id"
+                             constraintName="agenticmrs_label_token_nonce_user_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
 </databaseChangeLog>

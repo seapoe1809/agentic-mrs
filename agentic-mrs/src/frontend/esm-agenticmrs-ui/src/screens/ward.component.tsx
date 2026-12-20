@@ -17,6 +17,8 @@ import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { EmptyLine, SectionError } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
+import { type MarListFeature, WardMedicines, useMarWard } from '../components/mar-lists.component';
+import { dueNowCount } from '../resources/mar.resource';
 import { ChipFilter, ChoiceList, List, ListRow, SkeletonList } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
 import { useOnline } from '../hooks/useOnline';
@@ -133,7 +135,7 @@ export function WardsView({ wards, inpatients, requests, onOpen }: WardsViewProp
 
 // ---------------- one ward ----------------
 
-type Tab = 'patients' | 'requests' | 'beds' | 'needsVitals';
+type Tab = 'patients' | 'requests' | 'beds' | 'needsVitals' | 'medicines';
 type Can = { admit: boolean; transfer: boolean; discharge: boolean; finishVisit?: boolean };
 
 /** TASK-0042 #8: what a ward row says beyond name and bed (one read per ward, no N+1). */
@@ -741,6 +743,8 @@ export interface WardViewProps {
   roundFacts?: RoundFactsHook;
   dischargeChecks?: DischargeChecksHook;
   now?: Date;
+  /** TASK-0074: the Medicines chip (patients with doses due; a row opens the chart's Medicines › Due). Absent / off = no chip. */
+  medicines?: MarListFeature;
 }
 
 /** One ward: patients (with bed and open requests), admission/transfer requests waiting here, beds. */
@@ -764,6 +768,7 @@ export function WardView({
   roundFacts = useRoundFacts,
   dischargeChecks = useDischargeChecks,
   now,
+  medicines,
 }: WardViewProps) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<Tab>('patients');
@@ -789,7 +794,9 @@ export function WardView({
 
   let body: React.ReactNode;
   const failed = tab === 'patients' || tab === 'needsVitals' ? inpatients : tab === 'requests' ? requests : beds;
-  if (!ward && wards.data) {
+  if (tab === 'medicines' && medicines?.on) {
+    body = <WardMedicines feature={medicines} wardName={ward?.name ?? ''} />;
+  } else if (!ward && wards.data) {
     body = <EmptyLine>{t('wardNotFound', 'This ward was not found. Go back to Wards and choose another.')}</EmptyLine>;
   } else if (wards.error || failed.error) {
     body = <SectionError blocking message={t('wardFailed', "The ward didn't load. Try again.")} onRetry={wards.error ? wards.retry : failed.retry} />;
@@ -878,6 +885,9 @@ export function WardView({
 
   const tabs: Array<{ key: Tab; label: string; count?: number }> = [
     { key: 'patients', label: t('wardPatients', 'Patients'), count: inpatients.data ? here.length : undefined },
+    ...(medicines?.on
+      ? [{ key: 'medicines' as const, label: t('wardMedicines', 'Medicines'), count: medicines.list.data ? medicines.list.data.results.reduce((n, r) => n + dueNowCount(r.counts), 0) : undefined }]
+      : []),
     ...(rowFacts ? [{ key: 'needsVitals' as const, label: t('wardNeedsVitals', 'Needs vitals'), count: needsVitals.length }] : []),
     { key: 'requests', label: t('wardRequests', 'Requests'), count: requests.data ? waiting.length : undefined },
     ...(showBeds ? [{ key: 'beds' as const, label: t('wardBeds', 'Beds'), count: beds.data?.length }] : []),
@@ -981,6 +991,7 @@ export function WardScreen() {
     [inpatients.data, wardUuid],
   );
   const rowFacts = useWardRowFacts(hereUuids);
+  const medicines = useMarWard(wardUuid);
   const who = { providerUuid: session?.currentProvider?.uuid };
   // TASK-0052 (ADR 0014): one encounter uuid per ADT tap target (request, patient + ward), the same on every retry
   const adtIds = useKeyedClientUuids(wardUuid);
@@ -1004,6 +1015,7 @@ export function WardScreen() {
       online={online}
       can={{ admit: show('ward.admit'), transfer: show('ward.transfer'), discharge: show('ward.discharge'), finishVisit: show('visit.end') }}
       rowFacts={rowFacts}
+      medicines={medicines}
       vitalsDueHours={config0?.ward?.vitalsDueHours ?? 8}
       openPatientUuid={params.get('patient') ?? undefined}
       onAdmit={async (r) => {

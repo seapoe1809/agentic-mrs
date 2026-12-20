@@ -35,6 +35,16 @@ ai:
       model: null              # null = Claude Code default (claude-opus-5-5 on 2026-12-03): best by make ai-eval (acc 1.000, p50 2.5 s; sonnet 1.000 / 3.6 s; haiku 0.47)
       effort: null             # optional --effort (low|medium|high)
       timeout_s: 30            # then the fallback provider, then the rules parser
+    vision:
+      # TASK-0075 /v1/med-label: the LOCAL image-capable model (engine medgemma). Checked 2026-12-19 with `ollama show
+      # medgemma2:latest`: capabilities completion, vision, audio, tools, thinking (gemma4 arch, 7.5B Q4_K_M, clip
+      # projector 478M) -> the same model as providers.local, no extra pull. Kept as its own entry so a different
+      # vision variant can be set here without touching the assistant. Other local vision models present: qwen3-vl:8b.
+      endpoint: http://127.0.0.1:11434
+      model: medgemma2:latest
+      api: ollama
+      keep_alive: 30m
+      think: false
   features:
     assistant:
       enabled: true           # per-feature kill switch; false = rules parser only (source: off)
@@ -67,6 +77,28 @@ ai:
       cloud_timeout_s: 60
       num_predict: 900
       temperature: 0            # greedy: the same words + chart give the same draft (local engine)
+    # TASK-0075 §2: "Check the label" (MAR second check). One JPEG/PNG photo -> structured extraction ONLY (no match
+    # judgement; the MAR module compares deterministically). Follows the engine switch like chart_assist: medgemma ->
+    # local_provider (vision), claude-code -> providers.cloud then fallback (DEV ONLY, synthetic labels, SEC-1540).
+    # Scored by harness/evals/med-label/run.py.
+    med_label:
+      enabled: true
+      prompt: prompts/med-label.v2.md   # v2 2026-12-20: + strength_text (combination products, module 1.7.2)
+      local_provider: vision
+      max_bytes: 1048576        # 1 MB; the phone sends <= 1600 px, ~400 KB, EXIF stripped (TASK-0075 §1)
+      local_timeout_s: 40
+      cloud_timeout_s: 45
+      num_predict: 500
+      temperature: 0            # extraction: greedy (local engine; Claude Code has no temperature flag)
+      # ALL listed O3 privileges, or a persona.superuser_roles role. ADR 0018 privilege (proposal docs/design/proposals/
+      # mar.md; not yet in the dev DB, so only System Developer passes until the MAR CSV is applied). Map change =
+      # roles/privileges -> human approval.
+      privileges: ["AgenticMRS: Administer Medications"]
+      # SEC-1553 signed extraction token: HMAC-SHA256 key K = this FILE (path only, never the value; relative to this
+      # config). Created by `make secrets` (32 random bytes); the backend reads the same file (GP
+      # agenticmrsepisodes.mar.labelTokenKeyFile). Missing / < 32 bytes -> the feature is off (503 med_label_off).
+      # Env AI_GATEWAY_MED_LABEL_KEY_FILE overrides. The container mounts docker/data/secrets at /data/secrets.
+      token_key_file: ../data/secrets/med-label-hmac.key
   engine:
     # TASK-0019 / ADR 0006 "Engine switch": which engine answers the assistant, switchable at runtime from the phone
     # app (Settings -> Assistant engine; GET/PUT /v1/settings, PUT = System Developer only). This is the DEFAULT; a

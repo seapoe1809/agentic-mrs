@@ -1,5 +1,5 @@
 # Lean harness entry points. All gates run locally and in CI.
-.PHONY: gates gates-prod register phi license up down artifacts package repin-images status logs db-shell seed seed-patients seed-long-history seed-workflow seed-scenarios seed-refresh seed-nostr seed-personas kb-check kb-sync kb-reload kb-watch kb-verify ui-build ui-test ui-reload ai-test ai-eval ai-eval-chart ai-eval-chart-agent ai-reload ai-up ai-down ai-status h2-cert h2-up
+.PHONY: gates gates-prod register phi license up down artifacts package repin-images status logs db-shell seed seed-patients seed-long-history seed-workflow seed-scenarios seed-refresh seed-nostr seed-personas kb-check kb-sync kb-reload kb-watch kb-verify ui-build ui-test ui-reload ai-test ai-eval ai-eval-chart ai-eval-med-label ai-eval-chart-agent ai-reload ai-up ai-down ai-status h2-cert h2-up secrets
 
 gates:          ## run every gate (unimplemented gates report SKIP)
 	@harness/gates/run-all.sh
@@ -25,9 +25,17 @@ H2_PORT = $(or $(AGENTICMRS_H2_PORT),8443)
 COMPOSE = docker compose --project-directory docker -f $(DISTRO_DIR)/docker-compose.yml -f docker/compose.agenticmrs.yml$(if $(filter 1 true yes,$(AGENTICMRS_H2)), -f docker/compose.h2.yml)
 PORT ?= 80
 # 1.1.1 (TASK-0040): file name bump so `make artifacts` rebuilds stale 1.1.0 builds (no schema change)
-EPISODES_OMOD = docker/modules/agenticmrsepisodes-1.5.1.omod
+# 1.7.3 (TASK-0074 MAR + TASK-0075 label token + BUG-0330 order complete; guard transaction fix for SEC-1580 / SEC-1581)
+# 1.7.4 (SEC-1563): label token v2 bound to order + patient; needs the v2 ai-gateway (no schema change)
+EPISODES_OMOD = docker/modules/agenticmrsepisodes-1.7.4.omod
 
-up: kb-sync artifacts  ## start backend, frontend, gateway, MariaDB (first start 10-20 min) + ai-gateway host process
+# make secrets (docker/secrets.sh): local dev secrets in docker/data/secrets/ (gitignored). The backend and the
+# ai-gateway container get the owner's group to read them (compose group_add); see docker/secrets.sh for why not 600.
+export AGENTICMRS_SECRETS_GID ?= $(shell id -g)
+secrets:        ## create missing dev secrets (docker/data/secrets/med-label-hmac.key: 32 random bytes, label-check token key)
+	@docker/secrets.sh
+
+up: kb-sync artifacts secrets  ## start backend, frontend, gateway, MariaDB (first start 10-20 min) + ai-gateway host process
 	@test -f $(DISTRO_DIR)/docker-compose.yml || { echo "No upstream distro at $(DISTRO_DIR) (set DISTRO_DIR)"; exit 1; }
 	@$(if $(filter 1 true yes,$(AGENTICMRS_H2)),test -f $(H2_CERT) || docker/gateway/h2-cert.sh,true)
 	@$(COMPOSE) up -d
@@ -113,14 +121,18 @@ ai-eval:        ## score assistant models on harness/evals/assistant/cases.jsonl
 	@python3 harness/evals/assistant/run.py $(if $(MODELS),--models $(MODELS),--models rules,claude-code,claude-code=haiku,gemma3:latest,gemma4:e4b,medgemma2:latest,gpt-oss:latest=low)
 ai-eval-chart:  ## score /v1/chart-assist drafts on harness/evals/chart-assist/cases.jsonl (TASK-0023; target MedGemma >= 0.9); ENGINES=medgemma
 	@python3 harness/evals/chart-assist/run.py --engines $(or $(ENGINES),$(CHART_ASSIST_ENGINES))
+ai-eval-med-label:  ## AI label check (TASK-0075): synthetic photos (tune + held-out) -> /v1/med-label -> module MarLabelCheck (java) + compare.py; target false-match 0; ENGINES=medgemma
+	@python3 harness/evals/med-label/gen.py
+	@python3 harness/evals/med-label/gen_heldout.py
+	@python3 harness/evals/med-label/run.py --engines $(or $(ENGINES),medgemma,claude-code)
 ai-eval-chart-agent:  ## score in-chart clinician tasks (TASK-0037; target MedGemma >= 0.9, 0 safety violations); MODELS=medgemma2:latest PROMPT=prompts/assistant-chart.v1.md
 	@python3 harness/evals/chart-agent/run.py --models $(or $(MODELS),$(CHART_AGENT_MODELS)) $(if $(PROMPT),--prompt $(PROMPT) --out harness/evals/chart-agent/results.$(notdir $(basename $(PROMPT))).json)
-ai-up:          ## start ai-gateway as a host process (dev; Claude Code -> Ollama -> rules), bound to the docker bridge IP
+ai-up: secrets  ## start ai-gateway as a host process (dev; Claude Code -> Ollama -> rules), bound to the docker bridge IP
 	@docker/ai-gateway/host.sh start
 ai-down:        ## stop the ai-gateway host process
 	@docker/ai-gateway/host.sh stop
 ai-status:
 	@docker/ai-gateway/host.sh status
-ai-reload:      ## restart ai-gateway after code/config/prompt changes
+ai-reload: secrets  ## restart ai-gateway after code/config/prompt changes
 	@docker/ai-gateway/host.sh stop
 	@docker/ai-gateway/host.sh start

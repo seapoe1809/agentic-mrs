@@ -32,6 +32,8 @@ export interface OrderItem {
   orderer?: string;
   /** Fulfiller (lab/pharmacy) status: RECEIVED, IN_PROGRESS, COMPLETED, EXCEPTION, ON_HOLD, DECLINED; empty = not picked up yet. */
   fulfillerStatus?: string;
+  /** TASK-0073: the fulfiller's note ("Done by {name} · {time}" when Mark done wrote it). */
+  fulfillerComment?: string;
   orderTypeUuid?: string;
   /** TASK-0030: the orderable concept ("Other" free-text orders carry their words in `instructions`). */
   conceptUuid?: string;
@@ -51,6 +53,7 @@ interface RestOrder {
   action?: string;
   orderType?: { uuid?: string; display?: string };
   fulfillerStatus?: string | null;
+  fulfillerComment?: string | null;
   concept?: { uuid?: string; display?: string };
   orderer?: { display?: string };
   instructions?: string | null;
@@ -59,7 +62,7 @@ interface RestOrder {
 
 /** Fields every order type has (a drug-only field like dose would make the rep fail on test orders). */
 export const ORDER_REP =
-  'custom:(uuid,orderNumber,display,dateActivated,autoExpireDate,dateStopped,urgency,action,fulfillerStatus,instructions,orderType:(uuid,display),concept:(uuid,display),orderer:(display),encounter:(uuid))';
+  'custom:(uuid,orderNumber,display,dateActivated,autoExpireDate,dateStopped,urgency,action,fulfillerStatus,fulfillerComment,instructions,orderType:(uuid,display),concept:(uuid,display),orderer:(display),encounter:(uuid))';
 
 /** "(NEW) Amlodipine 5mg: 5.0 Milligram Oral Once daily 30 Days" -> "5.0 Milligram Oral Once daily 30 Days". */
 export function orderDetail(display: string | undefined): string | undefined {
@@ -83,6 +86,7 @@ export function mapOrder(o: RestOrder): OrderItem {
     urgency: o.urgency,
     orderer: o.orderer?.display?.replace(/^.*? - /, ''),
     ...(o.fulfillerStatus ? { fulfillerStatus: o.fulfillerStatus } : {}),
+    ...(o.fulfillerComment ? { fulfillerComment: o.fulfillerComment } : {}),
     ...(o.orderType?.uuid ? { orderTypeUuid: o.orderType.uuid } : {}),
     ...(o.concept?.uuid ? { conceptUuid: o.concept.uuid } : {}),
     ...(o.instructions ? { instructions: o.instructions } : {}),

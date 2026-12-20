@@ -56,7 +56,10 @@ describe('Medicines screen Stop: the toast follows the save outcome', () => {
     toast.mockClear();
     stop.mockReset();
     (openmrsFetch as jest.Mock).mockReset();
-    (openmrsFetch as jest.Mock).mockResolvedValue({ data: { results: [] } });
+    // TASK-0074: the MAR due list answers 404 here, as on a server without episodes 1.7.0 (no Due segment)
+    (openmrsFetch as jest.Mock).mockImplementation((url: string) =>
+      url.includes('/agenticmrs/mar') ? Promise.reject({ response: { status: 404 } }) : Promise.resolve({ data: { results: [] } }),
+    );
     (useConfig as jest.Mock).mockReturnValue(testConfig());
     (useSession as jest.Mock).mockReturnValue({
       authenticated: true,

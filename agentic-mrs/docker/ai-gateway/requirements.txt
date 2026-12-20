@@ -4,3 +4,5 @@
 # under the terms of the Healthcare Disclaimer in the LICENSE file.
 # Copyright (C) AgenticMRS contributors.
 PyYAML==6.0.2
+# SEC-1556: decode + re-encode label photos (TASK-0075)
+Pillow==11.0.0

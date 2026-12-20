@@ -16,6 +16,7 @@ import org.openmrs.Provider;
 import org.openmrs.User;
 import org.openmrs.annotation.Authorized;
 import org.openmrs.api.OpenmrsService;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -137,13 +138,20 @@ public interface SupervisorService extends OpenmrsService {
 	 * Throws a 400 ValidationException (global error {@link #CODE_REQUIRED} / {@link #CODE_INELIGIBLE} /
 	 * {@link #CODE_NOT_CONFIGURED}) when the signed-in mid-level saves an enforced encounter without an eligible
 	 * supervisor. No privilege needed: it runs inside every encounter save (also for daemon saves, where it is a no-op).
+	 * 1.7.3 (SEC-1580/1581): SupervisorGuard calls it BEFORE core's transaction, on the request's session holding the
+	 * REST-converted (unflushed) encounter; a read-write transaction here committed (flushed) that change before any
+	 * check ran (an encounter retype / re-time was stored even when refused later). SUPPORTS + read-only: no
+	 * transaction of its own, nothing flushed or committed.
 	 */
+	@Transactional(propagation = Propagation.SUPPORTS, readOnly = true)
 	void checkEncounterSave(Encounter encounter);
 
 	/**
 	 * Same rule for a NEW order saved outside an encounter save (POST /order, discontinueOrder): the encounter it goes
 	 * into ({@code encounter}, else the order's) must carry an eligible supervisor. Existing orders (re-saves) pass.
+	 * SUPPORTS + read-only, as {@link #checkEncounterSave}.
 	 */
+	@Transactional(propagation = Propagation.SUPPORTS, readOnly = true)
 	void checkNewOrder(Order order, Encounter encounter);
 
 	/**

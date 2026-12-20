@@ -9,10 +9,10 @@ source:
   db: openmrs (dev, MariaDB, synthetic data)
   generator: docs/schema/tools/gen_catalog.py
 coverage:
-  tables_catalogued: 259
-  status_seeded: 259
+  tables_catalogued: 263
+  status_seeded: 263
   status_reviewed: 0
-  tables_in_db: 260
+  tables_in_db: 264
 tables:
 - table: address_hierarchy_address_to_entry_map
   owning_module: addresshierarchy
@@ -70,6 +70,78 @@ tables:
   - {column: address_field, type: varchar(50), pk: false, nullable: true, indexes: [address_field_unique], classification: REFERENCE, classified_by: table-default}
   - {column: uuid, type: char(38), pk: false, nullable: false, classification: REFERENCE, classified_by: table-default}
   - {column: required, type: tinyint(1), pk: false, nullable: false, classification: REFERENCE, classified_by: table-default}
+- table: agenticmrs_consult
+  owning_module: agenticmrsepisodes
+  classification: PHI
+  source_system: agenticmrs
+  retention: 'TBD (TASK-0003, per policy; SEC-1501: no retention rule yet; proposed = the medical record (consult rows and the linked note stay with the chart, same as encounter); void only, never delete)'
+  migration_id: 'agenticmrsepisodes 1.6.0/1.6.1 liquibase.xml: agenticmrsepisodes-20261219-15-create-consult, -16-consult-constraints, -19-consult-response-unique (1.6.1: unique index agenticmrs_consult_response_encounter_uq, SEC-1504 a)'
+  status: seeded
+  approx_rows_dev: 0
+  relationships:
+  - concept
+  - encounter
+  - patient
+  - provider
+  - users
+  - visit
+  notes: 'NEW (TASK-0072, PERSONAS.md §9, ADR 0017; buttons consult.request / consult.respond): an internal consult request. patient_id, visit_id (optional, must be the patient''s), requested_by + requester_provider_id (needs AgenticMRS: Request Consults + a provider), target = service_concept_id (a member of the concept set in GP agenticmrsepisodes.consult.serviceConceptSetUuid, knowledgebase clinical/consult-services.json)
+    XOR consultant_provider_id (eligible = user holds AgenticMRS: Respond To Consults; never self), assignee_provider_id (the consultant from the start, or the service member who accepted it; NULL = waiting in the service queue; membership = provider attribute ''Consult service'' whose value is the service concept uuid), question (required, max 2048), urgency ROUTINE | URGENT | EMERGENCY (FHIR priority
+    routine | urgent | stat), context_note, status REQUESTED | ACCEPTED | DECLINED | ANSWERED | CLOSED | WITHDRAWN, date_accepted + accepted_by, decline_reason (required on decline), date_answered + answered_by + response_encounter_id (the consult note: an encounter of this patient created by the responder (encounter.creator, SEC-1503) after the request, type in GP agenticmrsepisodes.consult.noteEncounterTypeUuids,
+    answers one consult only), date_closed + closed_by (CLOSED, DECLINED or WITHDRAWN). Client uuid on POST (ADR 0014). REST /ws/rest/v1/agenticmrs/consult. Reads not scoped to the parties (SEC-1500), free text at rest + no retention (SEC-1501), reads not audited / events not tamper-evident (SEC-1502)'
+  columns:
+  - {column: consult_id, type: int(11), pk: true, nullable: false, indexes: [PRIMARY], classification: PHI, classified_by: table-default}
+  - {column: uuid, type: char(38), pk: false, nullable: false, indexes: [agenticmrs_consult_uuid], classification: PHI, classified_by: table-default}
+  - {column: patient_id, type: int(11), pk: false, nullable: false, fk: patient.patient_id, indexes: [agenticmrs_consult_patient_status_idx], classification: PHI, classified_by: table-default}
+  - {column: visit_id, type: int(11), pk: false, nullable: true, fk: visit.visit_id, indexes: [agenticmrs_consult_visit_fk], classification: PHI, classified_by: table-default}
+  - {column: requested_by, type: int(11), pk: false, nullable: false, fk: users.user_id, indexes: [agenticmrs_consult_requester_status_idx], classification: PHI, classified_by: table-default}
+  - {column: requester_provider_id, type: int(11), pk: false, nullable: false, fk: provider.provider_id, indexes: [agenticmrs_consult_requester_provider_fk], classification: PHI, classified_by: table-default}
+  - {column: service_concept_id, type: int(11), pk: false, nullable: true, fk: concept.concept_id, indexes: [agenticmrs_consult_service_status_idx], classification: PHI, classified_by: table-default}
+  - {column: consultant_provider_id, type: int(11), pk: false, nullable: true, fk: provider.provider_id, indexes: [agenticmrs_consult_consultant_fk], classification: PHI, classified_by: table-default}
+  - {column: assignee_provider_id, type: int(11), pk: false, nullable: true, fk: provider.provider_id, indexes: [agenticmrs_consult_assignee_status_idx], classification: PHI, classified_by: table-default}
+  - {column: question, type: varchar(2048), pk: false, nullable: false, classification: PHI, classified_by: table-default}
+  - {column: urgency, type: varchar(20), pk: false, nullable: false, classification: PHI, classified_by: table-default}
+  - {column: context_note, type: varchar(2048), pk: false, nullable: true, classification: PHI, classified_by: table-default}
+  - {column: status, type: varchar(20), pk: false, nullable: false, indexes: [agenticmrs_consult_assignee_status_idx, agenticmrs_consult_patient_status_idx, agenticmrs_consult_requester_status_idx, agenticmrs_consult_service_status_idx], classification: PHI, classified_by: table-default}
+  - {column: date_requested, type: datetime, pk: false, nullable: false, indexes: [agenticmrs_consult_assignee_status_idx, agenticmrs_consult_requester_status_idx, agenticmrs_consult_service_status_idx], classification: PHI, classified_by: table-default}
+  - {column: date_accepted, type: datetime, pk: false, nullable: true, classification: PHI, classified_by: table-default}
+  - {column: accepted_by, type: int(11), pk: false, nullable: true, fk: users.user_id, indexes: [agenticmrs_consult_accepted_by_fk], classification: PHI, classified_by: table-default}
+  - {column: decline_reason, type: varchar(1024), pk: false, nullable: true, classification: PHI, classified_by: table-default}
+  - {column: date_answered, type: datetime, pk: false, nullable: true, classification: PHI, classified_by: table-default}
+  - {column: answered_by, type: int(11), pk: false, nullable: true, fk: users.user_id, indexes: [agenticmrs_consult_answered_by_fk], classification: PHI, classified_by: table-default}
+  - {column: response_encounter_id, type: int(11), pk: false, nullable: true, fk: encounter.encounter_id, indexes: [agenticmrs_consult_response_encounter_idx, agenticmrs_consult_response_encounter_uq], classification: PHI, classified_by: table-default}
+  - {column: date_closed, type: datetime, pk: false, nullable: true, classification: PHI, classified_by: table-default}
+  - {column: closed_by, type: int(11), pk: false, nullable: true, fk: users.user_id, indexes: [agenticmrs_consult_closed_by_fk], classification: PHI, classified_by: table-default}
+  - {column: creator, type: int(11), pk: false, nullable: false, fk: users.user_id, indexes: [agenticmrs_consult_creator_fk], classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: date_created, type: datetime, pk: false, nullable: false, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: changed_by, type: int(11), pk: false, nullable: true, fk: users.user_id, indexes: [agenticmrs_consult_changed_by_fk], classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: date_changed, type: datetime, pk: false, nullable: true, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: voided, type: tinyint(1), pk: false, nullable: false, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: voided_by, type: int(11), pk: false, nullable: true, fk: users.user_id, indexes: [agenticmrs_consult_voided_by_fk], classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: date_voided, type: datetime, pk: false, nullable: true, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: void_reason, type: varchar(255), pk: false, nullable: true, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+- table: agenticmrs_consult_event
+  owning_module: agenticmrsepisodes
+  classification: PHI
+  source_system: agenticmrs
+  retention: TBD (TASK-0003, per policy; same as agenticmrs_consult, SEC-1501)
+  migration_id: 'agenticmrsepisodes 1.6.0 liquibase.xml: agenticmrsepisodes-20261219-17-create-consult-event, -18-consult-event-constraints'
+  status: seeded
+  approx_rows_dev: 0
+  relationships:
+  - agenticmrs_consult
+  - provider
+  - users
+  notes: 'NEW (TASK-0072, ADR 0017): append-only audit of each consult transition: action REQUESTED | ACCEPTED | DECLINED | ANSWERED | CLOSED | WITHDRAWN, user_id + provider_id (who), date_occurred (server time), detail (decline / withdraw reason, or the response encounter uuid). Never updated or voided (no audit columns besides uuid; user_id is the actor). No tamper protection (SEC-1502)'
+  columns:
+  - {column: consult_event_id, type: int(11), pk: true, nullable: false, indexes: [PRIMARY], classification: PHI, classified_by: table-default}
+  - {column: uuid, type: char(38), pk: false, nullable: false, indexes: [agenticmrs_consult_event_uuid], classification: PHI, classified_by: table-default}
+  - {column: consult_id, type: int(11), pk: false, nullable: false, fk: agenticmrs_consult.consult_id, indexes: [agenticmrs_consult_event_consult_date_idx], classification: PHI, classified_by: table-default}
+  - {column: action, type: varchar(20), pk: false, nullable: false, classification: PHI, classified_by: table-default}
+  - {column: user_id, type: int(11), pk: false, nullable: false, fk: users.user_id, indexes: [agenticmrs_consult_event_user_fk], classification: PHI, classified_by: table-default}
+  - {column: provider_id, type: int(11), pk: false, nullable: true, fk: provider.provider_id, indexes: [agenticmrs_consult_event_provider_fk], classification: PHI, classified_by: table-default}
+  - {column: date_occurred, type: datetime, pk: false, nullable: false, indexes: [agenticmrs_consult_event_consult_date_idx], classification: PHI, classified_by: table-default}
+  - {column: detail, type: text, pk: false, nullable: true, classification: PHI, classified_by: table-default}
 - table: agenticmrs_critical_result_ack
   owning_module: agenticmrsepisodes
   classification: PHI
@@ -128,6 +200,24 @@ tables:
   - {column: voided_by, type: int(11), pk: false, nullable: true, fk: users.user_id, indexes: [agenticmrs_episode_encounter_voided_by_fk], classification: OPERATIONAL, classified_by: 'rule:audit-column'}
   - {column: date_voided, type: datetime, pk: false, nullable: true, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
   - {column: void_reason, type: varchar(255), pk: false, nullable: true, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+- table: agenticmrs_label_token_nonce
+  owning_module: agenticmrsepisodes
+  classification: OPERATIONAL
+  source_system: agenticmrs
+  retention: TBD (TASK-0003, per policy; 24 h (the module deletes older rows on each labelled dose save; a token is accepted for 5 min only))
+  migration_id: 'agenticmrsepisodes 1.7.1 liquibase.xml: agenticmrsepisodes-20261220-22-create-label-token-nonce, -23-label-token-nonce-constraints'
+  status: seeded
+  approx_rows_dev: 8
+  relationships:
+  - users
+  notes: 'NEW (SEC-1553, TASK-0075 signed extraction token): one-use nonces of verified ai-gateway /v1/med-label tokens already used by a dose save. nonce (unique: a replayed token is refused), user_id (the signed-in user the token was issued to), issued_at (token iat), date_used. Written in the dose save''s transaction (a refused save frees the nonce). No patient data, no label text (the verified label
+    is stored on the dose obs 118)'
+  columns:
+  - {column: label_token_nonce_id, type: int(11), pk: true, nullable: false, indexes: [PRIMARY], classification: OPERATIONAL, classified_by: table-default}
+  - {column: nonce, type: varchar(64), pk: false, nullable: false, indexes: [agenticmrs_label_token_nonce_uq], classification: OPERATIONAL, classified_by: table-default}
+  - {column: user_id, type: int(11), pk: false, nullable: false, fk: users.user_id, indexes: [agenticmrs_label_token_nonce_user_fk], classification: OPERATIONAL, classified_by: table-default}
+  - {column: issued_at, type: datetime, pk: false, nullable: false, classification: OPERATIONAL, classified_by: table-default}
+  - {column: date_used, type: datetime, pk: false, nullable: false, indexes: [agenticmrs_label_token_nonce_used_idx], classification: OPERATIONAL, classified_by: table-default}
 - table: agenticmrs_med_review
   owning_module: agenticmrsepisodes
   classification: PHI
@@ -230,6 +320,43 @@ tables:
   - {column: voided_by, type: int(11), pk: false, nullable: true, fk: users.user_id, indexes: [agenticmrs_order_ack_voided_by_fk], classification: OPERATIONAL, classified_by: 'rule:audit-column'}
   - {column: date_voided, type: datetime, pk: false, nullable: true, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
   - {column: void_reason, type: varchar(255), pk: false, nullable: true, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+- table: agenticmrs_order_completion_event
+  owning_module: agenticmrsepisodes
+  classification: PHI
+  source_system: agenticmrs
+  retention: TBD (TASK-0003, per policy; proposed = the medical record (who completed which order stays with the chart); never deleted, void only for an admin data correction)
+  migration_id: 'agenticmrsepisodes 1.7.1 liquibase.xml: agenticmrsepisodes-20261220-20-create-order-completion-event, -21-order-completion-event-constraints'
+  status: seeded
+  approx_rows_dev: 24
+  relationships:
+  - agenticmrs_order_completion_event
+  - orders
+  - provider
+  - users
+  notes: 'NEW (TASK-0073, BUG-0330; button order.complete): PHI-ADJACENT audit of Mark done / Undo on a NON-drug order. order_id (FK orders; the module writes only orders.fulfiller_status / fulfiller_comment, the same fields core''s updateOrderFulfillerStatus writes), action COMPLETED | UNDONE, user_id + provider_id (who), date_occurred (server time), previous_status / previous_comment = the order''s
+    fulfiller values before the step (null = no status), new_status / new_comment = after (Undo restores the exact earlier values, null included, which core cannot), reverses_event_id = the COMPLETED row an UNDONE row reverses (unique: undone at most once). uuid = the client uuid of a Mark done (ADR 0014). Append only; voided only for an admin data correction (ignored by reads). Comments are free text
+    (PHI). REST /ws/rest/v1/agenticmrs/order/{uuid}/complete, /undo-complete, /completion. Privileges: Edit Orders + Get Orders; undo of others'' or after 24 h: AgenticMRS: Undo Any Order Completion. Not tamper-evident, reads not audited, stock fulfillerdetails writes leave no row (SEC-1561)'
+  columns:
+  - {column: order_completion_event_id, type: int(11), pk: true, nullable: false, indexes: [PRIMARY], classification: PHI, classified_by: table-default}
+  - {column: uuid, type: char(38), pk: false, nullable: false, indexes: [agenticmrs_order_completion_event_uuid], classification: PHI, classified_by: table-default}
+  - {column: order_id, type: int(11), pk: false, nullable: false, fk: orders.order_id, indexes: [agenticmrs_order_completion_event_order_date_idx], classification: PHI, classified_by: table-default}
+  - {column: action, type: varchar(20), pk: false, nullable: false, classification: PHI, classified_by: table-default}
+  - {column: user_id, type: int(11), pk: false, nullable: false, fk: users.user_id, indexes: [agenticmrs_order_completion_event_user_fk], classification: PHI, classified_by: table-default}
+  - {column: provider_id, type: int(11), pk: false, nullable: true, fk: provider.provider_id, indexes: [agenticmrs_order_completion_event_provider_fk], classification: PHI, classified_by: table-default}
+  - {column: date_occurred, type: datetime, pk: false, nullable: false, indexes: [agenticmrs_order_completion_event_order_date_idx], classification: PHI, classified_by: table-default}
+  - {column: previous_status, type: varchar(50), pk: false, nullable: true, classification: PHI, classified_by: table-default}
+  - {column: previous_comment, type: varchar(1024), pk: false, nullable: true, classification: PHI, classified_by: table-default}
+  - {column: new_status, type: varchar(50), pk: false, nullable: true, classification: PHI, classified_by: table-default}
+  - {column: new_comment, type: varchar(1024), pk: false, nullable: true, classification: PHI, classified_by: table-default}
+  - {column: reverses_event_id, type: int(11), pk: false, nullable: true, fk: agenticmrs_order_completion_event.order_completion_event_id, indexes: [agenticmrs_order_completion_event_reverses_uq], classification: PHI, classified_by: table-default}
+  - {column: creator, type: int(11), pk: false, nullable: false, fk: users.user_id, indexes: [agenticmrs_order_completion_event_creator_fk], classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: date_created, type: datetime, pk: false, nullable: false, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: changed_by, type: int(11), pk: false, nullable: true, fk: users.user_id, indexes: [agenticmrs_order_completion_event_changed_by_fk], classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: date_changed, type: datetime, pk: false, nullable: true, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: voided, type: tinyint(1), pk: false, nullable: false, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: voided_by, type: int(11), pk: false, nullable: true, fk: users.user_id, indexes: [agenticmrs_order_completion_event_voided_by_fk], classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: date_voided, type: datetime, pk: false, nullable: true, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
+  - {column: void_reason, type: varchar(255), pk: false, nullable: true, classification: OPERATIONAL, classified_by: 'rule:audit-column'}
 - table: agenticmrs_pending_order
   owning_module: agenticmrsepisodes
   classification: PHI
@@ -310,7 +437,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 514
+  approx_rows_dev: 578
   relationships:
   - concept
   - encounter
@@ -342,7 +469,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 283
+  approx_rows_dev: 330
   relationships:
   - allergy
   - concept
@@ -557,7 +684,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: bedmanagement module liquibase
   status: seeded
-  approx_rows_dev: 23
+  approx_rows_dev: 51
   relationships:
   - bed
   - encounter
@@ -818,7 +945,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: billing module liquibase
   status: seeded
-  approx_rows_dev: 99
+  approx_rows_dev: 109
   relationships:
   - cashier_bill
   - cashier_cash_point
@@ -854,7 +981,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: billing module liquibase
   status: seeded
-  approx_rows_dev: 149
+  approx_rows_dev: 164
   relationships:
   - cashier_bill
   - cashier_billable_service
@@ -890,7 +1017,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: billing module liquibase
   status: seeded
-  approx_rows_dev: 40
+  approx_rows_dev: 44
   relationships:
   - cashier_bill
   - cashier_payment_mode
@@ -1480,7 +1607,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 4455
+  approx_rows_dev: 4517
   relationships:
   - concept_class
   - concept_datatype
@@ -1511,7 +1638,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 1216
+  approx_rows_dev: 1242
   relationships:
   - concept
   - drug
@@ -1645,7 +1772,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 2006
+  approx_rows_dev: 2068
   relationships:
   - concept
   - users
@@ -1690,7 +1817,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 20363
+  approx_rows_dev: 20487
   relationships:
   - concept
   - users
@@ -1754,7 +1881,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 187
+  approx_rows_dev: 189
   relationships:
   - concept
   columns:
@@ -1938,7 +2065,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 1177
+  approx_rows_dev: 1211
   relationships:
   - concept
   - users
@@ -1991,7 +2118,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 1107
+  approx_rows_dev: 1125
   relationships:
   - concept
   - concept_name
@@ -2134,7 +2261,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 708
+  approx_rows_dev: 833
   relationships:
   - concept
   - drug
@@ -2258,7 +2385,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 6151
+  approx_rows_dev: 6859
   relationships:
   - encounter_type
   - form
@@ -2325,7 +2452,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 2315
+  approx_rows_dev: 3166
   relationships:
   - encounter
   - encounter_role
@@ -2352,7 +2479,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 2
+  approx_rows_dev: 5
   relationships:
   - users
   columns:
@@ -2375,7 +2502,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 19
+  approx_rows_dev: 20
   relationships:
   - privilege
   - users
@@ -2910,7 +3037,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 418
+  approx_rows_dev: 427
   relationships:
   - privilege
   - users
@@ -3073,7 +3200,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: idgen module liquibase
   status: seeded
-  approx_rows_dev: 909
+  approx_rows_dev: 1006
   relationships:
   - idgen_identifier_source
   - users
@@ -3187,7 +3314,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: JobRunr 6.3.5 library self-migration (jobrunr_migrations), not Liquibase; shipped with openmrs-core 2.9
   status: seeded
-  approx_rows_dev: 15
+  approx_rows_dev: 17
   relationships: []
   notes: Background job records
   columns:
@@ -3251,7 +3378,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 1854
+  approx_rows_dev: 1863
   relationships: []
   notes: Applied changesets of core + all modules (migration history)
   columns:
@@ -3432,7 +3559,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 149
+  approx_rows_dev: 170
   relationships:
   - concept
   - drug
@@ -3756,7 +3883,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 23523
+  approx_rows_dev: 23690
   relationships:
   - concept
   - concept_name
@@ -3809,7 +3936,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 18507
+  approx_rows_dev: 18856
   relationships:
   - obs
   notes: 'Core 2.7+: range snapshot written with each numeric obs'
@@ -4221,7 +4348,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 1675
+  approx_rows_dev: 1976
   relationships:
   - care_setting
   - concept
@@ -4297,7 +4424,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 875
+  approx_rows_dev: 965
   relationships:
   - person
   - users
@@ -4320,7 +4447,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: appointments module liquibase
   status: seeded
-  approx_rows_dev: 221
+  approx_rows_dev: 238
   relationships:
   - appointment_service
   - appointment_service_type
@@ -4362,7 +4489,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: appointments module liquibase
   status: seeded
-  approx_rows_dev: 424
+  approx_rows_dev: 448
   relationships:
   - patient_appointment
   columns:
@@ -4414,7 +4541,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: appointments module liquibase
   status: seeded
-  approx_rows_dev: 168
+  approx_rows_dev: 185
   relationships:
   - patient_appointment
   - provider
@@ -4482,7 +4609,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 1275
+  approx_rows_dev: 1365
   relationships:
   - location
   - patient
@@ -4544,7 +4671,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 675
+  approx_rows_dev: 737
   relationships:
   - concept
   - location
@@ -4576,7 +4703,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 708
+  approx_rows_dev: 804
   relationships:
   - patient_program
   - program_attribute_type
@@ -4603,7 +4730,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 87
+  approx_rows_dev: 95
   relationships:
   - encounter
   - patient_program
@@ -4798,7 +4925,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 938
+  approx_rows_dev: 1028
   relationships:
   - concept
   - users
@@ -4960,7 +5087,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 938
+  approx_rows_dev: 1028
   relationships:
   - person
   - users
@@ -4992,7 +5119,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 354
+  approx_rows_dev: 359
   relationships: []
   columns:
   - {column: privilege, type: varchar(255), pk: true, nullable: false, indexes: [PRIMARY], classification: REFERENCE, classified_by: table-default}
@@ -5136,7 +5263,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 122
+  approx_rows_dev: 135
   relationships:
   - provider
   - provider_attribute_type
@@ -5163,7 +5290,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 11
+  approx_rows_dev: 12
   relationships:
   - users
   notes: Initializer domain attributetypes (knowledgebase)
@@ -5245,7 +5372,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: queue module liquibase
   status: seeded
-  approx_rows_dev: 845
+  approx_rows_dev: 976
   relationships:
   - concept
   - location
@@ -5330,7 +5457,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 341
+  approx_rows_dev: 357
   relationships:
   - person
   - relationship_type
@@ -5559,7 +5686,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 911
+  approx_rows_dev: 935
   relationships:
   - privilege
   - role
@@ -6437,7 +6564,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 967
+  approx_rows_dev: 1128
   relationships:
   - concept
   - order_frequency
@@ -6457,7 +6584,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 39
+  approx_rows_dev: 41
   relationships:
   - users
   notes: Written on every login (lastLoginTimestamp, loginAttempts) - observed in trace. defaultLocation = phone location picker (TASK-0028/0031). Also holds agenticmrs.nostr.nsec (dev-custody secret key, TASK-0021, SEC-0210..0219) - a secret, not operational
@@ -6540,7 +6667,7 @@ tables:
   retention: TBD (TASK-0003, per policy)
   migration_id: core liquibase
   status: seeded
-  approx_rows_dev: 2470
+  approx_rows_dev: 2740
   relationships:
   - concept
   - location

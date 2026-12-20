@@ -26,6 +26,8 @@ case "${1:-status}" in
   start)
     if alive; then echo "ai-gateway: already running (pid $(cat "$pidf"))"; exit 0; fi
     python3 -c "import yaml" 2>/dev/null || { echo "ai-gateway: needs python3 + PyYAML (pip install --user PyYAML==6.0.2); not started"; exit 1; }
+    python3 -c "import PIL" 2>/dev/null || echo "ai-gateway: note: Pillow missing (pip install --user Pillow), the label check (/v1/med-label) stays off"
+    [ -s "$root/docker/data/secrets/med-label-hmac.key" ] || [ -n "${AI_GATEWAY_MED_LABEL_KEY_FILE:-}" ] || echo "ai-gateway: note: no med-label key (make secrets), the label check (/v1/med-label) stays off"
     ip=$(bridge_ip)
     [ -n "$ip" ] || { echo "ai-gateway: could not find the docker bridge IP (set AI_GATEWAY_BIND_HOST); not started"; exit 1; }
     command -v "${AI_GATEWAY_CLAUDE_BIN:-claude}" >/dev/null || echo "ai-gateway: note: claude CLI not on PATH, the assistant will use Ollama, then rules"

@@ -108,6 +108,14 @@ export const BUTTON_IDS = [
   'nav.cosignInbox',
   // TASK-0071 (cycle 5): a mid-level's supervising doctor (sign-in step, More, the "Choose your supervising doctor first" gate)
   'supervisor.select',
+  // TASK-0072 (cycle 6): internal consults. Request (chart Consults, the summary section, New order Refer tab link);
+  // Respond = Accept / Decline / Answer (the visit-note composer) / Close on the consult screen
+  'consult.request',
+  'consult.respond',
+  // TASK-0073 (cycle 7a): Mark done on an active non-drug order row (chart Orders); Undo in the toast
+  'order.complete',
+  // TASK-0074 (cycle 7b): Given / Not given / Held / Give (as needed) on chart Medicines › Due; Undo, Entered in error
+  'medicine.administer',
 ] as const;
 export type ButtonId = (typeof BUTTON_IDS)[number];
 

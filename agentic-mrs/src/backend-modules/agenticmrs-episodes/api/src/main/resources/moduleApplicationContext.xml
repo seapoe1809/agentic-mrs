@@ -108,6 +108,59 @@
     <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
   </bean>
 
+  <!-- TASK-0072: internal consults (PERSONAS.md §9, ADR 0017); shares the PendingOrderDao look-ups -->
+  <bean id="agenticmrsepisodes.ConsultDao" class="org.openmrs.module.agenticmrsepisodes.api.db.ConsultDao">
+    <property name="sessionFactory" ref="dbSessionFactory"/>
+  </bean>
+
+  <bean id="agenticmrsepisodes.ConsultService"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+    <property name="target">
+      <bean class="org.openmrs.module.agenticmrsepisodes.api.impl.ConsultServiceImpl">
+        <property name="dao" ref="agenticmrsepisodes.ConsultDao"/>
+        <property name="lookups" ref="agenticmrsepisodes.PendingOrderDao"/>
+      </bean>
+    </property>
+    <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
+    <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
+  </bean>
+
+  <!-- TASK-0074 / TASK-0075: medication administration record (ADR 0018). The save enforcement is the config.xml advice
+       org.openmrs.module.agenticmrsepisodes.api.guard.MarGuard (EncounterService + ObsService), which calls this service. -->
+  <bean id="agenticmrsepisodes.MarDao" class="org.openmrs.module.agenticmrsepisodes.api.db.MarDao">
+    <property name="sessionFactory" ref="dbSessionFactory"/>
+  </bean>
+
+  <bean id="agenticmrsepisodes.MarService"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+    <property name="target">
+      <bean class="org.openmrs.module.agenticmrsepisodes.api.impl.MarServiceImpl">
+        <property name="dao" ref="agenticmrsepisodes.MarDao"/>
+      </bean>
+    </property>
+    <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
+    <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
+  </bean>
+
+  <!-- TASK-0073 / BUG-0330: Mark done / Undo on non-drug orders with an append-only audit -->
+  <bean id="agenticmrsepisodes.OrderCompletionDao" class="org.openmrs.module.agenticmrsepisodes.api.db.OrderCompletionDao">
+    <property name="sessionFactory" ref="dbSessionFactory"/>
+  </bean>
+
+  <bean id="agenticmrsepisodes.OrderCompletionService"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+    <property name="target">
+      <bean class="org.openmrs.module.agenticmrsepisodes.api.impl.OrderCompletionServiceImpl">
+        <property name="dao" ref="agenticmrsepisodes.OrderCompletionDao"/>
+      </bean>
+    </property>
+    <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
+    <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
+  </bean>
+
   <!-- BUG-0017/0018: one open enrollment per patient for the programs in GP agenticmrsepisodes.singleOpenProgramUuids.
        Picked up by core validation (HandlerUtil finds every Validator bean whose @Handler supports PatientProgram). -->
   <bean id="agenticmrsepisodes.SingleOpenEnrollmentValidator"
@@ -168,6 +221,30 @@
       <list>
         <value>org.openmrs.module.agenticmrsepisodes.api.SupervisorService</value>
         <ref bean="agenticmrsepisodes.SupervisorService"/>
+      </list>
+    </property>
+  </bean>
+  <bean parent="serviceContext">
+    <property name="moduleService">
+      <list>
+        <value>org.openmrs.module.agenticmrsepisodes.api.ConsultService</value>
+        <ref bean="agenticmrsepisodes.ConsultService"/>
+      </list>
+    </property>
+  </bean>
+  <bean parent="serviceContext">
+    <property name="moduleService">
+      <list>
+        <value>org.openmrs.module.agenticmrsepisodes.api.MarService</value>
+        <ref bean="agenticmrsepisodes.MarService"/>
+      </list>
+    </property>
+  </bean>
+  <bean parent="serviceContext">
+    <property name="moduleService">
+      <list>
+        <value>org.openmrs.module.agenticmrsepisodes.api.OrderCompletionService</value>
+        <ref bean="agenticmrsepisodes.OrderCompletionService"/>
       </list>
     </property>
   </bean>

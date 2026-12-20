@@ -6,8 +6,10 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useMemo } from 'react';
+import useSWR from 'swr';
 import {
   type FetchResponse,
+  fhirBaseUrl,
   openmrsFetch as frameworkFetch,
   usePatient as frameworkUsePatient,
   useSession as frameworkUseSession,
@@ -91,6 +93,29 @@ export function usePatient(patientUuid?: string): ReturnType<typeof frameworkUse
   const r = frameworkUsePatient(patientUuid);
   const patient = useMemo(() => (r?.patient ? decodeServerText(r.patient) : r?.patient), [r?.patient]);
   return r ? { ...r, patient } : r;
+}
+
+/**
+ * BUG-0320: the FHIR Patient read for an explicit uuid, for screens whose URL has no `/patient/<uuid>` part
+ * (`/consult/:uuid`, `/cosign/:uuid`). The framework `usePatient` keeps the uuid of its first render and, on every
+ * single-spa routing event, replaces it with the uuid in the URL (null on those routes): after Back + reopen, or an
+ * in-app return from the answer note, its SWR key became null and the banner never loaded. This read is keyed only on
+ * the uuid passed in, so every mount and every uuid change reads (or takes from the cache) that patient. Same SWR key
+ * and request as the framework hook (`['patient', uuid]`, `Patient/<uuid>`), so the cache, the cold-link preload and
+ * "Try again" (`mutate(['patient', uuid])`) are shared. Text decoded once, as in `usePatient`.
+ */
+export function usePatientByUuid(patientUuid: string | null | undefined): {
+  patient: fhir.Patient | null | undefined;
+  isLoading: boolean;
+  error: Error | undefined;
+  patientUuid: string | null;
+} {
+  const uuid = patientUuid || null;
+  const { data, error, isValidating } = useSWR<fhir.Patient | null, Error>(uuid ? ['patient', uuid] : null, () =>
+    frameworkFetch<fhir.Patient>(`${fhirBaseUrl}/Patient/${encodeURIComponent(uuid!)}`).then((r) => r?.data ?? null),
+  );
+  const patient = useMemo(() => (data ? decodeServerText(data) : data), [data]);
+  return { patient, isLoading: Boolean(uuid) && isValidating && !error && !data, error: error ?? undefined, patientUuid: uuid };
 }
 
 /** The framework's useSession, with the user's and the location's names decoded once. */

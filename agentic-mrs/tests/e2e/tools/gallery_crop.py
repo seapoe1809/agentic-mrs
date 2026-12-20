@@ -26,6 +26,9 @@ PERSONAS = {
     'light-15-role-gate': 'role-gate', 'light-13-results': 'results-viewport', 'light-16-send-for-cosign': 'send-for-cosign',
     'light-17-awaiting-cosign': 'awaiting-cosign', 'light-18-orders-to-acknowledge': 'orders-to-acknowledge',
     'light-19-supervisor-pick': 'supervisor-pick',
+    # Consults & medicines row (ui-tester-screens-mar.spec.ts, 2026-12-20)
+    'light-20-consults': 'consults', 'light-21-medicines-due': 'medicines-due', 'light-22-give-dose': 'give-dose',
+    'light-23-mark-done': 'mark-done',
 }
 DARK = {'dark-01-today': '01-today', 'dark-04-queue': '04-queue', 'dark-10-summary': '10-summary', 'dark-11b-chart-assistant': '11b-chart-assistant'}
 

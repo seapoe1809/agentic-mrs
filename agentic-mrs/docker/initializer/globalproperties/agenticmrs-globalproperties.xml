@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public License,
+  v. 2.0. If a copy of the MPL was not distributed with this file, You can
+  obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+  under the terms of the Healthcare Disclaimer in the LICENSE file.
+  Copyright (C) AgenticMRS contributors.
+
+  AgenticMRS global properties (Initializer "globalproperties" domain, mounted as
+  openmrs_config/globalproperties/zz-agenticmrs so it loads after the upstream folders).
+  SEC-1421: REST errors must not carry Java stack traces in error.detail.
+  TASK-0075 / SEC-1553: the MAR module verifies the ai-gateway's signed label-extraction token with the key FILE below
+  (a path, never the key; the file is created by `make secrets` and mounted read-only by docker/compose.agenticmrs.yml).
+-->
+<config>
+    <globalProperties>
+        <globalProperty>
+            <property>webservices.rest.enableStackTraceDetails</property>
+            <value>false</value>
+            <description>AgenticMRS SEC-1421: no Java stack traces in REST error bodies</description>
+        </globalProperty>
+        <globalProperty>
+            <property>agenticmrsepisodes.mar.labelTokenKeyFile</property>
+            <value>/openmrs/secrets/med-label-hmac.key</value>
+            <description>AgenticMRS TASK-0075 (SEC-1553): HMAC-SHA256 key file of the ai-gateway label-extraction token (32 bytes; make secrets). Missing or invalid key = every label check is not_done.</description>
+        </globalProperty>
+    </globalProperties>
+</config>

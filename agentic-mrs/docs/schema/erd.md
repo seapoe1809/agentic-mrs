@@ -22,6 +22,28 @@ erDiagram
     int parent_level_id FK
     string classification "REFERENCE"
   }
+  agenticmrs_consult {
+    int consult_id PK
+    int patient_id FK
+    int visit_id FK
+    int requested_by FK
+    int requester_provider_id FK
+    int service_concept_id FK
+    int consultant_provider_id FK
+    int assignee_provider_id FK
+    int accepted_by FK
+    int answered_by FK
+    int response_encounter_id FK
+    int closed_by FK
+    string classification "PHI"
+  }
+  agenticmrs_consult_event {
+    int consult_event_id PK
+    int consult_id FK
+    int user_id FK
+    int provider_id FK
+    string classification "PHI"
+  }
   agenticmrs_critical_result_ack {
     int critical_result_ack_id PK
     int obs_id FK
@@ -33,6 +55,11 @@ erDiagram
     int patient_program_id FK
     int encounter_id FK
     string classification "PHI"
+  }
+  agenticmrs_label_token_nonce {
+    int label_token_nonce_id PK
+    int user_id FK
+    string classification "OPERATIONAL"
   }
   agenticmrs_med_review {
     int med_review_id PK
@@ -55,6 +82,14 @@ erDiagram
     int order_id FK
     int acknowledged_by FK
     int provider_id FK
+    string classification "PHI"
+  }
+  agenticmrs_order_completion_event {
+    int order_completion_event_id PK
+    int order_id FK
+    int user_id FK
+    int provider_id FK
+    int reverses_event_id FK
     string classification "PHI"
   }
   agenticmrs_pending_order {
@@ -1499,7 +1534,9 @@ erDiagram
   address_hierarchy_entry ||--o{ address_hierarchy_entry : parent_id
   address_hierarchy_level ||--o{ address_hierarchy_entry : level_id
   address_hierarchy_level ||--o{ address_hierarchy_level : parent_level_id
+  agenticmrs_consult ||--o{ agenticmrs_consult_event : consult_id
   agenticmrs_med_review ||--o{ agenticmrs_med_review_item : med_review_id
+  agenticmrs_order_completion_event ||--o{ agenticmrs_order_completion_event : reverses_event_id
   agenticmrs_pending_order ||--o{ agenticmrs_pending_order : previous_pending_order_id
   agenticmrs_pending_order ||--o{ agenticmrs_pending_order_event : pending_order_id
   allergy ||--o{ allergy_reaction : allergy_id
@@ -1543,6 +1580,7 @@ erDiagram
   cohort_member ||--o{ cohort_member_attribute : cohort_member_id
   cohort_member_attribute_type ||--o{ cohort_member_attribute : cohort_member_attribute_type_id
   cohort_type ||--o{ cohort : cohort_type_id
+  concept ||--o{ agenticmrs_consult : service_concept_id
   concept ||--o{ agenticmrs_med_review_item : concept_id
   concept ||--o{ allergy : coded_allergen
   concept ||--o{ allergy : severity_concept_id
@@ -1663,6 +1701,7 @@ erDiagram
   drug_order ||--o{ medication_dispense : drug_order_id
   drug_order ||--o{ stockmgmt_stock_item_transaction : order_id
   emrapi_procedure_type ||--o{ emrapi_procedure : procedure_type_id
+  encounter ||--o{ agenticmrs_consult : response_encounter_id
   encounter ||--o{ agenticmrs_episode_encounter : encounter_id
   encounter ||--o{ agenticmrs_med_review : encounter_id
   encounter ||--o{ agenticmrs_pending_order : cosigned_encounter_id
@@ -1780,6 +1819,7 @@ erDiagram
   order_type ||--o{ orders : order_type_id
   orders ||--o{ agenticmrs_med_review_item : order_id
   orders ||--o{ agenticmrs_order_ack : order_id
+  orders ||--o{ agenticmrs_order_completion_event : order_id
   orders ||--o{ cashier_bill_line_item : order_id
   orders ||--o{ drug_order : order_id
   orders ||--o{ fhir_diagnostic_report_service_request : order_id
@@ -1789,6 +1829,7 @@ erDiagram
   orders ||--o{ referral_order : order_id
   orders ||--o{ stockmgmt_order_item : order_id
   orders ||--o{ test_order : order_id
+  patient ||--o{ agenticmrs_consult : patient_id
   patient ||--o{ agenticmrs_med_review : patient_id
   patient ||--o{ agenticmrs_pending_order : patient_id
   patient ||--o{ allergy : patient_id
@@ -1861,7 +1902,12 @@ erDiagram
   program_workflow ||--o{ program_workflow_state : program_workflow_id
   program_workflow_state ||--o{ concept_state_conversion : program_workflow_state_id
   program_workflow_state ||--o{ patient_state : state
+  provider ||--o{ agenticmrs_consult : assignee_provider_id
+  provider ||--o{ agenticmrs_consult : consultant_provider_id
+  provider ||--o{ agenticmrs_consult : requester_provider_id
+  provider ||--o{ agenticmrs_consult_event : provider_id
   provider ||--o{ agenticmrs_order_ack : provider_id
+  provider ||--o{ agenticmrs_order_completion_event : provider_id
   provider ||--o{ agenticmrs_pending_order : cosigner_provider_id
   provider ||--o{ agenticmrs_pending_order : decided_provider_id
   provider ||--o{ agenticmrs_pending_order : submitter_provider_id
@@ -1942,9 +1988,16 @@ erDiagram
   stockmgmt_user_role_scope ||--o{ stockmgmt_user_role_scope_location : user_role_scope_id
   stockmgmt_user_role_scope ||--o{ stockmgmt_user_role_scope_operation_type : user_role_scope_id
   tasks_systemtask ||--o{ tasks_task : system_task_id
+  users ||--o{ agenticmrs_consult : accepted_by
+  users ||--o{ agenticmrs_consult : answered_by
+  users ||--o{ agenticmrs_consult : closed_by
+  users ||--o{ agenticmrs_consult : requested_by
+  users ||--o{ agenticmrs_consult_event : user_id
   users ||--o{ agenticmrs_critical_result_ack : acknowledged_by
+  users ||--o{ agenticmrs_label_token_nonce : user_id
   users ||--o{ agenticmrs_med_review : reviewed_by
   users ||--o{ agenticmrs_order_ack : acknowledged_by
+  users ||--o{ agenticmrs_order_completion_event : user_id
   users ||--o{ agenticmrs_pending_order : decided_by
   users ||--o{ agenticmrs_pending_order : submitted_by
   users ||--o{ agenticmrs_pending_order_event : user_id
@@ -1970,6 +2023,7 @@ erDiagram
   users ||--o{ user_property : user_id
   users ||--o{ user_role : user_id
   users ||--o{ user_security_state : user_id
+  visit ||--o{ agenticmrs_consult : visit_id
   visit ||--o{ agenticmrs_med_review : visit_id
   visit ||--o{ agenticmrs_pending_order : visit_id
   visit ||--o{ cashier_bill : visit_id

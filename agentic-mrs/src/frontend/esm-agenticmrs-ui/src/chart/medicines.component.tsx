@@ -8,14 +8,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useConfig } from '@openmrs/esm-framework';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import type { BannerPatient } from '../components/patient-banner-compact.component';
 import { displayName } from '../components/patient-banner-compact.component';
 import { EmptyLine, EmptyNote, SectionError } from '../components/section.component';
 import { ListCapNotice } from '../components/paging-notes.component';
-import { List, ListRow, Section, SkeletonList } from '../kit/collections.component';
+import { List, ListRow, Section, Segmented, SkeletonList } from '../kit/collections.component';
 import AppShell from '../shell/app-shell.component';
 import PatientHeader from '../screens/patient-header.component';
 import { type ActiveVisit, useActiveVisit } from '../resources/patient-summary.resource';
@@ -38,6 +38,7 @@ import { formatDisplayDate } from '../utils/format';
 import styles from './chart.scss';
 import { ForThePatientButton, PatientInstructionsSheet } from './patient-instructions.component';
 import { MedReviewStrip } from './med-review-strip.component';
+import { MedicinesDue, useMarFeature } from './medicines-due.component';
 
 export interface MedicinesViewProps {
   patientUuid: string;
@@ -60,6 +61,11 @@ export interface MedicinesViewProps {
    * for a stop, its Stop confirm opens. Nothing is stopped until the clinician taps Stop medicine.
    */
   assistantFocus?: { name: string; orderUuid?: string; change: 'renew' | 'change_dose' | 'stop'; seq: number };
+  /**
+   * TASK-0074: the "Due" segment (doses to give, chart/medicines-due.component.tsx). `defaultDue`: open on Due (a
+   * persona that records doses, or ?view=due from the ward / Tasks). Absent = the module is not there: no segment.
+   */
+  due?: { defaultDue: boolean; node: React.ReactNode };
 }
 
 /** Active rows the assistant meant: the bound order first, else by name (exact, then the name inside the row's name). */
@@ -97,9 +103,13 @@ export function MedicinesView({
   onStop,
   stopBlocked,
   assistantFocus,
+  due,
 }: MedicinesViewProps) {
   const { t } = useTranslation();
   const rows = medicines.data ?? [];
+  // TASK-0074: Due · All medicines. The first choice follows `defaultDue` once the segment appears; then the user's.
+  const [segment, setSegment] = useState<'due' | 'all' | null>(null);
+  const view: 'due' | 'all' = due ? (segment ?? (due.defaultDue && !assistantFocus ? 'due' : 'all')) : 'all';
   const [stopping, setStopping] = useState<MedicineRow | null>(null);
   // TASK-0038 #8: Change dose and Stop sit in the shared ⋮ sheet (as on the summary); Renew stays on the row
   const [acting, setActing] = useState<MedicineRow | null>(null);
@@ -239,7 +249,7 @@ export function MedicinesView({
       crumb={patient ? displayName(patient) : ''}
       back={{ label: t('backToSummary', 'Back to summary'), to: `/patient/${encodeURIComponent(patientUuid)}/summary` }}
       fab={
-        onAdd && rows.length ? (
+        onAdd && rows.length && view === 'all' ? (
           <Button variant="primary" size="lg" onClick={onAdd}>
             <PlusIcon />
             {t('addMedicine', 'Add medicine')}
@@ -248,6 +258,20 @@ export function MedicinesView({
       }
     >
       <PatientHeader patientUuid={patientUuid} patient={patient} isLoading={patientLoading} visit={activeVisit} />
+      {due ? (
+        <Segmented<'due' | 'all'>
+          label={t('medicinesView', 'Medicines view')}
+          value={view}
+          onChange={setSegment}
+          options={[
+            { key: 'due', label: t('marDueTab', 'Due') },
+            { key: 'all', label: t('marAllMedicines', 'All medicines') },
+          ]}
+        />
+      ) : null}
+      {view === 'due' && due ? due.node : null}
+      {view === 'all' ? (
+      <>
       {focusNote ? (
         <Alert
           level={focusNote.kind === 'none' ? 'warning' : 'info'}
@@ -282,6 +306,8 @@ export function MedicinesView({
         </div>
       ) : null}
       {body}
+      </>
+      ) : null}
       <PatientInstructionsSheet open={patientCopy} onClose={() => setPatientCopy(false)} patientUuid={patientUuid} patient={patient} />
       {onChangeDose || onStop ? (
         <MedicineActionsSheet<MedicineRow>
@@ -335,8 +361,19 @@ export default function MedicinesScreen({ patientUuid }: { patientUuid: string }
   const open = (mode: PrefillMode) => (m: MedicineRow) => navigate(prefillPath(patientUuid, mode, m.uuid));
   const ev = useAssistantDraftEvent();
   const mc = ev?.draft.medChange;
+  // TASK-0074: Medicines › Due (hidden on a 404 from an older module, or without the read privileges)
+  const mar = useMarFeature(patientUuid);
+  const [params] = useSearchParams();
   return (
     <MedicinesView
+      due={
+        mar.shown
+          ? {
+              defaultDue: mar.canRecord || params.get('view') === 'due',
+              node: <MedicinesDue patientUuid={patientUuid} patient={patient as BannerPatient | undefined} visit={visit.data} feature={mar} online={online} />,
+            }
+          : undefined
+      }
       patientUuid={patientUuid}
       patient={patient as BannerPatient | undefined}
       patientLoading={isLoading}

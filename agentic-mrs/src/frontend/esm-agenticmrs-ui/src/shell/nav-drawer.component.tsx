@@ -39,6 +39,7 @@ import { useShellPath } from './shell-path';
 import { SignOutSheet } from './sign-out.component';
 import styles from './nav.scss';
 import { useCosignFeature } from '../components/cosign.component';
+import { useConsultFeature } from '../components/consult.component';
 import { useShowButton } from './buttons';
 import { useAppAccess, useEntryLabel } from './app-access';
 
@@ -135,6 +136,7 @@ export default function NavDrawer() {
   const config = useConfig<AgenticConfig>();
   const showButton = useShowButton();
   const cosign = useCosignFeature();
+  const consults = useConsultFeature();
   const recent = useRecentPatients();
   const unread = useUnreadCount();
   const messaging = config?.messaging?.enabled !== false;
@@ -282,6 +284,8 @@ export default function NavDrawer() {
                   ['programs', t('programs', 'Programs'), t('programsSub', 'Enrol, status, complete'), at('programs')],
                   ['forms', t('clinicalForms', 'Clinical forms'), t('clinicalFormsSub', 'Fill a form for this visit'), at('forms'), pathname.startsWith(at('forms'))],
                   ['vitalsHistory', t('vitalsHistory', 'Vitals history'), t('vitalsHistorySub', 'Every reading, with flags'), at('vitals/history')],
+                  // TASK-0072: this patient's consults (only once the consult module answers for this user)
+                  ...(consults.on ? [['consults', t('consults', 'Consults'), t('consultsSub', 'Asked of a service or a colleague'), at('consults'), pathname.startsWith(at('consults'))] as [string, string, string, string, boolean]] : []),
                 ];
                 return (
                   <>
@@ -370,6 +374,25 @@ export default function NavDrawer() {
                 href={`${base}/cosign`}
                 current={pathname === '/cosign' || pathname.startsWith('/cosign/')}
                 onSelect={() => go('/cosign')}
+              />
+            ) : null}
+            {/* TASK-0072: Consults for me (consultant) and My consult requests (requester); hidden until the module answers */}
+            {consults.canRespond ? (
+              <NavItem
+                label={t('consultsForMe', 'Consults for me')}
+                sub={consults.inbox.data ? t('consultMenuN', '{{count}} waiting for you', { count: consults.inbox.data.total }) : t('consultTileSub', 'Colleagues asking for your opinion')}
+                href={`${base}/consults`}
+                current={pathname === '/consults' || pathname.startsWith('/consult/')}
+                onSelect={() => go('/consults')}
+              />
+            ) : null}
+            {consults.canRequest ? (
+              <NavItem
+                label={t('myConsultRequests', 'My consult requests')}
+                sub={t('consultMenuMineSub', 'Answers and declines')}
+                href={`${base}/consults/mine`}
+                current={pathname === '/consults/mine'}
+                onSelect={() => go('/consults/mine')}
               />
             ) : null}
             {/* TASK-0026 P4: laboratory worklist + results entry (desktop "Laboratory") */}

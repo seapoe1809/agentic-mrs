@@ -576,6 +576,9 @@ export const FLOWS: Array<Flow> = [
     id: 'medicine.add',
     run: async (c) => {
       await go(c.page, `/patient/${c.P.uuid}/medicines`);
+      // VERIFY32: recorders land on Medicines › Due (TASK-0074); Add medicine is on the All medicines view
+      const allMeds = c.page.getByRole('radio', { name: 'All medicines', exact: true }).or(c.page.getByRole('button', { name: 'All medicines', exact: true })).first();
+      if (await allMeds.isVisible().catch(() => false)) await allMeds.click();
       await entry(c, /^Add medicine$/);
       await c.page.waitForTimeout(1500);
       const meds = c.page.getByRole('radio', { name: 'Meds' });

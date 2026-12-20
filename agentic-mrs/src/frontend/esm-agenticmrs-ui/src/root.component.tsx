@@ -53,6 +53,12 @@ const DispensingScreen = lazyScreen(() => import('./screens/dispensing.component
 // TASK-0070: Awaiting cosign (inbox) and one pending order (Cosign / Edit and cosign / Return; Withdraw / Edit and resend)
 const CosignInboxScreen = lazyScreen(() => import('./screens/cosign.component'));
 const PendingOrderScreen = lazyScreen(() => import('./screens/cosign.component').then((m) => ({ default: m.PendingOrderScreen })));
+// TASK-0072: internal consults (Consults for me, My consult requests, one consult, the chart's Consults, Request a consult)
+const ConsultInboxScreen = lazyScreen(() => import('./screens/consult.component'));
+const MyConsultsScreen = lazyScreen(() => import('./screens/consult.component').then((m) => ({ default: m.MyConsultsScreen })));
+const ConsultScreen = lazyScreen(() => import('./screens/consult.component').then((m) => ({ default: m.ConsultScreen })));
+const PatientConsultsScreen = lazyScreen(() => import('./screens/consult.component').then((m) => ({ default: m.PatientConsultsScreen })));
+const ConsultRequestScreen = lazyScreen(() => import('./chart/consult-new.component'));
 const WardsScreen = lazyScreen(() => import('./screens/ward.component').then((m) => ({ default: m.WardsScreen })));
 const WardScreen = lazyScreen(() => import('./screens/ward.component').then((m) => ({ default: m.WardScreen })));
 const AllergiesScreen = lazyScreen(() =>
@@ -185,6 +191,17 @@ export default function Root() {
             <Route path="dispensing" element={<DispensingScreen />} />
             <Route path="cosign" element={<CosignInboxScreen />} />
             <Route path="cosign/:pendingUuid" element={<PendingOrderScreen />} />
+            <Route path="consults" element={<ConsultInboxScreen />} />
+            <Route path="consults/mine" element={<MyConsultsScreen />} />
+            <Route path="consult/:consultUuid" element={<ConsultScreen />} />
+            <Route
+              path="patient/:patientUuid/consults"
+              element={<WithPatient render={(u) => <PatientConsultsScreen patientUuid={u} />} />}
+            />
+            <Route
+              path="patient/:patientUuid/consults/new"
+              element={<WithPatient render={(u) => <ConsultRequestScreen key={u} patientUuid={u} />} />}
+            />
             <Route path="ward" element={<WardsScreen />} />
             <Route path="ward/:wardUuid" element={<WardScreen />} />
             <Route

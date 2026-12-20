@@ -79,7 +79,12 @@ public class SupervisorServiceImplTest {
 
 	private final Map<Integer, Set<String>> userPrivileges = new HashMap<Integer, Set<String>>();
 
+	/** The user_property table as the DAO reads it (BUG-0311: the database, not the session's User copy). */
 	private final Map<String, String> userProps = new HashMap<String, String>();
+
+	private final List<User> freshUsers = new ArrayList<User>();
+
+	private final List<User> writtenOn = new ArrayList<User>();
 
 	private final Map<String, String> gps = new HashMap<String, String>();
 
@@ -214,14 +219,12 @@ public class SupervisorServiceImplTest {
 				return gps.get(name);
 			}
 
+			// BUG-0311: userProperty / storeUserProperty are NOT overridden: they go through the DAO (userProps = the
+			// user_property table); only core's UserService write is replaced, and the user it is given is recorded.
 			@Override
-			protected String userProperty(User user, String key) {
-				return userProps.get(user.getUserId() + ":" + key);
-			}
-
-			@Override
-			protected void storeUserProperty(User user, String value) {
-				String k = user.getUserId() + ":" + SupervisorService.USER_PROPERTY;
+			protected void writeUserProperty(User user, String key, String value) {
+				writtenOn.add(user);
+				String k = user.getUserId() + ":" + key;
 				if (value == null) {
 					userProps.remove(k);
 				} else {
@@ -247,6 +250,20 @@ public class SupervisorServiceImplTest {
 			public <T> T find(Class<T> type, String uuid) {
 				Object o = uuid == null ? null : registry.get(uuid);
 				return type.isInstance(o) ? type.cast(o) : null;
+			}
+
+			@Override
+			public String getUserPropertyValue(User user, String key) {
+				return user == null || user.getUserId() == null ? null : userProps.get(user.getUserId() + ":" + key);
+			}
+
+			@Override
+			public User getFreshUser(User user) {
+				User fresh = new User(user.getUserId()); // another instance, as a reload in this request's session
+				fresh.setUuid(user.getUuid());
+				fresh.setPerson(user.getPerson());
+				freshUsers.add(fresh);
+				return fresh;
 			}
 
 			@Override
@@ -709,5 +726,60 @@ public class SupervisorServiceImplTest {
 		supervisorRole.setName("x");
 		assertEquals(SupervisorService.CODE_NOT_CONFIGURED,
 		    code(expect400(() -> service.requireSupervisorFor(midlevel))));
+	}
+
+	// ── BUG-0311: the supervisor is read from the database, not from the session's sign-in copy of the user ─────
+
+	private static final String KEY = SupervisorService.USER_PROPERTY;
+
+	@Test
+	public void bug0311_clearedInAnotherSession_isSeen_getAndCosignHelper() {
+		midlevel.setUserProperty(KEY, "prov-11"); // session A's copy, loaded when the doctor was set
+		// session B cleared it: the row is gone (userProps has no entry)
+		MySupervisor m = service.getMySupervisor();
+		assertNull(m.getProvider());
+		assertEquals(MySupervisor.NOT_SET, m.getReason());
+		assertEquals(SupervisorService.CODE_REQUIRED, code(expect400(() -> service.requireSupervisorFor(midlevel))));
+		assertEquals("prov-11", midlevel.getUserProperty(KEY)); // the copy is stale; the server ignored it
+	}
+
+	@Test
+	public void bug0311_setOrChangedInAnotherSession_isSeen() {
+		assertNull(PendingOrderServiceImpl.trim(midlevel.getUserProperty(KEY))); // session A's copy: none
+		userProps.put("3:" + KEY, "prov-11"); // session B set the doctor
+		assertSame(doctorP, service.getMySupervisor().getProvider());
+		assertSame(doctorP, service.requireSupervisorFor(midlevel));
+		midlevel.setUserProperty(KEY, "prov-11"); // A's copy has the doctor; B changed it to doctor 2
+		userProps.put("3:" + KEY, "prov-12");
+		assertSame(doctor2P, service.getMySupervisor().getProvider());
+		assertSame(doctor2P, service.requireSupervisorFor(midlevel));
+		userProps.put("3:" + KEY, "prov-14"); // B picked someone who is (now) ineligible
+		assertEquals(MySupervisor.NOT_ELIGIBLE, service.getMySupervisor().getReason());
+		assertEquals(SupervisorService.CODE_INELIGIBLE, code(expect400(() -> service.requireSupervisorFor(midlevel))));
+	}
+
+	@Test
+	public void bug0311_write_usesAFreshlyLoadedUser_notTheSessionCopy() {
+		midlevel.setUserProperty("defaultLocation", "loc-old"); // stale copy of another property
+		service.setMySupervisor("prov-11");
+		assertEquals(1, writtenOn.size());
+		assertSame(freshUsers.get(0), writtenOn.get(0));
+		assertFalse(writtenOn.get(0) == midlevel);
+		assertEquals(Integer.valueOf(3), writtenOn.get(0).getUserId());
+		assertEquals("prov-11", userProps.get("3:" + KEY));
+		service.setMySupervisor(null);
+		assertEquals(2, writtenOn.size());
+		assertFalse(writtenOn.get(1) == midlevel);
+		assertFalse(userProps.containsKey("3:" + KEY));
+		assertEquals("loc-old", midlevel.getUserProperty("defaultLocation")); // the session copy was not saved
+	}
+
+	@Test
+	public void bug0311_saveGuard_doesNotReadTheUserProperty() {
+		// the encounter save rule checks the encounter's own Supervising-provider entry; a stale or fresh property
+		// changes nothing there (the phone sends the supervisor, the server re-checks eligibility)
+		midlevel.setUserProperty(KEY, "prov-11");
+		assertEquals(SupervisorService.CODE_REQUIRED,
+		    code(expect400(() -> encounterService().saveEncounter(orderEncounter()))));
 	}
 }

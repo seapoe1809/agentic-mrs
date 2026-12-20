@@ -12,7 +12,7 @@ import * as path from 'path';
 import React from 'react';
 import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes, useNavigate } from 'react-router-dom';
 import { SWRConfig } from 'swr';
 import { openmrsFetch, useConfig, usePatient, useSession } from '@openmrs/esm-framework';
 import { renderInApp } from './test-utils/render';
@@ -131,6 +131,7 @@ const signIn = (roles: Array<string>, privileges?: Array<string>, provider = rol
 const NURSE_PRIVS = ['Get Orders', SUBMIT, 'Get Concepts', 'Get Providers'];
 const DOCTOR_PRIVS = ['Get Orders', COSIGN, ...BUTTON_PRIVILEGES['order.cosign']![0], ...BUTTON_PRIVILEGES['order.new']![0]];
 
+const PATIENT_RAW = { resourceType: 'Patient', id: P, name: [{ given: ['Zzsc'], family: 'Example' }], gender: 'female', birthDate: '1990-01-01', identifier: [{ value: 'TEST-1', use: 'official' }] };
 type Handler = (url: string, init?: { method?: string; body?: unknown; signal?: AbortSignal }) => unknown;
 /** A fake server: `routes` answers what it knows (a value, or a rejected promise); everything else is an empty list. */
 function serve(routes: Handler) {
@@ -145,6 +146,10 @@ function serve(routes: Handler) {
     }
     if (r !== undefined) {
       return { data: r };
+    }
+    // BUG-0320: the consult / cosign screens read the patient themselves (FHIR Patient/<uuid>), not via usePatient
+    if (url === `/ws/fhir2/R4/Patient/${P}`) {
+      return { data: PATIENT_RAW };
     }
     return { data: { results: [], entry: [] } };
   });
@@ -690,11 +695,7 @@ describe('TASK-0070 Awaiting cosign (doctor)', () => {
 
   it('BUG-0280 screen: the Patient read starts with the request\'s patient uuid (not the URL, which has none)', async () => {
     signIn([ROLE.doctor], DOCTOR_PRIVS);
-    const patientMock = usePatient as jest.Mock;
-    patientMock.mockImplementation((uuid?: string) =>
-      uuid === P ? { patient: BANNER_PATIENT, isLoading: false, error: null, patientUuid: P } : { patient: undefined, isLoading: false, error: null, patientUuid: null },
-    );
-    serve((url) => (url.startsWith(`${BASE}?cosigner=me`) ? page([rep()]) : url === `${BASE}/po-1` ? rep() : undefined));
+    const calls = serve((url) => (url.startsWith(`${BASE}?cosigner=me`) ? page([rep()]) : url === `${BASE}/po-1` ? rep() : undefined));
     wrap(
       <Routes>
         <Route path="/cosign/:pendingUuid" element={<PendingOrderScreen />} />
@@ -704,8 +705,49 @@ describe('TASK-0070 Awaiting cosign (doctor)', () => {
     const banner = await screen.findByTestId('patient-banner-compact');
     expect(within(banner).getByText('Zzsc Example')).toBeInTheDocument();
     expect(within(banner).getByText(/TEST-1/)).toBeInTheDocument();
-    expect(patientMock).toHaveBeenCalledWith(P);
+    expect(calls.filter((c) => c.url === `/ws/fhir2/R4/Patient/${P}`)).toHaveLength(1);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Cosign' })).toBeEnabled());
+  });
+
+  // the framework usePatient as it behaves after a routing event: the URL patient, none on /consult/... or /cosign/...
+  const urlOnlyPatient = () =>
+    (usePatient as jest.Mock).mockImplementation(() =>
+      (document.querySelector('[data-testid="location"]')?.textContent ?? '').includes('/patient/')
+        ? { patient: { id: P, name: [{ given: ['Zzsc'], family: 'Example' }], gender: 'female', birthDate: '1990-01-01' }, isLoading: false, error: null, patientUuid: P }
+        : { patient: undefined, isLoading: false, error: null, patientUuid: null },
+    );
+  it('BUG-0320: Back + reopen (routing events, cached request): the banner loads again and Cosign is on', async () => {
+    signIn([ROLE.doctor], DOCTOR_PRIVS);
+    urlOnlyPatient();
+    serve((url) => (url.startsWith(`${BASE}?cosigner=me`) ? page([rep()]) : url === `${BASE}/po-1` ? rep() : undefined));
+    const Go = ({ to }: { to: string }) => {
+      const navigate = useNavigate();
+      return <button onClick={() => navigate(to)}>{`go ${to}`}</button>;
+    };
+    // single-spa fires this on every route change; the framework usePatient then took the (absent) URL patient
+    const routingEvent = () => act(() => void window.dispatchEvent(new Event('single-spa:routing-event')));
+    wrap(
+      <>
+        <Routes>
+          <Route path="/cosign/:pendingUuid" element={<PendingOrderScreen />} />
+          <Route path="/cosign" element={<p>the list</p>} />
+        </Routes>
+        <Go to="/cosign" />
+        <Go to="/cosign/po-1" />
+      </>,
+      '/cosign/po-1',
+    );
+    expect(within(await screen.findByTestId('patient-banner-compact')).getByText('Zzsc Example')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'go /cosign' }));
+    routingEvent();
+    expect(await screen.findByText('the list')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'go /cosign/po-1' }));
+    routingEvent();
+    const banner = await screen.findByTestId('patient-banner-compact');
+    expect(within(banner).getByText('Zzsc Example')).toBeInTheDocument();
+    routingEvent();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cosign' })).toBeEnabled());
+    expect(screen.queryByText("Loading the patient's name and ID…")).toBeNull();
   });
 
   it('who may decide: the named cosigner or an admin override; never your own submission; PENDING only', () => {

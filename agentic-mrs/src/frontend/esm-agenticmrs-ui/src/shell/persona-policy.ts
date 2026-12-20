@@ -233,6 +233,8 @@ const BUTTON_ORDER_TYPES: Record<string, ReadonlyArray<string>> = {
   'medicine.add': ['drug'],
   'medicine.stop': ['drug'],
   'referral.save': ['referral'],
+  // TASK-0073: Mark done is for test and other orders (never drug orders), so a drug-only persona never sees it
+  'order.complete': ['lab', 'other'],
   'order.new': NEW_ORDER_KINDS.map((k) => NEW_ORDER_KIND_TYPE[k]),
   'order.sign': NEW_ORDER_KINDS.map((k) => NEW_ORDER_KIND_TYPE[k]),
   'order.stop': NEW_ORDER_KINDS.map((k) => NEW_ORDER_KIND_TYPE[k]),

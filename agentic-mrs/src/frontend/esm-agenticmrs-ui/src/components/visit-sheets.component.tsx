@@ -451,7 +451,7 @@ export function NoActiveVisit({
   visitStart,
   autoOpen = false,
 }: {
-  purpose: 'vitals' | 'note' | 'order' | 'form';
+  purpose: 'vitals' | 'note' | 'order' | 'form' | 'medicine';
   patientName?: string;
   online: boolean;
   visitStart?: VisitStartProps;
@@ -481,13 +481,15 @@ export function NoActiveVisit({
             ? t('needVisitOrderBodyPhone', 'Orders are placed in the current visit. Start a visit, then sign.')
             : purpose === 'form'
               ? t('needVisitFormBodyPhone', 'Forms are saved to the current visit. Start a visit, then fill the form.')
-              : t('needVisitNoteBodyPhone', 'Notes are saved to the current visit. Start a visit, then save.')}
+              : purpose === 'medicine'
+                ? t('needVisitMedicineBodyPhone', '{{name}} has no active visit. Start a visit to record medicines.', { name: patientName ?? '', interpolation: { escapeValue: false } })
+                : t('needVisitNoteBodyPhone', 'Notes are saved to the current visit. Start a visit, then save.')}
       </Alert>
       {visitStart ? (
         <StartVisitSheet
           open={open}
           onClose={() => setOpen(false)}
-          purpose={purpose}
+          purpose={purpose === 'medicine' ? 'general' : purpose}
           patientName={patientName}
           online={online}
           locationName={visitStart.locationName}

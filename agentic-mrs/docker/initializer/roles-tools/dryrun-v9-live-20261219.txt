@@ -1,0 +1,18 @@
+pending privileges not on the server yet: -
+login        roles after                              before after  buttons  result
+doctor       Organizational: Doctor                      307   102  47/47    OK
+   write paths held: 61/61
+nurse        Organizational: Nurse                       307    88  29/29    OK
+   ROUTED (cosign, TASK-0070; no Add Orders): ['medicine.add', 'order.new'] end in Send for cosign; held: ['PENDING_ORDER_SUBMIT', 'PENDING_ORDER_READ']
+   write paths held: 40/40
+midlevel     Organizational: Mid-level Provider          307   102  48/48    OK
+   write paths held: 62/62
+pharmacist   Organizational: Pharmacist                  311    78  21/21    OK
+   write paths held: 29/29
+   DISPLAY-ONLY ORDER_CREATE_TEST allowed by the server, hidden on the phone: SEC-1447: Add Orders is not order-type scoped; the phone limits New order to drug orders (order_types ["drug"]), a lab / test order save over REST is accepted
+lab_tech     Organizational: Lab Technician              305    75   8/8     OK
+   write paths held: 12/12
+clerk        Organizational: Registration Clerk          306    88  22/22    OK
+   write paths held: 33/33
+super_admin  System Developer, Organizational: System Administrator    306   313  70/70    OK (superuser: System Developer holds every privilege)
+RESULT OK

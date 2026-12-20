@@ -18,6 +18,8 @@ Identity card with the allergy badge (safety first), then one section per order 
 order, use the full chart." + link to the chart's orders dashboard (config `orders.chartDashboard`).
 API: `GET /order?patient&careSetting=<config orders.careSettingUuid>&status=ACTIVE&limit=100&totalCount=true` + paging,
 custom rep with fields common to all order types.
+TASK-0073: active test / other rows can carry **Mark done** (1 tap, Undo in the toast) and "Done by {name} · {time}"; the rep
+now reads `fulfillerComment`. Spec: `order-complete.md`.
 
 ## Lab results (`patient/:uuid/results`)
 Identity card + allergy badge, section "Newest first" with meta "Showing 50 of 233". Rows: test name, "Normal 3.5–5.1 ·

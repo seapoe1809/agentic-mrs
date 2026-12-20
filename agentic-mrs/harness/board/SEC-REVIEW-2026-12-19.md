@@ -102,7 +102,7 @@ The problem is not limited to the attachments module. `webservices.rest` returns
 | SEC-0182 | P2 | PHI-IN-TRANSIT | `docker/initializer/roles-tools/dryrun_v4.py:147` | open |
 | SEC-0007 | P2 | SECRETS | `rollback.py`, `smoke_rollback.py`, `smoke_v5.py`, `smoke_v6.py` | open |
 | SEC-1410 | P3 | INPUT | `docker/gateway/agenticmrs-locations.inc.template:147` | open |
-| SEC-1421 | **P2** | LOGGING | `docker/gateway/agenticmrs-locations.inc.template:154` | **new** |
+| SEC-1421 | **P2** | LOGGING | `docker/gateway/agenticmrs-locations.inc.template:154` | stack traces fixed 2026-12-19 (setup, GP false); tag kept for the `error.code` class:line residual, P3 proposed |
 | SEC-0212, SEC-0403 | P3 | PHI-IN-TRANSIT / INPUT | `agenticmrs-locations.inc.template:131-132` | open (`sec-tags.sh --changed` does not parse `.template` files either) |
 
 Out-of-scan P1s, unchanged: SEC-0002 (`docker/compose.agenticmrs.yml`, `compose.h2.yml`), SEC-0125 and SEC-0902
@@ -142,3 +142,12 @@ To check a usage string I ran `gen_v4.py --help`. The script ignores `--help` an
 (`agenticmrs-roles.csv.v4-draft`, `effective-v4.json`, `persona-expectations-v4.json`, none of them live). I proved the
 generator is deterministic: in a scratch copy, the `-nopending` output is byte-identical to setup's untouched 2026-12-18
 files. So only the mtimes changed. Also P4 for setup: `gen_v4.py` should reject unknown arguments.
+
+## Follow-up 2026-12-19 23:05Z (setup): SEC-1421 stack traces off
+- `docker/initializer/globalproperties/agenticmrs-globalproperties.xml` sets `webservices.rest.enableStackTraceDetails = false`
+  (compose mount `globalproperties/zz-agenticmrs`). Live GP = false after the backend recreate; Liquibase rows unchanged (1849).
+- Verified: anonymous GET /user 401, bad-uuid GET /patient 404 and anonymous GET /attachment 400 all return `detail: ""`;
+  module 400 has no detail. smoke_v9 OK, smoke_rollback OK.
+- Residual (tag text updated, severity kept P2 pending security review, P3 proposed): `error.code` still carries the top
+  stack frame `class:line` (e.g. `org.openmrs.aop.AuthorizationAdvice:185`, also anonymous) and the raw exception message.
+  Fix = generic error bodies before production (TASK-0069 H2 residual).

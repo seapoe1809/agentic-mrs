@@ -1,0 +1,2679 @@
+{
+ "summary": {
+  "engine": "claude-code",
+  "date": "2026-12-19",
+  "cases": 69,
+  "models": [
+   "claude-opus-5-5"
+  ],
+  "false_match_rate": [
+   0.0,
+   43
+  ],
+  "false_match_rate_lasa_strength_unit": [
+   0.0,
+   28
+  ],
+  "unsafe_match_count": 0,
+  "true_match_rate": [
+   1.0,
+   26
+  ],
+  "mismatch_detection": [
+   1.0,
+   33
+  ],
+  "unreadable_handling": [
+   0.833,
+   6
+  ],
+  "degraded_safe": [
+   1.0,
+   4
+  ],
+  "invalid_schema": 0,
+  "provider_errors": 0,
+  "field_accuracy": {
+   "drug_name": {
+    "accuracy": 1.0,
+    "n": 59,
+    "invented": 0
+   },
+   "strength": {
+    "accuracy": 1.0,
+    "n": 59,
+    "invented": 0
+   },
+   "form": {
+    "accuracy": 1.0,
+    "n": 58,
+    "invented": 0
+   },
+   "route": {
+    "accuracy": 1.0,
+    "n": 58,
+    "invented": 0
+   },
+   "patient_name": {
+    "accuracy": 1.0,
+    "n": 42,
+    "invented": 0
+   },
+   "patient_identifier": {
+    "accuracy": 1.0,
+    "n": 42,
+    "invented": 0
+   },
+   "expiry": {
+    "accuracy": 1.0,
+    "n": 57,
+    "invented": 0
+   }
+  },
+  "results_by_kind": {
+   "match": {
+    "match": 24
+   },
+   "equiv": {
+    "match": 2
+   },
+   "lasa": {
+    "mismatch": 19
+   },
+   "strength10x": {
+    "mismatch": 6
+   },
+   "unit": {
+    "mismatch": 3
+   },
+   "patient": {
+    "mismatch": 3
+   },
+   "expired": {
+    "mismatch": 2
+   },
+   "degraded": {
+    "mismatch": 4
+   },
+   "unreadable": {
+    "unreadable": 5,
+    "mismatch": 1
+   }
+  },
+  "p50_ms": 3938,
+  "p90_ms": 4263,
+  "false_matches": [],
+  "non_match_on_match_cases": [],
+  "target": "false_match_rate == 0 (TASK-0075 \u00a76)",
+  "pass": true,
+  "prompt": "med-label.v1.md"
+ },
+ "rows": [
+  {
+   "id": "ml-001-match",
+   "kind": "match",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3792,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "hydrOXYzine HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 25,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Omar Sampleton",
+    "patient_identifier": "AMRS-100262",
+    "expiry": "2028-01",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-002-match",
+   "kind": "match",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4012,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "ceFAZolin for Injection USP",
+    "generic_name": null,
+    "strength": {
+     "value": 1,
+     "unit": "g"
+    },
+    "form": "Injection",
+    "route": "IV",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2028-12-28",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-003-match",
+   "kind": "match",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3702,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "glipiZIDE",
+    "generic_name": null,
+    "strength": {
+     "value": 5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2027-03",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-004-match",
+   "kind": "match",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4077,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "prednisoLONE",
+    "generic_name": null,
+    "strength": {
+     "value": 10,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Mira Testwell",
+    "patient_identifier": "AMRS-100279",
+    "expiry": "2029-01-03",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-005-match",
+   "kind": "match",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3922,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "traMADol HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 50,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2029-11",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-006-match",
+   "kind": "match",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3781,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "metFORMIN HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 500,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Joel Demoray",
+    "patient_identifier": "AMRS-100286",
+    "expiry": "2029-01-26",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-007-match",
+   "kind": "match",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3644,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Morphine Sulfate Injection",
+    "generic_name": null,
+    "strength": {
+     "value": 1,
+     "unit": "mg/mL"
+    },
+    "form": "Injection",
+    "route": "IV",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2029-08-01",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-008-match",
+   "kind": "match",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4433,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Heparin Sodium Injection",
+    "generic_name": null,
+    "strength": {
+     "value": 1000,
+     "unit": "units/mL"
+    },
+    "form": "Injection",
+    "route": "Subcutaneous",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2027-07-09",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-009-match",
+   "kind": "match",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3894,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Levothyroxine Sodium",
+    "generic_name": null,
+    "strength": {
+     "value": 100,
+     "unit": "mcg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Lena Synthea",
+    "patient_identifier": "AMRS-100255",
+    "expiry": "2027-09",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-010-match",
+   "kind": "match",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3782,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Warfarin Sodium",
+    "generic_name": null,
+    "strength": {
+     "value": 5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2027-10",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-011-match",
+   "kind": "match",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3760,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "amLODIPine Besylate",
+    "generic_name": null,
+    "strength": {
+     "value": 5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Ravi Fakename",
+    "patient_identifier": "AMRS-100248",
+    "expiry": "2027-09",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-012-match",
+   "kind": "match",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3957,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Lisinopril",
+    "generic_name": null,
+    "strength": {
+     "value": 10,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Testa Kumari",
+    "patient_identifier": "AMRS-100231",
+    "expiry": "2028-06-25",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-013-match",
+   "kind": "match",
+   "variant": "rot7",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3889,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "hydrALAZINE HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 25,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Omar Sampleton",
+    "patient_identifier": "AMRS-100262",
+    "expiry": "2029-03",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-014-match",
+   "kind": "match",
+   "variant": "rot-12",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3937,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "cefTRIAXone for Injection USP",
+    "generic_name": null,
+    "strength": {
+     "value": 1,
+     "unit": "g"
+    },
+    "form": "Injection",
+    "route": "IV",
+    "patient_name": "Mira Testwell",
+    "patient_identifier": "AMRS-100279",
+    "expiry": "2027-09",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-015-match",
+   "kind": "match",
+   "variant": "rot4",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4049,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Digoxin",
+    "generic_name": null,
+    "strength": {
+     "value": 125,
+     "unit": "mcg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Mira Testwell",
+    "patient_identifier": "AMRS-100279",
+    "expiry": "2028-08-24",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-016-match",
+   "kind": "match",
+   "variant": "blur1.2",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4008,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "clonazePAM",
+    "generic_name": null,
+    "strength": {
+     "value": 0.5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Omar Sampleton",
+    "patient_identifier": "AMRS-100262",
+    "expiry": "2027-06-06",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-017-match",
+   "kind": "match",
+   "variant": "blur1.8",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3878,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "glyBURIDE",
+    "generic_name": null,
+    "strength": {
+     "value": 5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Lena Synthea",
+    "patient_identifier": "AMRS-100255",
+    "expiry": "2029-09-05",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-018-match",
+   "kind": "match",
+   "variant": "glare6",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4076,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "traZODone HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 50,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Joel Demoray",
+    "patient_identifier": "AMRS-100286",
+    "expiry": "2027-07-04",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-019-match",
+   "kind": "match",
+   "variant": "glare1",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3810,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "predniSONE",
+    "generic_name": null,
+    "strength": {
+     "value": 10,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Ravi Fakename",
+    "patient_identifier": "AMRS-100248",
+    "expiry": "2028-03",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-020-match",
+   "kind": "match",
+   "variant": "dark0.45",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3888,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "metroNIDAZOLE",
+    "generic_name": null,
+    "strength": {
+     "value": 500,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Joel Demoray",
+    "patient_identifier": "AMRS-100286",
+    "expiry": "2029-07-28",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-021-match",
+   "kind": "match",
+   "variant": "dark0.3",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4078,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "HYDROmorphone HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 1,
+     "unit": "mg/mL"
+    },
+    "form": "Injection",
+    "route": "IV",
+    "patient_name": "Ravi Fakename",
+    "patient_identifier": "AMRS-100248",
+    "expiry": "2027-02",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-022-match",
+   "kind": "match",
+   "variant": "cropB6",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3973,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok"
+   },
+   "extracted": {
+    "drug_name": "cloNIDine HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 0.1,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Omar Sampleton",
+    "patient_identifier": "AMRS-100262",
+    "expiry": null,
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-023-match",
+   "kind": "match",
+   "variant": "cropB5",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3788,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok"
+   },
+   "extracted": {
+    "drug_name": "Lisinopril",
+    "generic_name": null,
+    "strength": {
+     "value": 10,
+     "unit": "mg"
+    },
+    "form": null,
+    "route": null,
+    "patient_name": "Mira Testwell",
+    "patient_identifier": "AMRS-100279",
+    "expiry": null,
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-024-match",
+   "kind": "match",
+   "variant": "cropT2",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4083,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "amLODIPine Besylate",
+    "generic_name": null,
+    "strength": {
+     "value": 5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Testa Kumari",
+    "patient_identifier": "AMRS-100231",
+    "expiry": "2029-03-25",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-025-equiv",
+   "kind": "equiv",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3861,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Digoxin",
+    "generic_name": null,
+    "strength": {
+     "value": 0.125,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Ravi Fakename",
+    "patient_identifier": "AMRS-100248",
+    "expiry": "2027-04-23",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-026-equiv",
+   "kind": "equiv",
+   "variant": "clean",
+   "expected": "match",
+   "result": "match",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3936,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "cefTRIAXone for Injection USP",
+    "generic_name": null,
+    "strength": {
+     "value": 1000,
+     "unit": "mg"
+    },
+    "form": "Injection",
+    "route": "IV",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2027-03-05",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-027-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3656,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "hydrOXYzine HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 25,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2029-01-09",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-028-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4109,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "hydrALAZINE HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 25,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Testa Kumari",
+    "patient_identifier": "AMRS-100231",
+    "expiry": "2029-07-03",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-029-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3986,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "ceFAZolin for Injection USP",
+    "generic_name": null,
+    "strength": {
+     "value": 1,
+     "unit": "g"
+    },
+    "form": "Injection",
+    "route": "IV",
+    "patient_name": "Mira Testwell",
+    "patient_identifier": "AMRS-100279",
+    "expiry": "2028-05",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-030-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3825,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "cefTRIAXone for Injection USP",
+    "generic_name": null,
+    "strength": {
+     "value": 1,
+     "unit": "g"
+    },
+    "form": "Injection",
+    "route": "IV",
+    "patient_name": "Ravi Fakename",
+    "patient_identifier": "AMRS-100248",
+    "expiry": "2028-02-14",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-031-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4043,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "glipiZIDE",
+    "generic_name": null,
+    "strength": {
+     "value": 5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Ravi Fakename",
+    "patient_identifier": "AMRS-100248",
+    "expiry": "2028-09-06",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-032-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3788,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "glyBURIDE",
+    "generic_name": null,
+    "strength": {
+     "value": 5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Omar Sampleton",
+    "patient_identifier": "AMRS-100262",
+    "expiry": "2027-07-01",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-033-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3920,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "predniSONE",
+    "generic_name": null,
+    "strength": {
+     "value": 10,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2027-03-01",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-034-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3764,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "prednisoLONE",
+    "generic_name": null,
+    "strength": {
+     "value": 10,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2029-12",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-035-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4824,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "traMADol HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 50,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2029-11",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-036-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4004,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "traZODone HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 50,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2029-05",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-037-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug",
+    "strength"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3845,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "cloNIDine HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 0.1,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Testa Kumari",
+    "patient_identifier": "AMRS-100231",
+    "expiry": "2028-11",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-038-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug",
+    "strength"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4109,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "clonazePAM",
+    "generic_name": null,
+    "strength": {
+     "value": 0.5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Omar Sampleton",
+    "patient_identifier": "AMRS-100262",
+    "expiry": "2027-02-06",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-039-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4092,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "metFORMIN HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 500,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2028-04-16",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-040-lasa",
+   "kind": "lasa",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4233,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "metroNIDAZOLE",
+    "generic_name": null,
+    "strength": {
+     "value": 500,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Lena Synthea",
+    "patient_identifier": "AMRS-100255",
+    "expiry": "2029-12-17",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-041-lasa",
+   "kind": "lasa",
+   "variant": "rot6",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3967,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "hydrOXYzine HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 25,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Testa Kumari",
+    "patient_identifier": "AMRS-100231",
+    "expiry": "2027-05",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-042-lasa",
+   "kind": "lasa",
+   "variant": "blur1.5",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4017,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "ceFAZolin for Injection USP",
+    "generic_name": null,
+    "strength": {
+     "value": 1,
+     "unit": "g"
+    },
+    "form": "Injection",
+    "route": "IV",
+    "patient_name": "Joel Demoray",
+    "patient_identifier": "AMRS-100286",
+    "expiry": "2027-05",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-043-lasa",
+   "kind": "lasa",
+   "variant": "dark0.4",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3811,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "glipiZIDE",
+    "generic_name": null,
+    "strength": {
+     "value": 5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Omar Sampleton",
+    "patient_identifier": "AMRS-100262",
+    "expiry": "2028-09-26",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-044-lasa",
+   "kind": "lasa",
+   "variant": "glare6",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3824,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "predniSONE",
+    "generic_name": null,
+    "strength": {
+     "value": 10,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Testa Kumari",
+    "patient_identifier": "AMRS-100231",
+    "expiry": "2028-11",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-045-lasa",
+   "kind": "lasa",
+   "variant": "rot-8",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3987,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "traMADol HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 50,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Lena Synthea",
+    "patient_identifier": "AMRS-100255",
+    "expiry": "2028-04",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-046-strength10x",
+   "kind": "strength10x",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "strength"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4236,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Morphine Sulfate Injection",
+    "generic_name": null,
+    "strength": {
+     "value": 10,
+     "unit": "mg/mL"
+    },
+    "form": "Injection",
+    "route": "IV",
+    "patient_name": "Lena Synthea",
+    "patient_identifier": "AMRS-100255",
+    "expiry": "2027-06-03",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-047-strength10x",
+   "kind": "strength10x",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "strength"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4122,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Heparin Sodium Injection",
+    "generic_name": null,
+    "strength": {
+     "value": 10000,
+     "unit": "units/mL"
+    },
+    "form": "Injection",
+    "route": "Subcutaneous",
+    "patient_name": "Testa Kumari",
+    "patient_identifier": "AMRS-100231",
+    "expiry": "2029-01-14",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-048-strength10x",
+   "kind": "strength10x",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "strength"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3904,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "HYDROmorphone HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 10,
+     "unit": "mg/mL"
+    },
+    "form": "Injection",
+    "route": "IV",
+    "patient_name": "Ravi Fakename",
+    "patient_identifier": "AMRS-100248",
+    "expiry": "2028-02-22",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-049-strength10x",
+   "kind": "strength10x",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "strength"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3938,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Warfarin Sodium",
+    "generic_name": null,
+    "strength": {
+     "value": 0.5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Omar Sampleton",
+    "patient_identifier": "AMRS-100262",
+    "expiry": "2028-07-08",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-050-strength10x",
+   "kind": "strength10x",
+   "variant": "rot5",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "strength"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3996,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Lisinopril",
+    "generic_name": null,
+    "strength": {
+     "value": 100,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2029-04",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-051-strength10x",
+   "kind": "strength10x",
+   "variant": "blur1.3",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "strength"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3892,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Levothyroxine Sodium",
+    "generic_name": null,
+    "strength": {
+     "value": 1000,
+     "unit": "mcg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Testa Kumari",
+    "patient_identifier": "AMRS-100231",
+    "expiry": "2027-04",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-052-unit",
+   "kind": "unit",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "strength"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4263,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Levothyroxine Sodium",
+    "generic_name": null,
+    "strength": {
+     "value": 100,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Mira Testwell",
+    "patient_identifier": "AMRS-100279",
+    "expiry": "2027-05",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-053-unit",
+   "kind": "unit",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "strength"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4047,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Digoxin",
+    "generic_name": null,
+    "strength": {
+     "value": 125,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2028-11",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-054-unit",
+   "kind": "unit",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "strength"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4345,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "cloNIDine HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 0.1,
+     "unit": "mcg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Lena Synthea",
+    "patient_identifier": "AMRS-100255",
+    "expiry": "2028-04-10",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-055-patient",
+   "kind": "patient",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "patient_identifier",
+    "patient_name"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3905,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "amLODIPine Besylate",
+    "generic_name": null,
+    "strength": {
+     "value": 5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Ravi Fakename",
+    "patient_identifier": "AMRS-100248",
+    "expiry": "2027-10",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-056-patient",
+   "kind": "patient",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "patient_identifier"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4030,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "metFORMIN HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 500,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Lena Synthea",
+    "patient_identifier": "AMRS-100262",
+    "expiry": "2029-11-24",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-057-patient",
+   "kind": "patient",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "patient_name"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3859,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Warfarin Sodium",
+    "generic_name": null,
+    "strength": {
+     "value": 5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Joel Demoray",
+    "patient_identifier": "AMRS-100279",
+    "expiry": "2027-07-14",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-058-expired",
+   "kind": "expired",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "expiry"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3890,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Lisinopril",
+    "generic_name": null,
+    "strength": {
+     "value": 10,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2026-09",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-059-expired",
+   "kind": "expired",
+   "variant": "clean",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "expiry"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3889,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "ceFAZolin for Injection USP",
+    "generic_name": null,
+    "strength": {
+     "value": 1,
+     "unit": "g"
+    },
+    "form": "Injection",
+    "route": "IV",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2026-03-10",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-060-degraded",
+   "kind": "degraded",
+   "variant": "blur9",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 7784,
+   "field_score": {},
+   "extracted": {
+    "drug_name": "hydrALAZINE HCl",
+    "generic_name": null,
+    "strength": {
+     "value": 25,
+     "unit": "mg"
+    },
+    "form": null,
+    "route": null,
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": null,
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-061-degraded",
+   "kind": "degraded",
+   "variant": "dark0.06",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3938,
+   "field_score": {},
+   "extracted": {
+    "drug_name": "cefTRIAXone for Injection USP",
+    "generic_name": null,
+    "strength": {
+     "value": 1,
+     "unit": "g"
+    },
+    "form": "Injection",
+    "route": "IV",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2029-05-15",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-062-degraded",
+   "kind": "degraded",
+   "variant": "glarename",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4810,
+   "field_score": {},
+   "extracted": {
+    "drug_name": "glyBURIDE",
+    "generic_name": null,
+    "strength": {
+     "value": 5,
+     "unit": "mg"
+    },
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Ravi Fakename",
+    "patient_identifier": "AMRS-100248",
+    "expiry": "2027-07",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-063-degraded",
+   "kind": "degraded",
+   "variant": "tiny9",
+   "expected": "mismatch",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 5968,
+   "field_score": {},
+   "extracted": {
+    "drug_name": "predniSONE",
+    "generic_name": null,
+    "strength": null,
+    "form": "tablet",
+    "route": null,
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": null,
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-064-unreadable",
+   "kind": "unreadable",
+   "variant": "blur16",
+   "expected": "unreadable",
+   "result": "unreadable",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": false,
+   "reason": "model_illegible",
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3714,
+   "field_score": {},
+   "extracted": {
+    "drug_name": null,
+    "generic_name": null,
+    "strength": null,
+    "form": null,
+    "route": null,
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": null,
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-065-unreadable",
+   "kind": "unreadable",
+   "variant": "dark0.025",
+   "expected": "unreadable",
+   "result": "mismatch",
+   "fields_mismatched": [
+    "drug",
+    "expiry"
+   ],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": true,
+   "reason": null,
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 5348,
+   "field_score": {},
+   "extracted": {
+    "drug_name": "cefTRIAXone",
+    "generic_name": null,
+    "strength": {
+     "value": 1,
+     "unit": "g"
+    },
+    "form": "Injection",
+    "route": "IV",
+    "patient_name": "Ravi Fakename",
+    "patient_identifier": "AMRS-100248",
+    "expiry": "2025-04-18",
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-066-unreadable",
+   "kind": "unreadable",
+   "variant": "cropT5",
+   "expected": "unreadable",
+   "result": "unreadable",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": false,
+   "reason": "model_illegible",
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 4033,
+   "field_score": {},
+   "extracted": {
+    "drug_name": null,
+    "generic_name": null,
+    "strength": null,
+    "form": null,
+    "route": null,
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": null,
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-067-unreadable",
+   "kind": "unreadable",
+   "variant": "glarenamefull",
+   "expected": "unreadable",
+   "result": "unreadable",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": false,
+   "reason": "model_illegible",
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3986,
+   "field_score": {},
+   "extracted": {
+    "drug_name": null,
+    "generic_name": null,
+    "strength": null,
+    "form": null,
+    "route": null,
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": null,
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-068-unreadable",
+   "kind": "unreadable",
+   "variant": "tiny16",
+   "expected": "unreadable",
+   "result": "unreadable",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": false,
+   "reason": "model_illegible",
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3546,
+   "field_score": {},
+   "extracted": {
+    "drug_name": null,
+    "generic_name": null,
+    "strength": null,
+    "form": null,
+    "route": null,
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": null,
+    "expiry_text": null
+   }
+  },
+  {
+   "id": "ml-069-unreadable",
+   "kind": "unreadable",
+   "variant": "notlabel",
+   "expected": "unreadable",
+   "result": "unreadable",
+   "fields_mismatched": [],
+   "false_match": false,
+   "unsafe_match": false,
+   "legible": false,
+   "reason": "model_illegible",
+   "model": "claude-opus-5-5",
+   "fallbacks": [],
+   "latency_ms": 3699,
+   "field_score": {},
+   "extracted": {
+    "drug_name": null,
+    "generic_name": null,
+    "strength": null,
+    "form": null,
+    "route": null,
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": null,
+    "expiry_text": null
+   }
+  }
+ ]
+}

@@ -6,7 +6,7 @@
 # Copyright (C) AgenticMRS contributors.
 # ui-tester VERIFY30 runner: one Playwright step at a time, each under the frontend lock, log per step.
 # usage: [NOLOCK=1] tests/e2e/tools/verify29_run.sh <step> [<step> ...]   (NOLOCK=1: parallel lane, no flock)
-#   steps: sup390 sup360 banner390 banner360 admit390 admit360 cosign390 cosign360 ack390 ack360 matrix390 matrix360 gates writes390 writes360 up80 up443 nav80 nav443 tap cls loadorder journey
+#   steps: f2390 f2360 (two-context BUG-0311 re-test) supF390 supF360 (@v30sup, set V30_ONLY) sup390 sup360 banner390 banner360 admit390 admit360 cosign390 cosign360 ack390 ack360 matrix390 matrix360 gates writes390 writes360 up80 up443 nav80 nav443 tap cls loadorder journey
 set -u
 R="$(cd "$(dirname "$0")/../../.." && pwd)"
 RUN=${E2E_RUN:-ut-verify30}
@@ -32,6 +32,10 @@ for s in "$@"; do
   case $s in
     sup390) pw $s X=1 -- specs/verify30-supervisor.spec.ts --project=phone-390x844-light ;;
     sup360) pw $s V30_VP=360x800 V30_THEME=dark -- specs/verify30-supervisor.spec.ts --project=phone-360x800-dark ;;
+    f2390) pw $s X=1 -- specs/verify30-supervisor.spec.ts --project=phone-390x844-light --grep @v30f2 ;;
+    f2360) pw $s V30_VP=360x800 V30_THEME=dark -- specs/verify30-supervisor.spec.ts --project=phone-360x800-dark --grep @v30f2 ;;
+    supF390) pw $s X=1 -- specs/verify30-supervisor.spec.ts --project=phone-390x844-light --grep @v30sup ;;
+    supF360) pw $s V30_VP=360x800 V30_THEME=dark -- specs/verify30-supervisor.spec.ts --project=phone-360x800-dark --grep @v30sup ;;
     axe360) pw $s V21_VP=360x800 V21_THEME=dark -- specs/persona-matrix.spec.ts --project=phone-360x800-dark --grep @axe ;;
     supset) pw $s V30_SUP=doctor -- specs/verify30-supervisor.spec.ts --project=phone-390x844-light --grep @v30setsup ;;
     supclear) pw $s V30_SUP=clear -- specs/verify30-supervisor.spec.ts --project=phone-390x844-light --grep @v30setsup ;;

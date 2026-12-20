@@ -1,0 +1,609 @@
+{
+  "version": "0.1.0",
+  "status": "draft",
+  "description": "TASK-0074 / TASK-0075, ADR 0018: rules for recording medicine doses (MAR) that the episodes module enforces on every save of an encounter of type 'Medication administration' and uses to build the due list (GET /agenticmrs/mar). kb-sync writes this file (minus description and sources, plus the active classes of allergy-cross-reactivity.json as 'allergy_classes') into the global property agenticmrsepisodes.mar.config (sync/generated/globalproperties/agenticmrs-mar.xml). The server never hard-codes these values: without the setting, dose saves are refused as 'not configured'. Timing follows CMS (owner decision 2026-12-19). Words are lower-case and matched as whole words / phrases against the drug name and the drug concept's name. Route and drug values are concept uuids (CIEL code padded with A). second_check.mode: off | ai_label (default: a label photo check, required for high-alert doses before Given, optional otherwise) | optional (a second clinician may be recorded) | required_for_high_alert (a second clinician is required for high-alert doses). label_check.spelling_variants maps British / INN spellings to one form before names are compared (true synonyms only). Every value needs clinical sign-off (status: approved, approved_by, approved_on).",
+  "sources": [
+    "CMS S&C 12-05-Hospital (18 Nov 2011), Revised Hospital Guidance for Interpretive Guidelines on the Timing of Medication Administration, State Operations Manual Appendix A, 42 CFR 482.23(c), tag A-0405: time-critical scheduled medicines within 30 min before or after the scheduled time; non-time-critical medicines prescribed more often than daily but no more often than every 4 h within 1 h; daily, weekly or monthly within 2 h; first / loading, one-time / STAT, PRN and procedure-timed doses are outside these windows: https://www.cms.gov/Medicare/Provider-Enrollment-and-Certification/SurveyCertificationGenInfo/Downloads/SCLetter12_05.pdf (verify URL)",
+    "ISMP Acute Care Guidelines for Timely Administration of Scheduled Medications (2011): time-critical examples (medicines given more often than every 4 h, anticoagulants, insulin, anticonvulsants, immunosuppressants, Parkinson's disease medicines, scheduled antimicrobials, medicines timed to meals); each hospital keeps its own list: https://www.ismp.org/tools/guidelines/acutecare/tasm.pdf (verify URL)",
+    "ISMP List of High-Alert Medications in Acute Care Settings (2018, verify edition): https://www.ismp.org/recommendations/high-alert-medications-acute-list",
+    "ISMP, Independent Double Checks: Worth the Effort if Used Judiciously and Properly (2019): https://www.ismp.org/resources/independent-double-checks-worth-effort-if-used-judiciously-and-properly ; owner decision 2026-12-19: mandatory second-nurse checks are being phased out (a paediatric ICU analysis cited by Patient Safety Solutions found more documentation time without fewer administration errors; facilities rely on barcode medication administration instead), so the default is the AI label check (TASK-0075) and a second clinician is configurable",
+    "Poon EG et al. Effect of bar-code technology on the safety of medication administration. N Engl J Med 2010;362:1698-1707: https://www.nejm.org/doi/full/10.1056/NEJMsa0907115 (label / barcode check as the second check)",
+    "ISMP Targeted Medication Safety Best Practices for Hospitals (weight in kg, measured; verify edition): https://www.ismp.org/guidelines/best-practices-hospitals ; paediatric weight age limits: AgenticMRS DEFERRED 2026-12-15 (30 days; 7 days under 1 year)",
+    "ISMP List of Confused Drug Names (look-alike / sound-alike pairs, e.g. hydroxyzine / hydralazine): https://www.ismp.org/recommendations/confused-drug-names-list",
+    "Order frequencies and routes: the server's order_frequency rows and the drug routes set (order.drugRoutesConceptUuid, CIEL 160242 Intravenous, 162824 Intraosseous), read-only 2026-12-19"
+  ],
+  "timezone": "Asia/Kolkata",
+  "windows_minutes": {
+    "time_critical": 30,
+    "more_often_than_q4h": 30,
+    "more_than_daily": 60,
+    "daily_or_less": 120,
+    "stat": 30
+  },
+  "due_soon_minutes": 60,
+  "late_entry_max_hours": 24,
+  "recorded_late_minutes": 60,
+  "future_skew_minutes": 2,
+  "undo_minutes": 10,
+  "own_correction_hours": 24,
+  "frequency_map": {
+    "once daily": "OD",
+    "twice daily": "BD",
+    "every twelve hours": "q12h",
+    "thrice daily": "TDS",
+    "every eight hours": "q8h",
+    "four times daily": "QID",
+    "every six hours": "q6h",
+    "every four hours": "q4h",
+    "every three hours": "q3h",
+    "every two hours": "q2h",
+    "every hour": "q1h",
+    "once daily at bedtime": "HS",
+    "once": "ONCE",
+    "immediately": "STAT",
+    "stat": "STAT"
+  },
+  "frequency_per_day_fallback": {
+    "1": "OD",
+    "2": "BD",
+    "3": "TDS",
+    "4": "QID",
+    "6": "q4h",
+    "8": "q3h",
+    "12": "q2h",
+    "24": "q1h"
+  },
+  "one_time_keys": [
+    "STAT",
+    "ONCE"
+  ],
+  "standard_times": {
+    "OD": [
+      "08:00"
+    ],
+    "HS": [
+      "22:00"
+    ],
+    "BD": [
+      "08:00",
+      "20:00"
+    ],
+    "q12h": [
+      "08:00",
+      "20:00"
+    ],
+    "TDS": [
+      "08:00",
+      "14:00",
+      "20:00"
+    ],
+    "q8h": [
+      "06:00",
+      "14:00",
+      "22:00"
+    ],
+    "QID": [
+      "06:00",
+      "12:00",
+      "18:00",
+      "22:00"
+    ],
+    "q6h": [
+      "00:00",
+      "06:00",
+      "12:00",
+      "18:00"
+    ],
+    "q4h": [
+      "02:00",
+      "06:00",
+      "10:00",
+      "14:00",
+      "18:00",
+      "22:00"
+    ],
+    "q3h": [
+      "00:00",
+      "03:00",
+      "06:00",
+      "09:00",
+      "12:00",
+      "15:00",
+      "18:00",
+      "21:00"
+    ],
+    "q2h": [
+      "00:00",
+      "02:00",
+      "04:00",
+      "06:00",
+      "08:00",
+      "10:00",
+      "12:00",
+      "14:00",
+      "16:00",
+      "18:00",
+      "20:00",
+      "22:00"
+    ],
+    "q1h": [
+      "00:00",
+      "01:00",
+      "02:00",
+      "03:00",
+      "04:00",
+      "05:00",
+      "06:00",
+      "07:00",
+      "08:00",
+      "09:00",
+      "10:00",
+      "11:00",
+      "12:00",
+      "13:00",
+      "14:00",
+      "15:00",
+      "16:00",
+      "17:00",
+      "18:00",
+      "19:00",
+      "20:00",
+      "21:00",
+      "22:00",
+      "23:00"
+    ]
+  },
+  "less_than_daily_time": "08:00",
+  "routes": {
+    "intravenous": [
+      "160242AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "162824AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    ]
+  },
+  "time_critical": {
+    "more_often_than_hours": 4,
+    "drug_concepts": [],
+    "classes": [
+      {
+        "name": "insulin",
+        "words": [
+          "insulin"
+        ]
+      },
+      {
+        "name": "anticoagulants",
+        "words": [
+          "heparin",
+          "enoxaparin",
+          "dalteparin",
+          "fondaparinux",
+          "warfarin",
+          "acenocoumarol",
+          "apixaban",
+          "rivaroxaban",
+          "dabigatran"
+        ]
+      },
+      {
+        "name": "anticonvulsants",
+        "words": [
+          "phenytoin",
+          "levetiracetam",
+          "valproate",
+          "sodium valproate",
+          "carbamazepine",
+          "phenobarbital",
+          "lacosamide"
+        ]
+      },
+      {
+        "name": "immunosuppressants",
+        "words": [
+          "tacrolimus",
+          "cyclosporine",
+          "ciclosporin",
+          "mycophenolate",
+          "sirolimus"
+        ]
+      },
+      {
+        "name": "parkinson's disease medicines",
+        "words": [
+          "levodopa",
+          "carbidopa",
+          "pramipexole",
+          "ropinirole"
+        ]
+      },
+      {
+        "name": "myasthenia gravis",
+        "words": [
+          "pyridostigmine"
+        ]
+      },
+      {
+        "name": "antimicrobials (IV)",
+        "words": [
+          "ceftriaxone",
+          "cefazolin",
+          "piperacillin",
+          "meropenem",
+          "vancomycin",
+          "amikacin",
+          "gentamicin",
+          "ampicillin",
+          "metronidazole",
+          "acyclovir",
+          "aciclovir"
+        ],
+        "routes": [
+          "intravenous"
+        ]
+      }
+    ]
+  },
+  "high_alert": {
+    "drug_concepts": [],
+    "classes": [
+      {
+        "name": "insulin",
+        "words": [
+          "insulin"
+        ]
+      },
+      {
+        "name": "opioids",
+        "words": [
+          "morphine",
+          "fentanyl",
+          "oxycodone",
+          "hydromorphone",
+          "pethidine",
+          "tramadol",
+          "buprenorphine",
+          "methadone",
+          "tapentadol"
+        ]
+      },
+      {
+        "name": "anticoagulants",
+        "words": [
+          "heparin",
+          "enoxaparin",
+          "dalteparin",
+          "fondaparinux",
+          "warfarin",
+          "acenocoumarol",
+          "apixaban",
+          "rivaroxaban",
+          "dabigatran"
+        ]
+      },
+      {
+        "name": "potassium / phosphate concentrate (IV)",
+        "words": [
+          "potassium chloride",
+          "potassium phosphate",
+          "sodium phosphate"
+        ],
+        "routes": [
+          "intravenous"
+        ]
+      },
+      {
+        "name": "magnesium sulfate (IV)",
+        "words": [
+          "magnesium sulfate",
+          "magnesium sulphate"
+        ],
+        "routes": [
+          "intravenous"
+        ]
+      },
+      {
+        "name": "neuromuscular blockers",
+        "words": [
+          "vecuronium",
+          "rocuronium",
+          "atracurium",
+          "succinylcholine",
+          "suxamethonium"
+        ]
+      },
+      {
+        "name": "moderate sedation (IV)",
+        "words": [
+          "midazolam",
+          "propofol",
+          "ketamine",
+          "dexmedetomidine"
+        ],
+        "routes": [
+          "intravenous"
+        ]
+      },
+      {
+        "name": "adrenergic agonists and inotropes (IV)",
+        "words": [
+          "adrenaline",
+          "epinephrine",
+          "noradrenaline",
+          "norepinephrine",
+          "dopamine",
+          "dobutamine",
+          "milrinone"
+        ],
+        "routes": [
+          "intravenous"
+        ]
+      },
+      {
+        "name": "chemotherapy",
+        "words": [
+          "methotrexate",
+          "cyclophosphamide",
+          "vincristine",
+          "cisplatin",
+          "carboplatin",
+          "doxorubicin",
+          "fluorouracil",
+          "paclitaxel"
+        ]
+      },
+      {
+        "name": "sulfonylureas (oral)",
+        "words": [
+          "glibenclamide",
+          "glyburide",
+          "glipizide",
+          "glimepiride",
+          "gliclazide"
+        ]
+      },
+      {
+        "name": "digoxin (IV)",
+        "words": [
+          "digoxin"
+        ],
+        "routes": [
+          "intravenous"
+        ]
+      },
+      {
+        "name": "oxytocin (IV)",
+        "words": [
+          "oxytocin"
+        ],
+        "routes": [
+          "intravenous"
+        ]
+      }
+    ]
+  },
+  "paediatric": {
+    "age_years_below": 18,
+    "weight_concept": "5089AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "weight_max_age_days": {
+      "under_1_year": 7,
+      "default": 30
+    }
+  },
+  "second_check": {
+    "mode": "ai_label",
+    "modes": [
+      "off",
+      "ai_label",
+      "optional",
+      "required_for_high_alert"
+    ]
+  },
+  "label_check": {
+    "extracted_max_chars": 1000,
+    "field_max_chars": 120,
+    "filler_words": [
+      "tablet",
+      "tablets",
+      "tab",
+      "tabs",
+      "capsule",
+      "capsules",
+      "cap",
+      "caps",
+      "injection",
+      "inj",
+      "syrup",
+      "suspension",
+      "solution",
+      "oral",
+      "drops",
+      "cream",
+      "ointment",
+      "gel",
+      "for",
+      "and",
+      "with",
+      "ip",
+      "bp",
+      "usp",
+      "film",
+      "coated",
+      "sr",
+      "er",
+      "xr",
+      "cr",
+      "mr",
+      "co",
+      "creme",
+      "sirop",
+      "of",
+      "the",
+      "vial",
+      "ampoule",
+      "amp",
+      "bottle",
+      "strip",
+      "each",
+      "contains",
+      "ml",
+      "human",
+      "rdna",
+      "origin",
+      "recombinant"
+    ],
+    "salt_words": [
+      "hydrochloride",
+      "hcl",
+      "sodium",
+      "potassium",
+      "calcium",
+      "magnesium",
+      "sulfate",
+      "sulphate",
+      "phosphate",
+      "acetate",
+      "citrate",
+      "maleate",
+      "tartrate",
+      "succinate",
+      "besylate",
+      "besilate",
+      "mesylate",
+      "fumarate",
+      "bromide",
+      "chloride",
+      "hydrobromide",
+      "monohydrate",
+      "dihydrate",
+      "trihydrate"
+    ],
+    "spelling_variants": {
+      "sulphate": "sulfate",
+      "besilate": "besylate",
+      "amoxycillin": "amoxicillin",
+      "cephalexin": "cefalexin",
+      "ciclosporin": "cyclosporine",
+      "aciclovir": "acyclovir",
+      "frusemide": "furosemide",
+      "lignocaine": "lidocaine",
+      "adrenaline": "epinephrine",
+      "noradrenaline": "norepinephrine",
+      "salbutamol": "albuterol",
+      "glibenclamide": "glyburide",
+      "paracetamol": "acetaminophen",
+      "hcl": "hydrochloride",
+      "hci": "hydrochloride",
+      "hbr": "hydrobromide",
+      "mesilate": "mesylate",
+      "tosilate": "tosylate"
+    },
+    "form_groups": [
+      [
+        "tablet",
+        "tablets",
+        "tab",
+        "tabs",
+        "film coated tablet",
+        "dispersible tablet"
+      ],
+      [
+        "capsule",
+        "capsules",
+        "cap",
+        "caps"
+      ],
+      [
+        "injection",
+        "inj",
+        "injectable",
+        "solution for injection",
+        "vial",
+        "ampoule"
+      ],
+      [
+        "syrup",
+        "sirop",
+        "oral solution",
+        "oral suspension",
+        "suspension",
+        "elixir"
+      ],
+      [
+        "drops",
+        "eye drops",
+        "ear drops"
+      ],
+      [
+        "cream",
+        "creme",
+        "ointment",
+        "gel"
+      ],
+      [
+        "inhaler",
+        "inhalation",
+        "nebuliser solution",
+        "respules"
+      ],
+      [
+        "suppository",
+        "suppositories"
+      ],
+      [
+        "patch",
+        "transdermal patch"
+      ]
+    ],
+    "route_groups": [
+      [
+        "oral",
+        "po",
+        "by mouth",
+        "oral administration"
+      ],
+      [
+        "intravenous",
+        "iv",
+        "i.v.",
+        "intravenous administration"
+      ],
+      [
+        "intramuscular",
+        "im",
+        "i.m.",
+        "intramuscular administration"
+      ],
+      [
+        "subcutaneous",
+        "sc",
+        "subcut",
+        "s.c.",
+        "subcutaneous administration"
+      ],
+      [
+        "topical",
+        "external",
+        "for external use",
+        "transdermal",
+        "transdermal administration"
+      ],
+      [
+        "inhaled",
+        "inhalation",
+        "inhaled administration"
+      ],
+      [
+        "rectal",
+        "pr",
+        "rectal administration"
+      ],
+      [
+        "nasal",
+        "nasal administration"
+      ],
+      [
+        "sublingual",
+        "sl"
+      ]
+    ]
+  }
+}

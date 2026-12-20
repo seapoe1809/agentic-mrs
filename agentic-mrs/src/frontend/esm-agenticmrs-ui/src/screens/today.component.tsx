@@ -49,6 +49,8 @@ import { SafetyFlagsProvider } from '../resources/safety-flags.resource';
 import { useListScope } from '../resources/scope';
 import { useCosignFeature } from '../components/cosign.component';
 import { CosignTiles } from './cosign-lists.component';
+import { useConsultFeature } from '../components/consult.component';
+import { ConsultTiles } from './consult-lists.component';
 import { formatWait } from '../utils/format';
 
 type Filter = 'all' | TodayStatus;
@@ -382,6 +384,7 @@ export default function TodayScreen() {
   const checkIn = useCheckIn();
   const online = useOnline();
   const cosign = useCosignFeature();
+  const consults = useConsultFeature();
   const uuids = [
     ...(visits.data ?? []).map((v) => v.patient.uuid),
     ...(queue.data ?? []).map((q) => q.patient.uuid),
@@ -408,7 +411,13 @@ export default function TodayScreen() {
       criticalSource={critical.source}
       statusNames={config.queueStatus}
       scopeChips={<ScopeChips scope={scope.scope} onChange={scope.setScope} canScope={scope.canScope} locationName={sessionLoc?.display} />}
-      cosignTiles={<CosignTiles feature={cosign} />}
+      cosignTiles={
+        <>
+          <CosignTiles feature={cosign} />
+          {/* TASK-0072: Consults for me / My consult requests (nothing until the consult module answers) */}
+          <ConsultTiles feature={consults} />
+        </>
+      }
     />
     </SafetyFlagsProvider>
   );

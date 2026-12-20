@@ -116,15 +116,27 @@
   }
   # TASK-0023 charting: dictation audio (16 kHz mono WAV, <= 120 s = 3.84 MB; ai-gateway features.transcribe.max_bytes)
   # and chart-assist (chart facts, ai-gateway caps at 64 KB) need a bigger body and longer model time than the assistant.
+  # SEC-1545 (fixed 2026-12-20, TASK-0073 deploy): client_body_buffer_size = client_max_body_size, so nginx keeps the
+  # dictation audio (PHI) in memory and never spools it to client_body_temp on disk (same as med-label below).
   location = /openmrs/agenticmrs-ai/v1/transcribe {
     proxy_pass http://host.docker.internal:${AI_GATEWAY_PORT}/v1/transcribe;
     proxy_read_timeout 75s;
     client_max_body_size 4m;
+    client_body_buffer_size 4m;
   }
   location = /openmrs/agenticmrs-ai/v1/chart-assist {
     proxy_pass http://host.docker.internal:${AI_GATEWAY_PORT}/v1/chart-assist;
     proxy_read_timeout 75s;
     client_max_body_size 64k;
+  }
+  # TASK-0075 AI label check: one label photo (ai-gateway features.med_label.max_bytes 1 MB raw image/jpeg|png, or JSON
+  # base64 ~1.37 MB). client_body_buffer_size = the max body, so nginx keeps the photo (PHI) in memory and never spools
+  # it to client_body_temp on disk (retention none, SEC-1542). Read timeout covers cloud 45 s + local fallback 40 s.
+  location = /openmrs/agenticmrs-ai/v1/med-label {
+    proxy_pass http://host.docker.internal:${AI_GATEWAY_PORT}/v1/med-label;
+    proxy_read_timeout 100s;
+    client_max_body_size 1400k;
+    client_body_buffer_size 1400k;
   }
   # Dev Nostr relay (TASK-0021): websocket (and NIP-11 info document) at /relay -> relay:8080/.
   # Resolved per request through the docker resolver, so the gateway still starts when the relay is down (502).
@@ -151,7 +163,7 @@
     proxy_read_timeout 300s;
     proxy_pass $backend;
   }
-  # SEC[P2|LOGGING|SEC-1421]: every REST error through location /openmrs returns a full Java stack trace in error.detail (GP webservices.rest.enableStackTraceDetails = true, read live 2026-12-19), also to unauthenticated callers (anonymous GET /user: "User is not logged in" body with AuthorizationAdvice frames) and on the attachments 400 (BUG-0211); leaks class / module / version layout and any value an exception message embeds (CWE-209) — production: set the GP to false via Initializer globalproperties and return generic error bodies (owner: setup)
+  # SEC[P2|LOGGING|SEC-1421]: stack traces fixed 2026-12-19 (docker/initializer/globalproperties: webservices.rest.enableStackTraceDetails = false, error.detail now ""); residual: REST error bodies through location /openmrs still carry error.code = top stack frame "class:line" (e.g. org.openmrs.aop.AuthorizationAdvice:185, also to anonymous callers) and the raw exception message, which leaks class / module layout and any value the message embeds (CWE-209) — production: generic error bodies (strip code / rawMessage for non-agenticmrs codes, or a gateway/filter rewrite); severity review by security (P3 proposed) (owner: setup)
   # ── end AgenticMRS ──────────────────────────────────────────────────────────────────────────────
 
   location /openmrs {

@@ -1031,6 +1031,97 @@
    "evidence": [
     "TASK-0071 SupervisorService.searchCandidates @Authorized(Add Orders); getMySupervisor / setMySupervisor @Authorized (sign-in only, own user property agenticmrs.defaultSupervisor). Episodes module 1.5.0, built 2026-12-19, not deployed (1.4.1 answers 404: the phone hides it)."
    ]
+  },
+  "CONSULT_REQUEST": {
+   "calls": [
+    "POST /agenticmrs/consult {uuid, patient, visit?, service | consultant, question, urgency?, context?}",
+    "POST /agenticmrs/consult/{uuid}/withdraw {reason?}"
+   ],
+   "requires": [
+    [
+     "AgenticMRS: Request Consults"
+    ]
+   ],
+   "evidence": [
+    "ConsultService.request / withdraw @Authorized(Request Consults); the provider record is checked in ConsultServiceImpl. TASK-0072 ConsultService, episodes 1.6.1 DEPLOYED 2026-12-19 (setup re-checked with javap on the deployed api jar, roles v9: request / withdraw = Request Consults; accept / decline / answer = Respond To Consults; close = either (requester or assignee, listed under CONSULT_RESPOND = stricter); every read = either)."
+   ]
+  },
+  "CONSULT_RESPOND": {
+   "calls": [
+    "POST /agenticmrs/consult/{uuid}/accept {}",
+    "POST /agenticmrs/consult/{uuid}/decline {reason}",
+    "POST /agenticmrs/consult/{uuid}/answer {encounter, close}",
+    "POST /agenticmrs/consult/{uuid}/close {}"
+   ],
+   "includes": [
+    "ENCOUNTER_CREATE"
+   ],
+   "requires": [
+    [
+     "AgenticMRS: Respond To Consults"
+    ]
+   ],
+   "evidence": [
+    "ConsultService.accept / decline / answer @Authorized(Respond To Consults); the answer links a note saved first through POST /encounter (ENCOUNTER_CREATE, the visit-note path; ADR 0017). TASK-0072 ConsultService, episodes 1.6.1 DEPLOYED 2026-12-19 (setup re-checked with javap on the deployed api jar, roles v9: request / withdraw = Request Consults; accept / decline / answer = Respond To Consults; close = either (requester or assignee, listed under CONSULT_RESPOND = stricter); every read = either)."
+   ]
+  },
+  "CONSULT_READ": {
+   "calls": [
+    "GET /agenticmrs/consult?assignee=me | ?requester=me | ?patient=<uuid>",
+    "GET /agenticmrs/consult/{uuid}",
+    "GET /agenticmrs/consult/services",
+    "GET /agenticmrs/consult/consultants?q="
+   ],
+   "requires": [
+    [
+     "AgenticMRS: Request Consults",
+     "AgenticMRS: Respond To Consults"
+    ]
+   ],
+   "evidence": [
+    "ConsultService reads @Authorized({Request Consults, Respond To Consults}) = either. TASK-0072 ConsultService, episodes 1.6.1 DEPLOYED 2026-12-19 (setup re-checked with javap on the deployed api jar, roles v9: request / withdraw = Request Consults; accept / decline / answer = Respond To Consults; close = either (requester or assignee, listed under CONSULT_RESPOND = stricter); every read = either)."
+   ]
+  },
+  "ORDER_COMPLETE": {
+   "calls": [
+    "POST /agenticmrs/order/{uuid}/complete {uuid?: client v4 uuid, comment?} (Mark done; idempotent by client uuid)",
+    "POST /agenticmrs/order/{uuid}/undo-complete {event?} (Undo: restores the exact earlier status + comment, null included)",
+    "GET /agenticmrs/order/{uuid}/completion (latest step: Done by / canUndo; the phone's availability probe)"
+   ],
+   "requires": [
+    [
+     "Edit Orders"
+    ],
+    [
+     "Get Orders"
+    ]
+   ],
+   "evidence": [
+    "BUG-0330 (episodes 1.7.1+; the 1.7.2 deploy of 2026-12-20 was ROLLED BACK, live = 1.6.1 + phone bundle 5f7823de0670 still on the stock POST /order/{uuid}/fulfillerdetails path, same privileges): OrderCompletionController / OrderCompletionServiceImpl require Edit Orders + Get Orders (GET /completion: Get Orders); non-drug orders only (400 agenticmrs.orderComplete.drugOrder); Undo by the user who marked it done within 24 h, anyone else or later needs AgenticMRS: Undo Any Order Completion (admin only, roles v11). Every step writes agenticmrs_order_completion_event. The stock POST /order/{uuid}/fulfillerdetails path is no longer used by the phone (SEC-1521 residual: still open to Edit Orders holders, writes no event)."
+   ]
+  },
+  "MAR_ADMINISTER": {
+   "calls": [
+    "POST /encounter (type Medication administration, one obs group per dose, client uuid) through the MAR guard",
+    "GET /agenticmrs/mar?patient= (the due list the sheet opens from)"
+   ],
+   "includes": [
+    "ENCOUNTER_CREATE"
+   ],
+   "requires": [
+    [
+     "AgenticMRS: Administer Medications"
+    ],
+    [
+     "Get Orders"
+    ],
+    [
+     "Get Allergies"
+    ]
+   ],
+   "evidence": [
+    "TASK-0074 (episodes 1.7.x): MarServiceImpl.checkSave hasPrivilege(PRIV_ADMINISTER) on every new dose encounter (APIAuthenticationException otherwise); the privilege is also the encounter type's edit privilege (Initializer encountertypes). MarController due list: Get Orders + Get Observations. The confirm sheet's allergy soft stop reads AllergyIntolerance (Get Allergies). Undo / Entered in error (DELETE /encounter) is a separate sub-action gated on the phone by ENCOUNTER_VOID + Administer (own, 24 h) or Correct Medication Administration (mar.resource.ts marCorrectAllowed), not by this button."
+   ]
   }
  },
  "buttons": {
@@ -1267,6 +1358,18 @@
   ],
   "supervisor.select": [
    "SUPERVISOR_SELECT"
+  ],
+  "consult.request": [
+   "CONSULT_REQUEST"
+  ],
+  "consult.respond": [
+   "CONSULT_RESPOND"
+  ],
+  "order.complete": [
+   "ORDER_COMPLETE"
+  ],
+  "medicine.administer": [
+   "MAR_ADMINISTER"
   ]
  },
  "known_gaps": {

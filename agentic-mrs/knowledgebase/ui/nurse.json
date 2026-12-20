@@ -80,14 +80,13 @@
     "order.submitForCosign": 1,
     "order.cosign": 0,
     "nav.cosignInbox": 0,
-    "supervisor.select": 0
-  },
-  "proposed_show": {
-    "order.complete": 1,
-    "medicine.administer": 1,
+    "supervisor.select": 0,
     "consult.request": 0,
-    "consult.respond": 0
+    "consult.respond": 0,
+    "order.complete": 1,
+    "medicine.administer": 1
   },
+  "proposed_show": {},
   "order_policy": {
     "sign": "cosign",
     "order_types": [
@@ -127,9 +126,11 @@
       "Add Relationships",
       "Add Visits",
       "AgenticMRS: Acknowledge Orders",
+      "AgenticMRS: Administer Medications",
       "AgenticMRS: Submit Orders For Cosign",
       "Create Attachments",
       "Edit Allergies",
+      "Edit Orders",
       "Edit Visits",
       "Get Orders",
       "Manage Appointments",
@@ -153,11 +154,7 @@
         ]
       ]
     },
-    "for_proposed_buttons": [
-      "Add Encounters",
-      "Add Observations",
-      "Edit Orders"
-    ],
+    "for_proposed_buttons": [],
     "baseline_read": [
       "Get Patients",
       "Get People",

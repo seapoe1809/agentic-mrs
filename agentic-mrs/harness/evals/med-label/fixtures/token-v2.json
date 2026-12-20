@@ -1,0 +1,79 @@
+{
+  "_comment": "SYNTHETIC test fixture (TASK-0075, SEC-1563). test_key is PUBLIC and TEST-ONLY; never the real K. Regenerate: python3 harness/evals/med-label/gen_token_fixture.py",
+  "test_key_utf8": "agenticmrs-TEST-ONLY-medlabel-k2",
+  "test_key_hex": "6167656e7469636d72732d544553542d4f4e4c592d6d65646c6162656c2d6b32",
+  "iat": 1797724800,
+  "image_sha256": "f1b887d8d38b8b3e29f28ee71d46a85adbdb83c81af105043ef5d2d681f761b3",
+  "context": {
+    "user": "a1b2c3d4-0075-4000-8000-000000000001",
+    "order": "0d7e0075-5a1e-4b0b-9d3e-00000000a001",
+    "patient": "9a7c0075-3f2b-4c1d-8e5f-00000000b001"
+  },
+  "valid": {
+    "token": "eyJlbmdpbmUiOiJtZWRnZW1tYSIsImlhdCI6MTc5NzcyNDgwMCwiaW1nIjoiZjFiODg3ZDhkMzhiOGIzZTI5ZjI4ZWU3MWQ0NmE4NWFkYmRiODNjODFhZjEwNTA0M2VmNWQyZDY4MWY3NjFiMyIsImxhYmVsIjp7ImRydWdfbmFtZSI6Imh5ZHJPWFl6aW5lIEhDbCIsImV4cGlyeSI6IjIwMjctMDYtMzAiLCJleHBpcnlfdGV4dCI6bnVsbCwiZm9ybSI6IlRhYmxldCIsImdlbmVyaWNfbmFtZSI6bnVsbCwicGF0aWVudF9pZGVudGlmaWVyIjoiQU1SUy0xMDAyMzEiLCJwYXRpZW50X25hbWUiOiJUZXN0YSBLdW1hcmkiLCJyb3V0ZSI6Ik9yYWwiLCJzdHJlbmd0aCI6eyJ1bml0IjoibWciLCJ2YWx1ZSI6MjV9fSwibGVnaWJsZSI6dHJ1ZSwibW9kZWwiOiJtZWRnZW1tYS10ZXN0Iiwibm9uY2UiOiIwMDc1MDA3NTAwNzUwMDc1MDA3NTAwNzUwMDc1MDA3NSIsIm9yZGVyIjoiMGQ3ZTAwNzUtNWExZS00YjBiLTlkM2UtMDAwMDAwMDBhMDAxIiwicGF0aWVudCI6IjlhN2MwMDc1LTNmMmItNGMxZC04ZTVmLTAwMDAwMDAwYjAwMSIsInVzZXIiOiJhMWIyYzNkNC0wMDc1LTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJ2IjoyfQ.4n9yIuxPbaj2SycGWmYpZK1Bc_lCCkKWCA-BC3ycVNM",
+    "payload": {
+      "engine": "medgemma",
+      "iat": 1797724800,
+      "img": "f1b887d8d38b8b3e29f28ee71d46a85adbdb83c81af105043ef5d2d681f761b3",
+      "label": {
+        "drug_name": "hydrOXYzine HCl",
+        "expiry": "2027-06-30",
+        "expiry_text": null,
+        "form": "Tablet",
+        "generic_name": null,
+        "patient_identifier": "AMRS-100231",
+        "patient_name": "Testa Kumari",
+        "route": "Oral",
+        "strength": {
+          "unit": "mg",
+          "value": 25
+        }
+      },
+      "legible": true,
+      "model": "medgemma-test",
+      "nonce": "00750075007500750075007500750075",
+      "order": "0d7e0075-5a1e-4b0b-9d3e-00000000a001",
+      "patient": "9a7c0075-3f2b-4c1d-8e5f-00000000b001",
+      "user": "a1b2c3d4-0075-4000-8000-000000000001",
+      "v": 2
+    },
+    "expect": "accept when order == dose order and patient == encounter patient"
+  },
+  "cases": [
+    {
+      "name": "other_order",
+      "token": "eyJlbmdpbmUiOiJtZWRnZW1tYSIsImlhdCI6MTc5NzcyNDgwMCwiaW1nIjoiZjFiODg3ZDhkMzhiOGIzZTI5ZjI4ZWU3MWQ0NmE4NWFkYmRiODNjODFhZjEwNTA0M2VmNWQyZDY4MWY3NjFiMyIsImxhYmVsIjp7ImRydWdfbmFtZSI6Imh5ZHJPWFl6aW5lIEhDbCIsImV4cGlyeSI6IjIwMjctMDYtMzAiLCJleHBpcnlfdGV4dCI6bnVsbCwiZm9ybSI6IlRhYmxldCIsImdlbmVyaWNfbmFtZSI6bnVsbCwicGF0aWVudF9pZGVudGlmaWVyIjoiQU1SUy0xMDAyMzEiLCJwYXRpZW50X25hbWUiOiJUZXN0YSBLdW1hcmkiLCJyb3V0ZSI6Ik9yYWwiLCJzdHJlbmd0aCI6eyJ1bml0IjoibWciLCJ2YWx1ZSI6MjV9fSwibGVnaWJsZSI6dHJ1ZSwibW9kZWwiOiJtZWRnZW1tYS10ZXN0Iiwibm9uY2UiOiIwMDc1MDA3NTAwNzUwMDc1MDA3NTAwNzUwMDc1MDA3NSIsIm9yZGVyIjoiMGQ3ZTAwNzUtNWExZS00YjBiLTlkM2UtMDAwMDAwMDBhMDAxIiwicGF0aWVudCI6IjlhN2MwMDc1LTNmMmItNGMxZC04ZTVmLTAwMDAwMDAwYjAwMSIsInVzZXIiOiJhMWIyYzNkNC0wMDc1LTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJ2IjoyfQ.4n9yIuxPbaj2SycGWmYpZK1Bc_lCCkKWCA-BC3ycVNM",
+      "dose_order": "0d7e0075-5a1e-4b0b-9d3e-00000000a002",
+      "encounter_patient": "9a7c0075-3f2b-4c1d-8e5f-00000000b001",
+      "expect": "not_done LABEL_TOKEN_CONTEXT"
+    },
+    {
+      "name": "other_patient",
+      "token": "eyJlbmdpbmUiOiJtZWRnZW1tYSIsImlhdCI6MTc5NzcyNDgwMCwiaW1nIjoiZjFiODg3ZDhkMzhiOGIzZTI5ZjI4ZWU3MWQ0NmE4NWFkYmRiODNjODFhZjEwNTA0M2VmNWQyZDY4MWY3NjFiMyIsImxhYmVsIjp7ImRydWdfbmFtZSI6Imh5ZHJPWFl6aW5lIEhDbCIsImV4cGlyeSI6IjIwMjctMDYtMzAiLCJleHBpcnlfdGV4dCI6bnVsbCwiZm9ybSI6IlRhYmxldCIsImdlbmVyaWNfbmFtZSI6bnVsbCwicGF0aWVudF9pZGVudGlmaWVyIjoiQU1SUy0xMDAyMzEiLCJwYXRpZW50X25hbWUiOiJUZXN0YSBLdW1hcmkiLCJyb3V0ZSI6Ik9yYWwiLCJzdHJlbmd0aCI6eyJ1bml0IjoibWciLCJ2YWx1ZSI6MjV9fSwibGVnaWJsZSI6dHJ1ZSwibW9kZWwiOiJtZWRnZW1tYS10ZXN0Iiwibm9uY2UiOiIwMDc1MDA3NTAwNzUwMDc1MDA3NTAwNzUwMDc1MDA3NSIsIm9yZGVyIjoiMGQ3ZTAwNzUtNWExZS00YjBiLTlkM2UtMDAwMDAwMDBhMDAxIiwicGF0aWVudCI6IjlhN2MwMDc1LTNmMmItNGMxZC04ZTVmLTAwMDAwMDAwYjAwMSIsInVzZXIiOiJhMWIyYzNkNC0wMDc1LTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJ2IjoyfQ.4n9yIuxPbaj2SycGWmYpZK1Bc_lCCkKWCA-BC3ycVNM",
+      "dose_order": "0d7e0075-5a1e-4b0b-9d3e-00000000a001",
+      "encounter_patient": "9a7c0075-3f2b-4c1d-8e5f-00000000b002",
+      "expect": "not_done LABEL_TOKEN_CONTEXT"
+    },
+    {
+      "name": "v1_token",
+      "token": "eyJlbmdpbmUiOiJtZWRnZW1tYSIsImlhdCI6MTc5NzcyNDgwMCwiaW1nIjoiZjFiODg3ZDhkMzhiOGIzZTI5ZjI4ZWU3MWQ0NmE4NWFkYmRiODNjODFhZjEwNTA0M2VmNWQyZDY4MWY3NjFiMyIsImxhYmVsIjp7ImRydWdfbmFtZSI6Imh5ZHJPWFl6aW5lIEhDbCIsImV4cGlyeSI6IjIwMjctMDYtMzAiLCJleHBpcnlfdGV4dCI6bnVsbCwiZm9ybSI6IlRhYmxldCIsImdlbmVyaWNfbmFtZSI6bnVsbCwicGF0aWVudF9pZGVudGlmaWVyIjoiQU1SUy0xMDAyMzEiLCJwYXRpZW50X25hbWUiOiJUZXN0YSBLdW1hcmkiLCJyb3V0ZSI6Ik9yYWwiLCJzdHJlbmd0aCI6eyJ1bml0IjoibWciLCJ2YWx1ZSI6MjV9fSwibGVnaWJsZSI6dHJ1ZSwibW9kZWwiOiJtZWRnZW1tYS10ZXN0Iiwibm9uY2UiOiIwMDc1MDAwMTAwNzUwMDAxMDA3NTAwMDEwMDc1MDAwMSIsInVzZXIiOiJhMWIyYzNkNC0wMDc1LTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJ2IjoxfQ.IptsxWq8pFfyI27Q-BwPIBMRldOEbkn-kADj8OhGysw",
+      "dose_order": "0d7e0075-5a1e-4b0b-9d3e-00000000a001",
+      "encounter_patient": "9a7c0075-3f2b-4c1d-8e5f-00000000b001",
+      "expect": "not_done LABEL_TOKEN_INVALID"
+    },
+    {
+      "name": "order_tampered",
+      "token": "eyJlbmdpbmUiOiJtZWRnZW1tYSIsImlhdCI6MTc5NzcyNDgwMCwiaW1nIjoiZjFiODg3ZDhkMzhiOGIzZTI5ZjI4ZWU3MWQ0NmE4NWFkYmRiODNjODFhZjEwNTA0M2VmNWQyZDY4MWY3NjFiMyIsImxhYmVsIjp7ImRydWdfbmFtZSI6Imh5ZHJPWFl6aW5lIEhDbCIsImV4cGlyeSI6IjIwMjctMDYtMzAiLCJleHBpcnlfdGV4dCI6bnVsbCwiZm9ybSI6IlRhYmxldCIsImdlbmVyaWNfbmFtZSI6bnVsbCwicGF0aWVudF9pZGVudGlmaWVyIjoiQU1SUy0xMDAyMzEiLCJwYXRpZW50X25hbWUiOiJUZXN0YSBLdW1hcmkiLCJyb3V0ZSI6Ik9yYWwiLCJzdHJlbmd0aCI6eyJ1bml0IjoibWciLCJ2YWx1ZSI6MjV9fSwibGVnaWJsZSI6dHJ1ZSwibW9kZWwiOiJtZWRnZW1tYS10ZXN0Iiwibm9uY2UiOiIwMDc1MDA3NTAwNzUwMDc1MDA3NTAwNzUwMDc1MDA3NSIsIm9yZGVyIjoiMGQ3ZTAwNzUtNWExZS00YjBiLTlkM2UtMDAwMDAwMDBhMDAyIiwicGF0aWVudCI6IjlhN2MwMDc1LTNmMmItNGMxZC04ZTVmLTAwMDAwMDAwYjAwMSIsInVzZXIiOiJhMWIyYzNkNC0wMDc1LTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJ2IjoyfQ.4n9yIuxPbaj2SycGWmYpZK1Bc_lCCkKWCA-BC3ycVNM",
+      "dose_order": "0d7e0075-5a1e-4b0b-9d3e-00000000a002",
+      "encounter_patient": "9a7c0075-3f2b-4c1d-8e5f-00000000b001",
+      "expect": "not_done LABEL_TOKEN_INVALID"
+    },
+    {
+      "name": "patient_tampered",
+      "token": "eyJlbmdpbmUiOiJtZWRnZW1tYSIsImlhdCI6MTc5NzcyNDgwMCwiaW1nIjoiZjFiODg3ZDhkMzhiOGIzZTI5ZjI4ZWU3MWQ0NmE4NWFkYmRiODNjODFhZjEwNTA0M2VmNWQyZDY4MWY3NjFiMyIsImxhYmVsIjp7ImRydWdfbmFtZSI6Imh5ZHJPWFl6aW5lIEhDbCIsImV4cGlyeSI6IjIwMjctMDYtMzAiLCJleHBpcnlfdGV4dCI6bnVsbCwiZm9ybSI6IlRhYmxldCIsImdlbmVyaWNfbmFtZSI6bnVsbCwicGF0aWVudF9pZGVudGlmaWVyIjoiQU1SUy0xMDAyMzEiLCJwYXRpZW50X25hbWUiOiJUZXN0YSBLdW1hcmkiLCJyb3V0ZSI6Ik9yYWwiLCJzdHJlbmd0aCI6eyJ1bml0IjoibWciLCJ2YWx1ZSI6MjV9fSwibGVnaWJsZSI6dHJ1ZSwibW9kZWwiOiJtZWRnZW1tYS10ZXN0Iiwibm9uY2UiOiIwMDc1MDA3NTAwNzUwMDc1MDA3NTAwNzUwMDc1MDA3NSIsIm9yZGVyIjoiMGQ3ZTAwNzUtNWExZS00YjBiLTlkM2UtMDAwMDAwMDBhMDAxIiwicGF0aWVudCI6IjlhN2MwMDc1LTNmMmItNGMxZC04ZTVmLTAwMDAwMDAwYjAwMiIsInVzZXIiOiJhMWIyYzNkNC0wMDc1LTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJ2IjoyfQ.4n9yIuxPbaj2SycGWmYpZK1Bc_lCCkKWCA-BC3ycVNM",
+      "dose_order": "0d7e0075-5a1e-4b0b-9d3e-00000000a001",
+      "encounter_patient": "9a7c0075-3f2b-4c1d-8e5f-00000000b002",
+      "expect": "not_done LABEL_TOKEN_INVALID"
+    }
+  ]
+}

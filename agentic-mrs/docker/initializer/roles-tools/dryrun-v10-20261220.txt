@@ -1,0 +1,52 @@
+pending privileges not on the server yet: -
+login        roles after                              before after  buttons  result
+doctor       Organizational: Doctor                      102   102  47/47    OK
+   write paths held: 61/61
+   removed vs today: 0
+nurse        Organizational: Nurse                        88    89  30/30    OK
+   ROUTED (cosign, TASK-0070; no Add Orders): ['medicine.add', 'order.new'] end in Send for cosign; held: ['PENDING_ORDER_SUBMIT', 'PENDING_ORDER_READ']
+   APPROVED GRANT (over the --dump baseline): ['Edit Orders']
+   write paths held: 41/41
+   removed vs today: 0
+midlevel     Organizational: Mid-level Provider          102   102  48/48    OK
+   write paths held: 62/62
+   removed vs today: 0
+pharmacist   Organizational: Pharmacist                   78    78  21/21    OK
+   write paths held: 29/29
+   DISPLAY-ONLY ORDER_CREATE_TEST allowed by the server, hidden on the phone: SEC-1447: Add Orders is not order-type scoped; the phone limits New order to drug orders (order_types ["drug"]), a lab / test order save over REST is accepted
+   removed vs today: 0
+lab_tech     Organizational: Lab Technician               75    75   8/8     OK
+   write paths held: 12/12
+   removed vs today: 0
+clerk        Organizational: Registration Clerk           88    88  22/22    OK
+   write paths held: 33/33
+   removed vs today: 0
+super_admin  System Developer, Organizational: System Administrator    313   313  71/71    OK (superuser: System Developer holds every privilege)
+--- other persona-* test users, same roles as today (informational)
+   persona-physician      Organizational: Doctor                                   102 ->  102
+   persona-nurse          Organizational: Nurse                                     88 ->   89
+   persona-therapist      Application: Uses Patient Summary, Application: Writes Clinical Notes   77 ->   77
+   persona-frontdesk      Organizational: Registration Clerk                        88 ->   88
+   persona-cashier        Organizational: Registration Clerk                        88 ->   88
+   persona-labtech        Organizational: Lab Technician                            75 ->   75
+   persona-pharmacist     Organizational: Pharmacist                                78 ->   78
+   persona-clinicadmin    Organizational: System Administrator                     313 ->  313
+   persona-noaccess       -                                                          0 ->    0
+   test-clinician-a       Organizational: Doctor                                   102 ->  102
+   test-clinician-b       Organizational: Doctor                                   102 ->  102
+--- CSV roles reaching Privilege Level: High after apply
+   Application: Uses Patient Summary          no  effective 66
+   Application: Writes Clinical Notes         no  effective 13
+   Application: Records Allergies             no  effective 2
+   Application: Enters ADT Events             no  effective 8
+   Application: Enters Vitals                 no  effective 4
+   Application: Edits Existing Encounters     no  effective 4
+   Application: Registers Patients            no  effective 39
+   Organizational: Doctor                     no  effective 102
+   Organizational: Mid-level Provider         no  effective 102
+   Organizational: Nurse                      no  effective 89
+   Organizational: Pharmacist                 no  effective 78
+   Organizational: Lab Technician             no  effective 75
+   Organizational: Registration Clerk         no  effective 88
+   Organizational: System Administrator       High via Application: Configures Forms > Privilege Level: High > Application: Configures Metadata  effective 313
+RESULT OK

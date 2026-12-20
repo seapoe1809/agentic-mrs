@@ -39,6 +39,9 @@ import type { ButtonId } from './buttons';
 // reply is built through ObsService reads of the new obs (Get Observations; without it 400 "obs on class Encounter")
 const NEW_ENCOUNTER = ['Add Encounters', 'Add Observations', 'Get Visits', 'Get Concepts', 'Get Observations'];
 
+// MAR_ADMINISTER (TASK-0074): the dose encounter (ENCOUNTER_CREATE) + the MAR guard's privilege + the reads the sheet stands on
+const MAR_ADMINISTER = ['AgenticMRS: Administer Medications', 'Add Encounters', 'Add Observations', 'Get Visits', 'Get Concepts', 'Get Observations', 'Get Orders', 'Get Allergies'];
+
 // ORDER_CREATE: the order basket's new encounter (ENCOUNTER_CREATE) + saveOrder and the order-number seed (Add Orders:
 // Edit Orders is not enough for a NEW order), REST conversion Get Care Settings (a session without it gets a 400 that
 // wraps the privilege error, TASK-0064 smoke) + Get Providers (orderer)
@@ -81,6 +84,11 @@ const EPISODE_START = ['Add Patient Programs', 'Get Patients', 'Get Patient Prog
 // order encounter as the cosigner (EncounterService / OrderService), so the whole NEW_ORDER set is needed too.
 const COSIGN_SUBMIT = ['AgenticMRS: Submit Orders For Cosign'];
 const COSIGN_DECIDE = ['AgenticMRS: Cosign Orders', 'Add Orders', 'Add Encounters', 'Add Observations', 'Get Visits', 'Get Concepts', 'Get Observations', 'Get Care Settings', 'Get Providers'];
+
+// TASK-0072 (cycle 6, episodes module 1.6.0 ConsultService): request = "AgenticMRS: Request Consults"; respond = "AgenticMRS:
+// Respond To Consults" + the consult note (a visit note, NEW_ENCOUNTER)
+const CONSULT_REQUEST = ['AgenticMRS: Request Consults'];
+const CONSULT_RESPOND = ['AgenticMRS: Respond To Consults', 'Add Encounters', 'Add Observations', 'Get Visits', 'Get Concepts', 'Get Observations'];
 
 const DISPENSE_EDIT_ORDERS = ['Edit Medication Dispense', 'Get Medication Dispense', 'Get Orders', 'Edit Orders'];
 const DISPENSE_ADD_ORDERS = ['Edit Medication Dispense', 'Get Medication Dispense', 'Get Orders', 'Add Orders'];
@@ -204,6 +212,18 @@ export const BUTTON_PRIVILEGES: Partial<Record<ButtonId, ReadonlyArray<ReadonlyA
   // TASK-0071: GET /agenticmrs/supervisor/candidates needs Add Orders (SupervisorService.searchCandidates); GET / POST
   // /me/supervisor need only a sign-in
   'supervisor.select': [['Add Orders']],
+  // TASK-0072: POST /agenticmrs/consult (ConsultService @Authorized Request Consults; the provider record is checked in
+  // the service). Respond = POST .../{uuid}/accept | decline | answer | close (Respond To Consults); the answer is a note
+  // saved through POST /encounter first (NEW_ENCOUNTER), so a responder who cannot save the note sees no buttons
+  'consult.request': [CONSULT_REQUEST],
+  'consult.respond': [CONSULT_RESPOND],
+  // TASK-0073: POST /order/{uuid}/fulfillerdetails/ (OrderService.updateOrderFulfillerStatus @Authorized Edit Orders) and
+  // the look-before-resend GET /order/{uuid} (Get Orders). The nurse lacks Edit Orders until roles v10: hidden till then
+  'order.complete': [['Edit Orders', 'Get Orders']],
+  // TASK-0074: one dose = POST /encounter (type Medication administration, NEW_ENCOUNTER) through the MAR guard
+  // (MarServiceImpl: AgenticMRS: Administer Medications, also the type's edit privilege) + the due list it opens from
+  // (GET /agenticmrs/mar: Get Orders + Get Observations) + the allergy soft stop on the sheet (Get Allergies)
+  'medicine.administer': [MAR_ADMINISTER],
 };
 
 /** TASK-0070: the admin override (cosign or return anyone's pending order, not only those naming you). */
@@ -236,12 +256,19 @@ export function personAddAllowed(user: SessionUserLike | undefined | null): bool
  *   (roles v6 and older) still has it hidden on purpose, not by a load failure.
  * - BUG-0227 bills.pending (Today "To bill", Tasks bills): GET /billing/bill needs View Cashier Bills.
  * - BUG-0227 results.critical (Today "Critical results", Tasks list): GET /agenticmrs/criticalresult needs Get Observations.
+ * - TASK-0072 consults.read (Consults for me, My consult requests, the chart's Consults): Request or Respond To Consults.
+ * - TASK-0074 mar.read (chart Medicines › Due, dose history): GET /agenticmrs/mar?patient= needs Get Orders + Get
+ *   Observations; mar.ward (ward Medicines chip, Tasks "Medicines due") adds Get Patients (MarController).
  */
-export type ReadId = 'instructions.open' | 'bills.pending' | 'results.critical';
+export type ReadId = 'instructions.open' | 'bills.pending' | 'results.critical' | 'consults.read' | 'mar.read' | 'mar.ward';
 export const READ_PRIVILEGES: Record<ReadId, ReadonlyArray<ReadonlyArray<string>>> = {
   'instructions.open': [['Get Orders', 'Get Care Settings']],
   'bills.pending': [['View Cashier Bills']],
   'results.critical': [['Get Observations']],
+  // TASK-0072: GET /agenticmrs/consult* (lists, one consult, services, consultants): Request OR Respond To Consults
+  'consults.read': [['AgenticMRS: Request Consults'], ['AgenticMRS: Respond To Consults']],
+  'mar.read': [['Get Orders', 'Get Observations']],
+  'mar.ward': [['Get Orders', 'Get Observations', 'Get Patients']],
 };
 
 /** May this session make the read? Unknown privileges (signed out, no list, the jest mock) = yes: never hide on missing data. */

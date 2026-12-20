@@ -102,6 +102,8 @@ import {
 import { useShowButton } from '../shell/buttons';
 import { newOrderKindsFor, newOrderStartKind, orderEntry, usePersonaPolicy } from '../shell/persona-policy';
 import { canDecide, isMySubmission, useCosignFeature } from '../components/cosign.component';
+import { useConsultFeature } from '../components/consult.component';
+import { requestConsultPath } from '../screens/consult-lists.component';
 import { CosignerPicker } from '../components/cosigner-picker.component';
 import { type SupervisorFeature, useSupervisorFeature } from '../components/supervisor.component';
 import { SupervisorGate, useSupervisorBlockedText } from '../components/supervisor-picker.component';
@@ -262,6 +264,8 @@ export interface NewOrderViewProps {
   initialKind?: 'lab' | 'drug' | 'referral';
   /** TASK-0039 #17: saves the referral letter (visit note) — the "Save referral" tap. Absent = no Referral tab. */
   onSaveReferral?: (text: string) => Promise<void>;
+  /** TASK-0072: the Refer tab offers "Request a consult" (inside this clinic) when this is given. */
+  onRequestConsult?: () => void;
   /**
    * The ONE write: called only from the review card's primary tap, with every basket order (one encounter). TASK-0070:
    * in `send` mode that tap is Send for cosign and `extra` carries the chosen cosigner and the note.
@@ -401,6 +405,7 @@ export function NewOrderView({
   labDisplayNames,
   drafts: draftsProp,
   onSaveReferral: onSaveReferralProp,
+  onRequestConsult,
   useLastResults,
   orderDefaults,
   frequencyPerDay,
@@ -1367,6 +1372,19 @@ export function NewOrderView({
         </Alert>
       ) : (
         <>
+          {onRequestConsult ? (
+            // TASK-0072: a colleague or service in this clinic is a consult (it has a question, an answer and a status)
+            <Alert
+              level="neutral"
+              role="status"
+              title={t('referralConsultInstead', 'Inside this clinic? Request a consult instead: the colleague or service answers in the app.')}
+              actions={
+                <Button variant="secondary" size="sm" onClick={onRequestConsult}>
+                  {t('consultRequestAction', 'Request a consult')}
+                </Button>
+              }
+            />
+          ) : null}
           <Field
             label={t('referralTo', 'Refer to')}
             value={ref.to}
@@ -2326,6 +2344,8 @@ export function NewOrderView({
 export default function NewOrderScreen({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
   const config = useConfig<AgenticConfig>();
+  // TASK-0072: the Refer tab links to Request a consult (nothing until the consult module answers for this user)
+  const consults = useConsultFeature({ lists: false });
   const session = useSession();
   const navigate = useNavigate();
   const online = useOnline();
@@ -2512,6 +2532,7 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
       orderSets={orderSets}
       draft={draft && typeof draft === 'object' ? draft : undefined}
       initialKind={params.get('kind') === 'drug' ? 'drug' : params.get('kind') === 'referral' ? 'referral' : undefined}
+      onRequestConsult={consults.canRequest ? () => navigate(requestConsultPath(patientUuid)) : undefined}
       onSaveReferral={
         config.visitNote?.encounterTypeUuid
           ? async (text) => {

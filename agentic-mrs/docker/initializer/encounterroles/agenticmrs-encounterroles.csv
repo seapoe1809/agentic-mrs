@@ -1,2 +1,4 @@
 Uuid,Void/Retire,Name,Description
 5c0a1f57-0071-4a10-9a05-000000000001,,Supervising provider,"Supervising doctor of a mid-level provider (TASK-0071, ADR 0016)"
+5c0a1f57-0074-4a10-9a05-000000000001,,Administered by,"Provider who gave (or did not give / held) the dose and recorded it; always the signed-in user. FHIR MedicationAdministration.performer.function = performer. TASK-0074, ADR 0018 (DRAFT)"
+5c0a1f57-0074-4a10-9a05-000000000002,,Second checker,"Second clinician who checked the dose (only when knowledgebase second_check.mode is optional or required_for_high_alert; default is the AI label check). FHIR performer.function = verifier. TASK-0074, ADR 0018 (DRAFT)"

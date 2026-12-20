@@ -12,17 +12,23 @@ import java.util.List;
 
 import org.hibernate.LockOptions;
 import org.hibernate.Query;
+import org.hibernate.SQLQuery;
+import org.hibernate.type.StandardBasicTypes;
 import org.openmrs.EncounterRole;
 import org.openmrs.Person;
 import org.openmrs.Provider;
 import org.openmrs.Role;
 import org.openmrs.User;
 import org.openmrs.Visit;
+import org.openmrs.api.db.hibernate.DbSession;
 import org.openmrs.api.db.hibernate.DbSessionFactory;
 import org.openmrs.module.agenticmrsepisodes.PendingOrder;
 import org.openmrs.module.agenticmrsepisodes.PendingOrderEvent;
 
-/** Hibernate DAO for agenticmrs_pending_order(_event) and the cosigner look-ups (TASK-0070). HQL only, values bound. */
+/**
+ * Hibernate DAO for agenticmrs_pending_order(_event) and the cosigner look-ups (TASK-0070). HQL with bound values, plus
+ * one fixed native SELECT on core's user_property (BUG-0311, {@link #USER_PROPERTY_SQL}).
+ */
 public class PendingOrderDao {
 
 	/** Which list a query serves; each is a fixed HQL fragment (no request text is concatenated). */
@@ -34,6 +40,53 @@ public class PendingOrderDao {
 
 	public void setSessionFactory(DbSessionFactory sessionFactory) {
 		this.sessionFactory = sessionFactory;
+	}
+
+	/** Fixed text, values bound; (user_id, property) is the primary key, so at most one row. */
+	static final String USER_PROPERTY_SQL = "select property_value from user_property where user_id = :u and property = :k";
+
+	/**
+	 * BUG-0311: one user property as it is in the database now. The User held by a signed-in session
+	 * ({@code Context.getAuthenticatedUser()}) is the copy loaded at sign-in, so a property changed or cleared in another
+	 * session is not on it. This SELECT bypasses that copy, the Hibernate session and the second-level cache; it does not
+	 * need Get Users (UserService.getUser does) and does not touch the session's UserContext. The synchronized query
+	 * space makes Hibernate flush pending user_property writes of this transaction first (read your own write).
+	 *
+	 * @return the value, or null if the user has no such property (or the user is not saved yet)
+	 */
+	public String getUserPropertyValue(User user, String key) {
+		if (user == null || user.getUserId() == null || key == null) {
+			return null;
+		}
+		SQLQuery<?> q = sessionFactory.getCurrentSession().createSQLQuery(USER_PROPERTY_SQL);
+		q.addScalar("property_value", StandardBasicTypes.STRING);
+		q.addSynchronizedQuerySpace("user_property");
+		q.setParameter("u", user.getUserId());
+		q.setParameter("k", key);
+		Object v = q.uniqueResult();
+		return v == null ? null : v.toString();
+	}
+
+	/**
+	 * BUG-0311: the user as it is in the database now, attached to this request's Hibernate session, for writing a user
+	 * property. Saving the session's sign-in copy instead would update the users row and the user_property rows from a
+	 * stale snapshot (values changed in another session are then overwritten, or the row update finds no row). get() +
+	 * refresh() also covers a second-level-cache hit and the case where the sign-in copy itself is attached. The
+	 * session's own copy is not changed (reads go through {@link #getUserPropertyValue}).
+	 *
+	 * @return the fresh user, or {@code user} itself when it has no id or no row (nothing to refresh)
+	 */
+	public User getFreshUser(User user) {
+		if (user == null || user.getUserId() == null) {
+			return user;
+		}
+		DbSession s = sessionFactory.getCurrentSession();
+		User fresh = (User) s.get(User.class, user.getUserId());
+		if (fresh == null) {
+			return user;
+		}
+		s.refresh(fresh);
+		return fresh;
 	}
 
 	public PendingOrder getByUuid(String uuid) {

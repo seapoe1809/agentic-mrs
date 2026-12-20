@@ -91,16 +91,28 @@ public class SupervisorServiceImpl extends BaseOpenmrsService implements Supervi
 		}
 	}
 
+	/**
+	 * BUG-0311: read from the database, never from {@code user.getUserProperty} (the session's sign-in copy, which does
+	 * not see a change or clear made in another session).
+	 */
 	protected String userProperty(User user, String key) {
-		return user.getUserProperty(key);
+		return dao.getUserPropertyValue(user, key);
+	}
+
+	/**
+	 * BUG-0311: written on a freshly loaded user (see {@link PendingOrderDao#getFreshUser}), not on the session's
+	 * sign-in copy, so other properties changed elsewhere are not overwritten from a stale snapshot.
+	 */
+	protected void storeUserProperty(User user, String value) {
+		writeUserProperty(dao.getFreshUser(user), USER_PROPERTY, value);
 	}
 
 	/** Core lets a user change their own properties without Edit Users (same as rememberCosigner / MySettings). */
-	protected void storeUserProperty(User user, String value) {
+	protected void writeUserProperty(User user, String key, String value) {
 		if (value == null) {
-			Context.getUserService().removeUserProperty(user, USER_PROPERTY);
+			Context.getUserService().removeUserProperty(user, key);
 		} else {
-			Context.getUserService().setUserProperty(user, USER_PROPERTY, value);
+			Context.getUserService().setUserProperty(user, key, value);
 		}
 	}
 
@@ -301,6 +313,11 @@ public class SupervisorServiceImpl extends BaseOpenmrsService implements Supervi
 					return true;
 				}
 			}
+		}
+		// TASK-0074 / ADR 0018: a dose record (Medication administration) carries out an order that is already signed;
+		// it is neither a note nor an order, so it never needs a supervisor, even if the GP lists the type by mistake.
+		if (MarServiceImpl.isMarType(e)) {
+			return false;
 		}
 		if (e.getEncounterType() == null || !noteTypes().contains(e.getEncounterType().getUuid())) {
 			return false;

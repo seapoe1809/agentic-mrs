@@ -48,6 +48,8 @@ export function routeTitle(pathname: string, t: T): string {
       [/^medicines$/, () => t('medicines', 'Medicines')],
       [/^appointments$/, () => t('appointments', 'Appointments')],
       [/^checkout$/, () => t('checkout', 'Checkout')],
+      [/^consults\/new$/, () => t('consultRequestTitle', 'Request a consult')],
+      [/^consults$/, () => t('consults', 'Consults')],
     ];
     return titles.find(([re]) => re.test(rest))?.[1]() ?? t('patient', 'Patient');
   }
@@ -60,6 +62,8 @@ export function routeTitle(pathname: string, t: T): string {
     queue: () => t('queue', 'Queue'),
     messages: () => t('messages', 'Messages'),
     settings: () => t('settings', 'Settings'),
+    consults: () => (pathname.startsWith('/consults/mine') ? t('myConsultRequests', 'My consult requests') : t('consultsForMe', 'Consults for me')),
+    consult: () => t('consultTitle', 'Consult'),
   };
   return app[first]?.() ?? t('screenLoading', 'Loading…');
 }

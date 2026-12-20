@@ -42,6 +42,9 @@ import { useOrderAckFeature } from '../components/order-ack.component';
 import OrdersToAcknowledge from './orders-to-acknowledge.component';
 import { useCosignFeature } from '../components/cosign.component';
 import { CosignInboxSection, ReturnedAlert, SentForCosignSection } from './cosign-lists.component';
+import { useConsultFeature } from '../components/consult.component';
+import { MedicinesDueSection, useMarWard } from '../components/mar-lists.component';
+import { ConsultNewsAlert, ConsultsForMeSection, MyConsultRequestsSection } from './consult-lists.component';
 
 
 export interface TasksViewProps {
@@ -61,13 +64,15 @@ export interface TasksViewProps {
   cosignAlert?: React.ReactNode;
   /** TASK-0070: "Awaiting your cosign" and "Sent for cosign" (after the critical results). */
   cosign?: React.ReactNode;
+  /** TASK-0074: "Medicines due" at the work location (after the critical results; absent = not shown). */
+  medicinesDue?: React.ReactNode;
 }
 
 /**
  * Tasks: the shift's work list, read-only, from backend lists. Safety first: critical results, then
  * patients waiting in a queue, then bills ready for payment (handed to esm-billing).
  */
-export function TasksView({ critical, criticalSource, queue, bills, criticalCodes, waitingNames, locationName, now = new Date(), scopeChips, ordersToAck, cosignAlert, cosign }: TasksViewProps) {
+export function TasksView({ critical, criticalSource, queue, bills, criticalCodes, waitingNames, locationName, now = new Date(), scopeChips, ordersToAck, cosignAlert, cosign, medicinesDue }: TasksViewProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { hash } = useLocation();
@@ -166,6 +171,8 @@ export function TasksView({ critical, criticalSource, queue, bills, criticalCode
         </Section>
       </div>
 
+      {medicinesDue}
+
       {cosign}
 
       {ordersToAck ? <div id="amrs-orderack">{ordersToAck}</div> : null}
@@ -249,6 +256,8 @@ export default function TasksScreen() {
   const online = useOnline();
   const ack = useOrderAckFeature();
   const cosign = useCosignFeature();
+  const consults = useConsultFeature();
+  const medicines = useMarWard(sessionLoc?.uuid);
   const uuids = [...(queue.data ?? []).map((q) => q.patient.uuid), ...(bills.data ?? []).map((b) => b.patient.uuid)];
   return (
     <SafetyFlagsProvider uuids={uuids} critical={critical.data} ready={Boolean((queue.data || queue.error) && (bills.data || bills.error))}>
@@ -272,11 +281,20 @@ export default function TasksScreen() {
           ) : undefined
         }
         scopeChips={<ScopeChips scope={scope.scope} onChange={scope.setScope} canScope={scope.canScope} locationName={sessionLoc?.display} />}
-        cosignAlert={<ReturnedAlert feature={cosign} />}
+        cosignAlert={
+          <>
+            <ReturnedAlert feature={cosign} />
+            {/* TASK-0072: a consult I asked for was answered or declined */}
+            <ConsultNewsAlert feature={consults} />
+          </>
+        }
+        medicinesDue={<MedicinesDueSection feature={medicines} locationName={sessionLoc?.display} />}
         cosign={
           <>
             <CosignInboxSection feature={cosign} />
             <SentForCosignSection feature={cosign} />
+            <ConsultsForMeSection feature={consults} />
+            <MyConsultRequestsSection feature={consults} />
           </>
         }
       />

@@ -14,6 +14,7 @@ import { resetListScope } from '../resources/scope';
 import { uiStore } from '../assistant/assistant-store';
 import { setDesktopOptOut } from './phone-redirect';
 import { clearSessionSupervisor } from '../resources/supervisor-session';
+import { forgetAllUnlinkedAnswers, forgetConsultMissing } from '../resources/consult.resource';
 
 /** Sign out: wipe what this phone holds in memory (recent patients, assistant conversation), then O3 logout. */
 export function signOut() {
@@ -22,6 +23,8 @@ export function signOut() {
   uiStore.reset();
   setDesktopOptOut(false);
   clearSessionSupervisor(); // TASK-0071
+  forgetConsultMissing(); // TASK-0072: the next sign-in asks the consult module again
+  forgetAllUnlinkedAnswers();
   window.location.assign(`${window.getOpenmrsSpaBase()}logout`);
 }
 

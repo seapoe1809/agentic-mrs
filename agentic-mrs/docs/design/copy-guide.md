@@ -201,6 +201,78 @@ never "ask your admin".
   a refused choice (not eligible, yourself) as the alert under the box. The module writes them for people.
 - Toast after a change: "Supervising doctor: {name}. Your orders and notes record them."
 
+### 3.10 Consults (TASK-0072, docs/design/screens/consults.md)
+
+- Nouns: "consult", "Consults for me" (the consultant's list), "My consult requests" (the requester's), "service" (a team
+  such as "Clinical pharmacy"), "colleague" (a named person). Never "ticket", "referral order" or "e-consult".
+- Buttons: "Request a consult" / "Request" (summary head), "Send consult request", "Accept", "Write answer", "Save and
+  answer" (the note composer), "Decline…" / "Decline", "Close consult", "Withdraw…" / "Withdraw", "Mark answered with your
+  note", "Read the consult note". Never "Approve", "Reject" or "Submit".
+- The colleague box reuses the cosigner wording (§3.8) with its own nouns: label "Colleague", hint "Type 2 or more letters
+  of the last name. Only people who can answer consults are listed.", empty "No one found who can answer consults. Check
+  the spelling, or ask a service instead.", offline "Offline. Connect to find a colleague."
+- The question field says what a good question looks like: "What do you want answered? For example: Safe to start
+  warfarin with her current medicines?" Missing: "Write the question you want answered (at least 3 letters)." / "Choose a
+  service." / "Choose a colleague."
+- Urgency words come from the knowledgebase ("Routine", "Urgent (today)", "Emergency (now)"); always icon + word.
+- Toasts: "Consult request sent to {target}." / "Accepted. {name} can see that you are on it." / "Declined. {name} sees
+  your reason." / "Note saved. Consult answered and closed. {name} can read it." / "Consult closed." / "Consult withdrawn."
+- The answer is a note: say so before the tap ("Write answer opens a visit note for this patient. Saving the note answers
+  and closes the consult.") and when it half-worked ("Note saved. The consult was not marked answered yet: open it and tap
+  Mark answered."). Never suggest the note was lost.
+- Decline needs a reason ("Reason (required)", example "Not my area. Please ask cardiology."); Withdraw's is optional.
+- Refusals show the server's own words (§3.8 rule): "Not sent. The server said: {message}", "Not done. The server said:
+  {message}" (e.g. another member already accepted it, the patient record is voided).
+- The requester's news: "{target} answered your consult for {patient}." + "Read the answer"; "{target} declined your
+  consult for {patient}." + "Reason: …" + "See why".
+
+### 3.11 Mark order done (TASK-0073, docs/design/screens/order-complete.md)
+
+- Button: "Mark done" (never "Complete", "Close", "Fulfil" or "Resolve": "Complete" reads like the order itself is
+  over, and the doctor still owns stopping it). Accessible name "Mark {order} done".
+- After: "Done by {name} · {time}" under the row; the badge says "Completed". Toast "Marked done. Saved with your name and
+  the time." + **Undo**; after Undo "Undone. {order} is not marked done."
+- Undo failed: "Couldn't undo, so the order is still marked done. Check the connection and try again from the order."
+- No answer: "Not confirmed. The server did not answer. Tap Try again. It checks first, so it will not be recorded
+  twice." Refused: "Not marked done. This order may have been stopped or changed. The list was reloaded: check the
+  order." Offline: "Offline. Connect to mark this done." No role: "Not available for your role." (§3.7).
+- The stored comment is plain English on purpose ("Done by Asha Rao · 2026-12-19T10:42:00.000Z"), so desktop O3 shows it
+  as is; the phone formats the time.
+
+### 3.12 Medicine doses (TASK-0074 / TASK-0075, docs/design/screens/mar.md)
+
+- Outcomes are **Given / Not given / Held**. Never "Administered", "Done", "Complete" or "MAR" on screen; the segment
+  is "Due", the screen section "Medicines due". Say "dose", "due", "overdue", "as needed", "one-time / STAT".
+- Row buttons: "Given" · "Not given" ("Give" on as-needed rows). Accessible names carry the drug: "Given: Paracetamol
+  500 mg". Save: "Save: given" / "Save: not given" / "Save: held"; spoken "Save: {drug} given to {name}" (+ "with allergy
+  warning").
+- The line above Save names the first missing thing, as a short instruction: "Add the late reason.", "Add why you are
+  giving it.", "Check the label first (high-alert medicine).", "Choose why it was not given."
+- Allergy soft stop: "Allergy: {allergen, reaction, severity}. {drug} matches this allergy." then "Why are you giving it?"
+  with exactly "Received before without reaction" · "Will monitor" · "Other" ("Say why (required)").
+- Label check: "Check the label" (high alert) / "Check the label (optional)"; hint "Photo of the medicine label.
+  Wristband too if it fits."; "Reading the label…"; "Label shows" + the fields; "The server compares the label with the
+  order when you save. Still check the patient and dose yourself." Dev engine: "Read by the dev cloud engine ({model}).
+  Synthetic labels only." Mismatch: the server's words + "Retake photo" · "I checked, it's correct" · "Don't give".
+  Unreadable: "Couldn't read the label. Try again with less glare, or skip." Not working: "The label check isn't working
+  right now. Check the label yourself." Gateway refused the dose context: "Couldn't check the label. Try again."
+  Photo for another dose: "This label photo was for another dose. Take a new photo for this one." Not counted after
+  save: "Label check: not done. The photo was taken for another dose or patient, so it was not counted." Old photo: "The label photo is more than 5 minutes old. Retake it, or add why it
+  was not checked." Always under the step: "A label photo shows the package, not what is in the syringe. It is not a
+  barcode check." The AI is never said to "confirm", "approve" or "verify" anything.
+- Saved: "Recorded: {drug} given at {time}." (+ "Label matches the order." when the server says so) / "Recorded: {drug}
+  not given ({reason})." + **Undo** (10 min). Undone: "Undone. {drug} at {time} is back on the due list." Undo failed:
+  "Couldn't undo, so the record is still saved. Use Entered in error from the dose history."
+- Server refusals are shown in the server's own words (they already say what to do: "Not recorded. This dose was
+  already given at 08:05 by Ravi P. Check with them before giving anything."). Never offer "save anyway".
+- No answer: "Not confirmed. The server did not answer. Tap Try again. It is sent once, so it will not be recorded
+  twice." Offline: "Offline. Connect to record this dose." and on the list "Offline. You can see the last list from
+  {time}, but you can't record doses." + "If you give a dose now, write the time on paper and record it here when you
+  are back online."
+- Entered in error: "Entered in error?" · "The record stays in the history, marked as entered in error. To correct it,
+  record the dose again." · for a Given record "Was the dose actually given?" (Yes / No / Not sure). The stored reason is
+  plain English ("Entered in error: Wrong patient. Dose actually given: no.") so desktop O3 shows it as is.
+
 ---
 
 ## 4. Numbers, units, currency

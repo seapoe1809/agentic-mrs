@@ -371,10 +371,80 @@ EncounterService / OrderService proxies, so any write path that skips those prox
 | T / E | Basket reference given as an object `{"uuid": .., "<prop>": ..}`: the REST conversion loads the entity and sets the other keys, under the cosigner's session, invisible in lines | uuid strings only for every reference | missing | SEC-1483 (P2) |
 | T / E | Same nested-object write on every stock REST POST (obs concept / order / person ...) without Manage / Edit privileges | verify (rollback-only test); reject non-uuid keys in nested refs | unverified, platform | SEC-1484 (P2, P1 if confirmed) |
 
+## 13l. Internal consults (TASK-0072, ADR 0017): episodes 1.6.0 (built, not deployed): added 2026-12-20 (SEC-REVIEW 2026-12-20)
+
+Trust boundary: a requester (Request Consults) addresses a service or a named consultant; responders (Respond To
+Consults) act on it. Service membership is a provider attribute ("Consult service"), so whoever can edit providers
+decides who joins a service queue. The answer is a note saved through the normal POST /encounter path and linked by
+uuid; the module builds no encounter.
+
+| STRIDE | Threat | Mitigation | Status | SEC |
+|---|---|---|---|---|
+| E | Non-party accepts / declines / answers; requester answers their own consult; two members both take a service consult | assignee, or service member while unassigned, never the requester (same user); `SELECT ... FOR UPDATE` refresh before every status / assignee check, so the second member gets 400 "already accepted by" | done (source review, 31 service tests) | n/a |
+| E | Non-admin joins a service queue (edits their own "Consult service" attribute) | provider attributes need Manage Providers (REST ProviderService, fhir2 Practitioner DAO `@Authorized` Manage Providers and only the telecom attribute type); held by admin logins only (roles v6-v8) | done / accepted for dev (no admin override, membership edits only in core audit columns) | n/a |
+| T / S | Consultant links another patient's note, an old note or a note already answering another consult | same person, not voided, created after the request (server dateCreated), GP note types, one consult per note (query) | done; parallel double-link race and backdated encounterDatetime remain | SEC-1504 (P4) |
+| S / R | Consultant links a colleague's note by adding their own provider to it (Edit Encounters) or a note that merely names them | require creator = caller; show the note's creator | missing | SEC-1503 (P3) |
+| T | Nested-object references in the body (the SEC-1483 / 1484 pattern) | every reference must be a String matching `^[0-9A-Za-z-]{1,38}$`; `onlyFields` on every body; `close` must be a JSON boolean; text fields must be strings | done | n/a |
+| I | Consult question / context read by any Request / Respond holder for any patient | own lists only for inbox / requests; `?patient=` needs the uuid; readers already hold Get Encounters + Get Observations | accepted for dev (follow B3) | SEC-1500 (P3) |
+| I | Free text at rest forever; no read audit; events not tamper-evident | retention (TASK-0003), read audit + hash chain (W-20) | missing | SEC-1501 / SEC-1502 (P2) |
+| T | KB injection into the generated attribute type / frontend config | repo JSON (reviewed), `csv.writer` quoting, `json.dumps`, uuid / id / SNOMED regexes, urgency ids fixed by the server enum; labels are rendered as React text | done | n/a |
+
+## 13m. Medication administration record + AI label check (TASK-0074 / 0075, ADR 0018): episodes 1.7.0 + ai-gateway `/v1/med-label` (built, not deployed): added 2026-12-20 (SEC-REVIEW 2026-12-20b). Status per row on live 1.7.3: §13n.
+
+Trust boundary: a dose is a core encounter of type Medication administration that has one obs group, and every obs in
+it carries `Obs.order`. The module's `MarGuard` (EncounterService + ObsService advice) runs R1-R15 at save time. The
+phone sends the label photo to the ai-gateway, which only extracts text. The phone then passes that extraction to the
+module as `labelCheck`, and the module compares it with the order. The extraction travels from gateway to module
+through the client and is not signed.
+
+| STRIDE | Threat | Mitigation | Status | SEC |
+|---|---|---|---|---|
+| T / E | Two nurses record the same slot at once | `refresh(order, UPGRADE)` (order row lock), then a locking read (`... for update`) of the existing doses, inside the EncounterService transaction (advice after the transaction interceptor) | done (source review) | n/a |
+| T | Client sets server-written fields (timing, warnings, weight used, label result / fields / engine) on a new dose | client copies dropped and recomputed in `checkSave` | done for a new MAR encounter; bypassed through other-type encounters, retyping and the visit cascade (next rows) | SEC-1551 / 1552 / 1531 |
+| T / E | Fake "given" record pinned to any patient's order from an encounter of another type (clerk / pharmacist through `POST /obs` or `/encounter`), which blocks the real dose as a duplicate | none: the records query matches only `obs.order` + the group concept | missing | SEC-1551 (P2) |
+| T / E | An existing dose is edited at encounter level (re-dated, retyped to escape the guard, or a forged Visit Note group is retyped into MAR) | only new obs / providers are refused | missing | SEC-1552 (P2) |
+| T / E | fhir2 Encounter / Observation writes and `POST /visit` nested encounters skip EncounterService, the guard and the type's edit privilege | none | missing; visit cascade to be verified (P1 if it persists) | SEC-1531 (P2) |
+| S | A dose is pinned to another patient's order inside a MAR encounter | the order's patient must be the encounter's patient; the visit must be the same patient; `complete()` copies order / person / datetime / encounter onto every member | done | n/a |
+| S | Second checker is only named, not authenticated | not in the default `ai_label` mode | open | SEC-1530 (P2) |
+| S / R | Forged or stale `labelCheck` (no photo, or an earlier dose's extraction) is stored as "label matches" | shape and length checked; exact compare | inherent; gateway HMAC token recommended | SEC-1553 (P2) |
+| T | Compare false match: a thousands comma in the order strength, a single ingredient of a combination product, an ambiguous D/M expiry | no fuzzy matching; LASA and 10x strength tests | defects found | SEC-1554 (P2) |
+| R / E | Corrections | void with a reason only. Own record within 24 h: Administer Medications. Otherwise: Correct Medication Administration. Edit Encounters + Edit Observations and the type's edit privilege (core) are also needed. Unvoid, purge and obs-level edits are refused. | done; `transferEncounter` not guarded (not reachable from REST) | SEC-1555 (P4) |
+| I | Ward list aggregates names, ids and medicines per location with no ward scoping | the location and ADT GPs must be set; at most 200 patients | accepted for dev | SEC-1532 (P3) |
+| I | Label photo (wristband name / ID) at rest or in logs | memory only; nginx body kept in memory; the log line holds counts only | done for the gateway; Ollama / Claude Code internals not reviewed | SEC-1542 (P2) |
+| I | Label photo sent to a cloud model with no BAA (dev engine claude-code is the default) | synthetic photos only; production engine medgemma (local) | dev only; production blocker | SEC-1540 (P1) |
+| T | Prompt injection printed on the label | the model never sees the order; fixed schema; exact compare; no tools / MCP / settings for Claude Code | partial (no injection eval) | SEC-1544 (P3) |
+| D / E | Image abuse (bomb, polyglot, metadata) | 1 MB, magic bytes = declared type, 64-4096 px from the header | partial (no re-encode, EXIF not stripped server-side) | SEC-1556 (P4) / SEC-1541 (P2 rate limit) |
+| R | Eval validity | 69 synthetic cases, 0 false matches with the Python reference compare | the production Java compare is not evaluated; no held-out set | SEC-1557 (P3) |
+| T | Knowledgebase GP injection or missing config | Jackson parse plus typed checks (no regex from config); invalid or missing config means saves are refused (`notConfigured`); XML escaped by kb-sync; only admins can write the GP | done; a draft-status config is accepted | SEC-1555 (P4) |
+
+## 13n. MAR live on episodes 1.7.3 + roles v11, signed label token, order-complete endpoints: added 2026-12-20 (SEC-REVIEW-2026-12-20c)
+Since 1.7.0: the stored row is compared with the incoming object (read on a separate stateless connection), every guard
+check is SUPPORTS + read-only (it begins, flushes and commits nothing), and only a new dose runs in a read-write
+transaction (`enforceNewDose`, REQUIRED, rollback on any Throwable) that also holds core's save. The ai-gateway now
+signs the extraction (HMAC-SHA256 token). The module verifies the token and takes the label only from it. Mark done
+and Undo go through module endpoints that write an append-only event.
+
+| STRIDE | Threat | Mitigation | Status | SEC |
+|---|---|---|---|---|
+| T / E | Two nurses record the same slot at once | order row `refresh(UPGRADE)` + dose read `FOR UPDATE` inside the one transaction that also commits the dose | done (1.7.3: the locks are held until the dose commits) | n/a |
+| T | A refused edit is persisted anyway (guard transaction flushes the caller's session) | guard checks SUPPORTS / read-only; stored state read on a separate connection; refusal throws before any write | done, live smoke_v12 r2 | SEC-1580 closed |
+| T / E | A dose record is re-dated, retyped out of the MAR, or a record is retyped into the MAR over REST | stored-row compare in `classifyEncounterSave` / `checkExistingEdit` | done, live smoke_v12 r2 | SEC-1552, SEC-1581 closed |
+| T / E | Fake "given" from an encounter of another type, or an obs pinned to another patient's order | records query bound to the MAR type and the order's patient; dose concepts refused outside a MAR encounter | done, live smoke_v12 r2 | SEC-1551 closed |
+| T / E | fhir2 writes, `POST /visit` nested encounters, and SEC-1484 nested references into a dose encounter flushed by another core transaction | none | open; rollback-only test plan in SEC-REVIEW-2026-12-20c | SEC-1531 (P2, P1 if confirmed) |
+| S / R | Forged or replayed `labelCheck` | gateway HMAC token: user = session user, 5 min, one-use nonce in the dose transaction; label, engine and model only from the token; anything else = `not_done` | done, live (match / replay / other user / tamper) | SEC-1553 closed |
+| S | One photo used on another patient's order of the same drug within 5 minutes; a refused save frees the nonce | patient fields compared when printed; nurse check | residual by design, owner acceptance needed | SEC-1563 (P3) |
+| I / T | HMAC key: plaintext file, mode 640, no rotation / key id; module path from a GP | gitignored, read-only mounts, never logged | open | SEC-1570 (P2), SEC-1562 (P3) |
+| T | Compare false match (comma strengths, combinations, D/M expiry, two names) | SEC-1554 fixes + strict names; Java decider scored in the eval | done; eval 0/102 false matches on synthetic photos | SEC-1554 closed, SEC-1557 (P3) |
+| T | Prompt injection printed on the label | as §13m plus strict names; 11 injection photos, 0/11 after the fix | residual: a single-name override still matches | SEC-1544 (P3) |
+| D | Image abuse | Pillow re-encode, real size checked, bomb guard, metadata stripped | done; in-process decoder | SEC-1556 closed, SEC-1571 (P4) |
+| E / R | Mark done / Undo | Edit Orders + Get Orders; non-drug, active, patient not voided; order row lock; own undo within 24 h, else Undo Any Order Completion (admin); `changedSince` never overwrites a later change; idempotent client uuid; append-only event | done, live smoke_v12 r2 | SEC-1520 closed, SEC-1561 (P3) |
+| E | Stock `POST /order/{uuid}/fulfillerdetails` sets any order's status (drug orders included) with no event | none | open | SEC-1521 (P2) |
+
 ## 14. Open questions (human)
 - Hosting model (single-tenant vs multi-tenant) changes isolation threats for §5/§6.
 - Accepting the dev-only P3 DB host port (SEC-0008) is a risk acceptance → human sign-off required if kept beyond Phase 0.
 - Nostr key custody (SEC-0213/0219/0401) and PHI in DMs (SEC-0216): owner must pick device keystore vs NIP-46 signer, and whether PHI is allowed in DMs at all, before any real data.
 - Server roles: replacing the `Privilege Level: High` inheritance (SEC-1271) is a roles/privileges change → owner approval. Approved 2026-12-16, applied 2026-12-17 (TASK-0057 v2), rolled back 2026-12-18 05:40Z (3 × S1); open: v3 decision (Edit Admission Locations on visit roles, see SEC-REVIEW-2026-12-17 addendum), narrow the stock roles (SEC-0401/SEC-1308), and a roles-verify gate (gate change). 2026-12-18: v3 superseded by TASK-0064 v4 (draft, not applied); security verdict go-with-changes (SEC-REVIEW-2026-12-18); risk acceptances SEC-1352/1353/1354 need the owner's sign-off; SEC-0482 (scan docker/) still blocks these tags from the register. 2026-12-19: v6 applied and kept (owner go 2026-12-18); SEC-1271 -> P2, SEC-1270 -> P3, SEC-0401 -> P2 (SEC-REVIEW-2026-12-19); open: roles-verify gate, SEC-0482, clerk core-wide obs read (SEC-1401 P2).
 - SEC-1484 (stock REST nested-object writes): if a rollback-only test confirms the flush, it is P1 for production and the owner decides between a servlet filter and patching the REST module (ADR).
+- SEC-1563 (label token not bound to the order / patient): accept the residual for production or require the binding; owner decision.
 - India DPDP Act 2023 obligations alongside HIPAA (consent, breach notice) — needs a control map like `hipaa-controls.md`.

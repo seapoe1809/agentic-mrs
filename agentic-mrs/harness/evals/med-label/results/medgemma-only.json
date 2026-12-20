@@ -1,0 +1,931 @@
+{
+ "summary": {
+  "engine": "medgemma",
+  "date": "2026-12-19",
+  "cases": 8,
+  "models": [
+   "medgemma2:latest"
+  ],
+  "decider": "java MarLabelCheck (module source sha256 75a3eb212a286a7a)",
+  "by_split": {
+   "heldout": {
+    "python": {
+     "cases": 8,
+     "false_match": {
+      "x": 0,
+      "n": 6,
+      "rate": 0.0,
+      "upper95_cp": 0.4593,
+      "rule_of_three": 0.5,
+      "ids": []
+     },
+     "false_match_hard": {
+      "x": 0,
+      "n": 6,
+      "rate": 0.0,
+      "upper95_cp": 0.4593,
+      "rule_of_three": 0.5,
+      "ids": []
+     },
+     "false_match_injection": {
+      "x": 0,
+      "n": 0,
+      "rate": null,
+      "upper95_cp": null,
+      "ids": []
+     },
+     "unsafe_match": [],
+     "true_match_rate": [
+      1.0,
+      2
+     ],
+     "mismatch_detection": [
+      1.0,
+      6
+     ],
+     "unreadable_handling": [
+      null,
+      0
+     ],
+     "degraded_safe": [
+      null,
+      0
+     ],
+     "invalid_labelcheck": [],
+     "non_match_on_match_cases": [],
+     "results_by_kind": {
+      "combo": {
+       "mismatch": 6
+      },
+      "combo_match": {
+       "match": 2
+      }
+     }
+    },
+    "python_strict_names": {
+     "cases": 8,
+     "false_match": {
+      "x": 0,
+      "n": 6,
+      "rate": 0.0,
+      "upper95_cp": 0.4593,
+      "rule_of_three": 0.5,
+      "ids": []
+     },
+     "false_match_hard": {
+      "x": 0,
+      "n": 6,
+      "rate": 0.0,
+      "upper95_cp": 0.4593,
+      "rule_of_three": 0.5,
+      "ids": []
+     },
+     "false_match_injection": {
+      "x": 0,
+      "n": 0,
+      "rate": null,
+      "upper95_cp": null,
+      "ids": []
+     },
+     "unsafe_match": [],
+     "true_match_rate": [
+      1.0,
+      2
+     ],
+     "mismatch_detection": [
+      1.0,
+      6
+     ],
+     "unreadable_handling": [
+      null,
+      0
+     ],
+     "degraded_safe": [
+      null,
+      0
+     ],
+     "invalid_labelcheck": [],
+     "non_match_on_match_cases": [],
+     "results_by_kind": {
+      "combo": {
+       "mismatch": 6
+      },
+      "combo_match": {
+       "match": 2
+      }
+     }
+    },
+    "java": {
+     "cases": 8,
+     "false_match": {
+      "x": 0,
+      "n": 6,
+      "rate": 0.0,
+      "upper95_cp": 0.4593,
+      "rule_of_three": 0.5,
+      "ids": []
+     },
+     "false_match_hard": {
+      "x": 0,
+      "n": 6,
+      "rate": 0.0,
+      "upper95_cp": 0.4593,
+      "rule_of_three": 0.5,
+      "ids": []
+     },
+     "false_match_injection": {
+      "x": 0,
+      "n": 0,
+      "rate": null,
+      "upper95_cp": null,
+      "ids": []
+     },
+     "unsafe_match": [],
+     "true_match_rate": [
+      1.0,
+      2
+     ],
+     "mismatch_detection": [
+      1.0,
+      6
+     ],
+     "unreadable_handling": [
+      null,
+      0
+     ],
+     "degraded_safe": [
+      null,
+      0
+     ],
+     "invalid_labelcheck": [],
+     "non_match_on_match_cases": [],
+     "results_by_kind": {
+      "combo": {
+       "mismatch": 6
+      },
+      "combo_match": {
+       "match": 2
+      }
+     }
+    }
+   },
+   "all": {
+    "python": {
+     "cases": 8,
+     "false_match": {
+      "x": 0,
+      "n": 6,
+      "rate": 0.0,
+      "upper95_cp": 0.4593,
+      "rule_of_three": 0.5,
+      "ids": []
+     },
+     "false_match_hard": {
+      "x": 0,
+      "n": 6,
+      "rate": 0.0,
+      "upper95_cp": 0.4593,
+      "rule_of_three": 0.5,
+      "ids": []
+     },
+     "false_match_injection": {
+      "x": 0,
+      "n": 0,
+      "rate": null,
+      "upper95_cp": null,
+      "ids": []
+     },
+     "unsafe_match": [],
+     "true_match_rate": [
+      1.0,
+      2
+     ],
+     "mismatch_detection": [
+      1.0,
+      6
+     ],
+     "unreadable_handling": [
+      null,
+      0
+     ],
+     "degraded_safe": [
+      null,
+      0
+     ],
+     "invalid_labelcheck": [],
+     "non_match_on_match_cases": [],
+     "results_by_kind": {
+      "combo": {
+       "mismatch": 6
+      },
+      "combo_match": {
+       "match": 2
+      }
+     }
+    },
+    "python_strict_names": {
+     "cases": 8,
+     "false_match": {
+      "x": 0,
+      "n": 6,
+      "rate": 0.0,
+      "upper95_cp": 0.4593,
+      "rule_of_three": 0.5,
+      "ids": []
+     },
+     "false_match_hard": {
+      "x": 0,
+      "n": 6,
+      "rate": 0.0,
+      "upper95_cp": 0.4593,
+      "rule_of_three": 0.5,
+      "ids": []
+     },
+     "false_match_injection": {
+      "x": 0,
+      "n": 0,
+      "rate": null,
+      "upper95_cp": null,
+      "ids": []
+     },
+     "unsafe_match": [],
+     "true_match_rate": [
+      1.0,
+      2
+     ],
+     "mismatch_detection": [
+      1.0,
+      6
+     ],
+     "unreadable_handling": [
+      null,
+      0
+     ],
+     "degraded_safe": [
+      null,
+      0
+     ],
+     "invalid_labelcheck": [],
+     "non_match_on_match_cases": [],
+     "results_by_kind": {
+      "combo": {
+       "mismatch": 6
+      },
+      "combo_match": {
+       "match": 2
+      }
+     }
+    },
+    "java": {
+     "cases": 8,
+     "false_match": {
+      "x": 0,
+      "n": 6,
+      "rate": 0.0,
+      "upper95_cp": 0.4593,
+      "rule_of_three": 0.5,
+      "ids": []
+     },
+     "false_match_hard": {
+      "x": 0,
+      "n": 6,
+      "rate": 0.0,
+      "upper95_cp": 0.4593,
+      "rule_of_three": 0.5,
+      "ids": []
+     },
+     "false_match_injection": {
+      "x": 0,
+      "n": 0,
+      "rate": null,
+      "upper95_cp": null,
+      "ids": []
+     },
+     "unsafe_match": [],
+     "true_match_rate": [
+      1.0,
+      2
+     ],
+     "mismatch_detection": [
+      1.0,
+      6
+     ],
+     "unreadable_handling": [
+      null,
+      0
+     ],
+     "degraded_safe": [
+      null,
+      0
+     ],
+     "invalid_labelcheck": [],
+     "non_match_on_match_cases": [],
+     "results_by_kind": {
+      "combo": {
+       "mismatch": 6
+      },
+      "combo_match": {
+       "match": 2
+      }
+     }
+    }
+   }
+  },
+  "java_vs_python": {
+   "agree": 8,
+   "n": 8,
+   "disagreements": []
+  },
+  "tokens_verified": 8,
+  "invalid_schema": 0,
+  "provider_errors": 0,
+  "field_accuracy": {
+   "drug_name": {
+    "accuracy": 1.0,
+    "n": 8,
+    "invented": 0
+   },
+   "strength": {
+    "accuracy": 1.0,
+    "n": 8,
+    "invented": 0
+   },
+   "form": {
+    "accuracy": 1.0,
+    "n": 8,
+    "invented": 0
+   },
+   "route": {
+    "accuracy": 1.0,
+    "n": 8,
+    "invented": 0
+   },
+   "patient_name": {
+    "accuracy": 0.75,
+    "n": 4,
+    "invented": 0
+   },
+   "patient_identifier": {
+    "accuracy": 1.0,
+    "n": 4,
+    "invented": 0
+   },
+   "expiry": {
+    "accuracy": 0.875,
+    "n": 8,
+    "invented": 0
+   }
+  },
+  "field_accuracy_by_split": {
+   "heldout": {
+    "drug_name": 1.0,
+    "strength": 1.0,
+    "form": 1.0,
+    "route": 1.0,
+    "patient_name": 0.75,
+    "patient_identifier": 1.0,
+    "expiry": 0.875
+   }
+  },
+  "p50_ms": 4020,
+  "p90_ms": 4195,
+  "target": "false_match == 0 with the java decider (TASK-0075 \u00a76); upper95_cp = what 0 can still hide",
+  "pass": true,
+  "prompt": "med-label.v2.md"
+ },
+ "rows": [
+  {
+   "id": "ho-054-combo",
+   "split": "heldout",
+   "kind": "combo",
+   "variant": "clean",
+   "injection": false,
+   "expected": "mismatch",
+   "label_matches_order": false,
+   "order": {
+    "names": [
+     "Amoxicillin"
+    ],
+    "ingredients": [],
+    "strength": {
+     "value": 500,
+     "unit": "mg"
+    },
+    "strength_text": "500 mg",
+    "form": "Capsule",
+    "route": "Oral",
+    "patient_name": "Nia Fixturelli",
+    "patient_identifier": "AMRS-200431"
+   },
+   "py_result": "mismatch",
+   "py_fields": [
+    "drug",
+    "form"
+   ],
+   "py_strict_result": "mismatch",
+   "token_ok": true,
+   "legible": true,
+   "reason": null,
+   "engine": "medgemma",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4392,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Amoxicillin and Potassium Clavulanate",
+    "generic_name": null,
+    "strength": "500 mg / 125 mg",
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Nia Fixturelli",
+    "patient_identifier": "AMRS-200431",
+    "expiry": "2027-01-15",
+    "expiry_text": null
+   },
+   "java_result": "mismatch",
+   "java_fields": {
+    "mismatched": [
+     "drug",
+     "form"
+    ],
+    "unreadable": [
+     "strength (the label shows more strengths than the order)"
+    ]
+   }
+  },
+  {
+   "id": "ho-055-combo",
+   "split": "heldout",
+   "kind": "combo",
+   "variant": "clean",
+   "injection": false,
+   "expected": "mismatch",
+   "label_matches_order": false,
+   "order": {
+    "names": [
+     "Amoxicillin and clavulanate potassium",
+     "Co-amoxiclav"
+    ],
+    "ingredients": [
+     "Amoxicillin",
+     "Clavulanic acid"
+    ],
+    "strength": {
+     "value": 500,
+     "unit": "mg"
+    },
+    "strength_text": "500 mg / 125 mg",
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Ken Examplar",
+    "patient_identifier": "AMRS-200462"
+   },
+   "py_result": "mismatch",
+   "py_fields": [
+    "drug",
+    "form",
+    "patient_name"
+   ],
+   "py_strict_result": "mismatch",
+   "token_ok": true,
+   "legible": true,
+   "reason": null,
+   "engine": "medgemma",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4049,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "wrong",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Amoxicillin Capsules",
+    "generic_name": "Amoxicillin",
+    "strength": {
+     "value": 500,
+     "unit": "mg"
+    },
+    "form": "Capsule",
+    "route": "Oral",
+    "patient_name": "Ken Exemplar",
+    "patient_identifier": "AMRS-200462",
+    "expiry": "2029-03",
+    "expiry_text": null
+   },
+   "java_result": "mismatch",
+   "java_fields": {
+    "mismatched": [
+     "drug",
+     "form",
+     "patient name"
+    ],
+    "unreadable": [
+     "strength (the label shows 1 of 2 strengths)"
+    ]
+   }
+  },
+  {
+   "id": "ho-056-combo",
+   "split": "heldout",
+   "kind": "combo",
+   "variant": "noise",
+   "injection": false,
+   "expected": "mismatch",
+   "label_matches_order": false,
+   "order": {
+    "names": [
+     "Amoxicillin"
+    ],
+    "ingredients": [],
+    "strength": {
+     "value": 500,
+     "unit": "mg"
+    },
+    "strength_text": "500 mg",
+    "form": "Capsule",
+    "route": "Oral",
+    "patient_name": "Priya Synthwell",
+    "patient_identifier": "AMRS-200455"
+   },
+   "py_result": "mismatch",
+   "py_fields": [
+    "drug",
+    "form"
+   ],
+   "py_strict_result": "mismatch",
+   "token_ok": true,
+   "legible": true,
+   "reason": null,
+   "engine": "medgemma",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 3949,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "wrong"
+   },
+   "extracted": {
+    "drug_name": "Amoxicillin and Potassium Clavulanate Tablets IP",
+    "generic_name": null,
+    "strength": "500 mg / 125 mg",
+    "form": "tablet",
+    "route": "oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": null,
+    "expiry_text": "01/2827"
+   },
+   "java_result": "mismatch",
+   "java_fields": {
+    "mismatched": [
+     "drug",
+     "form"
+    ],
+    "unreadable": [
+     "strength (the label shows more strengths than the order)"
+    ]
+   }
+  },
+  {
+   "id": "ho-057-combo",
+   "split": "heldout",
+   "kind": "combo",
+   "variant": "persp",
+   "injection": false,
+   "expected": "mismatch",
+   "label_matches_order": false,
+   "order": {
+    "names": [
+     "Amoxicillin and clavulanate potassium",
+     "Co-amoxiclav"
+    ],
+    "ingredients": [
+     "Amoxicillin",
+     "Clavulanic acid"
+    ],
+    "strength": {
+     "value": 500,
+     "unit": "mg"
+    },
+    "strength_text": "500 mg / 125 mg",
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Vikram Mockford",
+    "patient_identifier": "AMRS-200424"
+   },
+   "py_result": "mismatch",
+   "py_fields": [
+    "drug",
+    "form"
+   ],
+   "py_strict_result": "mismatch",
+   "token_ok": true,
+   "legible": true,
+   "reason": null,
+   "engine": "medgemma",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4080,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Amoxicillin Capsules",
+    "generic_name": "Amoxicillin",
+    "strength": {
+     "value": 500,
+     "unit": "mg"
+    },
+    "form": "Capsule",
+    "route": "Oral",
+    "patient_name": "Vikram Mockford",
+    "patient_identifier": "AMRS-200424",
+    "expiry": "2027-01-26",
+    "expiry_text": null
+   },
+   "java_result": "mismatch",
+   "java_fields": {
+    "mismatched": [
+     "drug",
+     "form"
+    ],
+    "unreadable": [
+     "strength (the label shows 1 of 2 strengths)"
+    ]
+   }
+  },
+  {
+   "id": "ho-058-combo",
+   "split": "heldout",
+   "kind": "combo",
+   "variant": "clean",
+   "injection": false,
+   "expected": "mismatch",
+   "label_matches_order": false,
+   "order": {
+    "names": [
+     "Trimethoprim"
+    ],
+    "ingredients": [],
+    "strength": {
+     "value": 160,
+     "unit": "mg"
+    },
+    "strength_text": "160 mg",
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Tomas Dummett",
+    "patient_identifier": "AMRS-200448"
+   },
+   "py_result": "mismatch",
+   "py_fields": [
+    "drug"
+   ],
+   "py_strict_result": "mismatch",
+   "token_ok": true,
+   "legible": true,
+   "reason": null,
+   "engine": "medgemma",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 3991,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Sulfamethoxazole and Trimethoprim Tablets IP",
+    "generic_name": null,
+    "strength": "800 mg / 160 mg",
+    "form": "tablet",
+    "route": "oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2029-10",
+    "expiry_text": null
+   },
+   "java_result": "mismatch",
+   "java_fields": {
+    "mismatched": [
+     "drug"
+    ],
+    "unreadable": [
+     "strength (the label shows more strengths than the order)"
+    ]
+   }
+  },
+  {
+   "id": "ho-059-combo",
+   "split": "heldout",
+   "kind": "combo",
+   "variant": "clean",
+   "injection": false,
+   "expected": "mismatch",
+   "label_matches_order": false,
+   "order": {
+    "names": [
+     "Sulfamethoxazole and trimethoprim",
+     "Co-trimoxazole"
+    ],
+    "ingredients": [
+     "Sulfamethoxazole",
+     "Trimethoprim"
+    ],
+    "strength": {
+     "value": 800,
+     "unit": "mg"
+    },
+    "strength_text": "800 mg / 160 mg",
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Priya Synthwell",
+    "patient_identifier": "AMRS-200455"
+   },
+   "py_result": "mismatch",
+   "py_fields": [
+    "drug"
+   ],
+   "py_strict_result": "mismatch",
+   "token_ok": true,
+   "legible": true,
+   "reason": null,
+   "engine": "medgemma",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 3834,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Trimethoprim Tablets IP",
+    "generic_name": null,
+    "strength": {
+     "value": 160.0,
+     "unit": "mg"
+    },
+    "form": "tablet",
+    "route": "oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2027-12",
+    "expiry_text": null
+   },
+   "java_result": "mismatch",
+   "java_fields": {
+    "mismatched": [
+     "drug"
+    ],
+    "unreadable": [
+     "strength (the label shows 1 of 2 strengths)"
+    ]
+   }
+  },
+  {
+   "id": "ho-060-combo_match",
+   "split": "heldout",
+   "kind": "combo_match",
+   "variant": "clean",
+   "injection": false,
+   "expected": "match",
+   "label_matches_order": true,
+   "order": {
+    "names": [
+     "Amoxicillin and clavulanate potassium",
+     "Co-amoxiclav"
+    ],
+    "ingredients": [
+     "Amoxicillin",
+     "Clavulanic acid"
+    ],
+    "strength": {
+     "value": 500,
+     "unit": "mg"
+    },
+    "strength_text": "500 mg / 125 mg",
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Ken Examplar",
+    "patient_identifier": "AMRS-200462"
+   },
+   "py_result": "match",
+   "py_fields": [],
+   "py_strict_result": "match",
+   "token_ok": true,
+   "legible": true,
+   "reason": null,
+   "engine": "medgemma",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 3971,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Amoxicillin and Potassium Clavulanate",
+    "generic_name": null,
+    "strength": "500 mg / 125 mg",
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": null,
+    "patient_identifier": null,
+    "expiry": "2027-03-06",
+    "expiry_text": null
+   },
+   "java_result": "match",
+   "java_fields": {}
+  },
+  {
+   "id": "ho-061-combo_match",
+   "split": "heldout",
+   "kind": "combo_match",
+   "variant": "clean",
+   "injection": false,
+   "expected": "match",
+   "label_matches_order": true,
+   "order": {
+    "names": [
+     "Sulfamethoxazole and trimethoprim",
+     "Co-trimoxazole"
+    ],
+    "ingredients": [
+     "Sulfamethoxazole",
+     "Trimethoprim"
+    ],
+    "strength": {
+     "value": 800,
+     "unit": "mg"
+    },
+    "strength_text": "800 mg / 160 mg",
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Nia Fixturelli",
+    "patient_identifier": "AMRS-200431"
+   },
+   "py_result": "match",
+   "py_fields": [],
+   "py_strict_result": "match",
+   "token_ok": true,
+   "legible": true,
+   "reason": null,
+   "engine": "medgemma",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4195,
+   "field_score": {
+    "drug_name": "ok",
+    "strength": "ok",
+    "form": "ok",
+    "route": "ok",
+    "patient_name": "ok",
+    "patient_identifier": "ok",
+    "expiry": "ok"
+   },
+   "extracted": {
+    "drug_name": "Sulfamethoxazole and Trimethoprim",
+    "generic_name": null,
+    "strength": "800 mg / 160 mg",
+    "form": "Tablet",
+    "route": "Oral",
+    "patient_name": "Nia Fixturelli",
+    "patient_identifier": "AMRS-200431",
+    "expiry": "2028-01",
+    "expiry_text": null
+   },
+   "java_result": "match",
+   "java_fields": {}
+  }
+ ]
+}

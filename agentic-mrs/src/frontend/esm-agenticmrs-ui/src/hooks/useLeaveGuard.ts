@@ -205,6 +205,9 @@ export function chartParents(path: string, home = '/patients'): string[] {
   if (rest === 'orders/new') {
     return [home, summary, `${chart}/orders`];
   }
+  if (rest === 'consults/new') {
+    return [home, summary, `${chart}/consults`];
+  }
   if (/^forms\/.+/.test(rest)) {
     return [home, summary, `${chart}/forms`];
   }

@@ -1,0 +1,39 @@
+{
+  "version": "0.1.0",
+  "status": "draft",
+  "description": "TASK-0072 / ADR 0017: the consult services a clinician can ask (PERSONAS.md §9 consult.request), who answers for each, and the urgency labels. Services = the members of ONE concept set (concepts in 'concepts_file', loaded by Initializer); the episodes module reads the set uuid from GP agenticmrsepisodes.consult.serviceConceptSetUuid (config.xml default = 'concept_set') and serves GET /ws/rest/v1/agenticmrs/consult/services. Membership = provider attribute type 'Consult service' (Concept datatype, one value per service the provider answers for; kb-sync writes it to generated/attributetypes, GP agenticmrsepisodes.consult.serviceAttributeTypeUuid). Urgency ids are fixed by the server (ROUTINE | URGENT | EMERGENCY); only the labels live here (served frontend config 'consult'). Add a service: a new concept row in concepts_file + a new entry here (new uuid, never reuse) -> make kb-check -> make kb-reload. Retire: 'active': false here and Void/Retire in the CSV. Needs clinical / owner sign-off (status: approved, approved_by, approved_on) before production.",
+  "sources": [
+    "HL7 FHIR R4 ServiceRequest (category 'Consultation', performerType = the specialty, priority routine | urgent | asap | stat) and value set c80-practice-codes / practice-setting-code (SNOMED CT 'clinical specialty' descendants of 394658006). The snomed codes below are informative only (not loaded as concept mappings) and must be checked against the SNOMED CT browser before approval.",
+    "IHE / HL7 consult workflow: request -> accepted | declined -> consult note -> completed (FHIR Task.status requested | accepted | rejected | completed | cancelled), mapped to REQUESTED / ACCEPTED / DECLINED / ANSWERED+CLOSED / WITHDRAWN (ADR 0017).",
+    "PERSONAS.md §9 (owner, 2026-12-19): consult.request doctor / mid-level / admin; consult.respond doctor / mid-level / pharmacist / admin; nurses do not request consults (they message)."
+  ],
+  "concepts_file": "docker/initializer/concepts/agenticmrs-consult-services.csv",
+  "concept_set": "a9e1c072-0000-4000-8000-000000000001",
+  "membership_attribute_type": {
+    "uuid": "a9e1c072-0000-4000-8000-000000000002",
+    "name": "Consult service",
+    "description": "A consult service this provider answers for (value = the service concept; one attribute per service). Service consults go to these members (TASK-0072, ADR 0017).",
+    "max": 10
+  },
+  "urgencies": [
+    {"id": "ROUTINE", "label": "Routine", "fhir_priority": "routine"},
+    {"id": "URGENT", "label": "Urgent (today)", "fhir_priority": "urgent"},
+    {"id": "EMERGENCY", "label": "Emergency (now)", "fhir_priority": "stat"}
+  ],
+  "default_urgency": "ROUTINE",
+  "services": [
+    {"id": "general-medicine", "uuid": "a9e1c072-0000-4000-8000-000000000011", "label": "General medicine", "snomed": "394802001", "active": true},
+    {"id": "general-surgery", "uuid": "a9e1c072-0000-4000-8000-000000000012", "label": "General surgery", "snomed": "394609007", "active": true},
+    {"id": "paediatrics", "uuid": "a9e1c072-0000-4000-8000-000000000013", "label": "Paediatrics", "snomed": "394537008", "active": true},
+    {"id": "obstetrics-gynaecology", "uuid": "a9e1c072-0000-4000-8000-000000000014", "label": "Obstetrics and gynaecology", "snomed": "394585009", "active": true},
+    {"id": "orthopaedics", "uuid": "a9e1c072-0000-4000-8000-000000000015", "label": "Orthopaedics", "snomed": "394801008", "active": true},
+    {"id": "psychiatry", "uuid": "a9e1c072-0000-4000-8000-000000000016", "label": "Psychiatry", "snomed": "394587001", "active": true},
+    {"id": "cardiology", "uuid": "a9e1c072-0000-4000-8000-000000000017", "label": "Cardiology", "snomed": "394579002", "active": true},
+    {"id": "dermatology", "uuid": "a9e1c072-0000-4000-8000-000000000018", "label": "Dermatology", "snomed": "394582007", "active": true},
+    {"id": "ophthalmology", "uuid": "a9e1c072-0000-4000-8000-000000000019", "label": "Ophthalmology", "snomed": "394594003", "active": true},
+    {"id": "ent", "uuid": "a9e1c072-0000-4000-8000-00000000001a", "label": "ENT (ear, nose and throat)", "snomed": "418960008", "active": true},
+    {"id": "clinical-pharmacy", "uuid": "a9e1c072-0000-4000-8000-00000000001b", "label": "Clinical pharmacy", "active": true},
+    {"id": "physiotherapy", "uuid": "a9e1c072-0000-4000-8000-00000000001c", "label": "Physiotherapy", "active": true},
+    {"id": "nutrition", "uuid": "a9e1c072-0000-4000-8000-00000000001d", "label": "Nutrition and dietetics", "active": true}
+  ]
+}

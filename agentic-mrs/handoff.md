@@ -18,16 +18,22 @@ The baton between runs. Every run (human session or the 3-day cron, `harness/cro
 ---
 
 ## Status
-Phase 1, mobile clinical MVP; persona-based build (TASK-0061, cycles 1-5 live). Last run: 2026-12-19 (interactive #13, orchestrator). **Live:** phone bundle `5e387e5590ab`, episodes omod **1.5.1** (order-ack, cosign, supervising provider), roles **v8** (doctor 100, midlevel 100, nurse 88, pharmacist 77, lab_tech 75, clerk 88, super_admin 311 privileges), Initializer privileges + encounterroles ("Supervising provider") CSVs, gateway HTTP/2 :8443 + 6 MB /attachment. Frontend deploys now copy a dist snapshot (a plain `npm run build` no longer goes live). Backups: `docker/data/backups/` (DB dumps per change, ui-dist + config per deploy, old omods).
-- **Persona logins:** username = persona id, same password as persona-* (untracked `tests/e2e/.personas.local`); `tests/e2e/personas/verify_logins.py`.
-- **Roles tooling:** `docker/initializer/roles-tools/` gen_v4.py `--version v8`, dryrun_v4.py `--live`, drift_v4.py, smoke_v7/v8/v9.py, write-path-privileges.json; runbook in TASK-0064.
-- **Checks:** `make gates` 7/4/0. UI jest 1810/1810 (140 suites), tsc clean. Episodes mvn 192/192. VERIFY30 (live): 0 persona mismatches ×7, axe 0, supervisor + cosign + order-ack flows pass. Register: 141 tags (P1 2).
-- **Stable e2e specs:** persona-matrix, writes, uploads, perf-cls, sheets-nav, load-order, cosign, order-ack, verify30-supervisor (`E2E_RUN=<name>`).
+Phase 1, mobile clinical MVP; persona program cycles 1-7 live (TASK-0061). Last run: 2026-12-20 (interactive #13, orchestrator). **Live:** phone bundle `7ae0db5b897d`; episodes omod **1.7.4** (order-ack, cosign, supervisor, consults, order completion events, MAR + signed label check); roles **v11** (doctor 103, midlevel 103, nurse 90, pharmacist 78, lab_tech 75, clerk 88, super_admin 316); ai-gateway with `/v1/med-label` (MedGemma 2 vision; HMAC v2 tokens bound to order + patient; key `docker/data/secrets/med-label-hmac.key`, `make secrets`); REST stack traces off; gateway /attachment 6 MB, transcribe body in memory. Frontend deploys copy a dist snapshot. Backups: `docker/data/backups/` (a DB dump before every change, ui-dist + configs per deploy, old omods, rollback dirs per task).
+- **Roles tooling:** `docker/initializer/roles-tools/` gen_v4.py `--version v11`, dryrun_v4.py `--live`, drift_v4.py, smoke_v7…v12, probe_obsedit.py, write-path-privileges.json; runbook in TASK-0064. Guards must never flush/commit the caller's session (1.7.3 lesson: SUPPORTS/readOnly checks, stored state via a stateless session).
+- **Checks:** `make gates` 7/4/0. UI jest 1911/1911 (144 suites). Episodes mvn 394/394. ai-gateway 250. Label eval (MedGemma, Java decider): 0/102 false matches (95% upper 3.6%), injection 0/11. VERIFY32 live: MAR/Mark done/consults pass, 0 persona mismatches, axe 0.
 
+- **Persona logins:** username = persona id, same password as persona-* (untracked `tests/e2e/.personas.local`); `tests/e2e/personas/verify_logins.py`.
+- **Stable e2e specs:** persona-matrix, writes, uploads, perf-cls, sheets-nav, load-order, cosign, order-ack, verify30-supervisor (`E2E_RUN=<name>`).
 - **Never run plain `make kb-sync` / `make gates` during a live ui-tester run:** they rewrite the bind-mounted frontend config; use `KB_SYNC_OUT=<scratch>`.
 - **Published:** public repo https://github.com/seapoe1809/agentic-mrs. All work since 2026-12-07 is unpublished until the owner says "push".
 - **Owner rules:** never wait on owner answers (research/best guess, log in DEFERRED); chart first, phone first; tag security only until prod; **max 7 agents in parallel** (rule 7).
 - **Tooling:** node via `docker run ... node:20-bookworm-slim` (repo mounted at its own path, `--user 1000:1000 --env HOME=/tmp --env TZ=UTC`); Playwright via `mcr.microsoft.com/playwright:v1.49.1-jammy --network host`. **Each ui-tester lane uses its own `--output` dir and a reserved BUG-number range** (worked today: 0110-0119, 0120-0129, 0130-0139, 0140-0149, 0150-0159). **Subagents must run in the foreground** (background subagents can't get Bash approvals; the first deploy attempt and the first mvn run failed that way). Use one simple command per Bash call; host `curl` needs approval, so use `docker exec agenticmrs-gateway-1 curl ...`. Role assignment over REST must use role **uuids** (names return 200 but store nothing). Frontend deploy: `npm run build` in the node container, then `docker compose --project-directory docker -f src/distro/docker-compose.yml -f docker/compose.agenticmrs.yml up -d --force-recreate --no-deps frontend`.
+
+## Today: 2026-12-20 (achieved)
+- [x] Cycle 6 consults (module 1.6.x, roles v9) + fixes BUG-0320/0321; cycle 7a Mark done (roles v10) + BUG-0330 module endpoints with completion events.
+- [x] Cycle 7b MAR (owner-approved: CMS windows, doctors/midlevels/nurses record, allergy soft stop, no mandatory second check) + owner idea AI label check (photo → MedGemma extraction → deterministic server compare; signed token bound to user/order/patient). Security reviews 2026-12-20b/c: SEC-1551..1554, 1563, 1580/1581 fixed (1.7.2 rolled back once on a flush bug, fixed in 1.7.3).
+- [x] MAR design page: https://claude.ai/artifact/NomwSdJhs2mFFQMrn4j1KB (private).
+- Open: BUG-0310 (admin as supervisor = SEC-1480 policy), BUG-0340 (no 1-tap into Medicines › Due), BUG-0341 (stale child weight not flagged on the strip). Production list TASK-0069 incl. V10 (SEC-1531 bypass test, SEC-1540 cloud label engine, SEC-1570 key store).
 
 ## Today: 2026-12-19, late (achieved)
 - [x] Roles v7 (owner: read-for-all, clerk ward/register/obs, pharmacist drug orders) + v8 (cosign/ack privileges) live; VERIFY27 PASS.
@@ -51,10 +57,10 @@ Phase 1, mobile clinical MVP; persona-based build (TASK-0061, cycles 1-5 live). 
 - [~] Cycle 3 TASK-0065 order-ack backend (module 1.3.0, mvn 115/115) + TASK-0066 phone side (jest green). Built, not deployed; hidden until 1.3.0 + cycle 2 roles.
 - [x] Distro screenshots refreshed (2026-12-18 + 4 persona shots); distro packaged, committed and pushed to seapoe1809/agentic-mrs this run (owner OK 2026-12-18).
 
-## Next run (proposed 2026-12-19)
-1. BUG-0311 (read supervisor fresh from DB) + SEC-1421 stack traces off (Initializer globalproperties).
-2. Cycle 6 consults (`consult.request` / `consult.respond`, PERSONAS.md §9) — backend + phone.
-3. Cycle 7 `order.complete`; `medicine.administer` needs owner design (MAR).
+## Next run (proposed 2026-12-20)
+1. BUG-0340 + BUG-0341 (MAR entry + strip weight warning); BUG-0310 once the owner decides SEC-1480.
+2. SEC-1531 rollback-only test on a throw-away DB clone (fhir2 / POST /visit / nested-reference bypass of the dose guard); fix with a flush-time check if confirmed.
+3. Clinical sign-off workflow for `knowledgebase/clinical/medication-administration.json` + `consult-services.json` (status draft → approved); real-photo label eval.
 
 ## Sign-off
 - Item 1: pending
@@ -62,6 +68,7 @@ Phase 1, mobile clinical MVP; persona-based build (TASK-0061, cycles 1-5 live). 
 - Item 3: pending
 
 ## Blocked / questions for the human
+- **2026-12-20 owner:** clinical sign-off of the MAR rules + consult services (both draft); SEC-1480 who may supervise; SEC-1484 stock REST nested-write test; e-signature at Sign/Cosign (K3).
 - **2026-12-19 owner decisions open:** SEC-1480/BUG-0310 who may supervise (clinical doctor role only? notify/attest?); SEC-1484 run the rollback-only test of stock REST nested-object writes?; K3 e-signature at Sign/Cosign (re-enter password; DEA EPCS needs 2FA for controlled substances); SEC-1449 read-for-all accepted for production?; gate changes (roles-verify in gates-prod, scan docker/).
 - **2026-12-18 cycle 2 roles (TASK-0064, SEC-REVIEW-2026-12-18):** owner go to apply v4 in dev (runbook in TASK-0064); accept for dev SEC-1354 (nurse/pharmacist keep Add Orders until cosign), SEC-1352/1353 (bed privileges on visit-ending roles); option: hide pharmacist medicine.add/order.new so Add Orders comes off now. Therapist persona has no file (F7).
 - **2026-12-18 persona decisions (DEFERRED 2026-12-18b..e):** clerk `baseline_read` clinical reads left out (minimum necessary); clerk order.acknowledge hidden until a ReferralOrder type exists; doctor/midlevel patient.register/edit = 0 now also blocks those routes; nurse/pharmacist notes still save as Visit Note encounters; doctors don't see "Acknowledged by" lines yet.

@@ -107,6 +107,17 @@ import {
 } from '../components/visit-sheets.component';
 import styles from './screens.scss';
 import { useShowButton } from '../shell/buttons';
+import { useConsultFeature, useUrgencyWord } from '../components/consult.component';
+import { consultPath } from './consult-lists.component';
+import {
+  type ConsultItem,
+  answerConsult,
+  consultErrorText,
+  forgetUnlinkedAnswer,
+  rememberUnlinkedAnswer,
+  useConsult,
+  useConsultRefresh,
+} from '../resources/consult.resource';
 import { type NoteFraming, noteFraming, noteKindsFor, usePersonaPolicy } from '../shell/persona-policy';
 // TASK-0029: notes grouped by episode of care
 import {
@@ -547,6 +558,11 @@ export interface NoteComposeViewProps {
   onSaveHandover?: (text: string) => Promise<void>;
   /** TASK-0071: a mid-level's supervising doctor: Save note is off while it blocks ("Choose your supervising doctor first"). */
   supervisor?: SupervisorFeature;
+  /**
+   * TASK-0072: this note answers a consult (`notes/new?consult=`): the question is shown above the note, the hand-over
+   * kind is not offered (the answer must be a visit note, ADR 0017 §5), and Save note then answers and closes it.
+   */
+  consult?: { item: TrackedResult<ConsultItem>; patientMismatch: boolean };
 }
 
 /** `?kind=` values for notes/new (contract for the ward sheet and the assistant, TASK-0042 #4/#16). */
@@ -773,6 +789,7 @@ export function NoteComposeView({
   initialMode,
   onSaveHandover,
   supervisor,
+  consult,
 }: NoteComposeViewProps) {
   const showButton = useShowButton();
   const { t } = useTranslation();
@@ -780,8 +797,11 @@ export function NoteComposeView({
   const sectionCopy = useSectionCopy();
   // TASK-0062: the persona's note_policy: which kinds of note are offered, and whether visit diagnoses are (display only)
   const policy = usePersonaPolicy();
-  const kinds = noteKindsFor(policy);
+  // TASK-0072: a consult answer is a visit note (the server takes only the note types in its GP), so no hand-over
+  const allKinds = noteKindsFor(policy);
+  const kinds = consult ? allKinds.filter((k) => k !== 'handover') : allKinds;
   const visitDiagnoses = policy.visitDiagnoses;
+  const urgencyWord = useUrgencyWord();
   // BUG-0171: the title, tab, placeholder and save hint name the persona's note type (clerk = admin note, nurse =
   // nursing / progress note, pharmacist = pharmacy / consult note); what is saved does not change
   const framing = useNoteFramingCopy(noteFraming(policy));
@@ -986,12 +1006,14 @@ export function NoteComposeView({
             {t('cancel', 'Cancel')}
           </Button>
           {showButton('note.save') ? (
-            <Button variant="primary" onClick={submit} disabled={saving || !hasContent || !hasVisit || !online || Boolean(supervisorNote)}>
+            <Button variant="primary" onClick={submit} disabled={saving || !hasContent || !hasVisit || !online || Boolean(supervisorNote) || Boolean(consult?.patientMismatch)}>
               {saving
                 ? t('saving', 'Saving…')
                 : startsVisit
                   ? t('startVisitAndSave', 'Start visit and save')
-                  : t('saveNote', 'Save note')}
+                  : consult?.item.data?.allowedActions.includes('answer') && !consult.patientMismatch
+                    ? t('consultSaveAndAnswer', 'Save and answer')
+                    : t('saveNote', 'Save note')}
             </Button>
           ) : null}
         </BottomActionBar>
@@ -1020,6 +1042,40 @@ export function NoteComposeView({
         </Alert>
       ) : null}
 
+      {consult ? (
+        consult.patientMismatch ? (
+          <Alert level="critical" role="alert" title={t('consultOtherPatient', 'This consult is for another patient. Open it from the consult screen.')} />
+        ) : consult.item.data && !consult.item.data.allowedActions.includes('answer') ? (
+          <Alert level="neutral" role="status" title={t('consultCannotAnswer', 'This consult cannot be answered by you now. Saving keeps this as an ordinary note.')} />
+        ) : consult.item.data ? (
+          <Card className={kitStyles.stack} data-testid="consult-answering">
+            <span className={kitStyles.label}>
+              {t('consultAnswering', 'Answering a consult from {{name}}', { name: consult.item.data.requesterName, interpolation: { escapeValue: false } })}
+            </span>
+            {consult.item.data.urgency !== 'ROUTINE' ? (
+              <span>
+                <AlertBadge level={urgencyWord(consult.item.data.urgency).level}>{urgencyWord(consult.item.data.urgency).text}</AlertBadge>
+              </span>
+            ) : null}
+            <p style={{ margin: 0, whiteSpace: 'pre-wrap', fontWeight: 600 }}>{consult.item.data.question}</p>
+            {consult.item.data.context ? (
+              <p className={kitStyles.small} style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                {consult.item.data.context}
+              </p>
+            ) : null}
+            <p className={kitStyles.small} style={{ margin: 0 }}>
+              {t('consultAnswerSaveHint', 'Save and answer saves this note, then answers and closes the consult. {{name}} can read it.', {
+                name: consult.item.data.requesterName || t('consultTheRequester', 'The requester'),
+                interpolation: { escapeValue: false },
+              })}
+            </p>
+          </Card>
+        ) : consult.item.error ? (
+          <SectionError message={t('consultOneFailed', "This consult didn't load. Try again.")} onRetry={consult.item.retry} error={consult.item.error} />
+        ) : (
+          <SkeletonList rows={1} label={t('consultLoadingOne', 'Loading the consult')} />
+        )
+      ) : null}
       {supervisor ? <SupervisorGate feature={supervisor} online={online} /> : null}
       {supervisorRefusal ? (
         <Alert level="critical" role="alert" title={t('noteRefusedDetail', 'Note not saved. The server said: {{detail}}', { detail: supervisorRefusal, interpolation: { escapeValue: false } })}>
@@ -1466,6 +1522,13 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
   // TASK-0071: a mid-level's supervising doctor (nothing for anyone else, or on a server without module 1.5.0)
   const supervisor = useSupervisorFeature();
   const [params] = useSearchParams();
+  // TASK-0072: notes/new?consult=<uuid> answers that consult (only for a consultant, and only once the module answers)
+  const consultFeature = useConsultFeature({ lists: false });
+  const consultUuid = consultFeature.canRespond ? params.get('consult') || undefined : undefined;
+  const consultItem = useConsult(consultFeature.path, consultUuid);
+  const refreshConsult = useConsultRefresh();
+  const consultMismatch = Boolean(consultItem.data && consultItem.data.patientUuid && consultItem.data.patientUuid !== patientUuid);
+  const answering = consultUuid && consultItem.data && !consultMismatch && consultItem.data.allowedActions.includes('answer') ? consultItem.data : undefined;
   // TASK-0038 #18: Save may start the visit (default type, else the only type; at the session location)
   const types = visitStart.visitTypes.data ?? [];
   const newVisitType =
@@ -1507,6 +1570,8 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
   /** One note POST with the form's uuids; a lost reply is read back by uuid (never resent by itself). */
   const saveNoteOnce = async (payload: VisitNotePayload, post: (p: VisitNotePayload) => Promise<unknown> = (p) => saveVisitNote(p)) => {
     const edited = noteIds.editedSinceFirstTry({ ...payload, visit: undefined });
+    // TASK-0072: the note encounter's own (client) uuid: the consult answer links exactly this encounter
+    const encounterUuid = noteUuid;
     firstBy.mark();
     const res = await saveOnceAndRenew(renewNote, {
       uuid: noteUuid,
@@ -1515,7 +1580,39 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
       sameRecord: ownedBy(patientUuid),
     });
     renewVisit();
-    return { ...res, edited, filedUnder: res.outcome === 'already-saved' ? firstBy.filedUnder() : undefined };
+    return { ...res, edited, encounterUuid, filedUnder: res.outcome === 'already-saved' ? firstBy.filedUnder() : undefined };
+  };
+  /**
+   * TASK-0072: after the note is saved, answer and close the consult with it (ONE POST; the same encounter again is
+   * unchanged on the server). A failure never un-saves the note: the consult screen then offers "Mark answered".
+   */
+  const answerWith = async (res: { response?: unknown; record?: { uuid?: string }; encounterUuid?: string }): Promise<'answered' | 'unlinked' | undefined> => {
+    if (!answering) {
+      return undefined;
+    }
+    const enc = (res.response as { data?: { uuid?: string } } | undefined)?.data?.uuid ?? res.record?.uuid ?? res.encounterUuid;
+    if (!enc) {
+      return 'unlinked';
+    }
+    let rep: Awaited<ReturnType<typeof answerConsult>>;
+    try {
+      rep = await answerConsult(consultFeature.path, answering.uuid, enc, true);
+    } catch (e) {
+      rememberUnlinkedAnswer(answering.uuid, enc);
+      const said = httpStatus(e) === 400 ? consultErrorText(e) : undefined;
+      showToast(
+        said
+          ? t('consultNotLinkedSaid', 'Note saved. The consult was not marked answered: {{detail}}', { detail: said, interpolation: { escapeValue: false } })
+          : t('consultNotLinked', 'Note saved. The consult was not marked answered yet: open it and tap Mark answered.'),
+        'warning',
+        8000,
+      );
+      return 'unlinked';
+    }
+    forgetUnlinkedAnswer(answering.uuid);
+    // BUG-0321: the consult screen (opened next) shows the server's answer, not the pre-answer cache
+    await refreshConsult(consultFeature.path, answering.uuid, rep);
+    return 'answered';
   };
   const facts = useObjectiveFacts(patientUuid);
   const revalidatePatient = useRevalidatePatient();
@@ -1537,11 +1634,29 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
       await linkEncounterToEpisode(config.patientChart, openEpisode.uuid, encounterUuid).catch(() => undefined);
     }
   };
-  const done = async (res: { outcome: 'saved' | 'already-saved'; edited: boolean; filedUnder?: string }) => {
+  const done = async (res: { outcome: 'saved' | 'already-saved'; edited: boolean; filedUnder?: string; encounterUuid?: string; response?: unknown; record?: { uuid?: string } }) => {
+    // TASK-0072: answering a consult: link the note to it now (the note is saved whatever happens here)
+    const answered = await answerWith(res);
     try {
       await revalidatePatient(patientUuid); // BUG-0001: the list shows the new note on arrival
     } catch {
       // the note IS saved; a failed refresh must not show "Note not saved" (the list loads again on open)
+    }
+    if (answering) {
+      if (answered === 'answered') {
+        // after "the first version was saved" the usual words; otherwise one toast that says both things
+        outcome.announce(
+          res.outcome,
+          res.edited,
+          t('consultAnsweredToast', 'Note saved. Consult answered and closed. {{name}} can read it.', {
+            name: answering.requesterName || t('consultTheRequester', 'The requester'),
+            interpolation: { escapeValue: false },
+          }),
+          { filedUnder: res.filedUnder },
+        );
+      }
+      exitForm(navigate, consultPath(answering.uuid));
+      return;
     }
     // after "the first version was saved" the notes list (opened next) shows what is on the server
     outcome.announce(res.outcome, res.edited, t('noteSaved', 'Note saved.'), { filedUnder: res.filedUnder });
@@ -1577,8 +1692,9 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
         await linkToEpisode(saved);
         await done(saved);
       }}
-      initialMode={noteModeFromParam(params.get('kind'))}
+      initialMode={consultUuid ? 'clinician' : noteModeFromParam(params.get('kind'))}
       supervisor={supervisor}
+      consult={consultUuid ? { item: consultItem, patientMismatch: consultMismatch } : undefined}
       onSaveHandover={async (text) => {
         // TASK-0042 #11: the hand-over encounter type (TASK-0043); empty config or a server without the type = a visit
         // note, as before

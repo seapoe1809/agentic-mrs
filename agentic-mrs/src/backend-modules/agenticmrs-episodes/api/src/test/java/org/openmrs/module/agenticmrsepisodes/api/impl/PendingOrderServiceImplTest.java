@@ -84,7 +84,12 @@ public class PendingOrderServiceImplTest {
 
 	private final List<Provider> visitProviders = new ArrayList<Provider>();
 
+	/** The user_property table as the DAO reads it (BUG-0311: the database, not the session's User copy). */
 	private final Map<String, String> userProps = new HashMap<String, String>();
+
+	private final List<User> freshUsers = new ArrayList<User>();
+
+	private final List<User> writtenOn = new ArrayList<User>();
 
 	private final List<Role> roles = new ArrayList<Role>();
 
@@ -215,14 +220,12 @@ public class PendingOrderServiceImplTest {
 				return PendingOrderService.GP_SUBMITTER_ROLE.equals(name) ? submitterRoleGp : null;
 			}
 
+			// BUG-0311: userProperty / rememberCosigner are NOT overridden: they go through the DAO (userProps = the
+			// user_property table); only core's UserService write is replaced, and the user it is given is recorded.
 			@Override
-			protected String userProperty(User user, String key) {
-				return userProps.get(user.getUserId() + ":" + key);
-			}
-
-			@Override
-			protected void rememberCosigner(User user, String providerUuid) {
-				userProps.put(user.getUserId() + ":" + PendingOrderService.LAST_COSIGNER_PROPERTY, providerUuid);
+			protected void writeUserProperty(User user, String key, String value) {
+				writtenOn.add(user);
+				userProps.put(user.getUserId() + ":" + key, value);
 			}
 
 			@Override
@@ -317,6 +320,20 @@ public class PendingOrderServiceImplTest {
 			}
 
 			@Override
+			public String getUserPropertyValue(User user, String key) {
+				return user == null || user.getUserId() == null ? null : userProps.get(user.getUserId() + ":" + key);
+			}
+
+			@Override
+			public User getFreshUser(User user) {
+				User fresh = new User(user.getUserId()); // another instance, as a reload in this request's session
+				fresh.setUuid(user.getUuid());
+				fresh.setPerson(user.getPerson());
+				freshUsers.add(fresh);
+				return fresh;
+			}
+
+			@Override
 			public List<User> getUsersOf(Person person) {
 				List<User> out = new ArrayList<User>();
 				for (User u : users) {
@@ -388,11 +405,6 @@ public class PendingOrderServiceImplTest {
 			protected String globalProperty(String name) {
 				return SupervisorService.GP_ENCOUNTER_ROLE.equals(name) ? SupervisorService.DEFAULT_ENCOUNTER_ROLE_UUID
 				        : null;
-			}
-
-			@Override
-			protected String userProperty(User user, String key) {
-				return userProps.get(user.getUserId() + ":" + key);
 			}
 		};
 		supervisorRules.setDao(fakeDao);
@@ -848,6 +860,60 @@ public class PendingOrderServiceImplTest {
 		as(doctor, COSIGN);
 		service.cosign(p, null, builder);
 		assertEquals(2, ((List<Object>) lastPayload.get("encounterProviders")).size());
+	}
+
+	/**
+	 * BUG-0311 (VERIFY30 part F): session A's copy of the mid-level still holds the doctor, session B cleared it (no
+	 * user_property row). The cosign reads the database: 400 "Choose your supervising doctor first", nothing built.
+	 * Then B sets doctor 2 while A's copy keeps the first doctor: the cosign records doctor 2.
+	 */
+	@Test
+	@SuppressWarnings("unchecked")
+	public void bug0311_cosign_byMidlevel_usesTheSupervisorInTheDatabase_notTheSessionCopy() {
+		User mid = user(6, "Mia", "Okoro", COSIGN);
+		mid.setRoles(new HashSet<Role>(Collections.singleton(new Role(SupervisorService.ROLE_MIDLEVEL))));
+		provider(16, mid);
+		current = nurse;
+		privileges = new HashSet<String>(SUBMIT);
+		PendingOrder p = service.submit(null, null, "prov-16", basket(1), null, null);
+		as(mid, COSIGN);
+		mid.setUserProperty(SupervisorService.USER_PROPERTY, "prov-12"); // stale: cleared in another session
+		try {
+			service.cosign(p, null, builder);
+			fail("expected 400");
+		}
+		catch (ValidationException expected) {
+			assertTrue(expected.getMessage(), expected.getMessage().startsWith("Choose your supervising doctor first."));
+		}
+		assertEquals(0, encounterSaves);
+		assertNull(lastPayload);
+		assertEquals(PendingOrder.PENDING, p.getStatus());
+
+		Provider doctor3P = provider(17, user(7, "Ola", "Okafor", COSIGN));
+		userProps.put("6:" + SupervisorService.USER_PROPERTY, doctor3P.getUuid()); // set in another session
+		service.cosign(p, null, builder);
+		List<Map<String, Object>> eps = (List<Map<String, Object>>) lastPayload.get("encounterProviders");
+		assertEquals(3, eps.size());
+		assertEquals(doctor3P.getUuid(), eps.get(2).get("provider")); // the database's, not prov-12
+		assertEquals(PendingOrder.COSIGNED, p.getStatus());
+	}
+
+	/** BUG-0311: the last-used cosigner is read from the database and written on a freshly loaded user. */
+	@Test
+	public void bug0311_lastCosigner_readFresh_andWrittenOnAFreshUser() {
+		as(nurse, SUBMIT);
+		nurse.setUserProperty(PendingOrderService.LAST_COSIGNER_PROPERTY, "prov-12"); // stale session copy
+		assertNull(service.getDefaultCosigner(null)); // another session's write removed it from the database
+		userProps.put("1:" + PendingOrderService.LAST_COSIGNER_PROPERTY, "prov-13"); // another session chose doctor 2
+		assertSame(doctor2P, service.getDefaultCosigner(null).getProvider());
+
+		nurse.setUserProperty("defaultLocation", "loc-old");
+		submitAsNurse(null); // cosigner prov-12
+		assertEquals(1, writtenOn.size());
+		assertSame(freshUsers.get(freshUsers.size() - 1), writtenOn.get(0));
+		assertFalse(writtenOn.get(0) == nurse); // the session copy is never saved
+		assertEquals("prov-12", userProps.get("1:" + PendingOrderService.LAST_COSIGNER_PROPERTY));
+		assertEquals("loc-old", nurse.getUserProperty("defaultLocation"));
 	}
 
 	@Test

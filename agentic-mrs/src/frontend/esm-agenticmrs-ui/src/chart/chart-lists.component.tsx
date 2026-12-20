@@ -57,6 +57,8 @@ import { saveOnceAndRenew } from '../utils/client-uuid';
 import { ownedBy, verifyEncounter } from '../resources/verify.resource';
 import { useRevalidatePatient } from '../resources/revalidate';
 import { useStopOrder } from './use-stop-order';
+import { type OrderCompleteFeature, OrderCompleteControl, useOrderCompleteFeature } from '../components/order-complete.component';
+import { completeEligible } from '../resources/order-complete.resource';
 import { formatClinicalDateTime, formatDisplayDate } from '../utils/format';
 import { useOrderBlocker } from './order-blocker';
 // kept for existing importers
@@ -224,6 +226,26 @@ export interface OrdersViewProps extends CommonProps {
   ack?: OrderAckFeature;
   /** TASK-0070: this patient's orders waiting for cosign (above the active orders; absent = feature off). */
   pending?: React.ReactNode;
+  /**
+   * TASK-0073: may this user Mark done this active row (switch `order.complete` + its privileges + the persona's order
+   * types + completeEligible: never a drug order)? Absent = no Mark done. "Done by …" shows for everyone either way.
+   */
+  canComplete?: (o: OrderItem, kind: OrderKind) => boolean;
+  /** BUG-0330: the episodes 1.7.1 Mark done endpoint (absent / off = no Mark done and no Done-by line). */
+  complete?: OrderCompleteFeature;
+}
+
+/**
+ * BUG-0330: the order whose /completion probes the Mark done endpoint: the first non-drug row that reads COMPLETED
+ * (it needs its Done-by line anyway), else the first row that could offer Mark done. None = nothing to ask.
+ */
+export function completeProbeOrder(
+  orders: ReadonlyArray<OrderItem> | undefined,
+  kinds: OrderKindConfig,
+  canComplete?: (o: OrderItem, kind: OrderKind) => boolean,
+): string | undefined {
+  const rows = (orders ?? []).filter((o) => orderKind(o, kinds) !== 'meds');
+  return (rows.find((o) => o.fulfillerStatus === 'COMPLETED') ?? rows.find((o) => canComplete?.(o, orderKind(o, kinds))))?.uuid;
 }
 
 export type OrdersSegment = 'active' | 'past';
@@ -318,6 +340,8 @@ export function OrdersView({
   ack,
   pending,
   canActOn = () => true,
+  canComplete,
+  complete,
   ...c
 }: OrdersViewProps) {
   const { t } = useTranslation();
@@ -503,7 +527,23 @@ export function OrdersView({
                   ack && ackScope ? (
                     <OrderAckControl feature={ack} orderUuid={o.uuid} name={titleOf(o)} scope={ackScope} online={online} mode="lines" />
                   ) : null;
-                const hasActions = Boolean((mayAct && med && (onRenew || menu)) || stopHere || ackControl);
+                // TASK-0073 + BUG-0330: Mark done (1 tap, Undo in the toast) + "Done by {name} · {time}" from the
+                // server's event once it is done (episodes 1.7.1; nothing at all while the endpoint is missing)
+                const completeOn = Boolean(complete?.on) && kind !== 'meds';
+                const markHere = completeOn && !stoppedHere && Boolean(canComplete?.(o, kind));
+                const doneRow = completeOn && o.fulfillerStatus === 'COMPLETED';
+                const completeControl =
+                  complete && (markHere || doneRow) ? (
+                    <OrderCompleteControl
+                      feature={complete}
+                      orderUuid={o.uuid}
+                      name={titleOf(o)}
+                      fulfillerStatus={o.fulfillerStatus}
+                      canMark={markHere}
+                      online={online}
+                    />
+                  ) : null;
+                const hasActions = Boolean((mayAct && med && (onRenew || menu)) || stopHere || ackControl || completeControl);
                 return (
                   <ListRow
                     key={o.uuid}
@@ -533,6 +573,7 @@ export function OrdersView({
                       hasActions ? (
                         <>
                           {actions}
+                          {completeControl}
                           {ackControl}
                         </>
                       ) : undefined
@@ -814,14 +855,21 @@ export function OrdersScreen({ patientUuid }: { patientUuid: string }) {
   const policy = usePersonaPolicy();
   const ack = useOrderAckFeature();
   const cosign = useCosignFeature();
+  const canMarkDone = showButton('order.complete');
+  const activeOrders = useActiveOrders(patientUuid, config.orders?.careSettingUuid, config.paging?.listMaxPages);
   const open = (mode: PrefillMode) => (o: OrderItem) => navigate(prefillPath(patientUuid, mode, o.uuid));
   const kinds: OrderKindConfig = {
     testOrderTypeUuid: config.orders?.testOrderTypeUuid,
     drugOrderTypeUuid: config.orders?.drugOrderTypeUuid,
     otherConceptUuid: config.orders?.otherConceptUuid,
   };
+  const canComplete = canMarkDone
+    ? (o: OrderItem, k: OrderKind) => completeEligible(k, o.fulfillerStatus, orderListKindAllowed(policy, k))
+    : undefined;
+  const complete = useOrderCompleteFeature(completeProbeOrder(activeOrders.data, kinds, canComplete));
   return (
     <OrdersView
+      complete={complete}
       ack={ack.on ? ack : undefined}
       pending={<PatientPendingOrders patientUuid={patientUuid} feature={cosign} />}
       meds={meds}
@@ -833,6 +881,7 @@ export function OrdersScreen({ patientUuid }: { patientUuid: string }) {
       onChangeDose={canOrder ? open('change') : undefined}
       onOrderAgain={canOrder ? open('again') : undefined}
       canActOn={(k) => orderListKindAllowed(policy, k)}
+      canComplete={canComplete}
       episodes={episodes.data}
       episodeLinks={episodeLinks.data}
       patientUuid={patientUuid}
@@ -840,7 +889,7 @@ export function OrdersScreen({ patientUuid }: { patientUuid: string }) {
       patientLoading={isLoading}
       visit={visit.data}
       allergies={useAllergies(patientUuid)}
-      orders={useActiveOrders(patientUuid, config.orders?.careSettingUuid, config.paging?.listMaxPages)}
+      orders={activeOrders}
       chartBasePath={config.chartBasePath}
       dashboard={config.orders?.chartDashboard ?? 'orders'}
       online={online}

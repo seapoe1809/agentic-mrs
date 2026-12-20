@@ -902,6 +902,12 @@ export const configSchema = {
         'TASK-0042 #11 (Lane B): encounter type of a hand-over (SBAR) note ("Hand-over (SBAR)", Initializer, TASK-0043). Notes lists read it next to visit notes; the text is the visit-note text concept. Empty = hand-overs are saved as visit notes (first line "Hand-over (SBAR)"), as before.',
     },
   },
+  consult: {
+    _type: Type.Object,
+    _default: {},
+    _description:
+      'TASK-0072 / ADR 0017: internal consult urgency labels, served by make kb-sync from knowledgebase/clinical/consult-services.json: {status, urgencies:[{id: ROUTINE | URGENT | EMERGENCY, label}], defaultUrgency}. The ids are fixed by the server; the services list comes from GET /agenticmrs/consult/services (never from here). Read through consultUrgencyOptions (components/consult.component.tsx); empty = plain words.',
+  },
   guardian: {
     _type: Type.Object,
     _default: {},
@@ -1092,4 +1098,6 @@ export interface AgenticConfig {
   criticalNotification?: unknown;
   /** TASK-0048: raw served config; read through normaliseGuardian (resources/guardian.resource.ts). */
   guardian?: unknown;
+  /** TASK-0072: raw served config (urgency labels); read through consultUrgencyOptions (components/consult.component.tsx). */
+  consult?: unknown;
 }

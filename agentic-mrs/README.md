@@ -9,10 +9,10 @@ agents: `CLAUDE.md`.
 
 ## Screenshots (phone)
 
-Phone app on Synthea synthetic patients (no real data), captured 2026-12-19 by `tests/e2e/specs/18-screens.spec.ts`
+Phone app on Synthea synthetic patients (no real data), captured 2026-12-20 by `tests/e2e/specs/18-screens.spec.ts`
 at 390×844 (light) and 360×800 (dark). Full-length captures of all 49 screens per theme, with touch-target/contrast
-audits: `docs/design/screens/2026-12-19/`. Persona shots: `tests/e2e/specs/ui-tester-screens-personas.spec.ts` and
-`tests/e2e/specs/ui-tester-screens-cosign.spec.ts`.
+audits: `docs/design/screens/2026-12-20/`. Persona shots: `tests/e2e/specs/ui-tester-screens-personas.spec.ts`,
+`tests/e2e/specs/ui-tester-screens-cosign.spec.ts` and `tests/e2e/specs/ui-tester-screens-mar.spec.ts`.
 
 | Today | Patients | Queue | Patient summary |
 |---|---|---|---|
@@ -38,6 +38,13 @@ Cosign & supervision:
 | <img src="docs/screenshots/light-16-send-for-cosign.png" width="200"> | <img src="docs/screenshots/light-17-awaiting-cosign.png" width="200"> | <img src="docs/screenshots/light-18-orders-to-acknowledge.png" width="200"> | <img src="docs/screenshots/light-19-supervisor-pick.png" width="200"> |
 | nurse: New order review, type 2 letters to pick the cosigning doctor | doctor: the nurse's order with Cosign, Edit and cosign, Return | nurse: Tasks lists new orders to acknowledge | midlevel at sign-in: "Who is supervising you today?" |
 
+Consults & medicines:
+
+| Consult | Medicines due | Give a dose | Mark done |
+|---|---|---|---|
+| <img src="docs/screenshots/light-20-consults.png" width="200"> | <img src="docs/screenshots/light-21-medicines-due.png" width="200"> | <img src="docs/screenshots/light-22-give-dose.png" width="200"> | <img src="docs/screenshots/light-23-mark-done.png" width="200"> |
+| pharmacist: a consult sent to Clinical pharmacy, with the patient banner, Accept and Write answer | nurse: Medicines › Due with the safety strip (allergy alert) on top | nurse: confirm sheet for a high-alert medicine, "Check the label" photo step | nurse: chart Orders, Mark done on nursing orders, "Done by" with name and time |
+
 Dark theme:
 
 | Today | Queue | Patient summary | Chart assistant |
@@ -45,7 +52,7 @@ Dark theme:
 | <img src="docs/screenshots/dark-01-today.png" width="200"> | <img src="docs/screenshots/dark-04-queue.png" width="200"> | <img src="docs/screenshots/dark-10-summary.png" width="200"> | <img src="docs/screenshots/dark-11b-chart-assistant.png" width="200"> |
 
 Refresh after UI changes: `SCREENS_DIR=docs/design/screens/<date>` with the screens spec (phone projects only) and the
-two persona specs, then re-crop the gallery images: `python3 tests/e2e/tools/gallery_crop.py docs/design/screens/<date>`.
+three persona specs, then re-crop the gallery images: `python3 tests/e2e/tools/gallery_crop.py docs/design/screens/<date>`.
 
 ## How it sits on the upstream distro
 

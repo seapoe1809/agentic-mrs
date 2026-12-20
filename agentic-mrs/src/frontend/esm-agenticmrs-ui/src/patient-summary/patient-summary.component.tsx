@@ -109,6 +109,7 @@ import { CareRoleSheet, todayIso } from './care-plan-section.component';
 import FamilySection from './family-section.component';
 import { EpisodeBadge, EpisodeSheet } from './episode-sheet.component';
 import EpisodesSection from './episodes-section.component';
+import { SummaryConsults } from '../screens/consult-lists.component';
 import LatestLabsSection from './latest-labs-section.component';
 import { useAssistantDraftEvent } from '../assistant/use-assistant-draft';
 import {
@@ -1148,6 +1149,8 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
         />
       ) : null}
       <CarePlanCard patientUuid={patientUuid} online={online} deceased={deceased} aiFacts={aiFacts} careTeam={pc?.pcpRelationshipTypeUuid ? careTeam : undefined} split near={near && loadPhase.later} />
+      {/* TASK-0072: this patient's consults (below the fold; nothing at all until the consult module answers) */}
+      {near && loadPhase.later ? <SummaryConsults patientUuid={patientUuid} deceased={deceased} /> : null}
       {openSheet ? (
         // TASK-0051: while the sheet's code (fallback) or the active visit (below) is on the way, a sheet-shaped
         // skeleton in the same place and size, busy + "Loading visit summary"; the real sheet replaces it in place

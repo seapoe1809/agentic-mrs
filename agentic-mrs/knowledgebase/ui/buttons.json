@@ -1759,6 +1759,136 @@
         "screens/cosign.component.tsx"
       ],
       "default": 0
+    },
+    {
+      "id": "consult.request",
+      "label": "Request a consult",
+      "where": "Patient chart \u203a Consults \u2192 Request a consult; Summary \u203a Consults section; New order \u203a Refer tab (inside this clinic? Request a consult)",
+      "screen": "Patient chart \u203a Request a consult",
+      "route": "/patient/:uuid/consults/new",
+      "location": "Summary Consults section or chart Consults \u2192 Request a consult \u2192 Ask: Service (chips) or Colleague (type 2+ letters of a last name, pick) \u2192 Question (required) \u2192 Urgency chips \u2192 Context (optional) \u2192 Send consult request (5 taps + typing)",
+      "function": "Asks a service or a named colleague inside the clinic to see this patient, with a question and an urgency. The requester can withdraw it while it is open and sees the answer or the decline on Today and Tasks.",
+      "writes": "Consult record (REQUESTED) with an audit event; withdraw = WITHDRAWN. No order and no encounter.",
+      "endpoint": "POST /agenticmrs/consult {uuid, patient, visit?, service | consultant, question, urgency, context?}; POST /agenticmrs/consult/{uuid}/withdraw {reason?}; GET /agenticmrs/consult/services; GET /agenticmrs/consult/consultants?q=. Episodes module 1.6.0; hidden on a 404 (older module).",
+      "privileges": [
+        [
+          "AgenticMRS: Request Consults"
+        ]
+      ],
+      "gated": true,
+      "also_on": [
+        "Today (My consult requests tile: answered / declined)",
+        "Tasks (My consult requests; answered / declined alert)",
+        "Menu \u203a This app \u203a My consult requests",
+        "Consult screen (Withdraw, Close)"
+      ],
+      "sources": [
+        "resources/consult.resource.ts",
+        "components/consult.component.tsx",
+        "chart/consult-new.component.tsx",
+        "screens/consult.component.tsx",
+        "screens/consult-lists.component.tsx",
+        "patient-summary/patient-summary.component.tsx",
+        "chart/order-new.component.tsx",
+        "shell/nav-drawer.component.tsx"
+      ],
+      "default": 0
+    },
+    {
+      "id": "consult.respond",
+      "label": "Accept / decline / answer a consult",
+      "where": "Consults for me \u2192 consult \u2192 Accept / Decline / Write answer; New note (?consult=) \u2192 Save note and answer",
+      "screen": "Consults for me; Consult",
+      "route": "/consults, /consult/:consultUuid, /patient/:uuid/notes/new?consult=:consultUuid",
+      "location": "Today tile or Tasks section 'Consults for me' (emergency first) \u2192 the consult (patient banner, question) \u2192 Accept (1 tap) or Write answer (opens the visit-note composer for that patient; Save note saves the note and then answers and closes the consult) or Decline\u2026 (sheet, reason required). Buttons come from the server's allowedActions only.",
+      "function": "The consultant accepts or declines a consult (with a reason), answers it with a consult note saved through the normal visit-note flow (the mid-level supervisor rule applies there) and closes it. The requester sees it on Today and Tasks.",
+      "writes": "Consult status + audit event (ACCEPTED / DECLINED / ANSWERED + CLOSED); the answer is a Visit Note encounter linked by uuid",
+      "endpoint": "POST /agenticmrs/consult/{uuid}/accept {}; /decline {reason}; POST /encounter (the note) then /answer {encounter, close: true}; /close {}. GET /agenticmrs/consult?assignee=me&status=REQUESTED,ACCEPTED. Episodes module 1.6.0; hidden on a 404 (older module).",
+      "privileges": [
+        [
+          "AgenticMRS: Respond To Consults",
+          "Add Encounters",
+          "Add Observations",
+          "Get Visits",
+          "Get Concepts",
+          "Get Observations"
+        ]
+      ],
+      "gated": true,
+      "also_on": [
+        "Today (Consults for me tile)",
+        "Tasks (Consults for me)",
+        "Menu \u203a This app \u203a Consults for me",
+        "New note (Answering a consult card)"
+      ],
+      "sources": [
+        "resources/consult.resource.ts",
+        "components/consult.component.tsx",
+        "screens/consult.component.tsx",
+        "screens/consult-lists.component.tsx",
+        "screens/notes.component.tsx",
+        "screens/today.component.tsx",
+        "screens/tasks.component.tsx"
+      ],
+      "default": 0
+    },
+    {
+      "id": "order.complete",
+      "label": "Mark order done",
+      "where": "Orders row \u2192 Mark done",
+      "screen": "Patient chart \u203a Orders",
+      "route": "/patient/:uuid/orders",
+      "location": "Active test or other order row \u2192 Mark done (one tap, no sheet; Undo in the toast). Not on drug orders (Dispense / medicine given own those) and not on a test the lab has started. 'Done by {name} \u00b7 {time}' under the row once done, for everyone.",
+      "function": "Records that a nursing, procedure or other order was carried out (for example a dressing change or a bedside test).",
+      "writes": "Order fulfiller status COMPLETED + fulfiller comment 'Done by {name} \u00b7 {time}'. Undo puts back the status and comment from before the tap.",
+      "endpoint": "POST /order/{uuid}/fulfillerdetails/ {fulfillerStatus: COMPLETED, fulfillerComment}; Undo: the same call with the earlier values (null clears); GET /order/{uuid}?v=custom:(uuid,fulfillerStatus,fulfillerComment) before a resend after an unknown outcome.",
+      "privileges": [
+        [
+          "Edit Orders",
+          "Get Orders"
+        ]
+      ],
+      "gated": true,
+      "sources": [
+        "components/order-complete.component.tsx",
+        "resources/order-complete.resource.ts",
+        "chart/chart-lists.component.tsx"
+      ],
+      "default": 0
+    },
+    {
+      "id": "medicine.administer",
+      "label": "Record a medicine dose (given / not given / held)",
+      "where": "Medicines \u203a Due \u2192 Given / Not given (row) \u2192 confirm sheet \u2192 Save",
+      "screen": "Patient chart \u203a Medicines \u203a Due; Wards \u203a ward \u203a Medicines; Tasks \u203a Medicines due",
+      "route": "/patient/:uuid/medicines?view=due",
+      "location": "Due list row \u2192 Given (or Give for as-needed) / Not given \u2192 one confirm sheet in the rights order (patient, allergy soft stop, medicine, dose, route, site, time, Early / Late reason, high-alert warning, Check the label photo) \u2192 Save: given / not given / held. Undo on the row for 10 min; Entered in error from the dose history. The ward and Tasks lists only open the patient's Due list (never record from a list).",
+      "function": "Records that one dose of an active medicine order was given, not given (with the reason) or held (clinical reason), with the time. The server checks every rule (active order, duplicate dose, interval, time window, allergy, child weight, label check).",
+      "writes": "One encounter 'Medication administration' per dose with one obs group linked to the order (outcome, scheduled time, dose, site, reasons, label check token). Undo / Entered in error voids it with a reason.",
+      "endpoint": "POST /encounter (client uuid, ADR 0014); GET /agenticmrs/mar?patient= | ?location=; DELETE /encounter/{uuid}?reason=; ai-gateway POST /v1/med-label (label photo, extraction only)",
+      "privileges": [
+        [
+          "AgenticMRS: Administer Medications",
+          "Add Encounters",
+          "Add Observations",
+          "Get Visits",
+          "Get Concepts",
+          "Get Observations",
+          "Get Orders",
+          "Get Allergies"
+        ]
+      ],
+      "gated": true,
+      "sources": [
+        "chart/medicines-due.component.tsx",
+        "resources/mar.resource.ts",
+        "resources/med-label.resource.ts",
+        "chart/medicines.component.tsx",
+        "components/mar-lists.component.tsx",
+        "screens/ward.component.tsx",
+        "screens/tasks.component.tsx"
+      ],
+      "default": 0
     }
   ],
   "catalogue": [

@@ -19,6 +19,9 @@ Synthea patients only (picked with no active visit and no active orders); admin 
 agenticmrs_order_ack / agenticmrs_pending_order(_event) created by this run are deleted by uuid (no REST purge
 exists), and the agenticmrs.lastCosigner user property is put back as it was. HTTP through the gateway container;
 credentials on curl's stdin config, never printed. Exit 0 only if every row passed.
+TASK-0072 (2026-12-19): since cycle 5 (episodes 1.5.x, ADR 0016) a mid-level cosign needs a supervising doctor, so the
+default mode sets the midlevel's agenticmrs.defaultSupervisor to the doctor first and puts it back as it was at the end
+(before, the run passed only when another run had left a supervisor set).
 """
 import datetime, json, subprocess, sys, uuid
 
@@ -255,6 +258,10 @@ def cleanup():
         sql(f"delete up from user_property up join users u on u.user_id = up.user_id where u.uuid = '{uid}' and up.property = 'agenticmrs.lastCosigner';")
         if before is not None:
             sql(f"insert into user_property (user_id, property, property_value) select user_id, 'agenticmrs.lastCosigner', '{before}' from users where uuid = '{uid}';")
+    if not MODULE:  # TASK-0072: the midlevel's supervisor back as it was
+        sql(f"delete up from user_property up join users u on u.user_id = up.user_id where u.uuid = '{USER['midlevel']}' and up.property = 'agenticmrs.defaultSupervisor';")
+        if SUP_BEFORE:
+            sql(f"insert into user_property (user_id, property, property_value) select user_id, 'agenticmrs.defaultSupervisor', '{SUP_BEFORE}' from users where uuid = '{USER['midlevel']}';")
     left = sql(f"select (select count(*) from agenticmrs_pending_order where uuid in ({ids(created['pending']) or 'null'})),"
                f"(select count(*) from agenticmrs_order_ack where uuid in ({ids(created['ack']) or 'null'})),"
                f"(select count(*) from encounter where voided = 0 and uuid in ({ids(created['encounter']) or 'null'})),"
@@ -277,6 +284,12 @@ LAST_COSIGNER = {}
 for l in LOGINS:
     v = sql(f"select up.property_value from user_property up join users u on u.user_id = up.user_id where u.uuid = '{USER[l]}' and up.property = 'agenticmrs.lastCosigner';").strip()
     LAST_COSIGNER[USER[l]] = v or None
+SUP_BEFORE = None
+if not MODULE:  # TASK-0072: cycle 5 rule, a mid-level cosign needs a supervising doctor
+    SUP_BEFORE = sql(f"select up.property_value from user_property up join users u on u.user_id = up.user_id where u.uuid = '{USER['midlevel']}' and up.property = 'agenticmrs.defaultSupervisor';").strip() or None
+    _c, _d = call('POST', 'agenticmrs/me/supervisor', {'supervisor': PROV['doctor']}, A('midlevel'))
+    if _c != 200:
+        raise SystemExit(f'midlevel supervisor setup failed {_c} {short(_d)}')
 patients = pick_patients(2 if MODULE else 5)
 print('setup', json.dumps({'run': RUN, 'mode': 'module' if MODULE else 'v8', 'location': LOCATION, 'patients': patients,
                            'providers': PROV}))

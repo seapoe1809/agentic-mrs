@@ -13,8 +13,11 @@
 > | **Send for cosign** (nurse) | **Awaiting cosign** (doctor) | **Orders to acknowledge** (nurse) | **Supervising doctor** (midlevel) |
 > | <img src="agentic-mrs/docs/screenshots/light-16-send-for-cosign.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-17-awaiting-cosign.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-18-orders-to-acknowledge.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-19-supervisor-pick.png" width="190"> |
 > | Pick the cosigning doctor by typing 2 letters | Cosign, Edit and cosign, or Return | New orders waiting for a nurse's check | Chosen at sign-in, can be skipped |
+> | **Consult** (pharmacist) | **Medicines due** (nurse) | **Give a dose** (nurse) | **Mark done** (nurse) |
+> | <img src="agentic-mrs/docs/screenshots/light-20-consults.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-21-medicines-due.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-22-give-dose.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-23-mark-done.png" width="190"> |
+> | A consult with the patient banner, Accept or Write answer | Due list with the safety strip on top | Confirm sheet with "Check the label" | "Done by" name and time on nursing orders |
 >
-> Phone screens on synthetic (Synthea) patients; the persona rows show what each role sees, including cosign and supervision. Captured 2026-12-19. More in the [screenshot gallery](agentic-mrs/README.md#screenshots-phone).
+> Phone screens on synthetic (Synthea) patients; the persona rows show what each role sees, including cosign and supervision, consults and medicines. Captured 2026-12-20. More in the [screenshot gallery](agentic-mrs/README.md#screenshots-phone).
 
 This project holds the build configuration for the OpenMRS 3.0 reference application, found on
 https://dev3.openmrs.org and https://o3.openmrs.org.

@@ -103,13 +103,19 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 		}
 	}
 
+	/** BUG-0311: from the database, not from the session's sign-in copy of the user (stale across sessions). */
 	protected String userProperty(User user, String key) {
-		return user.getUserProperty(key);
+		return dao.getUserPropertyValue(user, key);
+	}
+
+	/** BUG-0311: written on a freshly loaded user, not on the session's sign-in copy (see PendingOrderDao#getFreshUser). */
+	protected void rememberCosigner(User user, String providerUuid) {
+		writeUserProperty(dao.getFreshUser(user), LAST_COSIGNER_PROPERTY, providerUuid);
 	}
 
 	/** Core only lets a user change their own properties without Edit Users (see MySettingsController). */
-	protected void rememberCosigner(User user, String providerUuid) {
-		Context.getUserService().setUserProperty(user, LAST_COSIGNER_PROPERTY, providerUuid);
+	protected void writeUserProperty(User user, String key, String value) {
+		Context.getUserService().setUserProperty(user, key, value);
 	}
 
 	/** Core save (Add Encounters + Add Orders of the signed-in cosigner; saves the new orders with the encounter). */

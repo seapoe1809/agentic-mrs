@@ -10,7 +10,7 @@ knowledgebase with ONE value changed in memory (files are never written) and exp
 
   python3 -I knowledgebase/sync/test_kb_sync.py      (part of `make kb-check`; offline, no server needed)
 """
-import contextlib, copy, io, os, sys, unittest
+import contextlib, copy, io, json, os, sys, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # -I drops the script dir from sys.path
 os.environ["KB_OFFLINE"] = "1"                                     # no live concept lookups in unit tests
@@ -353,7 +353,12 @@ class PersonaFiles(unittest.TestCase):
         self.assert_fails(lambda d: d["proposed_show"].__setitem__("referral.save", 1), "not in proposed-buttons.json")
 
     def test_proposed_show_missing_id_fails(self):
-        self.assert_fails(lambda d: d["proposed_show"].pop("consult.request"), "proposed_show is missing")
+        # TASK-0074 built the last proposed button (medicine.administer): run this only while one is left
+        with open(os.path.join(kb_sync.KB, "ui", "proposed-buttons.json"), encoding="utf-8") as f:
+            ids = [b["id"] for b in json.load(f).get("buttons", [])]
+        if not ids:
+            self.skipTest("no proposed buttons left")
+        self.assert_fails(lambda d: d["proposed_show"].pop(ids[0]), "proposed_show is missing")
 
     def test_bad_sign_fails(self):
         self.assert_fails(lambda d: d["order_policy"].__setitem__("sign", "maybe"), "order_policy.sign must be one of")
@@ -432,6 +437,91 @@ class OrderAcknowledge(unittest.TestCase):
 
     def test_keys_without_meaning_fail(self):
         self.assert_fails(lambda d: d.__setitem__("acknowledge_scope", []), "acknowledge_scope (what it means) is empty")
+
+
+class ConsultServices(unittest.TestCase):
+    """TASK-0072 / ADR 0017: consult services set, membership attribute type, urgency labels."""
+    REL = "clinical/consult-services.json"
+
+    def assert_fails(self, mutate, needle):
+        rc, errs = run_check(self.REL, mutate)
+        self.assertEqual(rc, 1, "bad value must fail kb-check")
+        self.assertTrue(any(needle in e for e in errs), errs)
+
+    def test_config_and_attribute_row(self):
+        c = REAL_LOAD(self.REL)
+        self.assertEqual([u["id"] for u in kb_sync.consult_config(c)["urgencies"]], ["ROUTINE", "URGENT", "EMERGENCY"])
+        rows = kb_sync.consult_attribute_rows(c)
+        self.assertEqual(rows[0][0], c["membership_attribute_type"]["uuid"])
+        self.assertEqual(rows[0][7], kb_sync.CONCEPT_DATATYPE)
+        self.assertEqual(kb_sync.gp_default("agenticmrsepisodes.consult.serviceConceptSetUuid"), c["concept_set"])
+
+    def test_service_not_in_concepts_file_fails(self):
+        self.assert_fails(lambda d: d["services"].append({"id": "new-one", "uuid": "a9e1c072-0000-4000-8000-0000000000ff", "label": "New"}),
+                          "uuid not in")
+
+    def test_inactive_service_still_a_set_member_fails(self):
+        self.assert_fails(lambda d: d["services"][0].update(active=False), "concept row Void/Retire")
+
+    def test_urgency_ids_are_the_server_enum(self):
+        self.assert_fails(lambda d: d["urgencies"].append({"id": "STAT", "label": "Stat"}), "server enum")
+
+    def test_set_uuid_must_match_config_xml_default(self):
+        self.assert_fails(lambda d: d.__setitem__("concept_set", "a9e1c072-0000-4000-8000-000000000011"), "config.xml default of agenticmrsepisodes.consult.serviceConceptSetUuid")
+
+
+class MedicationAdministration(unittest.TestCase):
+    """TASK-0074 / TASK-0075, ADR 0018: MAR rules (CMS windows, ward times, lists, second_check.mode, label check)."""
+    REL = "clinical/medication-administration.json"
+
+    def assert_fails(self, mutate, needle):
+        rc, errs = run_check(self.REL, mutate)
+        self.assertEqual(rc, 1, "bad value must fail kb-check")
+        self.assertTrue(any(needle in e for e in errs), errs)
+
+    def test_real_file_passes_and_gp_is_generated(self):
+        rc, errs = run_check()
+        self.assertEqual(rc, 0, errs)
+        c, cross = REAL_LOAD(self.REL), REAL_LOAD("clinical/allergy-cross-reactivity.json")
+        v = json.loads(kb_sync.mar_gp_value(c, cross))
+        self.assertNotIn("description", v); self.assertNotIn("sources", v)
+        self.assertEqual(v["windows_minutes"]["time_critical"], 30)       # CMS 2011
+        self.assertEqual(v["windows_minutes"]["more_than_daily"], 60)
+        self.assertEqual(v["windows_minutes"]["daily_or_less"], 120)
+        self.assertEqual(v["second_check"]["mode"], "ai_label")           # owner 2026-12-19 + TASK-0075 default
+        self.assertTrue(any(k["name"] == "penicillins" for k in v["allergy_classes"]))
+        xml = kb_sync.mar_gp_xml(c, cross)
+        self.assertIn("<property>agenticmrsepisodes.mar.config</property>", xml)
+        import xml.etree.ElementTree as ET
+        val = ET.fromstring(xml).find("./globalProperties/globalProperty/value").text
+        self.assertEqual(json.loads(val), v)                               # escaping round-trips
+
+    def test_cms_windows_must_widen(self):
+        self.assert_fails(lambda d: d["windows_minutes"].update(time_critical=90), "windows must widen")
+
+    def test_qnh_times_must_be_evenly_spaced(self):
+        self.assert_fails(lambda d: d["standard_times"].__setitem__("q6h", ["00:00", "06:00", "12:00", "19:00"]), "must be every 6 h")
+
+    def test_named_key_count(self):
+        self.assert_fails(lambda d: d["standard_times"].__setitem__("TDS", ["08:00", "20:00"]), "standard_times.TDS must have 3 times")
+
+    def test_frequency_map_to_unknown_key_fails(self):
+        self.assert_fails(lambda d: d["frequency_map"].__setitem__("every five hours", "q5h"), "is not a standard_times or one_time key")
+
+    def test_second_check_mode_must_be_known(self):
+        self.assert_fails(lambda d: d["second_check"].__setitem__("mode", "two_nurses"), "second_check.mode must be one of")
+
+    def test_class_route_group_must_exist(self):
+        self.assert_fails(lambda d: d["high_alert"]["classes"][0].__setitem__("routes", ["epidural"]), "unknown route group")
+
+    def test_words_must_be_lower_case(self):
+        self.assert_fails(lambda d: d["high_alert"]["classes"][0].__setitem__("words", ["Insulin"]), "lower-case words required")
+
+    def test_iv_route_group_required(self):
+        self.assert_fails(lambda d: d["routes"].pop("intravenous"), "routes.intravenous required")
+
+    def test_bad_timezone(self):
+        self.assert_fails(lambda d: d.__setitem__("timezone", "India"), "timezone must be an IANA zone")
 
 
 if __name__ == "__main__":

@@ -705,6 +705,186 @@ def guardian_config(c):
                         "decisions": pick("decisions"), "scopes": pick("scopes", "dpdp_s9_exempt"),
                         "verificationMethods": pick("verification_methods"), "defaultVerification": c.get("default_verification")}}
 
+# ---- TASK-0072 / ADR 0017: internal consult services + membership attribute + urgency labels (clinical/consult-services.json) ----
+CONSULT_URGENCIES = ("ROUTINE", "URGENT", "EMERGENCY")  # fixed by the server (Consult.URGENCIES); only labels live in the KB
+CONSULT_CONFIG_XML = os.path.join(REPO, "src", "backend-modules", "agenticmrs-episodes", "omod", "src", "main", "resources", "config.xml")
+CONCEPT_DATATYPE = "org.openmrs.customdatatype.datatype.ConceptDatatype"
+
+def gp_default(name, path=CONSULT_CONFIG_XML):
+    """Default value of a module global property in config.xml (None if absent)."""
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError:
+        return None
+    m = re.search(r"<property>\s*" + re.escape(name) + r"\s*</property>\s*<defaultValue>(.*?)</defaultValue>", text, re.S)
+    return m.group(1).strip() if m else None
+
+def check_consult_services(c):
+    rel = "consult-services.json"
+    if not c: return
+    if not c.get("sources"): errors.append(f"{rel}: sources (citations) required")
+    known = initializer_concepts(c.get("concepts_file"))
+    set_uuid = c.get("concept_set")
+    row = known.get(set_uuid or "")
+    if row is None: errors.append(f"{rel}: concept_set {set_uuid!r} not in {c.get('concepts_file')}"); row = {}
+    elif row.get("Data class") != "ConvSet": errors.append(f"{rel}: concept_set must be Data class ConvSet")
+    members = [m for m in (row.get("Members") or "").split(";") if m]
+    ids, uuids, active = set(), set(), []
+    if not c.get("services"): errors.append(f"{rel}: services required")
+    for s in c.get("services", []):
+        where = f"{rel}: services/{s.get('id')}"
+        if s.get("id") in ids or not ID_KEBAB.fullmatch(str(s.get("id"))): errors.append(f"{where}: id must be unique kebab-case")
+        ids.add(s.get("id"))
+        u = str(s.get("uuid", ""))
+        if not UUID_RX.match(u) or u in uuids: errors.append(f"{where}: bad or duplicate uuid {u!r}")
+        uuids.add(u)
+        if not s.get("label"): errors.append(f"{where}: label required")
+        if not isinstance(s.get("active", True), bool): errors.append(f"{where}: active must be true|false")
+        if s.get("snomed") is not None and not re.fullmatch(r"\d{6,18}", str(s["snomed"])): errors.append(f"{where}: snomed must be a SNOMED CT id")
+        crow = known.get(u)
+        if crow is None: errors.append(f"{where}: uuid not in {c.get('concepts_file')}"); continue
+        retired = (crow.get("Void/Retire") or "").strip().lower() == "true"
+        if retired == s.get("active", True): errors.append(f"{where}: active={s.get('active', True)} but the concept row Void/Retire={crow.get('Void/Retire')!r}")
+        if s.get("active", True): active.append(u)
+    if members != active: errors.append(f"{rel}: concept_set Members must be exactly the active services, in order")
+    att = c.get("membership_attribute_type") or {}
+    if not UUID_RX.match(str(att.get("uuid", ""))): errors.append(f"{rel}: membership_attribute_type.uuid must be a uuid")
+    if not att.get("name"): errors.append(f"{rel}: membership_attribute_type.name required")
+    mx = att.get("max", 10)
+    if not isinstance(mx, int) or isinstance(mx, bool) or not 1 <= mx <= 50: errors.append(f"{rel}: membership_attribute_type.max must be 1..50")
+    # the module's config.xml defaults must point at the same set and attribute type (else the services list is empty)
+    for gp, want in (("agenticmrsepisodes.consult.serviceConceptSetUuid", set_uuid),
+                     ("agenticmrsepisodes.consult.serviceAttributeTypeUuid", att.get("uuid"))):
+        have = gp_default(gp)
+        if have is not None and have != want: errors.append(f"{rel}: config.xml default of {gp} is {have!r}, the knowledgebase says {want!r}")
+    urg = [u.get("id") for u in c.get("urgencies", [])]
+    if tuple(urg) != CONSULT_URGENCIES: errors.append(f"{rel}: urgencies ids must be exactly {list(CONSULT_URGENCIES)} (server enum)")
+    for u in c.get("urgencies", []):
+        if not u.get("label"): errors.append(f"{rel}: urgencies/{u.get('id')}: label required")
+    if c.get("default_urgency") not in urg: errors.append(f"{rel}: default_urgency must be one of the urgencies ids")
+
+def consult_attribute_rows(c):
+    """Initializer attributetypes row: the provider attribute type 'Consult service' (Concept datatype)."""
+    att = (c or {}).get("membership_attribute_type")
+    if not att: return []
+    return [[att["uuid"], "", "Provider", att["name"], att.get("description", ""), 0, att.get("max", 10), CONCEPT_DATATYPE, "", "", ""]]
+
+def consult_config(c):
+    """Served frontend config `consult`: urgency labels (the services list comes from GET /agenticmrs/consult/services)."""
+    if not c: return {}
+    return {"status": c.get("status", "draft"),
+            "urgencies": [{"id": u["id"], "label": u["label"]} for u in c.get("urgencies", [])],
+            "defaultUrgency": c.get("default_urgency", "ROUTINE")}
+
+# ---- TASK-0074 / TASK-0075, ADR 0018: medication administration rules (clinical/medication-administration.json) ----
+MAR_GP = "agenticmrsepisodes.mar.config"
+MAR_MODES = ("off", "ai_label", "optional", "required_for_high_alert")   # fixed by the server (MarConfig)
+MAR_WINDOWS = ("time_critical", "more_often_than_q4h", "more_than_daily", "daily_or_less", "stat")
+MAR_COUNTS = {"OD": 1, "HS": 1, "BD": 2, "TDS": 3, "QID": 4}               # doses per day of the named keys
+MAR_CONCEPT_RX = re.compile(r"^(\d+A+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$")
+HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+MAR_STRIP = ("description", "sources")
+
+def _mins(t): return int(t[:2]) * 60 + int(t[3:])
+
+def _words_ok(v): return isinstance(v, list) and all(isinstance(w, str) and w.strip() and w == w.strip().lower() for w in v)
+
+def check_medication_administration(c, cross=None):
+    rel = "medication-administration.json"
+    if not c: return
+    if not c.get("sources"): errors.append(f"{rel}: sources (citations) required")
+    try:
+        import zoneinfo
+        zoneinfo.ZoneInfo(str(c.get("timezone")))
+    except Exception:  # noqa: BLE001
+        errors.append(f"{rel}: timezone must be an IANA zone (e.g. Asia/Kolkata)")
+    w = c.get("windows_minutes") or {}
+    for k in MAR_WINDOWS:
+        if not isinstance(w.get(k), int) or isinstance(w.get(k), bool) or w.get(k) <= 0: errors.append(f"{rel}: windows_minutes.{k} must be a whole number > 0")
+    if all(isinstance(w.get(k), int) for k in MAR_WINDOWS):
+        if not w["time_critical"] <= w["more_than_daily"] <= w["daily_or_less"]: errors.append(f"{rel}: windows must widen: time_critical <= more_than_daily <= daily_or_less (CMS 30/60/120)")
+        if w["more_often_than_q4h"] > w["more_than_daily"]: errors.append(f"{rel}: more_often_than_q4h window must not be wider than more_than_daily")
+    for k in ("due_soon_minutes", "late_entry_max_hours", "recorded_late_minutes", "undo_minutes", "own_correction_hours"):
+        if not isinstance(c.get(k), int) or isinstance(c.get(k), bool) or c.get(k) <= 0: errors.append(f"{rel}: {k} must be a whole number > 0")
+    if not isinstance(c.get("future_skew_minutes"), int) or not 0 <= c.get("future_skew_minutes") <= 10: errors.append(f"{rel}: future_skew_minutes must be 0..10")
+    times = c.get("standard_times") or {}
+    if not times: errors.append(f"{rel}: standard_times required")
+    for k, v in times.items():
+        if not isinstance(v, list) or not v or not all(isinstance(t, str) and HHMM.match(t) for t in v):
+            errors.append(f"{rel}: standard_times.{k} must be a list of HH:MM"); continue
+        if sorted(set(v)) != v: errors.append(f"{rel}: standard_times.{k} must be sorted with no repeats")
+        m = re.fullmatch(r"q(\d+)h", k)
+        if m:
+            h = int(m.group(1))
+            if 24 % h or len(v) != 24 // h: errors.append(f"{rel}: standard_times.{k} must have {24 // h if h and 24 % h == 0 else '24/h'} times")
+            elif any((_mins(v[(i + 1) % len(v)]) - _mins(v[i])) % 1440 != h * 60 for i in range(len(v))): errors.append(f"{rel}: standard_times.{k} must be every {h} h")
+        elif k in MAR_COUNTS and len(v) != MAR_COUNTS[k]: errors.append(f"{rel}: standard_times.{k} must have {MAR_COUNTS[k]} times")
+    one = c.get("one_time_keys") or []
+    if not _str_list(one): errors.append(f"{rel}: one_time_keys must be a list of keys")
+    for name, key in (c.get("frequency_map") or {}).items():
+        if name != name.strip().lower(): errors.append(f"{rel}: frequency_map key {name!r} must be lower-case")
+        if key not in times and key not in one: errors.append(f"{rel}: frequency_map.{name} -> {key!r} is not a standard_times or one_time key")
+    for fpd, key in (c.get("frequency_per_day_fallback") or {}).items():
+        try: float(fpd)
+        except ValueError: errors.append(f"{rel}: frequency_per_day_fallback key {fpd!r} must be a number")
+        if key not in times: errors.append(f"{rel}: frequency_per_day_fallback.{fpd} -> {key!r} is not a standard_times key")
+        elif key in MAR_COUNTS and float(fpd) != MAR_COUNTS[key]: errors.append(f"{rel}: frequency_per_day_fallback.{fpd} -> {key} has {MAR_COUNTS[key]} doses a day")
+    if not HHMM.match(str(c.get("less_than_daily_time", ""))): errors.append(f"{rel}: less_than_daily_time must be HH:MM")
+    routes = c.get("routes") or {}
+    if "intravenous" not in routes: errors.append(f"{rel}: routes.intravenous required (IV <-> non-IV route change is a hard stop)")
+    for g, us in routes.items():
+        if not isinstance(us, list) or not us or not all(MAR_CONCEPT_RX.match(str(u)) for u in us): errors.append(f"{rel}: routes.{g} must be a list of concept uuids")
+    for sec in ("time_critical", "high_alert"):
+        s = c.get(sec) or {}
+        if not isinstance(s.get("drug_concepts"), list) or not all(MAR_CONCEPT_RX.match(str(u)) for u in s.get("drug_concepts", [])): errors.append(f"{rel}: {sec}.drug_concepts must be a list of concept uuids")
+        if not s.get("classes"): errors.append(f"{rel}: {sec}.classes required")
+        for k in s.get("classes", []):
+            if not k.get("name") or not _words_ok(k.get("words")) or not k.get("words"): errors.append(f"{rel}: {sec}.classes {k.get('name')!r}: name + lower-case words required")
+            for r in k.get("routes", []) or []:
+                if r not in routes: errors.append(f"{rel}: {sec}.classes {k.get('name')!r}: unknown route group {r!r}")
+    tc = (c.get("time_critical") or {}).get("more_often_than_hours")
+    if not isinstance(tc, (int, float)) or isinstance(tc, bool) or tc <= 0: errors.append(f"{rel}: time_critical.more_often_than_hours must be > 0 (CMS / ISMP: 4)")
+    pd = c.get("paediatric") or {}
+    if not isinstance(pd.get("age_years_below"), int) or not 1 <= pd.get("age_years_below") <= 21: errors.append(f"{rel}: paediatric.age_years_below must be 1..21")
+    if not MAR_CONCEPT_RX.match(str(pd.get("weight_concept", ""))): errors.append(f"{rel}: paediatric.weight_concept must be a concept uuid")
+    wd = pd.get("weight_max_age_days") or {}
+    for k in ("under_1_year", "default"):
+        if not isinstance(wd.get(k), int) or wd.get(k) <= 0: errors.append(f"{rel}: paediatric.weight_max_age_days.{k} must be > 0")
+    sc = c.get("second_check") or {}
+    if tuple(sc.get("modes") or ()) != MAR_MODES: errors.append(f"{rel}: second_check.modes must be exactly {list(MAR_MODES)} (server)")
+    if sc.get("mode") not in MAR_MODES: errors.append(f"{rel}: second_check.mode must be one of {list(MAR_MODES)}")
+    lc = c.get("label_check") or {}
+    for k in ("extracted_max_chars", "field_max_chars"):
+        if not isinstance(lc.get(k), int) or lc.get(k) <= 0: errors.append(f"{rel}: label_check.{k} must be > 0")
+    for k in ("filler_words", "salt_words"):
+        if not _words_ok(lc.get(k)): errors.append(f"{rel}: label_check.{k} must be lower-case words")
+    sv = lc.get("spelling_variants")
+    if not isinstance(sv, dict) or not all(isinstance(k, str) and isinstance(v, str) and k == k.strip().lower() and v == v.strip().lower() and k != v for k, v in sv.items()):
+        errors.append(f"{rel}: label_check.spelling_variants must map lower-case words to a different lower-case word")
+    elif any(v in sv for v in sv.values()): errors.append(f"{rel}: label_check.spelling_variants targets must not be variants themselves")
+    for k in ("form_groups", "route_groups"):
+        if not isinstance(lc.get(k), list) or not all(_words_ok(g) and g for g in lc.get(k, [])): errors.append(f"{rel}: label_check.{k} must be lists of lower-case words")
+    if gp_default(MAR_GP) is None: errors.append(f"{rel}: config.xml declares no global property {MAR_GP}")
+
+def mar_gp_value(c, cross):
+    """The JSON the module reads (global property agenticmrsepisodes.mar.config): this file minus description /
+    sources, plus the active allergy classes of allergy-cross-reactivity.json (single source for both)."""
+    v = {k: x for k, x in c.items() if k not in MAR_STRIP}
+    v["allergy_classes"] = [{"name": k["name"], "aliases": k.get("aliases", []), "members": k.get("members", [])}
+                            for k in (cross or {}).get("classes", []) if k.get("active", True)]
+    return json.dumps(v, separators=(",", ":"), ensure_ascii=False, sort_keys=True)
+
+def mar_gp_xml(c, cross):
+    from xml.sax.saxutils import escape
+    return ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<!-- Generated by knowledgebase/sync/kb_sync.py from knowledgebase/clinical/medication-administration.json (+ allergy-cross-reactivity.json).\n"
+            "     Do not edit; change the knowledgebase and run make kb-sync. MPL 2.0 + Healthcare Disclaimer (LICENSE). -->\n"
+            "<config>\n  <globalProperties>\n    <globalProperty>\n"
+            f"      <property>{MAR_GP}</property>\n"
+            f"      <value>{escape(mar_gp_value(c, cross))}</value>\n"
+            f"      <description>MAR rules (TASK-0074, ADR 0018), status {escape(str(c.get('status')))} version {escape(str(c.get('version')))}; generated by kb-sync</description>\n"
+            "    </globalProperty>\n  </globalProperties>\n</config>\n")
+
 def main(check_only):
     seen = set()
     rates = load("billing/unit-rates.json"); wu = load("billing/work-units.json")
@@ -737,6 +917,11 @@ def main(check_only):
     check_critical_notification(crit_notify)
     guardian = load("clinical/guardian-consent.json")
     check_guardian_consent(guardian)
+    consult = load("clinical/consult-services.json")
+    check_consult_services(consult)
+    mar = load("clinical/medication-administration.json")
+    cross = load("clinical/allergy-cross-reactivity.json")
+    check_medication_administration(mar, cross)
 
     cur = rates.get("active_currency")
     if cur not in rates.get("rates", {}): errors.append(f"unit-rates.json: active_currency {cur!r} has no rate")
@@ -836,6 +1021,12 @@ def main(check_only):
     files["attributetypes/agenticmrs-provider-credentials.csv"] = csv_text(
         ["Uuid", "Void/Retire", "Entity name", "Name", "Description", "Min occurs", "Max occurs", "Datatype classname", "Datatype config", "Preferred handler classname", "Handler config"],
         [[t["uuid"], "", "Provider", t["name"], t.get("description", ""), t.get("min", 0), t.get("max", 1), DATATYPES[t["datatype"]], "", "", ""] for t in att["types"]])
+    # TASK-0072: provider attribute type "Consult service" (service membership; ADR 0017)
+    files["attributetypes/agenticmrs-consult-services.csv"] = csv_text(
+        ["Uuid", "Void/Retire", "Entity name", "Name", "Description", "Min occurs", "Max occurs", "Datatype classname", "Datatype config", "Preferred handler classname", "Handler config"],
+        consult_attribute_rows(consult))
+    # TASK-0074: MAR rules -> global property agenticmrsepisodes.mar.config (Initializer globalproperties domain)
+    files["globalproperties/agenticmrs-mar.xml"] = mar_gp_xml(mar, cross)
 
     # frontend (O3 config): currency + brand. Served at /openmrs/spa/agenticmrs-config.json
     fe = {"@openmrs/esm-billing-app": {"defaultCurrency": cur},
@@ -848,7 +1039,9 @@ def main(check_only):
                                              # TASK-0046 / ADR 0010: critical-result notification record (obs group concepts + methods)
                                              "criticalNotification": critical_notification_config(crit_notify),
                                              # TASK-0048 / ADR 0012: guardian relationship types, guardian phone attribute, consent record
-                                             "guardian": guardian_config(guardian)}}
+                                             "guardian": guardian_config(guardian),
+                                             # TASK-0072 / ADR 0017: consult urgency labels (services come from the REST list)
+                                             "consult": consult_config(consult)}}
     files["frontend/agenticmrs-config.json"] = json.dumps(fe, indent=2) + "\n"
 
     for rel, text in files.items():

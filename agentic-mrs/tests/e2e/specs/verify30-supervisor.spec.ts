@@ -759,6 +759,193 @@ test(`@v30sup ${CFG}`, async ({ browser }) => {
   await api.dispose();
 });
 
+/**
+ * VERIFY30 part F2 (BUG-0311 re-test on episodes 1.5.2): two phone browser contexts signed in as the midlevel, A (signed in
+ * first) and B. B clears / changes the supervisor; A must pick it up: server read in A's session, A's cosign refused with the
+ * server words + the gate back while none is set, and the cosigned encounter records B's choice (the cosign body carries no
+ * supervisor). B clears through its own session (the phone has no Clear control), B changes through its More screen (UI).
+ */
+test(`@v30f2 ${CFG}`, async ({ browser }) => {
+  test.setTimeout(900_000);
+  const api = await adminApi();
+  const NUR = await personaApi('login-nurse');
+  const fresh = async <T>(fn: (a: APIRequestContext) => Promise<T>) => {
+    const a = await personaApi('login-midlevel');
+    try {
+      return await fn(a);
+    } finally {
+      await a.dispose();
+    }
+  };
+  const clearSup = async () => fresh(async (a) => (await a.post(`${REST}/agenticmrs/me/supervisor`, { data: { supervisor: null } })).status());
+  const supNow = async () => fresh(async (a) => ((await (await a.get(`${REST}/agenticmrs/me/supervisor`)).json().catch(() => ({}))) as any)?.supervisor ?? null);
+  const prov = async (u: string) => (await j(api, `${REST}/provider?user=${(await j(api, `${REST}/user?username=${u}&v=custom:(uuid)`)).results[0].uuid}&v=custom:(uuid,display)`)).results[0];
+  const doc = await prov('doctor');
+  const mid = await prov('midlevel');
+  const nurse = await prov('nurse');
+  const out = (row: Record<string, unknown>) => append('v30f2-sessions.jsonl', { cfg: CFG, at: new Date().toISOString(), ...row });
+  const rec = async (name: string, fn: () => Promise<any>) => {
+    try {
+      const d = await fn();
+      const ok = !(d && typeof d === 'object' && d.__fail);
+      out({ part: 'F2', name, verdict: ok ? 'PASS' : 'FAIL', detail: d });
+      return d;
+    } catch (e) {
+      out({ part: 'F2', name, verdict: 'FAIL', error: String((e as Error).message).split('\n').slice(0, 4).join(' | ').slice(0, 500) });
+      return undefined;
+    }
+  };
+  const fail = (o: Record<string, unknown>, ok: boolean) => (ok ? o : { __fail: true, ...o });
+  const encProviders = async (encUuid: string) =>
+    ((await j(api, `${REST}/encounter/${encUuid}?v=custom:(uuid,encounterProviders:(voided,provider:(uuid,display),encounterRole:(uuid,display)))`)).encounterProviders ?? [])
+      .filter((x: any) => !x.voided)
+      .map((x: any) => ({ provider: x.provider.display, providerUuid: x.provider.uuid, role: x.encounterRole.display, roleUuid: x.encounterRole.uuid }));
+  const poRow = async (u: string) => fresh(async (a) => ((await (await a.get(`${REST}/agenticmrs/pendingorder/${u}`)).json().catch(() => ({}))) as any));
+
+  // a second eligible supervising doctor (label Doctor, not the doctor persona)
+  const cands = await fresh(async (a) => (await (await a.get(`${REST}/agenticmrs/supervisor/candidates?q=Te&limit=20`)).json()).results ?? []);
+  const otherRow = cands.find((x: any) => / ?Doctor/.test(String(x.label)) && (x.uuid ?? x.provider?.uuid) !== doc.uuid);
+  const other = { uuid: (otherRow?.uuid ?? otherRow?.provider?.uuid) as string, display: String(otherRow?.display ?? '') };
+  out({ part: 'setup', doctor: doc, midlevel: mid, nurse: nurse.uuid, other, candidates: cands.map((x: any) => `${x.display} · ${x.label}`), clearAtStart: await clearSup() });
+  const P = await restPatient(api, { visit: true });
+  out({ part: 'setup', patient: P.name, uuid: P.uuid, visit: P.visit });
+  const submit = async (label: string) => {
+    const r = await NUR.post(`${REST}/agenticmrs/pendingorder`, {
+      data: {
+        cosigner: mid.uuid,
+        note: `VERIFY30F2 ${label} (synthetic)`,
+        basket: { patient: P.uuid, encounterType: ORDER_ET, visit: P.visit, location: LOCATION, encounterProviders: [{ provider: nurse.uuid, encounterRole: CLINICIAN_ROLE }], obs: [], orders: [{ type: 'testorder', action: 'NEW', patient: P.uuid, careSetting: OUTPATIENT, orderer: nurse.uuid, concept: '678AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', urgency: 'ROUTINE' }] },
+      },
+    });
+    const po = await r.json().catch(() => ({}));
+    append('cosign-created.jsonl', { cfg: CFG, kind: 'pending', label: `v30f2 ${label}`, uuid: po.uuid });
+    return { status: r.status(), uuid: po.uuid as string };
+  };
+  const po1 = await submit('A cosign after B clear / set');
+  const po2 = await submit('A cosign after B change');
+  out({ part: 'setup', po1, po2 });
+
+  // A signs in first (its sign-in copy of the user = no supervisor), then B.
+  const A = await newCtx(browser, 'login-midlevel', { width: VP[0], height: VP[1] }, THEME, false);
+  const B = await newCtx(browser, 'login-midlevel', { width: VP[0], height: VP[1] }, THEME, false);
+  const netA = watch(A.page);
+  const netB = watch(B.page);
+  const aGet = async () => ((await (await A.page.request.get(`${REST}/agenticmrs/me/supervisor`)).json()) as any) ?? {};
+  const bChangeInUi = async (target: { uuid: string; display: string }, q: string) => {
+    await go(B.page, '/more');
+    const change = B.page.getByRole('button', { name: /^Change supervising doctor, now / });
+    if (await change.isVisible().catch(() => false)) await change.click();
+    const cb = B.page.getByRole('combobox', { name: 'Supervising doctor' });
+    await cb.fill('');
+    await cb.pressSequentially(q, { delay: 60 });
+    const name = target.display.replace(/ - .*$/, '').replace(/^.*? · /, '').trim();
+    await B.page.getByRole('option', { name: new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).first().click();
+    const p0 = netB.me.filter((x) => x.startsWith('POST')).length;
+    await B.page.getByRole('button', { name: 'Save supervising doctor' }).click();
+    await B.page.waitForTimeout(2000);
+    return netB.me.filter((x) => x.startsWith('POST')).slice(p0);
+  };
+
+  await rec('A sets the doctor (own session); A cosign screen: Cosign on, no gate', async () => {
+    const set = (await A.page.request.post(`${REST}/agenticmrs/me/supervisor`, { data: { supervisor: doc.uuid } })).status();
+    await go(A.page, `/cosign/${po1.uuid}`);
+    await A.page.getByRole('button', { name: /^Cosign$/ }).first().waitFor({ timeout: 25_000 });
+    await A.page.waitForTimeout(2000);
+    const cosign = await btnState(A.page, /^Cosign$/);
+    const gate = await A.page.getByTestId('supervisor-gate-open').isVisible().catch(() => false);
+    const bSees = ((await (await B.page.request.get(`${REST}/agenticmrs/me/supervisor`)).json()) as any)?.supervisor?.uuid ?? null;
+    return fail({ set, cosign, gate, bSessionSees: bSees, shot: await shot(A.page, `v30f2-${CFG}-1-A-cosign-on`) }, set === 200 && cosign === 'enabled' && !gate && bSees === doc.uuid);
+  });
+
+  await rec('B clears (B session) -> A session GET = null / notSet', async () => {
+    const cleared = (await B.page.request.post(`${REST}/agenticmrs/me/supervisor`, { data: { supervisor: null } })).status();
+    const a = await aGet();
+    const f = await supNow();
+    return fail({ cleared, aSupervisor: a?.supervisor?.uuid ?? null, aReason: a?.reason, freshSession: f?.uuid ?? null }, cleared === 200 && (a?.supervisor ?? null) === null && a?.reason === 'notSet' && f === null);
+  });
+
+  await rec('A taps Cosign (phone still shows the old doctor): refused with the server words, PENDING, re-read, gate shows', async () => {
+    const before = await btnState(A.page, /^Cosign$/);
+    const m0 = netA.me.length;
+    const all0 = netA.all.length;
+    await A.page.getByRole('button', { name: /^Cosign$/ }).first().click();
+    await A.page.waitForTimeout(3500);
+    const txt = await bodyText(A.page);
+    const words = (txt.match(/Not done\. The server said: [^|]{0,200}/) ?? [''])[0];
+    const reread = netA.me.slice(m0).filter((x) => x.startsWith('GET')).length;
+    const gate = await A.page.getByTestId('supervisor-gate-open').isVisible().catch(() => false);
+    const cosignAfter = await btnState(A.page, /^Cosign$/);
+    const editAfter = await btnState(A.page, /^Edit and cosign$/);
+    const row = await poRow(po1.uuid);
+    const v = await axe(A.page);
+    return fail({ before, posts: netA.all.slice(all0), words, reread, gate, cosignAfter, editAfter, status: row?.status, axe: v, shot: await shot(A.page, `v30f2-${CFG}-2-A-refused-gate`) }, before === 'enabled' && /Not done\. The server said: Choose your supervising doctor first/.test(txt) && reread >= 1 && gate && cosignAfter === 'disabled' && row?.status === 'PENDING' && v.length === 0);
+  });
+
+  await rec('A cosign over REST while none set (A session): 400 required words, still PENDING', async () => {
+    const c = await A.page.request.post(`${REST}/agenticmrs/pendingorder/${po1.uuid}/cosign`, { data: {} });
+    const b = await c.json().catch(() => ({}));
+    const row = await poRow(po1.uuid);
+    return fail({ status: c.status(), message: b?.error?.message, row: row?.status }, c.status() === 400 && /Choose your supervising doctor first/.test(String(b?.error?.message)) && row?.status === 'PENDING');
+  });
+
+  await rec(`B sets another doctor through its More screen (UI, 1 POST) -> A session GET = it`, async () => {
+    if (!other.uuid) return { __fail: true, why: 'no second eligible doctor', cands };
+    const posts = await bChangeInUi(other, 'Te');
+    const a = await aGet();
+    const bMore = (await B.page.getByRole('button', { name: /^Change supervising doctor, now / }).getAttribute('aria-label').catch(() => null)) ?? '';
+    return fail({ posts, aSupervisor: a?.supervisor?.uuid ?? null, aDisplay: a?.supervisor?.display, bMore, shot: await shot(B.page, `v30f2-${CFG}-3-B-more-changed`) }, posts.length === 1 && posts[0].includes(other.uuid) && a?.supervisor?.uuid === other.uuid);
+  });
+
+  await rec('A reloads the cosign screen: gate gone, Cosign on -> COSIGNED, B\'s choice is the Supervising provider', async () => {
+    await go(A.page, `/cosign/${po1.uuid}`);
+    await A.page.getByRole('button', { name: /^Cosign$/ }).first().waitFor({ timeout: 25_000 });
+    await A.page.waitForTimeout(2000);
+    const gate = await A.page.getByTestId('supervisor-gate-open').isVisible().catch(() => false);
+    const on = await btnState(A.page, /^Cosign$/);
+    await A.page.getByRole('button', { name: /^Cosign$/ }).first().click();
+    await A.page.waitForTimeout(4000);
+    const row = await poRow(po1.uuid);
+    const enc = row?.cosignedEncounter?.uuid;
+    const ps = typeof enc === 'string' ? await encProviders(enc) : [];
+    const ok = ps.length === 3 && ps.some((p) => p.providerUuid === mid.uuid) && ps.some((p) => p.providerUuid === nurse.uuid) && ps.some((p) => p.providerUuid === other.uuid && p.roleUuid === SUP_ROLE) && !ps.some((p) => p.providerUuid === doc.uuid);
+    return fail({ gate, cosignOn: on, status: row?.status, encounter: enc, providers: ps, shot: await shot(A.page, `v30f2-${CFG}-4-A-cosigned-B-choice`) }, !gate && on === 'enabled' && row?.status === 'COSIGNED' && ok);
+  });
+
+  await rec('Change while A shows a supervisor: A opens po2 (phone has B\'s first choice), B changes to the doctor in More, A taps Cosign -> encounter records the doctor', async () => {
+    await go(A.page, `/cosign/${po2.uuid}`);
+    await A.page.getByRole('button', { name: /^Cosign$/ }).first().waitFor({ timeout: 25_000 });
+    await A.page.waitForTimeout(2000);
+    const onBefore = await btnState(A.page, /^Cosign$/);
+    const posts = await bChangeInUi(doc, 'Lo');
+    const a = await aGet();
+    await A.page.getByRole('button', { name: /^Cosign$/ }).first().click();
+    await A.page.waitForTimeout(4000);
+    const row = await poRow(po2.uuid);
+    const enc = row?.cosignedEncounter?.uuid;
+    const ps = typeof enc === 'string' ? await encProviders(enc) : [];
+    const ok = ps.length === 3 && ps.some((p) => p.providerUuid === doc.uuid && p.roleUuid === SUP_ROLE) && !ps.some((p) => p.providerUuid === other.uuid);
+    return fail({ onBefore, bPosts: posts, aSessionNow: a?.supervisor?.uuid ?? null, status: row?.status, providers: ps, shot: await shot(A.page, `v30f2-${CFG}-5-A-cosigned-after-change`) }, onBefore === 'enabled' && posts.length === 1 && a?.supervisor?.uuid === doc.uuid && row?.status === 'COSIGNED' && ok);
+  });
+
+  await rec('A More shows B\'s latest choice after a reload', async () => {
+    await go(A.page, '/more');
+    const lbl = (await A.page.getByRole('button', { name: /^Change supervising doctor, now / }).getAttribute('aria-label').catch(() => null)) ?? '';
+    const v = await axe(A.page);
+    return fail({ aMore: lbl, axe: v, shot: await shot(A.page, `v30f2-${CFG}-6-A-more`) }, /now Test Doctor Login/.test(lbl) && v.length === 0);
+  });
+
+  await A.ctx.close();
+  await B.ctx.close();
+  for (const p of [po1, po2]) {
+    const row = await poRow(p.uuid);
+    if (row?.status === 'PENDING') out({ part: 'cleanup', withdraw: p.uuid, status: (await NUR.post(`${REST}/agenticmrs/pendingorder/${p.uuid}/withdraw`, { data: {} })).status() });
+  }
+  out({ part: 'cleanup', clearAtEnd: await clearSup(), serverAfter: await supNow() });
+  await sweep(api, 'v30f2 sessions');
+  await NUR.dispose();
+  await api.dispose();
+});
+
 /** VERIFY30 helper: V30_SUP=doctor sets the midlevel's supervising doctor (for the regression writes), V30_SUP=clear clears it. */
 test('@v30setsup', async () => {
   const mode = process.env.V30_SUP ?? 'clear';

@@ -31,8 +31,9 @@ import { GIGI, LOGINS, SHAMIKA, append, axe, controls, go, newCtx, personaFile, 
 
 const RAMON = '0ceb91f9-6246-44d9-a80c-503588e65f9d'; // Synthea: allergy, family link, active visit
 const DMHTN = 'cac64717-ad19-4485-a50d-519f95e886c2'; // generated scenario patient: 2 programs, records
-const PT: Record<string, string> = { S: SHAMIKA, G: GIGI, R: RAMON, D: DMHTN };
-const route = (r: string) => r.replace(/^([SGRD]):/, (_, k) => `/patient/${PT[k]}/`);
+// VERIFY32: M = the MAR fixture patient (tests/e2e/tools/verify32_data.py: drug orders due now + Other orders), else Shamika
+const PT: Record<string, string> = { S: SHAMIKA, G: GIGI, R: RAMON, D: DMHTN, M: process.env.V32_P || SHAMIKA };
+const route = (r: string) => r.replace(/^([SGRDM]):/, (_, k) => `/patient/${PT[k]}/`);
 
 const ONLY = (process.env.V21_LOGINS ?? '').split(',').filter(Boolean);
 const RUN_LOGINS = ONLY.length ? LOGINS.filter((l) => ONLY.includes(l.key)) : LOGINS;
@@ -49,6 +50,8 @@ interface Probe {
   find: RegExp;
 }
 
+// VERIFY32: recorders open Medicines on the Due view (TASK-0074); the list probes switch to "All medicines" first (no-op for others)
+const ALL_MEDS = { optional: /^All medicines$/ };
 const MENU_ITEM = (label: string) => new RegExp(`^${label}( |$)`);
 
 /** Where each button id is on screen. Ids come from the persona JSON; this only says where to look. */
@@ -81,11 +84,11 @@ const PROBES: Record<string, Array<Probe>> = {
   ],
   'medicine.add': [
     { route: 'S:summary', find: /^Add medicine$/ },
-    { route: 'S:medicines', find: /^Add medicine$/ },
+    { route: 'S:medicines', steps: [ALL_MEDS], find: /^Add medicine$/ },
   ],
   'medicine.stop': [
     { route: 'S:summary', steps: [/^Actions for Lasix/], find: /^Stop Lasix/ },
-    { route: 'S:medicines', steps: [/^Actions for Lasix/], find: /^Stop Lasix/ },
+    { route: 'S:medicines', steps: [ALL_MEDS, /^Actions for Lasix/], find: /^Stop Lasix/ },
   ],
   'contact.edit': [
     { route: 'S:summary', find: /^Edit contact details$/ },
@@ -118,6 +121,16 @@ const PROBES: Record<string, Array<Probe>> = {
   'nav.cosignInbox': [
     { route: '/today', find: /(orders? awaiting your cosign\. Open the list\.|^Awaiting your cosign)/ },
     { route: '/today', steps: ['menu'], find: /^Awaiting cosign/ },
+  ],
+  // VERIFY31 (TASK-0072 cycle 6, episodes 1.6.1 + roles v9): request = chart Consults docked action + menu "My consult
+  // requests"; respond = Today tile + menu "Consults for me". The flows themselves are driven in verify31-consults.spec.ts
+  'consult.request': [
+    { route: 'S:consults', find: /^Request a consult$/ },
+    { route: '/today', steps: ['menu'], find: MENU_ITEM('My consult requests') },
+  ],
+  'consult.respond': [
+    { route: '/today', find: /(^Consults for me\. Open the list\.$|consults? waiting for you, .* Open the list\.$)/ },
+    { route: '/today', steps: ['menu'], find: MENU_ITEM('Consults for me') },
   ],
   'appointment.book': [
     { route: 'S:appointments', find: /^Book appointment$/ },
@@ -187,9 +200,9 @@ const PROBES: Record<string, Array<Probe>> = {
     { route: 'S:summary', steps: [/^Actions for Lasix/], find: /^Renew Lasix/ },
     { route: 'S:orders', find: /^Renew / },
   ],
-  'medicine.changeDose': [{ route: 'S:medicines', steps: [/^Actions for Lasix/], find: /^Change dose of Lasix/ }],
-  'medicine.review': [{ route: 'S:medicines', find: /^Review medicines$/ }],
-  'order.again': [{ route: 'S:medicines', find: /^Order .* again$/ }],
+  'medicine.changeDose': [{ route: 'S:medicines', steps: [ALL_MEDS, /^Actions for Lasix/], find: /^Change dose of Lasix/ }],
+  'medicine.review': [{ route: 'S:medicines', steps: [ALL_MEDS], find: /^Review medicines$/ }],
+  'order.again': [{ route: 'S:medicines', steps: [ALL_MEDS], find: /^Order .* again$/ }],
   'order.review': [{ route: 'S:orders/new', find: /^Review (order|\d+ orders?)$/ }],
   // referral.print: only after a referral is saved (a chart write), so no read-only probe
   'queue.sendTo': [
@@ -203,6 +216,9 @@ const PROBES: Record<string, Array<Probe>> = {
   'shell.messageAboutPatient': [{ route: 'S:summary', steps: ['menu'], find: /^Message about this patient/ }],
   'shell.fullSystem': [{ route: 'G:summary', steps: ['menu'], find: /^Full system/ }],
   'more.theme': [{ route: '/more', find: /^Dark$/ }],
+  // VERIFY32 (TASK-0074 MAR, TASK-0073 Mark done; episodes 1.7.3 + roles v11): recording buttons on Medicines › Due, Mark done on Orders
+  'medicine.administer': [{ route: 'M:medicines', find: /^(Given|Give|Not given): / }],
+  'order.complete': [{ route: 'M:orders', find: /^Mark .+ done$/ }],
 };
 
 const KB = path.join(__dirname, '..', '..', '..', 'knowledgebase', 'ui');

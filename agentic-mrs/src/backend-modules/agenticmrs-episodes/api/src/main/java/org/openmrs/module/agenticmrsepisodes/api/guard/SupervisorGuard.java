@@ -21,7 +21,8 @@ import org.openmrs.module.agenticmrsepisodes.api.SupervisorService;
 /**
  * TASK-0071 (ADR 0016): server enforcement of the supervising doctor for mid-level providers. Registered in
  * config.xml as {@code <advice>} on {@code org.openmrs.api.EncounterService} and {@code org.openmrs.api.OrderService}
- * (core adds it to the service proxies, inside the service transaction), so every caller is covered: REST /encounter
+ * (core adds it to the service proxies, OUTSIDE core's service transaction: the checks are SUPPORTS + read-only and
+ * never begin, flush or commit a transaction on the caller's session, 1.7.3 / SEC-1580), so every caller is covered: REST /encounter
  * and /order, fhir2, the O3 desktop apps, and this module's cosign path. The rule itself is
  * {@link SupervisorService#checkEncounterSave} / {@link SupervisorService#checkNewOrder}:
  * <ul>

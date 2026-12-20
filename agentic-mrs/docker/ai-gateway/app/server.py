@@ -7,7 +7,8 @@
 
 GET /v1/status, POST /v1/assist (ADR 0006, contract v2); GET|PUT /v1/settings (assistant engine, TASK-0019);
 GET /healthz (no session, liveness only). TASK-0023: POST /v1/transcribe (audio/wav -> local speech-to-text) and
-POST /v1/chart-assist (few words + chart facts -> draft note sections), app/charting.py.
+POST /v1/chart-assist (few words + chart facts -> draft note sections), app/charting.py. TASK-0075: POST /v1/med-label
+(one label photo -> structured extraction only, app/medlabel.py).
 """
 import hashlib
 import json
@@ -17,7 +18,7 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import assistant, charting, engine as engines
+from . import assistant, charting, engine as engines, medlabel
 
 MAX_BODY = 16 * 1024
 
@@ -71,7 +72,8 @@ class SessionChecker:
             persona = None
             if body.get("authenticated") is True:
                 user = body.get("user") if isinstance(body.get("user"), dict) else {}
-                persona = {"privileges": _names(user.get("privileges")), "roles": _names(user.get("roles"))}
+                persona = {"privileges": _names(user.get("privileges")), "roles": _names(user.get("roles")),
+                           "user": user.get("uuid") if isinstance(user.get("uuid"), str) else None}
         except Exception:  # backend down / bad JSON -> not authenticated (fail closed)
             persona = None
         if persona is not None:
@@ -86,10 +88,13 @@ class SessionChecker:
 
 
 def make_handler(cfg, prompt, checker, assist_fn=None, store=None, health=None, chart_prompts=None,
-                 transcribe_fn=None, chart_fn=None):
+                 transcribe_fn=None, chart_fn=None, label_fn=None, label_prompt=None, label_key=None):
     chart_prompts = chart_prompts if chart_prompts is not None else charting.load_prompts(cfg)
     transcribe_fn = transcribe_fn or charting.transcribe
     chart_fn = chart_fn or charting.chart_assist
+    label_fn = label_fn or medlabel.med_label
+    label_prompt = label_prompt if label_prompt is not None else medlabel.load_prompt(cfg)
+    label_key = medlabel.load_key(cfg) if label_key is None else label_key  # K: read once; missing -> 503 med_label_off
     assist_fn = assist_fn or assistant.assist
     store = store or engines.Store(cfg)
     health = health or engines.Health(cfg, assistant._provider)
@@ -159,10 +164,13 @@ def make_handler(cfg, prompt, checker, assist_fn=None, store=None, health=None, 
             if path == "/healthz":
                 return self._send(200, {"ok": True})
             if path == "/v1/status":
-                allowed = self._allowed()
-                if allowed is not None:
+                persona = self._persona()
+                if persona is not None:
+                    allowed = assistant.allowed_tools(cfg, persona["privileges"], persona["roles"])
                     body = assistant.status(cfg, allowed, store.get())
                     body["features"].update(charting.flags(cfg))  # TASK-0023: transcribe, chartAssist
+                    # TASK-0075: the phone offers "Check the label" only when on AND this user may use it
+                    body["features"]["medLabel"] = medlabel.flag(cfg) and bool(label_key) and medlabel.may_use(cfg, persona)
                     self._send(200, body)
                 return
             if path == "/v1/settings":
@@ -204,6 +212,8 @@ def make_handler(cfg, prompt, checker, assist_fn=None, store=None, health=None, 
                 return self._transcribe()
             if path == "/v1/chart-assist":
                 return self._chart_assist()
+            if path == "/v1/med-label":
+                return self._med_label()
             if path != "/v1/assist":
                 return self._send(404, {"error": "not_found"})
             allowed = self._allowed()
@@ -255,6 +265,50 @@ def make_handler(cfg, prompt, checker, assist_fn=None, store=None, health=None, 
             log(event="chart_assist", engine=store.get(), status=code, **meta)
             self._send(code, body)
 
+        def _med_label(self):
+            """TASK-0075 §2: raw image/jpeg|image/png body, or application/json {"image": base64}. Extraction only."""
+            persona = self._persona()
+            if persona is None:
+                return
+            # SEC[P2|AUTHZ|SEC-1541]: /v1/med-label checks features.med_label.privileges (AgenticMRS: Administer Medications) from the cached session (SEC-0122) but has no per-user rate limit on this GPU/cloud-heavy endpoint and no audit row of who sent a label photo; add both before production
+            if not medlabel.may_use(cfg, persona):
+                return self._send(403, {"error": "forbidden"})
+            # SEC-1563: the dose context (?order=<uuid>&patient=<uuid>) is required and signed into the token (v2); it is
+            # checked for shape only, before the body is read, and never reaches the model or the log
+            try:
+                order, patient = medlabel.parse_context(self.path.partition("?")[2])
+            except medlabel.Invalid as e:
+                return self._send(400, {"error": str(e)})
+            ctype = (self.headers.get("Content-Type") or "").lower().split(";")[0].strip()
+            limit = medlabel.max_bytes(cfg)
+            # image/* and application/json are not CORS "simple" types: a cross-site form can't post them (CSRF guard);
+            # multipart/form-data is deliberately NOT accepted for that reason.
+            if ctype in medlabel.MIME:
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    n = -1
+                if n <= 0 or n > limit:
+                    return self._send(413 if n > limit else 400, {"error": "too_large" if n > limit else "body_size"})
+                image, declared = self.rfile.read(n), ctype
+            elif ctype == "application/json":
+                req = self._json_body(limit=(limit * 4) // 3 + 1024)
+                if req is None:
+                    return
+                try:
+                    image, declared = medlabel.decode_json_image(req), None
+                except medlabel.Invalid as e:
+                    return self._send(400, {"error": str(e)})
+            else:
+                return self._send(415, {"error": "content_type"})
+            # SEC[P2|PHI-AT-REST|SEC-1542]: the label photo is PHI (patient name/ID on pharmacy labels): retention NONE — held in memory for this request only, passed to Ollama in the request body / to Claude Code on stdin, never written to disk or logged by the gateway (tests/test_medlabel.py NoImageAtRest); Ollama's and Claude Code's own request handling/logging are not reviewed (as SEC-0471) — review before production
+            code, body, meta = label_fn(cfg, label_prompt, image, declared, engine=store.get(), key=label_key,
+                                        user=persona.get("user"), order=order, patient=patient)
+            del image
+            health.note(meta)
+            log(event="med_label", engine=store.get(), status=code, **meta)
+            self._send(code, body)
+
     return Handler
 
 
@@ -266,7 +320,7 @@ def main():
     srv = ThreadingHTTPServer((cfg["server"]["host"], cfg["server"]["port"]),
                               make_handler(cfg, prompt, checker, store=store))
     log(event="start", **{k: v for k, v in assistant.status(cfg, engine=store.get()).items() if k != "tools"},
-        prompt=prompt["version"],
+        prompt=prompt["version"], med_label_key=bool(medlabel.load_key(cfg)), med_label_decoder=medlabel.Image is not None,
         bind=f'{cfg["server"]["host"]}:{cfg["server"]["port"]}')
     srv.serve_forever()
 
