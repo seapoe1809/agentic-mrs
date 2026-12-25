@@ -22,6 +22,7 @@ import AppShell from '../shell/app-shell.component';
 import { useShowButton } from '../shell/buttons';
 import type { PagedResult } from '../resources/paging';
 import { keyMentions, useRevalidate } from '../resources/revalidate';
+import { type AllergyStatus, useAllergyStatus } from '../resources/allergies.resource';
 import { type AllergyItem, useAllergies } from '../resources/patient-summary.resource';
 import {
   type CodeOption,
@@ -62,6 +63,8 @@ type Loaded<T> = { data?: T; error?: Error; isLoading: boolean; retry: () => voi
 
 export interface DispensingHooks {
   useAllergies: (patientUuid: string) => Loaded<Array<AllergyItem>>;
+  /** BUG-0351: tells "none known" from "never asked" when the list is empty. */
+  useAllergyStatus?: (patientUuid: string) => Loaded<AllergyStatus>;
   useValueSet: (uuid: string | undefined) => Loaded<Array<CodeOption>>;
   useSubstitutes: (medicationRef: string | undefined) => Loaded<Array<CodeOption>>;
 }
@@ -90,7 +93,7 @@ export function useDispenseStatusWord() {
 
 // ---------------- safety: allergies, always shown on the prescription ----------------
 
-function AllergyLine({ allergies }: { allergies: Loaded<Array<AllergyItem>> }) {
+function AllergyLine({ allergies, status }: { allergies: Loaded<Array<AllergyItem>>; status?: Loaded<AllergyStatus> }) {
   const { t } = useTranslation();
   if (allergies.error && isForbidden(allergies.error)) {
     // L-12: the server refused the allergy read; retrying cannot help, so no Try again. Safety: say what to do.
@@ -118,6 +121,26 @@ function AllergyLine({ allergies }: { allergies: Loaded<Array<AllergyItem>> }) {
   }
   if (!allergies.data) {
     return <SkeletonList rows={1} label={t('loadingAllergies', 'Loading allergies')} />;
+  }
+  if (!allergies.data.length && status) {
+    // BUG-0351: an empty list is "none known" only when that was recorded; else say what is open
+    if (status.data === 'none') {
+      return <Alert level="neutral" role="status" title={t('noKnownAllergies', 'No known allergies')} />;
+    }
+    if (!status.data && !status.error) {
+      return <SkeletonList rows={1} label={t('loadingAllergies', 'Loading allergies')} />;
+    }
+    return (
+      <Alert
+        level="warning"
+        role="status"
+        title={
+          status.data === 'unknown'
+            ? t('dispAllergiesNotRecorded', 'Allergies not recorded. Ask the patient before you dispense.')
+            : t('dispAllergiesUnconfirmed', "Allergies couldn't be checked. Ask the patient before you dispense.")
+        }
+      />
+    );
   }
   if (!allergies.data.length) {
     return <Alert level="neutral" role="status" title={t('dispNoAllergies', 'No allergies recorded.')} />;
@@ -181,6 +204,7 @@ function PrescriptionSheet({
 
   const p = item;
   const allergies = hooks.useAllergies(p?.patientUuid ?? '');
+  const allergyStatus = hooks.useAllergyStatus?.(p?.patientUuid ?? '');
   const reasons = hooks.useValueSet(mode === 'pause' ? valueSets.pauseReason : mode === 'close' ? valueSets.closeReason : undefined);
   const subs = hooks.useSubstitutes(mode === 'dispense' && draft.substitute ? p?.medicationRef : undefined);
   const subType = hooks.useValueSet(mode === 'dispense' && draft.substitute ? valueSets.substitutionType : undefined);
@@ -431,7 +455,7 @@ function PrescriptionSheet({
     >
       {p ? (
         <div className={editStyles.form}>
-          <AllergyLine allergies={allergies} />
+          <AllergyLine allergies={allergies} status={allergyStatus} />
           {ack && canDispense(p) && (mode === 'view' || mode === 'dispense') ? (
             <DispenseAckWarning feature={ack.feature} orderUuid={p.uuid} name={p.drug} online={online} />
           ) : null}
@@ -622,7 +646,7 @@ export default function DispensingScreen() {
         close: show('dispense.close'),
         substitute: show('dispense.substitute'),
       }}
-      hooks={{ useAllergies, useValueSet, useSubstitutes }}
+      hooks={{ useAllergies, useAllergyStatus, useValueSet, useSubstitutes }}
       valueSets={{ ...DEFAULT_VALUE_SETS, ...(config.dispensing?.valueSets ?? {}) }}
       canOpenPatient={access.allowed('/patient/x/summary')}
       ack={ackFeature.on ? { feature: ackFeature, pending: pharmAck ? pendingRx.data?.ids : undefined } : undefined}

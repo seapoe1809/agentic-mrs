@@ -171,6 +171,12 @@ export const configSchema = {
       _description:
         'Care setting for the read-only Orders list (W-13). Default = O3 "Outpatient", same as @openmrs/esm-patient-orders-app.',
     },
+    inpatientCareSettingUuid: {
+      _type: Type.String,
+      _default: 'c365e560-c3ec-11e3-9c1a-0800200c9a66',
+      _description:
+        'BUG-0353: care setting whose drug orders All medicines also lists, read only (core "Inpatient"). Empty = not read.',
+    },
     encounterTypeUuid: {
       _type: Type.String,
       _default: '39da3525-afe4-45ff-8977-c53b7b359158',
@@ -458,6 +464,12 @@ export const configSchema = {
       _description:
         'Encounter role for the signed-in provider. Same default as @openmrs/esm-patient-notes-app (visitNoteConfig.clinicianEncounterRole, "Clinician").',
     },
+    supervisorRoleUuid: {
+      _type: Type.UUID,
+      _default: '5c0a1f57-0071-4a10-9a05-000000000001',
+      _description:
+        'BUG-0400: encounter role "Supervising provider" (ADR 0016), to label the supervising doctor on a note. Display only; same value as the server setting agenticmrsepisodes.supervisor.encounterRoleUuid.',
+    },
     formUuid: {
       _type: Type.String,
       _default: '',
@@ -632,6 +644,12 @@ export const configSchema = {
       _description:
         'ai-gateway API v1, same-origin under the OpenMRS base (ADR 0006). Path only: never a vendor endpoint.',
     },
+    maxVoiceSeconds: {
+      _type: Type.Number,
+      _default: 30,
+      _description:
+        'TASK-0081: longest assistant voice recording in seconds; recording stops itself at this limit. The words only fill the text box; nothing is sent until the user taps Send.',
+    },
     useMock: {
       _type: Type.Boolean,
       _default: false,
@@ -790,6 +808,28 @@ export const configSchema = {
     _default: [],
     _description:
       'TASK-0039 #1: drug classes for the order form allergy check, {name, aliases, members, active}. Written by tools/kb-frontend-config.mjs from knowledgebase/clinical/allergy-cross-reactivity.json (the same list the chart assistant uses). Empty = same-name matching only. Never edit drug names here.',
+  },
+  paediatric: {
+    weightMaxAgeDays: {
+      under1Year: {
+        _type: Type.Number,
+        _default: 0,
+        _description: 'BUG-0341: days a weight counts as recent for a child under 1 year. Written by tools/kb-frontend-config.mjs from knowledgebase/clinical/medication-administration.json paediatric.weight_max_age_days (the rule the server applies). 0 = not loaded: any weight not from today is flagged. Never edit here.',
+      },
+      from1Year: {
+        _type: Type.Number,
+        _default: 0,
+        _description: 'BUG-0341: the same limit for a child of 1 year or older (knowledgebase key "default"). 0 = not loaded.',
+      },
+    },
+  },
+  mar: {
+    lateEntryMaxHours: {
+      _type: Type.Number,
+      _default: 0,
+      _description:
+        'BUG-0356: hours back the due list and the dose counts read (summary, Medicines › Due, ward / Tasks), so a dose nobody recorded stays in Overdue as "Not recorded". Written by tools/kb-frontend-config.mjs from knowledgebase/clinical/medication-administration.json late_entry_max_hours (the server refuses later entries). 0 = not loaded: the widest period the server serves (60 h back). Never edit here.',
+    },
   },
   prescription: {
     qualificationAttributeTypeUuid: {
@@ -977,6 +1017,8 @@ export interface AgenticConfig {
   };
   orders: {
     careSettingUuid: string;
+    /** BUG-0353: also listed under All medicines, read only. */
+    inpatientCareSettingUuid?: string;
     chartDashboard: string;
     encounterTypeUuid: string;
     encounterRoleUuid: string;
@@ -1016,6 +1058,7 @@ export interface AgenticConfig {
     encounterTypeUuid: string;
     noteConceptUuid: string;
     encounterRoleUuid: string;
+    supervisorRoleUuid?: string;
     formUuid: string;
     listLimit: number;
     sectionConcepts?: Partial<Record<'subjective' | 'objective' | 'assessment' | 'reasoning' | 'plan', string>>;
@@ -1072,6 +1115,9 @@ export interface AgenticConfig {
   };
   /** TASK-0039 #1: raw knowledgebase classes; read through normaliseAllergyClasses (utils/allergy-match.ts). */
   allergyClasses?: unknown;
+  /** BUG-0341: how old a child's weight may be, in days (knowledgebase; 0 = not loaded). */
+  paediatric?: { weightMaxAgeDays: { under1Year: number; from1Year: number } };
+  mar?: { lateEntryMaxHours?: number };
   /** TASK-0039 #11: provider attribute types for the printed prescription header. */
   prescription?: { qualificationAttributeTypeUuid: string; registrationAttributeTypeUuid: string; registrationAuthorityAttributeTypeUuid: string };
   /** TASK-0039 #5: acknowledgement storage (REST path); empty = no Acknowledge. */

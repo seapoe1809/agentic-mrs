@@ -101,12 +101,22 @@ export async function chooseLocation(uuid: string) {
 
 // ---------------- default location + add location (TASK-0028, TASK-0031 H5) ----------------
 
-const userPropsUrl = `${restBaseUrl}/session?v=custom:(user:(uuid,userProperties))`;
+/**
+ * One own property, by key (episodes >= 1.8.2, `GET /agenticmrs/me/userproperty?key=` -> `{key, value}`, allow-list
+ * defaultLocation / defaultLocale). Replaces the whole-map read of /session (SEC-1786: the map is no longer read here).
+ */
+export async function fetchMyUserProperty(key: 'defaultLocation' | 'defaultLocale', signal?: AbortSignal): Promise<string | null> {
+  const res = await openmrsFetch<{ key?: string; value?: string | null }>(
+    `${restBaseUrl}/agenticmrs/me/userproperty?key=${encodeURIComponent(key)}`,
+    { signal },
+  );
+  const v = res.data?.value;
+  return typeof v === 'string' && v.trim() ? v.trim() : null;
+}
 
-/** The signed-in user's saved default location (existing user property `defaultLocation`), or null. Only that value is kept. */
+/** The signed-in user's saved default location (user property `defaultLocation`), or null. */
 export async function fetchDefaultLocation(signal?: AbortSignal): Promise<string | null> {
-  const res = await openmrsFetch<{ user?: { userProperties?: Record<string, string> } }>(userPropsUrl, { signal });
-  return res.data?.user?.userProperties?.defaultLocation || null;
+  return fetchMyUserProperty('defaultLocation', signal);
 }
 
 /**
@@ -130,17 +140,14 @@ export async function setMyUserProperty(key: string, value: string): Promise<voi
 }
 
 /**
- * Saves `locationUuid` as the user's default (used at the next sign-in) through the own-property endpoint (one key,
- * no other property is read back or re-sent). The session read (own user only, no Get Users) skips a no-op write.
- * It is a convenience: a refusal (403) resolves quietly and changes nothing. Nothing here logs or keeps the map.
+ * Saves `locationUuid` as the user's default (used at the next sign-in) through the own-property endpoint: ONE key
+ * (`POST /agenticmrs/me/userproperty {key, value}`), so no property map is ever posted back (none can lose the
+ * messaging key; the module's SecretUserPropertyGuard would restore it anyway). The one-key read skips a no-op write.
+ * It is a convenience: a refusal (403) resolves quietly and changes nothing. Nothing here logs or keeps a value.
  */
 export async function saveDefaultLocation(locationUuid: string): Promise<void> {
-  const res = await openmrsFetch<{ user?: { uuid?: string; userProperties?: Record<string, string> } }>(userPropsUrl);
-  const user = res.data?.user;
-  if (!user?.uuid) {
-    throw new Error('no user');
-  }
-  if (user.userProperties?.defaultLocation === locationUuid) {
+  // a failed read only skips the no-op check; the save below still reports its own errors
+  if ((await fetchDefaultLocation().catch(() => null)) === locationUuid) {
     return;
   }
   try {

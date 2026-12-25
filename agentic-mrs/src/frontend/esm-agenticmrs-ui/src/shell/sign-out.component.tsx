@@ -15,6 +15,7 @@ import { uiStore } from '../assistant/assistant-store';
 import { setDesktopOptOut } from './phone-redirect';
 import { clearSessionSupervisor } from '../resources/supervisor-session';
 import { forgetAllUnlinkedAnswers, forgetConsultMissing } from '../resources/consult.resource';
+import { forgetCredentialingData } from '../resources/credentialing.resource';
 
 /** Sign out: wipe what this phone holds in memory (recent patients, assistant conversation), then O3 logout. */
 export function signOut() {
@@ -25,6 +26,7 @@ export function signOut() {
   clearSessionSupervisor(); // TASK-0071
   forgetConsultMissing(); // TASK-0072: the next sign-in asks the consult module again
   forgetAllUnlinkedAnswers();
+  forgetCredentialingData(); // SEC-1610: cached staff documents / records (an open image preview goes with the page load)
   window.location.assign(`${window.getOpenmrsSpaBase()}logout`);
 }
 

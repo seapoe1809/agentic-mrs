@@ -382,7 +382,7 @@ describe('#8 visit summary', () => {
       {
         uuid: 'e1',
         encounterType: { display: 'Order' },
-        encounterProviders: [{ provider: { uuid: 'pr-1', display: 'AMRS-DR-0001 - Test Doctor-One' } }],
+        encounterProviders: [{ encounterRole: { uuid: 'clin' }, provider: { uuid: 'pr-1', display: 'AMRS-DR-0001 - Test Doctor-One' } }],
         diagnoses: [{ display: 'Essential hypertension', rank: 1, certainty: 'CONFIRMED' }],
         orders: [
           { uuid: 'o1', display: '(NEW) Metformin 1000mg: 1000.0 Milligram Oral Twice daily', action: 'NEW', orderType: { display: 'Drug Order' } },
@@ -399,7 +399,7 @@ describe('#8 visit summary', () => {
     ],
   };
   it('maps the visit and prints both parts (patient words, flags in words); escaped', () => {
-    const doc = mapVisitSummary(visit, { noteEncounterTypeUuid: 'note-type', noteConceptUuid: 'note' });
+    const doc = mapVisitSummary(visit, { noteEncounterTypeUuid: 'note-type', noteConceptUuid: 'note', clinicianRoleUuids: ['clin'] });
     expect(doc).toMatchObject({
       diagnoses: [{ name: 'Essential hypertension', primary: true, confirmed: true }],
       started: ['Metformin 1000mg'],

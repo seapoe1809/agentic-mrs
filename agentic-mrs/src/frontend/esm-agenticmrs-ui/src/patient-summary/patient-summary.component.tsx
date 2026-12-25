@@ -71,6 +71,7 @@ import ConditionsSection, { ProblemsHeaderLine } from './conditions-section.comp
 import { hiddenProgramUuids, usePatientEnrolments } from '../resources/programs.resource';
 import ContactSection from './contact-section.component';
 import MedicationsSection from './medications-section.component';
+import MedicinesDueEntry from './medicines-due-entry.component';
 import SafetyStrip from './safety-strip.component';
 import VitalsSection from './vitals-section.component';
 import type { GrowthPatient } from '../chart/growth.component';
@@ -1002,6 +1003,8 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
         newPatient={newPatient}
         allergyStatus={allergyStatus.data}
         allergyStatusLoading={allergyStatus.isLoading}
+        allergyStatusFailed={Boolean(allergyStatus.error)}
+        onRetryAllergyStatus={allergyStatus.retry}
         onAddAllergy={deceased || !show('allergy.add') ? undefined : () => setAddingAllergy(true)}
         acks={acks}
         keepFlagsRow={flagsRowKept.current === patientUuid}
@@ -1012,6 +1015,8 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
           of its own (a new element each time, so it appears rather than moves). Sheets in here are portals. */}
       <div className={summaryStyles.below} data-testid="summary-below" data-held={allShown ? undefined : 'true'} data-slots={slotsShown}>
       <SlotBox slot="meds" shown={slotShown('meds')} note={slotsShown === 0 ? t('loadingSummaryRest', 'Loading medicines, vitals and problems…') : undefined}>
+      {/* BUG-0340: Medicines › Due in one tap, for dose recorders only */}
+      {deceased ? null : <MedicinesDueEntry patientUuid={patientUuid} />}
       <MedicationsSection
         result={meds}
         patientUuid={patientUuid}

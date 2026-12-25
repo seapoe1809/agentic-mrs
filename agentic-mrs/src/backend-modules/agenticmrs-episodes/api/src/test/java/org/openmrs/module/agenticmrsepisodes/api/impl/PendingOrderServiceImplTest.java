@@ -240,6 +240,17 @@ public class PendingOrderServiceImplTest {
 			protected String conceptName(Concept c) {
 				return c == null ? null : "concept:" + c.getUuid();
 			}
+
+			@Override
+			protected List<Provider> allProvidersOf(User user) {
+				List<Provider> out = new ArrayList<Provider>(); // TASK-0085: retired ones too (core, includeRetired)
+				for (Provider p : providers) {
+					if (user != null && p.getPerson() == user.getPerson()) {
+						out.add(p);
+					}
+				}
+				return out;
+			}
 		};
 		PendingOrderDao fakeDao = new PendingOrderDao() {
 
@@ -956,7 +967,9 @@ public class PendingOrderServiceImplTest {
 		as(doctor, SUBMIT);
 		expect403(() -> service.cosign(p, null, builder));
 		as(doctor, COSIGN);
-		doctorP.setRetired(true); // no provider record left
+		doctorP.setRetired(true); // TASK-0085: a deactivated provider = 400 cosignerNotPrivileged (was 403)
+		expectCode(COSIGNER, () -> service.cosign(p, null, builder));
+		providers.remove(doctorP); // no provider record at all: still 403
 		expect403(() -> service.cosign(p, null, builder));
 		assertEquals(0, encounterSaves);
 	}
@@ -1496,11 +1509,444 @@ public class PendingOrderServiceImplTest {
 		assertEquals(1, encounterSaves);
 	}
 
+	// ── TASK-0078: Request stop (DISCONTINUE through the pending-order path) ─────────────────────────────────────
+
+	static final String OUTPATIENT = "outpatient";
+
+	/** An active drug order of this patient, as core stores it (concept, care setting). */
+	private DrugOrder stoppable(String uuid) {
+		DrugOrder o = activeDrugOrder(uuid, patient, DRUG_UUID);
+		Concept c = new Concept(77);
+		c.setUuid("paracetamol-concept");
+		o.setConcept(c);
+		org.openmrs.CareSetting cs = new org.openmrs.CareSetting();
+		cs.setUuid(OUTPATIENT);
+		o.setCareSetting(cs);
+		return o;
+	}
+
+	/** The phone's stop line: no dose, no orderable (TASK-0079 builds exactly this). */
+	static Map<String, Object> stopLine(String previous, String reason) {
+		Map<String, Object> o = new LinkedHashMap<String, Object>();
+		o.put("uuid", "client-stop-1");
+		o.put("patient", "pat-uuid");
+		o.put("careSetting", OUTPATIENT);
+		o.put("orderer", "prov-11");
+		o.put("action", "DISCONTINUE");
+		o.put("type", "drugorder");
+		o.put("previousOrder", previous);
+		o.put("orderReasonNonCoded", reason);
+		return o;
+	}
+
+	@SafeVarargs
+	static Map<String, Object> stopBasket(Map<String, Object>... lines) {
+		Map<String, Object> b = basket(1);
+		b.put("orders", new ArrayList<Object>(Arrays.asList(lines)));
+		return b;
+	}
+
+	private PendingOrder requestStop(String previous) {
+		as(nurse, SUBMIT);
+		return service.submit(null, null, "prov-12", stopBasket(stopLine(previous, "Patient refused")), null, null);
+	}
+
+	/** 400 with the given agenticmrs.pendingOrder.* code (error.globalErrors[0].code); returns the message. */
+	private static String expectCode(String code, Runnable r) {
+		try {
+			r.run();
+			fail("expected 400 " + code);
+			return null;
+		}
+		catch (ValidationException e) {
+			assertNotNull("no code on: " + e.getMessage(), e.getErrors());
+			assertEquals(e.getMessage(), code, e.getErrors().getGlobalError().getCode());
+			return e.getMessage();
+		}
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	public void task0078_requestStop_submit_holdsUntilCosign_thenCosignBuildsTheDiscontinue() {
+		DrugOrder prev = stoppable("a-order");
+		PendingOrder p = requestStop("a-order");
+		assertEquals(PendingOrder.PENDING, p.getStatus());
+		assertNull("hold until cosigned: the order is untouched", prev.getDateStopped());
+		assertTrue(prev.isActive(now));
+		assertEquals(0, encounterSaves);
+		// the Awaiting cosign row: "Stop {drug}", from the database
+		Map<String, Object> line = service.describeBasket(BasketJson.parse(p.getBasketJson())).get(0);
+		assertEquals("DISCONTINUE", line.get("action"));
+		assertEquals("Paracetamol 500 mg tablet", line.get("name"));
+		assertEquals("a-order", line.get("previousOrder"));
+		assertEquals("Patient refused", line.get("reason"));
+		assertEquals("Paracetamol 500 mg tablet (1)", line.get("stops"));
+		assertEquals("Reason: Patient refused · stops Paracetamol 500 mg tablet (1)", line.get("detail"));
+		// cosign: the DISCONTINUE order, orderable copied from the previous order, the doctor as orderer
+		as(doctor, COSIGN);
+		CosignResult r = service.cosign(p, null, builder);
+		assertEquals(1, encounterSaves);
+		assertEquals(1, r.getOrders().size());
+		assertSame(doctorP, r.getOrders().get(0).getOrderer());
+		Map<String, Object> o = (Map<String, Object>) ((List<Object>) lastPayload.get("orders")).get(0);
+		assertEquals("DISCONTINUE", o.get("action"));
+		assertEquals("a-order", o.get("previousOrder"));
+		assertEquals(DRUG_UUID, o.get("drug"));
+		assertEquals("paracetamol-concept", o.get("concept"));
+		assertEquals(OUTPATIENT, o.get("careSetting"));
+		assertEquals("Patient refused", o.get("orderReasonNonCoded"));
+		assertEquals("prov-12", o.get("orderer"));
+		assertFalse(o.containsKey("uuid"));
+		assertFalse(o.containsKey("dose"));
+		assertFalse("drug orders get no orderType (core derives it, as for a direct stop)", o.containsKey("orderType"));
+		List<Map<String, Object>> eps = (List<Map<String, Object>>) lastPayload.get("encounterProviders");
+		assertEquals("prov-12", eps.get(0).get("provider"));
+		assertEquals("prov-11", eps.get(1).get("provider")); // the submitter, recorded as today
+		assertEquals(PendingOrder.COSIGNED, p.getStatus());
+		assertEquals(Arrays.asList(PendingOrderEvent.SUBMITTED, PendingOrderEvent.COSIGNED), actions());
+		// idempotent repeat
+		assertTrue(service.cosign(p, null, builder).isAlreadyCosigned());
+		assertEquals(1, encounterSaves);
+	}
+
+	@Test
+	public void task0078_stopLine_acceptsOnlyPreviousOrderAndReason_namesTheField() {
+		stoppable("a-order");
+		as(nurse, SUBMIT);
+		String[][] forbidden = { { "dose", "1" }, { "drug", DRUG_UUID }, { "concept", "c" }, { "doseUnits", "mg" },
+		        { "frequency", "bd" }, { "instructions", "x" }, { "dosingType", BasketJson.SIMPLE_DOSING },
+		        { "urgency", "STAT" } };
+		for (String[] f : forbidden) {
+			Map<String, Object> line = stopLine("a-order", "Patient refused");
+			line.put(f[0], "dose".equals(f[0]) ? (Object) 1 : f[1]);
+			String msg = expectCode(BasketJson.CODE_INVALID,
+			    () -> service.submit(null, null, "prov-12", stopBasket(line), null, null));
+			assertTrue(msg, msg.contains("[" + f[0] + "]"));
+		}
+		Map<String, Object> noPrev = stopLine(null, "Patient refused");
+		noPrev.remove("previousOrder");
+		assertTrue(expectCode(BasketJson.CODE_INVALID,
+		    () -> service.submit(null, null, "prov-12", stopBasket(noPrev), null, null)).contains("previousOrder"));
+		for (String reason : new String[] { null, "  ", new String(new char[256]).replace('\0', 'x') }) {
+			Map<String, Object> l = stopLine("a-order", reason);
+			assertTrue(expectCode(BasketJson.CODE_INVALID,
+			    () -> service.submit(null, null, "prov-12", stopBasket(l), null, null)).contains("orderReasonNonCoded"));
+		}
+		Map<String, Object> other = stopLine("a-order", "x");
+		other.put("patient", "other-pat");
+		expect400(() -> service.submit(null, null, "prov-12", stopBasket(other), null, null));
+		assertTrue(rows.isEmpty());
+		// 255 characters is the limit (orders.order_reason_non_coded), trimmed
+		PendingOrder ok = service.submit(null, null, "prov-12",
+		    stopBasket(stopLine("a-order", " " + new String(new char[255]).replace('\0', 'y') + " ")), null, null);
+		assertEquals(255, ((String) ((Map<?, ?>) ((List<?>) BasketJson.parse(ok.getBasketJson()).get("orders")).get(0))
+		        .get("orderReasonNonCoded")).length());
+	}
+
+	@Test
+	public void task0078_previousOrder_mustBeThisPatientsActiveOrder_ofTheSameKind() {
+		as(nurse, SUBMIT);
+		expectCode(BasketJson.CODE_INVALID, () -> requestStop("unknown"));
+		activeDrugOrder("b-order", otherPatient, DRUG_UUID);
+		assertTrue(expectCode(BasketJson.CODE_INVALID, () -> requestStop("b-order")).contains("another patient's"));
+		DrugOrder expired = stoppable("expired");
+		expired.setAutoExpireDate(new Date(now.getTime() - 1000L));
+		expectCode(BasketJson.CODE_STOP_NOT_ACTIVE, () -> requestStop("expired"));
+		DrugOrder stopped = stoppable("stopped");
+		stopped.setDateStopped(new Date(now.getTime() - 1000L));
+		assertTrue(expectCode(BasketJson.CODE_STOP_NOT_ACTIVE, () -> requestStop("stopped")).contains("nothing to stop"));
+		DrugOrder voided = stoppable("voided");
+		voided.setVoided(true);
+		expectCode(BasketJson.CODE_STOP_NOT_ACTIVE, () -> requestStop("voided"));
+		DrugOrder aStop = stoppable("a-stop");
+		aStop.setAction(Order.Action.DISCONTINUE);
+		expectCode(BasketJson.CODE_STOP_NOT_ACTIVE, () -> requestStop("a-stop"));
+		TestOrder test = new TestOrder();
+		test.setUuid("a-test");
+		test.setPatient(patient);
+		test.setDateActivated(new Date(now.getTime() - 1000L));
+		registry.put("a-test", test);
+		assertTrue(expectCode(BasketJson.CODE_INVALID, () -> requestStop("a-test")).contains("different kind"));
+		DrugOrder inpatient = stoppable("inpatient");
+		inpatient.getCareSetting().setUuid("inpatient-cs");
+		assertTrue(expectCode(BasketJson.CODE_INVALID, () -> requestStop("inpatient")).contains("careSetting"));
+		assertTrue(rows.isEmpty());
+	}
+
+	@Test
+	public void task0078_secondPendingStopOfTheSameOrder_isDuplicateStopRequest() {
+		stoppable("a-order");
+		PendingOrder first = requestStop("a-order");
+		String msg = expectCode(BasketJson.CODE_DUPLICATE_STOP, () -> requestStop("a-order"));
+		assertTrue(msg, msg.contains("already waiting for cosign"));
+		as(clerk, SUBMIT); // anyone else's second request too
+		expectCode(BasketJson.CODE_DUPLICATE_STOP,
+		    () -> service.submit(null, null, "prov-12", stopBasket(stopLine("a-order", "x")), null, null));
+		assertEquals(1, rows.size());
+		// the ADR 0014 retry of the same tap (same uuid) is not a duplicate: the same row, nothing written
+		as(nurse, SUBMIT);
+		assertSame(first, service.submit(first.getUuid(), null, "prov-12", stopBasket(stopLine("a-order", "x")), null,
+		    null));
+		assertEquals(1, rows.size());
+	}
+
+	@Test
+	public void task0078_afterReturnOrWithdraw_aNewStopRequestIsAccepted() {
+		stoppable("a-order");
+		PendingOrder first = requestStop("a-order");
+		as(doctor, COSIGN);
+		service.returnToSubmitter(first, "Talk to the patient first");
+		PendingOrder second = requestStop("a-order");
+		service.withdraw(second, null);
+		PendingOrder third = requestStop("a-order");
+		assertEquals(PendingOrder.PENDING, third.getStatus());
+		assertEquals(3, rows.size());
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	public void task0078_basketMayNotStopAndChangeTheSameOrder_orStopItTwice() {
+		stoppable("a-order");
+		as(nurse, SUBMIT);
+		Map<String, Object> mixed = revise("a-order");
+		((List<Object>) mixed.get("orders")).add(stopLine("a-order", "x"));
+		expectCode(BasketJson.CODE_INVALID, () -> service.submit(null, null, "prov-12", mixed, null, null));
+		Map<String, Object> stopFirst = stopBasket(stopLine("a-order", "x"), (Map<String, Object>) ((List<Object>) revise(
+		    "a-order").get("orders")).get(0));
+		expectCode(BasketJson.CODE_INVALID, () -> service.submit(null, null, "prov-12", stopFirst, null, null));
+		expectCode(BasketJson.CODE_INVALID, () -> service.submit(null, null, "prov-12",
+		    stopBasket(stopLine("a-order", "x"), stopLine("a-order", "y")), null, null));
+		assertTrue(rows.isEmpty());
+		// a stop next to a new order is fine
+		Map<String, Object> withNew = stopBasket(stopLine("a-order", "x"), labLine());
+		PendingOrder p = service.submit(null, null, "prov-12", withNew, null, null);
+		List<Map<String, Object>> lines = service.describeBasket(BasketJson.parse(p.getBasketJson()));
+		assertEquals("DISCONTINUE", lines.get(0).get("action"));
+		assertEquals("NEW", lines.get(1).get("action"));
+	}
+
+	@Test
+	public void task0078_staleAtCosign_is400_staysPending_thenReturnLeavesTheOrderActive() {
+		DrugOrder prev = stoppable("a-order");
+		PendingOrder p = requestStop("a-order");
+		prev.setDateStopped(new Date(now.getTime() - 1000L)); // a doctor stopped it directly meanwhile
+		as(doctor, COSIGN);
+		expectCode(BasketJson.CODE_STOP_NOT_ACTIVE, () -> service.cosign(p, null, builder));
+		assertEquals(PendingOrder.PENDING, p.getStatus());
+		assertEquals(0, encounterSaves);
+		// back to active (e.g. another case): Return with a reason leaves it active
+		prev.setDateStopped(null);
+		expect400(() -> service.returnToSubmitter(p, " "));
+		service.returnToSubmitter(p, "Keep it until the morning round");
+		assertEquals(PendingOrder.RETURNED, p.getStatus());
+		assertNull(prev.getDateStopped());
+		assertTrue(prev.isActive(now));
+		assertEquals(0, encounterSaves);
+		expect400(() -> service.cosign(p, null, builder));
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	public void task0078_stopRequest_cannotBeEdited_anIdenticalBasketIsAPlainCosign() {
+		stoppable("a-order");
+		PendingOrder p = requestStop("a-order");
+		as(doctor, COSIGN);
+		Map<String, Object> edited = stopBasket(stopLine("a-order", "Changed reason"));
+		expectCode(BasketJson.CODE_INVALID, () -> service.cosign(p, edited, builder));
+		Map<String, Object> newInstead = basket(1);
+		expectCode(BasketJson.CODE_INVALID, () -> service.cosign(p, newInstead, builder));
+		assertEquals(0, encounterSaves);
+		service.cosign(p, stopBasket(stopLine("a-order", "Patient refused")), builder);
+		assertEquals(1, encounterSaves);
+		assertNull(p.getChangesJson());
+		// and a cosigner cannot add a stop by editing a NEW basket
+		PendingOrder plain = submitAsNurse(null);
+		as(doctor, COSIGN);
+		Map<String, Object> addStop = basket(1);
+		((List<Object>) addStop.get("orders")).add(stopLine("a-order", "x"));
+		expectCode(BasketJson.CODE_INVALID, () -> service.cosign(plain, addStop, builder));
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	public void task0078_stopOfATestOrder_copiesConceptAndOrderType() {
+		TestOrder test = new TestOrder();
+		test.setOrderId(600);
+		test.setUuid("a-test");
+		test.setPatient(patient);
+		test.setDateActivated(new Date(now.getTime() - 1000L));
+		test.setAction(Order.Action.NEW);
+		test.setVoided(false);
+		Concept cbc = new Concept(78);
+		cbc.setUuid("cbc");
+		test.setConcept(cbc);
+		OrderType other = new OrderType();
+		other.setUuid("other-order-type");
+		test.setOrderType(other);
+		org.openmrs.CareSetting cs = new org.openmrs.CareSetting();
+		cs.setUuid(OUTPATIENT);
+		test.setCareSetting(cs);
+		registry.put("a-test", test);
+		Map<String, Object> line = stopLine("a-test", "Sample already taken elsewhere");
+		line.put("type", "testorder");
+		as(nurse, SUBMIT);
+		PendingOrder p = service.submit(null, null, "prov-12", stopBasket(line), null, null);
+		assertEquals("concept:cbc", service.describeBasket(BasketJson.parse(p.getBasketJson())).get(0).get("name"));
+		as(doctor, COSIGN);
+		service.cosign(p, null, builder);
+		Map<String, Object> o = (Map<String, Object>) ((List<Object>) lastPayload.get("orders")).get(0);
+		assertEquals("cbc", o.get("concept"));
+		assertEquals("other-order-type", o.get("orderType"));
+		assertFalse(o.containsKey("drug"));
+	}
+
 	private List<String> actions() {
 		List<String> out = new ArrayList<String>();
 		for (PendingOrderEvent e : events) {
 			out.add(e.getAction());
 		}
 		return out;
+	}
+
+	// ── TASK-0085: ordering blocked only by an admin (deactivated / not credentialed), never by licence expiry ─────
+
+	static void stored(Provider p, String typeUuid, String value) {
+		org.openmrs.ProviderAttributeType t = new org.openmrs.ProviderAttributeType();
+		t.setUuid(typeUuid);
+		org.openmrs.ProviderAttribute a = new org.openmrs.ProviderAttribute();
+		a.setAttributeType(t);
+		a.setValueReferenceInternal(value);
+		p.addAttribute(a);
+	}
+
+	static void notCredentialed(Provider p) {
+		stored(p, org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialChecks.ORDERING_ATTRIBUTE_UUID,
+		    "not_credentialed");
+	}
+
+	static final String SUBMITTER = org.openmrs.module.agenticmrsepisodes.api.guard.OrderingPrivilegeGuard.CODE_SUBMITTER;
+
+	static final String COSIGNER = org.openmrs.module.agenticmrsepisodes.api.guard.OrderingPrivilegeGuard.CODE_COSIGNER;
+
+	static final String SUPERVISOR = org.openmrs.module.agenticmrsepisodes.api.guard.OrderingPrivilegeGuard.CODE_SUPERVISOR;
+
+	@Test
+	public void task0085_blockedSubmitter_cannotSend_butAStopOnlyRequestIsAccepted() {
+		notCredentialed(nurseP);
+		as(nurse, SUBMIT);
+		String msg = expectCode(SUBMITTER, () -> service.submit(null, null, "prov-12", basket(1), null, null));
+		assertTrue(msg, msg.startsWith("You can't send orders for cosign: an administrator marked you not credentialed"));
+		assertTrue(rows.isEmpty());
+		stoppable("a-order");
+		PendingOrder stop = requestStop("a-order");
+		assertEquals(PendingOrder.PENDING, stop.getStatus());
+		assertSame(nurseP, stop.getSubmitterProvider());
+	}
+
+	@Test
+	public void task0085_deactivatedSubmitter_is400_not403() {
+		nurseP.setRetired(true);
+		as(nurse, SUBMIT);
+		String msg = expectCode(SUBMITTER, () -> service.submit(null, null, "prov-12", basket(1), null, null));
+		assertTrue(msg, msg.contains("an administrator deactivated your provider record"));
+		assertTrue(rows.isEmpty());
+	}
+
+	@Test
+	public void task0085_submitToABlockedCosigner_is400_andTheyAreNotOffered() {
+		Role doctorRole = new Role("Organizational: Doctor");
+		doctorRole.addPrivilege(new Privilege(PendingOrderService.PRIV_COSIGN));
+		doctorRole.addPrivilege(new Privilege(PendingOrderService.PRIV_ADD_ORDERS));
+		roles.add(doctorRole);
+		notCredentialed(doctorP);
+		doctor2P.setRetired(true);
+		as(nurse, SUBMIT);
+		String msg = expectCode(COSIGNER, () -> service.submit(null, null, "prov-12", basket(1), null, null));
+		assertTrue(msg, msg.startsWith("Ada Okafor can't cosign orders now"));
+		assertTrue(msg, msg.contains("Choose another cosigner"));
+		assertEquals(Collections.<Provider> emptyList(), service.searchCosigners("ok", 0));
+		visitProviders.add(doctorP);
+		assertNull("the visit's doctor is blocked: no default", service.getDefaultCosigner("visit-uuid"));
+		assertFalse(service.isEligibleCosigner(doctorP));
+		assertTrue(rows.isEmpty());
+	}
+
+	@Test
+	public void task0085_blockedCosigner_cannotCosign_staysPending_returnStillWorks() {
+		PendingOrder p = submitAsNurse(null);
+		notCredentialed(doctorP);
+		as(doctor, COSIGN);
+		String msg = expectCode(COSIGNER, () -> service.cosign(p, null, builder));
+		assertTrue(msg, msg.contains("The order is still waiting for cosign; you can return it."));
+		assertEquals(PendingOrder.PENDING, p.getStatus());
+		assertEquals(0, encounterSaves);
+		assertNull(lastPayload);
+		service.returnToSubmitter(p, "I can't sign right now");
+		assertEquals(PendingOrder.RETURNED, p.getStatus());
+	}
+
+	@Test
+	public void task0085_deactivatedCosigner_cannotCosign_butCanReturn() {
+		PendingOrder p = submitAsNurse(null);
+		doctorP.setRetired(true);
+		as(doctor, COSIGN);
+		String msg = expectCode(COSIGNER, () -> service.cosign(p, null, builder));
+		assertTrue(msg, msg.contains("an administrator deactivated this provider record"));
+		assertEquals(PendingOrder.PENDING, p.getStatus());
+		assertEquals(0, encounterSaves);
+		service.returnToSubmitter(p, "Please send to another doctor");
+		assertEquals(PendingOrder.RETURNED, p.getStatus());
+		assertSame(doctorP, p.getDecidedProvider());
+	}
+
+	@Test
+	public void task0085_blockedCosigner_mayStillCosignAStopOnlyRequest() {
+		stoppable("a-order");
+		PendingOrder p = requestStop("a-order");
+		notCredentialed(doctorP);
+		as(doctor, COSIGN);
+		CosignResult r = service.cosign(p, null, builder);
+		assertEquals(PendingOrder.COSIGNED, p.getStatus());
+		assertEquals(1, r.getOrders().size());
+	}
+
+	@Test
+	public void task0085_submitterBlockedAfterSubmit_cosignStillGoesThrough() {
+		PendingOrder p = submitAsNurse(null);
+		notCredentialed(nurseP);
+		as(doctor, COSIGN);
+		CosignResult r = service.cosign(p, null, builder);
+		assertEquals(PendingOrder.COSIGNED, p.getStatus());
+		assertSame(doctorP, r.getOrders().get(0).getOrderer());
+	}
+
+	@Test
+	public void task0085_midLevelCosigner_withABlockedSupervisor_isRefused() {
+		User mid = user(6, "Mia", "Okoro", COSIGN);
+		mid.setRoles(new HashSet<Role>(Collections.singleton(new Role(SupervisorService.ROLE_MIDLEVEL))));
+		provider(16, mid);
+		PendingOrder p = submitAsNurse(null);
+		p.setCosigner((Provider) registry.get("prov-16"));
+		userProps.put("6:" + SupervisorService.USER_PROPERTY, "prov-12");
+		notCredentialed(doctorP);
+		as(mid, COSIGN);
+		String msg = expectCode(SUPERVISOR, () -> service.cosign(p, null, builder));
+		assertTrue(msg, msg.startsWith("Your supervising doctor Ada Okafor can't sign orders now"));
+		assertEquals(PendingOrder.PENDING, p.getStatus());
+		assertEquals(0, encounterSaves);
+	}
+
+	@Test
+	public void task0085_ownerRule_expiredLicenceAndDea_submitAndCosignWork() {
+		for (Provider x : new Provider[] { nurseP, doctorP }) {
+			stored(x, "a9e1c005-0000-4000-8000-000000000008", "expired"); // Credential Status (computed)
+			stored(x, "a9e1c005-0000-4000-8000-000000000006", "2026-01-31"); // Licence Expiry Date, past
+		}
+		PendingOrder p = submitAsNurse(null);
+		as(doctor, COSIGN);
+		CosignResult r = service.cosign(p, null, builder);
+		assertEquals(PendingOrder.COSIGNED, p.getStatus());
+		assertFalse(r.getOrders().isEmpty());
+		assertTrue(org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialChecks.canOrder(doctorP));
 	}
 }

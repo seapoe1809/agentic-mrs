@@ -7,6 +7,7 @@
  */
 import React from 'react';
 import dayjs from 'dayjs';
+import type { TFunction } from 'i18next';
 import { fhirBaseUrl, useConfig } from '@openmrs/esm-framework';
 import { useTranslation } from '../utils/i18n';
 import type { AgenticConfig } from '../config-schema';
@@ -18,14 +19,32 @@ import { formatDisplayDate } from '../utils/format';
 
 // TASK-0044 #8: ordering a medicine for a child shows the latest weight, how old it is, and the dose per kg. ARITHMETIC
 // ONLY: dose ÷ weight, no range, no limit, no advice (paediatric dose rules are clinical content, Lane B / DEFERRED).
-// Under 18 y only; adults see nothing. Weight older than 30 days (best guess, DEFERRED 2026-12-15) asks for a new one.
+// Under 18 y only; adults see nothing. A weight older than the knowledgebase limit (config paediatric.weightMaxAgeDays, the
+// server's rule) asks for a new one; the dose sheet, the order form and the Due safety strip share weightAge().
 
 export const CHILD_MAX_YEARS = 18;
-export const WEIGHT_MAX_AGE_DAYS = 30;
 
 export interface LatestWeight {
   kg: number;
   at: string;
+}
+
+export type WeightLimits = NonNullable<AgenticConfig['paediatric']>['weightMaxAgeDays'];
+
+const DAY_MS = 86_400_000;
+
+/**
+ * How old a child's weight is (calendar days, for the words) and whether it is too old to dose from. `old` is worked out
+ * as the server does it: elapsed time against the limit for the child's age. No limit loaded = any weight not from today
+ * is old (a flag too many is safer than none). Age not known (the server says it is a child, the phone has no birth date
+ * yet) = the shorter limit. The server does no weight check at all without a birth date, and then neither screen shows one.
+ */
+export function weightAge(a: { at: string; birthDate?: string; limits?: WeightLimits; now?: Date }): { ageDays: number; old: boolean } {
+  const now = dayjs(a.now ?? new Date());
+  const ageDays = Math.max(0, now.startOf('day').diff(dayjs(a.at).startOf('day'), 'day'));
+  const oneOrOlder = Boolean(a.birthDate) && now.diff(dayjs(a.birthDate), 'year') >= 1; // an unreadable date is NaN: false
+  const max = oneOrOlder ? a.limits?.from1Year : a.limits?.under1Year;
+  return { ageDays, old: max ? now.diff(dayjs(a.at)) > max * DAY_MS : ageDays > 0 };
 }
 
 export interface PaediatricDoseInfo {
@@ -58,6 +77,7 @@ export function paediatricDoseInfo(a: {
   weight?: LatestWeight;
   dose?: number;
   doseUnit?: string;
+  limits?: WeightLimits;
   now?: Date;
 }): PaediatricDoseInfo {
   const now = dayjs(a.now ?? new Date());
@@ -67,7 +87,7 @@ export function paediatricDoseInfo(a: {
   if (!a.weight || !(a.weight.kg > 0)) {
     return { child: true, warn: 'none' };
   }
-  const ageDays = Math.max(0, now.startOf('day').diff(dayjs(a.weight.at).startOf('day'), 'day'));
+  const { ageDays, old } = weightAge({ at: a.weight.at, birthDate: a.birthDate, limits: a.limits, now: a.now });
   const unit = massUnit(a.doseUnit);
   const perKg = unit && typeof a.dose === 'number' && a.dose > 0 ? `${round(a.dose / a.weight.kg)} ${unit}/kg` : undefined;
   return {
@@ -75,7 +95,7 @@ export function paediatricDoseInfo(a: {
     weight: a.weight,
     ageDays,
     ...(perKg ? { perKg } : {}),
-    ...(ageDays > WEIGHT_MAX_AGE_DAYS ? { warn: 'old' as const } : {}),
+    ...(old ? { warn: 'old' as const } : {}),
   };
 }
 
@@ -101,6 +121,12 @@ export function useLatestWeight(patientUuid: string, enabled: boolean) {
   );
 }
 
+/** "today" or "16 Sep 2026 (97 days ago)": always the year and the age, so an old weight never reads as a recent one. */
+export const weightWhen = (t: TFunction, at: string, ageDays: number): string =>
+  ageDays === 0
+    ? t('paedsToday', 'today')
+    : t('paedsDaysAgo', '{{date}} ({{count}} days ago)', { defaultValue_one: '{{date}} ({{count}} day ago)', date: formatDisplayDate(at), count: ageDays });
+
 const isChild = (birthDate?: string) => paediatricDoseInfo({ birthDate }).child;
 
 /** The weight line under the dose field (children only). Loading / failed reads show nothing extra but a retry line. */
@@ -116,6 +142,7 @@ export function PaediatricWeightLine({
   doseUnit?: string;
 }) {
   const { t } = useTranslation();
+  const limits = useConfig<AgenticConfig>()?.paediatric?.weightMaxAgeDays;
   const child = isChild(birthDate);
   const weight = useLatestWeight(patientUuid, child);
   if (!child) {
@@ -144,6 +171,7 @@ export function PaediatricWeightLine({
     ...(weight.data ? { weight: weight.data } : {}),
     ...(Number.isFinite(n) && n > 0 ? { dose: n } : {}),
     doseUnit,
+    limits,
   });
   if (info.warn === 'none') {
     return (
@@ -153,10 +181,7 @@ export function PaediatricWeightLine({
     );
   }
   const w = info.weight!;
-  const when =
-    info.ageDays === 0
-      ? t('paedsToday', 'today')
-      : t('paedsDaysAgo', '{{date}} ({{count}} days ago)', { date: formatDisplayDate(w.at), count: info.ageDays });
+  const when = weightWhen(t, w.at, info.ageDays ?? 0);
   return (
     <div data-testid="paeds-weight" style={{ display: 'grid', gap: 6 }}>
       <p className={kitStyles.small} style={{ margin: 0 }}>
@@ -172,7 +197,7 @@ export function PaediatricWeightLine({
         <Alert
           level="warning"
           role="status"
-          title={t('paedsOldWeight', 'Weight is {{count}} days old. Weigh again before dosing.', { count: info.ageDays })}
+          title={t('paedsOldWeight', 'Weight is {{count}} days old. Weigh again before dosing.', { defaultValue_one: 'Weight is {{count}} day old. Weigh again before dosing.', count: info.ageDays })}
         />
       ) : null}
     </div>

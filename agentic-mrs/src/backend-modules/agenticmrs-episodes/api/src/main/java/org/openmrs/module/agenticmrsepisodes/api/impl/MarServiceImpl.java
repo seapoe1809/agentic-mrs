@@ -178,6 +178,22 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 
 		DrugOrder order;
 
+		/**
+		 * BUG-0360: the active order of the chain when the dose fills a past slot of an earlier order ({@link #order} is
+		 * then that earlier order, the one active at the dose time, and the dose is stored on it); else null.
+		 */
+		DrugOrder head;
+
+		/**
+		 * BUG-0364: the earlier order whose slot was still in its window at the renewal / change and is taken over by
+		 * the active order ({@link #order} is then the active order: the dose is stored on it and checked against its
+		 * dose); else null. DRAFT (ADR 0018 amendment 2026-12-23 d).
+		 */
+		DrugOrder openSlotFrom;
+
+		/** The order the client named (obs.order), kept for the label token binding (SEC-1563). */
+		String namedOrderUuid;
+
 		Patient patient;
 
 		Date actual;
@@ -200,7 +216,8 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 		}
 	}
 
-	static List<Obs> allObs(Encounter e) {
+	/** Every obs of the encounter, group members and voided ones included. */
+	public static List<Obs> allObs(Encounter e) {
 		List<Obs> out = new ArrayList<Obs>();
 		java.util.ArrayDeque<Obs> todo = new java.util.ArrayDeque<Obs>();
 		if (e.getAllObs(true) != null) {
@@ -274,6 +291,7 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 			throw fail(CODE_INVALID, "The dose record does not name its order (obs.order). Nothing was saved.");
 		}
 		d.order = dao.lockDrugOrder(orderUuid);
+		d.namedOrderUuid = orderUuid;
 		if (d.order == null) {
 			throw fail(CODE_ORDER_NOT_ACTIVE, "Not recorded. Doses can only be recorded against a medicine (drug) order.");
 		}
@@ -339,7 +357,14 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 		}
 		Date now = now();
 		d.actual = e.getEncounterDatetime();
-		checkOrderAndPatient(d, c, now);
+		// BUG-0360: a past, unrecorded slot of an earlier order of the chain (renewed / dose changed) is recorded on
+		// that earlier order; the active order of the chain must still be active now
+		d.head = earlierSlotHead(d, c, now);
+		if (d.head == null) {
+			checkOrderAndPatient(d, c, now);
+		} else {
+			checkEarlierSlot(d, c, now);
+		}
 		checkTime(d, c, now);
 		Provider giver = checkProviders(d, me);
 		Set<String> warnings = new LinkedHashSet<String>();
@@ -347,20 +372,30 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 			warnings.add("RECORDED_LATE");
 		}
 		MarSchedule.Plan plan = plan(c, d.order);
-		List<MarSchedule.Record> records = records(Collections.singletonList(d.order), true).get(d.order.getOrderId());
+		// BUG-0352: the doses of the earlier orders of the same revision chain (Renew, Change dose) count as this
+		// order's: duplicate slot, minimum interval, as-needed interval and 24 h count (locking read, as for the order)
+		List<DrugOrder> lineage = lineage(d.head != null ? d.head : d.order, now);
+		// SEC[P3|INPUT|SEC-1590]: only the newest order row is locked (lockDrugOrder): a dose saved on the old order in the same instant as the renewal commits (the old order is still active for that save) is not seen by a concurrent save on the new order, so two Givens can pass in a sub-second race. Lock every order of the chain (oldest first) or serialise on the patient before production (owner: schema + security)
+		List<MarSchedule.Record> records = chainRecords(lineage, records(lineage, true));
 		Facts f = facts(c, d.order);
 		if (f.highAlert) {
 			warnings.add("HIGH_ALERT");
 		}
+		if (d.head != null) {
+			warnings.add(WARNING_RENEWED_SLOT); // audit: stored on the earlier order, not on the order the client named
+		}
+		if (d.openSlotFrom != null) {
+			warnings.add(WARNING_OPEN_SLOT); // audit: a slot of the earlier order, taken over by the active order
+		}
 		String timing = null;
 		if (MarConcepts.GIVEN.equals(d.outcome)) {
-			checkDose(d, warnings);
+			checkDose(d, c, warnings);
 			checkRoute(d, c, warnings);
 			timing = checkGivenSchedule(d, c, plan, records, warnings);
 			checkAllergy(d, c, f, warnings);
 			checkPaediatric(d, c, f, warnings);
 			checkSecondChecker(d, c, f, me, giver);
-			sameDrugWarning(d, now, warnings);
+			sameDrugWarning(d, now, ids(lineage), warnings);
 		} else {
 			checkNotGiven(d, c, plan, records);
 		}
@@ -370,6 +405,19 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 
 	void checkOrderAndPatient(Dose d, MarConfig c, Date now) {
 		DrugOrder o = d.order;
+		checkPatientAndVisit(d, o);
+		if (Boolean.TRUE.equals(o.getVoided()) || o.getAction() == Order.Action.DISCONTINUE || !o.isActive(now)) {
+			throw fail(CODE_ORDER_NOT_ACTIVE, "Not recorded. This order is no longer active"
+			        + (o.getDateStopped() != null ? " (stopped at " + fmt(o.getDateStopped(), c.zone) + ")" : "")
+			        + ". Check the current orders.");
+		}
+		if (!o.isActive(d.actual)) {
+			throw fail(CODE_ORDER_NOT_ACTIVE, "Not recorded. The order was not active at the dose time "
+			        + fmt(d.actual, c.zone) + " (it starts " + fmt(o.getEffectiveStartDate(), c.zone) + ").");
+		}
+	}
+
+	void checkPatientAndVisit(Dose d, DrugOrder o) {
 		if (d.patient == null || o.getPatient() == null || !samePatient(d.patient, o.getPatient())) {
 			throw fail(CODE_ORDER_NOT_ACTIVE, "Not recorded. This order belongs to another patient.");
 		}
@@ -381,15 +429,6 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 		}
 		if (d.actual == null) {
 			throw fail(CODE_INVALID, "The dose time (encounterDatetime) is required. Nothing was saved.");
-		}
-		if (Boolean.TRUE.equals(o.getVoided()) || o.getAction() == Order.Action.DISCONTINUE || !o.isActive(now)) {
-			throw fail(CODE_ORDER_NOT_ACTIVE, "Not recorded. This order is no longer active"
-			        + (o.getDateStopped() != null ? " (stopped at " + fmt(o.getDateStopped(), c.zone) + ")" : "")
-			        + ". Check the current orders.");
-		}
-		if (!o.isActive(d.actual)) {
-			throw fail(CODE_ORDER_NOT_ACTIVE, "Not recorded. The order was not active at the dose time "
-			        + fmt(d.actual, c.zone) + " (it starts " + fmt(o.getEffectiveStartDate(), c.zone) + ").");
 		}
 	}
 
@@ -468,7 +507,7 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 	}
 
 	/** R9: the ordered dose (unit locked to the order's unit). Free-text dosing: any dose above 0, flagged. */
-	void checkDose(Dose d, Set<String> warnings) {
+	void checkDose(Dose d, MarConfig c, Set<String> warnings) {
 		Obs dose = d.m(MarConcepts.DOSE_GIVEN);
 		if (dose == null || dose.getValueNumeric() == null || dose.getValueNumeric() <= 0) {
 			throw fail(CODE_DOSE, "Enter the dose given. Nothing was saved.");
@@ -481,6 +520,15 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 		}
 		double g = dose.getValueNumeric();
 		if (Math.abs(g - ordered) > 1e-9 * Math.max(1d, Math.abs(ordered))) {
+			if (d.head != null) {
+				// BUG-0361: a carried slot is checked against the earlier order's dose; say which dose that was
+				Date sched = scheduled(d);
+				throw fail(CODE_DOSE, "Not recorded. The dose given (" + num(g) + ") is not the dose of the earlier order"
+				        + label(d.order) + " (" + doseText(d.order) + ")"
+				        + (sched != null ? " for the " + fmt(sched, c.zone) + " dose" : "")
+				        + ". This dose was due before the order was changed: record the earlier order's dose, or ask "
+				        + "the prescriber.");
+			}
 			throw fail(CODE_DOSE, "Not recorded. The dose given (" + num(g) + ") is not the ordered dose ("
 			        + num(ordered) + "). A different dose needs a new order from the prescriber.");
 		}
@@ -538,15 +586,18 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 			}
 			if (p.maxPer24h > 0) {
 				int n = 0;
+				boolean earlier = false;
 				for (MarSchedule.Record r : records) {
 					if (MarSchedule.GIVEN.equals(r.outcome) && r.actual != null
 					        && Math.abs(d.actual.getTime() - r.actual.getTime()) < 86400000L) {
 						n++;
+						earlier |= r.earlierOrder;
 					}
 				}
 				if (n + 1 > p.maxPer24h) {
-					throw fail(CODE_PRN_LIMIT, "Not recorded. " + n + " doses in 24 hours already; the order allows "
-					        + p.maxPer24h + ".");
+					throw fail(CODE_PRN_LIMIT, "Not recorded. " + n + " doses in 24 hours already"
+					        + (earlier ? " (counting the earlier order, before it was renewed or changed)" : "")
+					        + "; the order allows " + p.maxPer24h + ".");
 				}
 			}
 			return null;
@@ -574,7 +625,8 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 		if (sched == null) {
 			throw fail(CODE_INVALID, "Choose which dose time this is (scheduled time). Nothing was saved.");
 		}
-		if (!MarSchedule.isSlot(c, p, o.getEffectiveStartDate(), o.getEffectiveStopDate(), sched)) {
+		if (d.openSlotFrom == null
+		        && !MarSchedule.isSlot(c, p, o.getEffectiveStartDate(), o.getEffectiveStopDate(), sched)) {
 			throw fail(CODE_INVALID, "Not recorded. " + fmt(sched, c.zone) + " is not a dose time of this order. "
 			        + "Refresh the list.");
 		}
@@ -590,7 +642,9 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 			throw fail(CODE_NOT_DUE, "Not recorded. The " + fmt(sched, c.zone) + " dose is not due yet.");
 		}
 		minInterval(d, c, p, records);
-		long w = p.windowMinutes * 60000L;
+		// BUG-0364: a slot taken over at the renewal keeps the window it was due in (the earlier order's)
+		int windowMinutes = d.openSlotFrom != null ? plan(c, d.openSlotFrom).windowMinutes : p.windowMinutes;
+		long w = windowMinutes * 60000L;
 		String timing = MarConcepts.ON_TIME;
 		if (d.actual.getTime() < sched.getTime() - w) {
 			timing = MarConcepts.EARLY;
@@ -605,7 +659,7 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 		}
 		if (!MarConcepts.ON_TIME.equals(timing) && d.text(MarConcepts.TIMING_REASON) == null) {
 			throw fail(CODE_TIMING_REASON, (MarConcepts.EARLY.equals(timing) ? "Early" : "Late") + ": due "
-			        + fmt(sched, c.zone) + ", window " + p.windowMinutes + " min. Add the reason.");
+			        + fmt(sched, c.zone) + ", window " + windowMinutes + " min. Add the reason.");
 		}
 		return timing;
 	}
@@ -642,7 +696,7 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 			throw fail(CODE_INVALID, "A dose that was not given has no dose or route. Nothing was saved.");
 		}
 		Date sched = scheduled(d);
-		if (p.kind == MarSchedule.Kind.SCHEDULED) {
+		if (p.kind == MarSchedule.Kind.SCHEDULED && d.openSlotFrom == null) {
 			if (sched == null || !MarSchedule.isSlot(c, p, d.order.getEffectiveStartDate(),
 			    d.order.getEffectiveStopDate(), sched)) {
 				throw fail(CODE_INVALID, "Choose which dose time was " + (held ? "held" : "not given")
@@ -934,19 +988,463 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 		}
 	}
 
-	/** R4 (soft): another active order for the same drug concept. */
-	void sameDrugWarning(Dose d, Date now, Set<String> warnings) {
+	/**
+	 * R4 (soft): another order for the same drug concept, outside this order's revision chain: one that has not ended,
+	 * or (BUG-0352, stop + order again: DISCONTINUE then NEW, no previousOrder link) one that ended with a Given dose
+	 * within {@link #DOSE_COUNT_WINDOW_MS} of this dose. A warning stored with the dose, never a refusal (DRAFT rule,
+	 * DEFERRED 2026-12-23).
+	 */
+	void sameDrugWarning(Dose d, Date now, Set<Integer> lineage, Set<String> warnings) {
 		Concept mine = d.order.getConcept();
-		if (mine == null) {
+		if (mine == null || mine.getUuid() == null) {
 			return;
 		}
-		for (DrugOrder o : dao.getActiveDrugOrders(d.patient, now)) {
-			if (o.getOrderId() != null && !o.getOrderId().equals(d.order.getOrderId()) && o.getConcept() != null
-			        && mine.getUuid().equals(o.getConcept().getUuid())) {
+		List<DrugOrder> ended = new ArrayList<DrugOrder>();
+		for (DrugOrder o : dao.getDrugOrdersSince(d.patient, new Date(d.actual.getTime() - DOSE_COUNT_WINDOW_MS), now)) {
+			if (o.getOrderId() == null || lineage.contains(o.getOrderId()) || !sameOrderable(o, d.order)) {
+				continue;
+			}
+			if (!hasEnded(o, now)) {
 				warnings.add("SAME_DRUG_OTHER_ORDER");
 				return;
 			}
+			ended.add(o);
 		}
+		if (!ended.isEmpty() && givenNear(merged(ended, records(ended, false)), d.actual)) {
+			warnings.add("SAME_DRUG_OTHER_ORDER");
+		}
+	}
+
+	/** A Given within {@link #DOSE_COUNT_WINDOW_MS} of {@code at}. */
+	static boolean givenNear(List<MarSchedule.Record> records, Date at) {
+		for (MarSchedule.Record r : records) {
+			if (MarSchedule.GIVEN.equals(r.outcome) && r.actual != null
+			        && Math.abs(r.actual.getTime() - at.getTime()) < DOSE_COUNT_WINDOW_MS) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// ── BUG-0352: revision chains ──────────────────────────────────────────────────────────────────────────────
+
+	/** The R3 dose-count window (24 h); also how far back a stopped order of the same drug is looked at. */
+	static final long DOSE_COUNT_WINDOW_MS = 86400000L;
+
+	/**
+	 * The order followed by the earlier orders of its revision chain ({@code Order.previousOrder}, newest first: a
+	 * phone Renew or Change dose is a new order, action REVISE / RENEW, that stops the old one). Bounded: at most
+	 * {@link MarService#CHAIN_MAX_DEPTH} steps, and only orders that ended within {@link MarService#MAX_PERIOD_HOURS}
+	 * of now (their doses cannot affect a save, at most late_entry_max_hours back, or a due list, at most 72 h). The walk
+	 * stops at another patient, another drug concept, a loop, a non-drug order, or (BUG-0365) a child whose action is not
+	 * REVISE or RENEW (a NEW order naming a previousOrder starts its own chain). A voided earlier order still counts
+	 * (its dose records stay valid until they are voided themselves). Read only: queries are FlushMode MANUAL.
+	 */
+	List<DrugOrder> lineage(DrugOrder o, Date now) {
+		List<DrugOrder> out = new ArrayList<DrugOrder>();
+		out.add(o);
+		Date since = new Date(now.getTime() - MAX_PERIOD_HOURS * 3600000L);
+		Set<Integer> seen = new HashSet<Integer>();
+		seen.add(o.getOrderId());
+		DrugOrder child = o;
+		// BUG-0365 (SEC-1592): a link is followed only when the newer order is a REVISE or RENEW of the earlier one (the phone
+		// sends REVISE for Renew and Change dose; the stock O3 order basket sends RENEW / REVISE). A NEW order that names a
+		// previousOrder (stock POST /order allows it) starts its own chain. Tested before the read, so it costs no query.
+		// SEC[P4|INPUT|SEC-1592]: narrowed by BUG-0365 (1.7.10): only REVISE / RENEW links are followed, and an earlier order already loaded in the session costs no query. Left: a link whose earlier order is an unloaded proxy still costs one read per step (ward list, shape (b) save: up to CHAIN_MAX_DEPTH per renewed active order); read the chain in one query (owner: schema)
+		for (int i = 0; i < CHAIN_MAX_DEPTH && child.getPreviousOrder() != null && isRevision(child); i++) {
+			DrugOrder prev = dao.previousDrugOrder(child);
+			if (prev == null || prev.getOrderId() == null || !seen.add(prev.getOrderId()) || prev.getPatient() == null
+			        || o.getPatient() == null || !samePatient(prev.getPatient(), o.getPatient()) || !sameOrderable(prev, o)) {
+				break;
+			}
+			Date ended = endOf(prev, child);
+			if (ended != null && ended.before(since)) {
+				break;
+			}
+			out.add(prev);
+			child = prev;
+		}
+		return out;
+	}
+
+	/** BUG-0365: the order revises or renews its previousOrder (action REVISE or RENEW); NEW, DISCONTINUE or none = not. */
+	static boolean isRevision(Order child) {
+		Order.Action a = child == null ? null : child.getAction();
+		return a == Order.Action.REVISE || a == Order.Action.RENEW;
+	}
+
+	/** When an earlier order ended: stopped / auto-expired (the earlier of the two), else when its successor began. */
+	static Date endOf(DrugOrder prev, DrugOrder child) {
+		Date e = prev.getDateStopped();
+		if (prev.getAutoExpireDate() != null && (e == null || prev.getAutoExpireDate().before(e))) {
+			e = prev.getAutoExpireDate();
+		}
+		return e != null ? e : child.getDateActivated();
+	}
+
+	/** Stopped or auto-expired at or before {@code now} (the HQL "active" test, in memory). */
+	static boolean hasEnded(DrugOrder o, Date now) {
+		return (o.getDateStopped() != null && !o.getDateStopped().after(now))
+		        || (o.getAutoExpireDate() != null && !o.getAutoExpireDate().after(now));
+	}
+
+	/** Same drug concept (REVISE / RENEW keep the concept; a different concept is not the same medicine). */
+	static boolean sameOrderable(DrugOrder a, DrugOrder b) {
+		Concept x = a.getConcept(), y = b.getConcept();
+		return x != null && y != null && x.getUuid() != null && x.getUuid().equals(y.getUuid());
+	}
+
+	/**
+	 * The records of an order and of the earlier orders of its chain ({@link #lineage}: the order first); records of
+	 * the earlier orders are marked {@link MarSchedule.Record#earlierOrder} (REST {@code earlierOrder: true}).
+	 */
+	static List<MarSchedule.Record> chainRecords(List<DrugOrder> lineage, Map<Integer, List<MarSchedule.Record>> byOrder) {
+		List<MarSchedule.Record> out = merged(lineage, byOrder);
+		Integer self = lineage.get(0).getOrderId();
+		List<MarSchedule.Record> own = byOrder.get(self);
+		for (MarSchedule.Record r : out) {
+			r.earlierOrder = own == null || !own.contains(r);
+		}
+		return out;
+	}
+
+	static Set<Integer> ids(List<DrugOrder> orders) {
+		Set<Integer> out = new HashSet<Integer>();
+		for (DrugOrder o : orders) {
+			out.add(o.getOrderId());
+		}
+		return out;
+	}
+
+	/** The records of all the orders, as one list (own records first, then the earlier orders'). */
+	static List<MarSchedule.Record> merged(List<DrugOrder> orders, Map<Integer, List<MarSchedule.Record>> byOrder) {
+		List<MarSchedule.Record> out = new ArrayList<MarSchedule.Record>();
+		for (DrugOrder o : orders) {
+			List<MarSchedule.Record> r = byOrder.get(o.getOrderId());
+			if (r != null) {
+				out.addAll(r);
+			}
+		}
+		return out;
+	}
+
+	// ── BUG-0360: past, unrecorded slots of the earlier orders of a chain ─────────────────────────────────────
+
+	/** Stored dose warning: the dose fills a slot of an earlier order of the chain and is stored on that order. */
+	static final String WARNING_RENEWED_SLOT = "SLOT_OF_RENEWED_ORDER";
+
+	/** Not voided, not a DISCONTINUE row, active now (rule R1 for the order that decides). */
+	static boolean activeNow(DrugOrder o, Date now) {
+		return !Boolean.TRUE.equals(o.getVoided()) && o.getAction() != Order.Action.DISCONTINUE && o.isActive(now);
+	}
+
+	/**
+	 * When an earlier order of the chain stops being the order that decides: {@link #endOf}, and never after now.
+	 * Its slots at or after this time are not invented (the renewed order has its own).
+	 */
+	static Date endFor(DrugOrder prev, DrugOrder child, Date now) {
+		Date e = endOf(prev, child);
+		return e == null || e.after(now) ? now : e;
+	}
+
+	/**
+	 * Is {@code sched} a past slot of the earlier order {@code prev} (successor {@code child}): a scheduled order, the
+	 * slot before the order ended. DRAFT rule (DEFERRED 2026-12-23 BUG-0360).
+	 */
+	boolean isEarlierSlot(MarConfig c, DrugOrder prev, DrugOrder child, Date sched, Date now) {
+		if (Boolean.TRUE.equals(prev.getVoided()) || prev.isActive(now)) {
+			return false;
+		}
+		MarSchedule.Plan p = plan(c, prev);
+		return p.kind == MarSchedule.Kind.SCHEDULED
+		        && MarSchedule.isSlot(c, p, prev.getEffectiveStartDate(), endFor(prev, child, now), sched);
+	}
+
+	/**
+	 * BUG-0360: resolves a dose for a past slot of an earlier order of a revision chain (Renew, Change dose). Two
+	 * shapes are accepted: (a) the current phone: obs.order = the active (renewed) order + a scheduled time that is
+	 * not one of its slots but is one of an earlier order's; (b) obs.order = the earlier order itself + one of its
+	 * slots, while a later order of its chain is active. In both, {@code d.order} becomes the earlier order (the order
+	 * active at that dose time; the dose is stored on it) and the active order is returned (row locked) as the
+	 * chain's head. Null = not such a dose (the usual rules apply, R1 included). Read only: no flush, no commit.
+	 */
+	DrugOrder earlierSlotHead(Dose d, MarConfig c, Date now) {
+		Date sched = scheduled(d);
+		DrugOrder named = d.order;
+		if (sched == null || d.patient == null || d.actual == null || named.getPatient() == null
+		        || !samePatient(d.patient, named.getPatient())) {
+			return null;
+		}
+		if (activeNow(named, now)) {
+			if (MarSchedule.isSlot(c, plan(c, named), named.getEffectiveStartDate(), named.getEffectiveStopDate(), sched)) {
+				return null; // a slot of the order itself
+			}
+			List<DrugOrder> l = lineage(named, now);
+			for (int k = 1; k < l.size(); k++) {
+				if (isEarlierSlot(c, l.get(k), l.get(k - 1), sched, now)) {
+					refuseIfAsNeededHead(c, named, l.get(k), l.get(k - 1), sched, now);
+					if (takeOverOpenSlot(d, c, l, k, sched, now, named)) {
+						return null; // BUG-0364: the active order's slot now
+					}
+					d.order = l.get(k);
+					return named;
+				}
+			}
+			return null;
+		}
+		if (Boolean.TRUE.equals(named.getVoided()) || named.getOrderId() == null) {
+			return null;
+		}
+		// SEC[P3|INPUT|SEC-1591]: shape (b) finds the active successor by walking each active same-drug order's chain back (at most CHAIN_MAX_DEPTH reads per order); the head row is locked only after the earlier order's row (parse), so a renewal committing in between is seen only through the head's own re-check. Look the successor up by previous_order_id with the head locked first before production (owner: schema + security)
+		for (DrugOrder h : dao.getDrugOrdersSince(d.patient, new Date(now.getTime() - MAX_PERIOD_HOURS * 3600000L), now)) {
+			if (h.getOrderId() == null || h.getOrderId().equals(named.getOrderId()) || !sameOrderable(h, named)
+			        || !activeNow(h, now)) {
+				continue;
+			}
+			List<DrugOrder> l = lineage(h, now);
+			for (int k = 1; k < l.size(); k++) {
+				if (named.getOrderId().equals(l.get(k).getOrderId())) {
+					if (!isEarlierSlot(c, l.get(k), l.get(k - 1), sched, now)) {
+						return null;
+					}
+					refuseIfAsNeededHead(c, h, l.get(k), l.get(k - 1), sched, now);
+					DrugOrder head = dao.lockDrugOrder(h.getUuid());
+					if (takeOverOpenSlot(d, c, l, k, sched, now, head != null ? head : h)) {
+						return null; // BUG-0364: stored on the active order (the label token stays bound to the named one)
+					}
+					d.order = l.get(k);
+					return head != null ? head : h;
+				}
+			}
+		}
+		return null;
+	}
+
+	/** Stored dose warning (audit): the dose fills a slot of an earlier order that was still in its window at the
+	 * renewal / change, and is stored on the active order (BUG-0364). Does not name an earlier / previous order. */
+	static final String WARNING_OPEN_SLOT = "SLOT_OPEN_AT_RENEWAL";
+
+	/**
+	 * BUG-0364 (industry practice: once an order is renewed or changed, the active order governs the administrations
+	 * after it): the owner of the slot {@code sched} of the earlier order {@code l.get(k)} of the chain {@code l} (the
+	 * active order first). Null = its window (the earlier order's) had closed before the active order took over: the
+	 * slot stays carried on the earlier order (BUG-0360 / 0361 rules). {@code sched} itself = the window was still open
+	 * at the renewal, so the slot is the active order's (its dose, route and checks; listed once, as its own). Another
+	 * time = the active order already has its own slot within half its dosing interval of {@code sched}: that slot is
+	 * the dose and {@code sched} is not listed (one slot, no duplicate). Only when the active order is scheduled; a
+	 * frequency change whose times do not include {@code sched} still takes it over once. Pure: no flush, no write.
+	 * DRAFT (ADR 0018 amendment 2026-12-23 d, DEFERRED 2026-12-23 BUG-0364).
+	 */
+	Date openSlotOwner(MarConfig c, List<DrugOrder> l, int k, Date sched, Date now) {
+		if (k < 1 || l.size() < 2 || sched == null) {
+			return null;
+		}
+		DrugOrder head = l.get(0);
+		if (!activeNow(head, now)) {
+			return null;
+		}
+		MarSchedule.Plan hp = plan(c, head);
+		if (hp.kind != MarSchedule.Kind.SCHEDULED) {
+			return null;
+		}
+		Date renewal = endFor(l.get(1), head, now);
+		if (sched.getTime() + plan(c, l.get(k)).windowMinutes * 60000L < renewal.getTime()) {
+			return null;
+		}
+		long half = (long) (hp.intervalHours * 3600000L / 2);
+		if (half > 1) {
+			for (Date x : MarSchedule.slots(c, hp, head.getEffectiveStartDate(), head.getEffectiveStopDate(),
+			    new Date(sched.getTime() - half + 1), new Date(sched.getTime() + half - 1))) {
+				return x;
+			}
+		}
+		return sched;
+	}
+
+	/**
+	 * BUG-0364, save side of {@link #openSlotOwner}: a dose for a slot taken over by the active order {@code head},
+	 * given (or recorded) while {@code head} is active, is the active order's: {@code d.order} = {@code head},
+	 * {@code d.openSlotFrom} = the earlier order, true. False = the 1.7.7 / 1.7.8 carried path (the window had closed
+	 * at the renewal, or the dose time is before the renewal: the order in force then decides). Refused when the
+	 * active order's own nearby slot is the dose. Read only.
+	 */
+	boolean takeOverOpenSlot(Dose d, MarConfig c, List<DrugOrder> l, int k, Date sched, Date now, DrugOrder head) {
+		Date owner = openSlotOwner(c, l, k, sched, now);
+		if (owner == null || d.actual == null || !head.isActive(d.actual)) {
+			return false;
+		}
+		if (Math.abs(owner.getTime() - sched.getTime()) >= 60000L) {
+			throw fail(CODE_ORDER_NOT_ACTIVE, "Not recorded. The order was renewed or changed at "
+			        + fmt(endFor(l.get(1), l.get(0), now), c.zone) + ": the " + fmt(sched, c.zone) + " dose is now the "
+			        + fmt(owner, c.zone) + " dose of order" + label(head) + ". Refresh the list and record it there.");
+		}
+		d.order = head;
+		d.openSlotFrom = l.get(k);
+		return true;
+	}
+
+	/**
+	 * BUG-0362: the due list carries no earlier slot onto an as-needed item ({@code plan.kind != PRN} in {@link
+	 * #due}), so the save refuses such a slot the same way (400 orderNotActive), whichever order the client names.
+	 * Scope = DRAFT, pending the owner ("PRN-change scope", DEFERRED 2026-12-23 BUG-0360 / BUG-0362). Read only.
+	 */
+	void refuseIfAsNeededHead(MarConfig c, DrugOrder head, DrugOrder earlier, DrugOrder successor, Date sched,
+	        Date now) {
+		if (plan(c, head).kind != MarSchedule.Kind.PRN) {
+			return;
+		}
+		throw fail(CODE_ORDER_NOT_ACTIVE, "Not recorded. The " + fmt(sched, c.zone) + " dose belongs to the earlier order"
+		        + label(earlier) + ", which was changed to as needed at " + fmt(endFor(earlier, successor, now), c.zone)
+		        + ". Missed doses of the earlier schedule are not carried to an as-needed order. Ask the prescriber and "
+		        + "record it in a note.");
+	}
+
+	/**
+	 * BUG-0360, instead of R1 for a dose of an earlier order's slot ({@code d.order} = the earlier order, {@code d.head}
+	 * = the active order): same patient and visit checks; the head is active now; the earlier order is not voided;
+	 * the slot is within late_entry_max_hours; a Given was given while the earlier order was active (a late entry of a
+	 * dose given before the renewal); Not given / Held may be recorded now. DRAFT (DEFERRED 2026-12-23 BUG-0360).
+	 */
+	void checkEarlierSlot(Dose d, MarConfig c, Date now) {
+		DrugOrder o = d.order, head = d.head;
+		checkPatientAndVisit(d, head);
+		checkPatientAndVisit(d, o);
+		if (!activeNow(head, now)) {
+			throw fail(CODE_ORDER_NOT_ACTIVE, "Not recorded. This order is no longer active. Check the current orders.");
+		}
+		if (Boolean.TRUE.equals(o.getVoided())) {
+			throw fail(CODE_ORDER_NOT_ACTIVE, "Not recorded. The earlier order" + label(o) + " was entered in error.");
+		}
+		Date sched = scheduled(d);
+		if (sched.getTime() < now.getTime() - c.lateEntryMaxHours * 3600000L) {
+			throw fail(CODE_TIME, "The " + fmt(sched, c.zone) + " dose is more than " + c.lateEntryMaxHours
+			        + " hours ago. Ask the prescriber and record it in a note instead. Nothing was saved.");
+		}
+		if (d.actual.before(o.getEffectiveStartDate())) {
+			throw fail(CODE_ORDER_NOT_ACTIVE, "Not recorded. The order was not active at the dose time "
+			        + fmt(d.actual, c.zone) + " (it starts " + fmt(o.getEffectiveStartDate(), c.zone) + ").");
+		}
+		if (MarConcepts.GIVEN.equals(d.outcome) && !o.isActive(d.actual)) {
+			Date end = endFor(o, head, now);
+			throw fail(CODE_ORDER_NOT_ACTIVE, "Not recorded. The " + fmt(sched, c.zone) + " dose belongs to the earlier "
+			        + "order" + label(o) + ", which was renewed or changed at " + fmt(end, c.zone) + ". Record it as "
+			        + "Given only if it was given before then (late entry); otherwise record it as Not given and ask the "
+			        + "prescriber.");
+		}
+	}
+
+	/** BUG-0361: "1 Tablet" / "1 Tablet, Oral" for a refusal: the order's dose, dose units and route in words. */
+	static String doseText(DrugOrder o) {
+		StringBuilder b = new StringBuilder(o.getDose() == null ? "no set dose" : num(o.getDose()));
+		String u = conceptText(o.getDoseUnits()), r = conceptText(o.getRoute());
+		if (u != null) {
+			b.append(' ').append(u);
+		}
+		if (r != null) {
+			b.append(", ").append(r);
+		}
+		return b.toString();
+	}
+
+	/** A concept's name for words (the locale's name; else any name; null when none). */
+	static String conceptText(Concept x) {
+		if (x == null) {
+			return null;
+		}
+		try {
+			if (x.getName() != null && x.getName().getName() != null) {
+				return x.getName().getName();
+			}
+		}
+		catch (RuntimeException e) {
+			// no user context (tests): any name below
+		}
+		if (x.getNames() != null) {
+			for (ConceptName n : x.getNames()) {
+				if (n != null && n.getName() != null) {
+					return n.getName();
+				}
+			}
+		}
+		return null;
+	}
+
+	static String label(DrugOrder o) {
+		return o.getOrderNumber() != null ? " " + o.getOrderNumber() : "";
+	}
+
+	/**
+	 * BUG-0360 (proposal §5.3: an empty slot stays on the list until someone records Given or Not given): the past
+	 * slots of the chain's earlier orders, within the look-back ({@code from}, at most late_entry_max_hours back) and
+	 * before each order ended, with no record on any order of the chain and not a slot of a later order. Marked
+	 * {@code earlierOrder} with that order's uuid. Not recorded = the next dose time of the medicine (any order of the
+	 * chain) has come. DRAFT (DEFERRED 2026-12-23 BUG-0360). BUG-0364: a slot still in its window at the renewal is
+	 * listed as the item's own ({@link MarSchedule.Slot#openAtRenewal}, recorded or not), or not at all when the
+	 * active order's own slot within half its interval covers it ({@link #openSlotOwner}).
+	 */
+	List<MarSchedule.Slot> earlierSlots(MarConfig c, List<DrugOrder> lineage, List<MarSchedule.Record> rs, Date from,
+	        Date now) {
+		List<MarSchedule.Slot> out = new ArrayList<MarSchedule.Slot>();
+		Date lo = new Date(Math.max(from.getTime(), now.getTime() - c.lateEntryMaxHours * 3600000L));
+		List<MarSchedule.Plan> plans = new ArrayList<MarSchedule.Plan>();
+		List<Date> stops = new ArrayList<Date>();
+		for (int k = 0; k < lineage.size(); k++) {
+			plans.add(plan(c, lineage.get(k)));
+			stops.add(k == 0 ? lineage.get(0).getEffectiveStopDate() : endFor(lineage.get(k), lineage.get(k - 1), now));
+		}
+		for (int k = 1; k < lineage.size(); k++) {
+			DrugOrder e = lineage.get(k);
+			MarSchedule.Plan p = plans.get(k);
+			if (Boolean.TRUE.equals(e.getVoided()) || e.isActive(now) || p.kind != MarSchedule.Kind.SCHEDULED
+			        || !stops.get(k).after(lo)) {
+				continue;
+			}
+			for (MarSchedule.Slot s : MarSchedule.status(c, p, e.getEffectiveStartDate(), stops.get(k), lo, now, now, rs)) {
+				if (laterOrderSlot(c, lineage, plans, stops, k, s.scheduled)) {
+					continue;
+				}
+				// BUG-0364: a slot still in its window at the renewal is the active order's (listed once, as its own,
+				// recorded or not); covered by the active order's own nearby slot = not listed
+				Date owner = openSlotOwner(c, lineage, k, s.scheduled, now);
+				boolean taken = owner != null && owner.getTime() == s.scheduled.getTime();
+				if ((owner != null && !taken) || (!taken && s.record != null)) {
+					continue;
+				}
+				if (MarSchedule.OVERDUE.equals(s.status)) {
+					Date next = null;
+					for (int j = k; j >= 0; j--) {
+						Date x = MarSchedule.nextSlot(c, plans.get(j), lineage.get(j).getEffectiveStartDate(), stops.get(j),
+						    s.scheduled);
+						if (x != null && (next == null || x.before(next))) {
+							next = x;
+						}
+					}
+					s.notRecorded = next != null && !now.before(new Date(next.getTime() - p.windowMinutes * 60000L));
+				}
+				if (taken) {
+					s.openAtRenewal = true; // own slot of the item: its order, dose, units and route (REST as any own slot)
+					out.add(s);
+					continue;
+				}
+				s.earlierOrder = true;
+				s.orderUuid = e.getUuid();
+				s.orderNumber = e.getOrderNumber();
+				s.sourceOrder = e; // BUG-0361: the slot shows the earlier order's dose
+				out.add(s);
+			}
+		}
+		return out;
+	}
+
+	/** A slot of a later order of the chain at the same time (that order lists it itself). */
+	static boolean laterOrderSlot(MarConfig c, List<DrugOrder> lineage, List<MarSchedule.Plan> plans, List<Date> stops,
+	        int k, Date sched) {
+		for (int j = 0; j < k; j++) {
+			if (MarSchedule.isSlot(c, plans.get(j), lineage.get(j).getEffectiveStartDate(), stops.get(j), sched)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** GP: path of the HMAC key shared with ai-gateway /v1/med-label (SEC-1553). */
@@ -1002,8 +1500,12 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 				User me = currentUser();
 				Date now = now();
 				try {
+					// BUG-0365 (SEC-1593): the token is checked against the order the client NAMED, while the dose may be stored on
+					// another order of the same chain (same patient + drug concept). The stored label keeps the token's order
+					// (takenForOrder, see stored()); the dose's own order is obs.order.
 					MarLabelToken.Verified v = MarLabelToken.verify(token, labelTokenKey(), me == null ? null : me.getUuid(),
-					    now.getTime() / 1000L, d.order == null ? null : d.order.getUuid(),
+					    now.getTime() / 1000L, d.namedOrderUuid != null ? d.namedOrderUuid
+					            : d.order == null ? null : d.order.getUuid(),
 					    d.patient == null ? null : d.patient.getUuid());
 					label = MarLabelCheck.parse(v.labelCheckJson(), c);
 					if (!useNonce(v, me, now)) {
@@ -1093,7 +1595,7 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 		}
 	}
 
-	/** Stored obs 118 value: the canonical signed label + nonce, iat, img (sorted keys). */
+	/** Stored obs 118 value: the canonical signed label + nonce, iat, img, takenForOrder (the token's order uuid; sorted keys). */
 	@SuppressWarnings("unchecked")
 	static String stored(MarLabelCheck.Label label, MarLabelToken.Verified v) {
 		try {
@@ -1102,6 +1604,9 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 			m.put("nonce", v.nonce);
 			m.put("iat", v.iat);
 			m.put("img", v.img);
+			if (v.order != null) {
+				m.put("takenForOrder", v.order); // BUG-0365 (SEC-1593): the order the photo was taken for (signed in the token)
+			}
 			return om.writeValueAsString(m);
 		}
 		catch (java.io.IOException e) {
@@ -1465,8 +1970,10 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 	Map<Integer, List<MarSchedule.Record>> records(List<DrugOrder> orders, boolean lock) {
 		Map<Integer, List<MarSchedule.Record>> out = new HashMap<Integer, List<MarSchedule.Record>>();
 		List<Integer> ids = new ArrayList<Integer>();
+		Map<Integer, DrugOrder> byId = new HashMap<Integer, DrugOrder>();
 		for (DrugOrder o : orders) {
 			ids.add(o.getOrderId());
+			byId.put(o.getOrderId(), o);
 			out.put(o.getOrderId(), new ArrayList<MarSchedule.Record>());
 		}
 		Concept group = concept(MarConcepts.GROUP), outcome = concept(MarConcepts.OUTCOME),
@@ -1522,8 +2029,14 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 			if (!names.containsKey(creator)) {
 				names.put(creator, userName(creator));
 			}
-			out.get(g[0]).add(new MarSchedule.Record((String) g[1], (String) g[4], (Date) g[2], (Date) g[5],
-			        names.get(creator)));
+			MarSchedule.Record rec = new MarSchedule.Record((String) g[1], (String) g[4], (Date) g[2], (Date) g[5],
+			        names.get(creator));
+			DrugOrder on = byId.get(g[0]);
+			if (on != null) {
+				rec.orderUuid = on.getUuid();
+				rec.orderNumber = on.getOrderNumber();
+			}
+			out.get(g[0]).add(rec);
 		}
 		return out;
 	}
@@ -1542,7 +2055,8 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 	}
 
 	static String who(MarSchedule.Record r) {
-		return r.by == null ? "" : " by " + r.by;
+		return (r.by == null ? "" : " by " + r.by) + (r.earlierOrder ? " on the earlier order"
+		        + (r.orderNumber == null ? "" : " " + r.orderNumber) + " (before it was renewed or changed)" : "");
 	}
 
 	static String fmt(Date d, ZoneId zone) {
@@ -1577,10 +2091,26 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 		}
 		out.secondCheckMode = c.secondCheckMode;
 		List<DrugOrder> orders = new ArrayList<DrugOrder>();
-		for (DrugOrder o : dao.getActiveDrugOrders(patient, now)) {
+		List<DrugOrder> ended = new ArrayList<DrugOrder>(); // BUG-0352: stopped in the last 24 h (stop + order again)
+		for (DrugOrder o : dao.getDrugOrdersSince(patient, new Date(now.getTime() - DOSE_COUNT_WINDOW_MS), now)) {
 			if (o.isActive(now)) {
 				orders.add(o);
+			} else if (hasEnded(o, now)) {
+				ended.add(o);
 			}
+		}
+		// BUG-0352: each order with the earlier orders of its revision chain; one records read for all of them
+		Map<Integer, List<DrugOrder>> lineages = new HashMap<Integer, List<DrugOrder>>();
+		Map<Integer, DrugOrder> toRead = new LinkedHashMap<Integer, DrugOrder>();
+		for (DrugOrder o : orders) {
+			List<DrugOrder> l = lineage(o, now);
+			lineages.put(o.getOrderId(), l);
+			for (DrugOrder x : l) {
+				toRead.put(x.getOrderId(), x);
+			}
+		}
+		for (DrugOrder x : ended) {
+			toRead.put(x.getOrderId(), x);
 		}
 		Allergies allergies = allergies(patient);
 		if (allergies == null || Allergies.UNKNOWN.equals(allergies.getAllergyStatus())) {
@@ -1589,7 +2119,7 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 		if (patient.getBirthdate() != null && patient.getAge(now) != null && patient.getAge(now) < c.paedAgeYearsBelow) {
 			out.warnings.add("PAEDIATRIC");
 		}
-		Map<Integer, List<MarSchedule.Record>> recs = records(orders, false);
+		Map<Integer, List<MarSchedule.Record>> recs = records(new ArrayList<DrugOrder>(toRead.values()), false);
 		Map<String, Integer> perConcept = new HashMap<String, Integer>();
 		for (DrugOrder o : orders) {
 			if (o.getConcept() != null) {
@@ -1612,10 +2142,12 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 				i.allergyMatch = true;
 				i.warnings.add("ALLERGY_MATCH");
 			}
-			if (o.getConcept() != null && perConcept.get(o.getConcept().getUuid()) > 1) {
+			List<DrugOrder> lineage = lineages.get(o.getOrderId());
+			if (o.getConcept() != null && (perConcept.get(o.getConcept().getUuid()) > 1
+			        || endedSameDrugGiven(o, ids(lineage), ended, recs, now))) {
 				i.warnings.add("SAME_DRUG_OTHER_ORDER");
 			}
-			List<MarSchedule.Record> rs = recs.get(o.getOrderId());
+			List<MarSchedule.Record> rs = chainRecords(lineage, recs); // BUG-0352: slot state + PRN state carry on
 			for (MarSchedule.Record r : rs) {
 				if (r.actual != null && !r.actual.before(new Date(from.getTime() - 86400000L)) && !r.actual.after(to)) {
 					i.records.add(r);
@@ -1629,9 +2161,31 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 				i.slots.addAll(MarSchedule.status(c, i.plan, o.getEffectiveStartDate(), o.getEffectiveStopDate(), from, to,
 				    now, rs));
 			}
+			if (i.plan.kind != MarSchedule.Kind.PRN && lineage.size() > 1) {
+				// BUG-0360: the earlier orders' missed slots stay on the list (Overdue / Not recorded) after a renewal
+				List<MarSchedule.Slot> earlier = earlierSlots(c, lineage, rs, from, now);
+				if (!earlier.isEmpty()) {
+					earlier.addAll(i.slots);
+					Collections.sort(earlier, (x, y) -> x.scheduled.compareTo(y.scheduled));
+					i.slots.clear();
+					i.slots.addAll(earlier);
+				}
+			}
 			out.items.add(i);
 		}
 		return out;
+	}
+
+	/** BUG-0352: an ended order of the same drug, outside the chain, with a Given in the last 24 h. */
+	static boolean endedSameDrugGiven(DrugOrder o, Set<Integer> lineage, List<DrugOrder> ended,
+	        Map<Integer, List<MarSchedule.Record>> recs, Date now) {
+		for (DrugOrder x : ended) {
+			if (!lineage.contains(x.getOrderId()) && sameOrderable(x, o)
+			        && givenNear(merged(Collections.singletonList(x), recs), now)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	@Override

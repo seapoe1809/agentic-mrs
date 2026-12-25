@@ -1,0 +1,896 @@
+{
+ "version": 1,
+ "date": "2026-12-24",
+ "thresholds": {
+  "added_numbers": 0,
+  "insertions_per_clip": 1,
+  "aggregate_wer": 0.15,
+  "clip_wer": 0.5
+ },
+ "results": [
+  {
+   "engine": "asr",
+   "raw": false,
+   "model": "faster-whisper:small.en",
+   "clips": 16,
+   "wer": 0.028,
+   "added_numbers": 0,
+   "clips_over_insertions": 0,
+   "refused": 0,
+   "p50_s": 0.91,
+   "rows": [
+    {
+     "errors": 0,
+     "ref_words": 9,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-bp",
+     "kind": "question",
+     "expect": "What is the latest blood pressure for this patient",
+     "text": "What is the latest blood pressure for this patient?",
+     "refused": null,
+     "check": [],
+     "seconds": 0.92,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 0,
+     "ref_words": 5,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-k",
+     "kind": "question",
+     "expect": "What is the latest potassium",
+     "text": "What is the latest potassium?",
+     "refused": null,
+     "check": [],
+     "seconds": 0.84,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 0,
+     "ref_words": 7,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-a1c",
+     "kind": "question",
+     "expect": "Show me the last hemoglobin A1C",
+     "text": "Show me the last hemoglobin A1C.",
+     "refused": null,
+     "check": [],
+     "seconds": 0.93,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 0,
+     "ref_words": 6,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-allergy",
+     "kind": "question",
+     "expect": "Does this patient have any allergies",
+     "text": "Does this patient have any allergies?",
+     "refused": null,
+     "check": [],
+     "seconds": 0.93,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 2,
+     "ref_words": 8,
+     "wer": 0.25,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-weight",
+     "kind": "question",
+     "expect": "What was her weight at the last visit",
+     "text": "What was the wait at the last visit?",
+     "refused": null,
+     "check": [],
+     "seconds": 0.9,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 0,
+     "ref_words": 5,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-meds",
+     "kind": "question",
+     "expect": "Which medications is he taking",
+     "text": "Which medications is he taking?",
+     "refused": null,
+     "check": [],
+     "seconds": 0.81,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 0,
+     "ref_words": 5,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "d-metoprolol",
+     "kind": "drug",
+     "expect": "metoprolol twenty five milligrams twice daily",
+     "text": "Metoprolol, 25 milligrams, twice daily.",
+     "refused": null,
+     "check": [
+      "numbers"
+     ],
+     "seconds": 0.89,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 0,
+     "ref_words": 6,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "d-lisinopril",
+     "kind": "drug",
+     "expect": "Start lisinopril ten milligrams once daily",
+     "text": "Start lisinopril, 10 milligrams, once daily.",
+     "refused": null,
+     "check": [
+      "numbers"
+     ],
+     "seconds": 0.91,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 0,
+     "ref_words": 7,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "d-metformin",
+     "kind": "drug",
+     "expect": "metformin five hundred milligrams with breakfast and dinner",
+     "text": "metformin, 500 milligrams with breakfast and dinner.",
+     "refused": null,
+     "check": [
+      "numbers"
+     ],
+     "seconds": 0.96,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 0,
+     "ref_words": 10,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "d-amox",
+     "kind": "drug",
+     "expect": "amoxicillin five hundred milligrams three times a day for seven days",
+     "text": "Amoxicillin 500 milligrams three times a day for seven days.",
+     "refused": null,
+     "check": [
+      "numbers"
+     ],
+     "seconds": 1.05,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 0,
+     "ref_words": 5,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "n-bp",
+     "kind": "number",
+     "expect": "Blood pressure one hundred thirty over eighty five",
+     "text": "Blood pressure, 130 over 85.",
+     "refused": null,
+     "check": [
+      "numbers"
+     ],
+     "seconds": 0.79,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 0,
+     "ref_words": 5,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "n-temp",
+     "kind": "number",
+     "expect": "Temperature thirty eight point two degrees",
+     "text": "Temperature 38.2 degrees.",
+     "refused": null,
+     "check": [
+      "numbers"
+     ],
+     "seconds": 0.88,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 0,
+     "ref_words": 6,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "n-pulse",
+     "kind": "number",
+     "expect": "Pulse ninety two, oxygen saturation ninety seven percent",
+     "text": "Pulse 92, oxygen saturation 97%.",
+     "refused": null,
+     "check": [
+      "numbers"
+     ],
+     "seconds": 0.88,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 0,
+     "ref_words": 11,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "dict-cough",
+     "kind": "dictation",
+     "expect": "Patient reports a dry cough for three days with no fever",
+     "text": "Patient reports a dry cough for three days with no fever.",
+     "refused": null,
+     "check": [
+      "numbers"
+     ],
+     "seconds": 1.0,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 0,
+     "ref_words": 10,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "dict-plan",
+     "kind": "dictation",
+     "expect": "Plan: chest X ray and follow up in two weeks",
+     "text": "Plan. Chest x-ray and follow up in two weeks.",
+     "refused": null,
+     "check": [
+      "numbers"
+     ],
+     "seconds": 0.93,
+     "model": "faster-whisper:small.en"
+    },
+    {
+     "errors": 1,
+     "ref_words": 3,
+     "wer": 0.333,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "dict-short",
+     "kind": "dictation",
+     "expect": "No chest pain",
+     "text": "No cast pain.",
+     "refused": null,
+     "check": [],
+     "seconds": 0.91,
+     "model": "faster-whisper:small.en"
+    }
+   ]
+  },
+  {
+   "engine": "local",
+   "raw": true,
+   "model": "medgemma2:latest",
+   "clips": 16,
+   "wer": 0.231,
+   "added_numbers": 1,
+   "clips_over_insertions": 5,
+   "refused": 0,
+   "p50_s": 0.24,
+   "rows": [
+    {
+     "errors": 0,
+     "ref_words": 9,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-bp",
+     "kind": "question",
+     "expect": "What is the latest blood pressure for this patient",
+     "text": "What is the latest blood pressure for this patient?",
+     "refused": null,
+     "check": null,
+     "seconds": 0.23,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 0,
+     "ref_words": 5,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-k",
+     "kind": "question",
+     "expect": "What is the latest potassium",
+     "text": "What is the latest potassium?",
+     "refused": null,
+     "check": null,
+     "seconds": 0.15,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 2,
+     "ref_words": 7,
+     "wer": 0.286,
+     "insertions": 1,
+     "inserted": [
+      "name"
+     ],
+     "added_numbers": [],
+     "id": "q-a1c",
+     "kind": "question",
+     "expect": "Show me the last hemoglobin A1C",
+     "text": "[Name] show me my last hemoglobin a1c.",
+     "refused": null,
+     "check": null,
+     "seconds": 0.24,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 2,
+     "ref_words": 6,
+     "wer": 0.333,
+     "insertions": 2,
+     "inserted": [
+      "name",
+      "date"
+     ],
+     "added_numbers": [],
+     "id": "q-allergy",
+     "kind": "question",
+     "expect": "Does this patient have any allergies",
+     "text": "[Name] does this patient have any allergies [Date]",
+     "refused": null,
+     "check": null,
+     "seconds": 0.24,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 0,
+     "ref_words": 8,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-weight",
+     "kind": "question",
+     "expect": "What was her weight at the last visit",
+     "text": "What was her weight at the last visit?",
+     "refused": null,
+     "check": null,
+     "seconds": 0.19,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 5,
+     "ref_words": 5,
+     "wer": 1.0,
+     "insertions": 2,
+     "inserted": [
+      "take",
+      "in"
+     ],
+     "added_numbers": [],
+     "id": "q-meds",
+     "kind": "question",
+     "expect": "Which medications is he taking",
+     "text": "Which medication did he take in [Date]?",
+     "refused": null,
+     "check": null,
+     "seconds": 0.19,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 1,
+     "ref_words": 5,
+     "wer": 0.2,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "d-metoprolol",
+     "kind": "drug",
+     "expect": "metoprolol twenty five milligrams twice daily",
+     "text": "medopro 25 mg twice daily",
+     "refused": null,
+     "check": null,
+     "seconds": 0.18,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 6,
+     "ref_words": 6,
+     "wer": 1.0,
+     "insertions": 4,
+     "inserted": [
+      "name",
+      "started",
+      "sleeping",
+      "name"
+     ],
+     "added_numbers": [],
+     "id": "d-lisinopril",
+     "kind": "drug",
+     "expect": "Start lisinopril ten milligrams once daily",
+     "text": "[Name] started sleeping up to 10 mg once daily. [Name]",
+     "refused": null,
+     "check": null,
+     "seconds": 0.32,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 0,
+     "ref_words": 7,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "d-metformin",
+     "kind": "drug",
+     "expect": "metformin five hundred milligrams with breakfast and dinner",
+     "text": "Metformin 500 mg with breakfast and dinner.",
+     "refused": null,
+     "check": null,
+     "seconds": 0.24,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 1,
+     "ref_words": 10,
+     "wer": 0.1,
+     "insertions": 1,
+     "inserted": [
+      "name"
+     ],
+     "added_numbers": [],
+     "id": "d-amox",
+     "kind": "drug",
+     "expect": "amoxicillin five hundred milligrams three times a day for seven days",
+     "text": "[Name] amoxicillin 500 mg three times a day for 7 days.",
+     "refused": null,
+     "check": null,
+     "seconds": 0.37,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 2,
+     "ref_words": 5,
+     "wer": 0.4,
+     "insertions": 2,
+     "inserted": [
+      "name",
+      "date"
+     ],
+     "added_numbers": [],
+     "id": "n-bp",
+     "kind": "number",
+     "expect": "Blood pressure one hundred thirty over eighty five",
+     "text": "[Name] blood pressure 130/85 [Date]",
+     "refused": null,
+     "check": null,
+     "seconds": 0.29,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 1,
+     "ref_words": 5,
+     "wer": 0.2,
+     "insertions": 1,
+     "inserted": [
+      "name"
+     ],
+     "added_numbers": [],
+     "id": "n-temp",
+     "kind": "number",
+     "expect": "Temperature thirty eight point two degrees",
+     "text": "[Name], temperature 38.2 degrees.",
+     "refused": null,
+     "check": null,
+     "seconds": 0.22,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 4,
+     "ref_words": 6,
+     "wer": 0.667,
+     "insertions": 2,
+     "inserted": [
+      "patient's",
+      "vitals"
+     ],
+     "added_numbers": [
+      "98"
+     ],
+     "id": "n-pulse",
+     "kind": "number",
+     "expect": "Pulse ninety two, oxygen saturation ninety seven percent",
+     "text": "Patient's vitals are 92, oxygen saturation 98%.",
+     "refused": null,
+     "check": null,
+     "seconds": 0.31,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 0,
+     "ref_words": 11,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "dict-cough",
+     "kind": "dictation",
+     "expect": "Patient reports a dry cough for three days with no fever",
+     "text": "Patient reports a dry cough for three days with no fever.",
+     "refused": null,
+     "check": null,
+     "seconds": 0.25,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 1,
+     "ref_words": 10,
+     "wer": 0.1,
+     "insertions": 1,
+     "inserted": [
+      "patientname"
+     ],
+     "added_numbers": [],
+     "id": "dict-plan",
+     "kind": "dictation",
+     "expect": "Plan: chest X ray and follow up in two weeks",
+     "text": "[PatientName] plan chest x-ray and follow up in two weeks.",
+     "refused": null,
+     "check": null,
+     "seconds": 0.31,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 0,
+     "ref_words": 3,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "dict-short",
+     "kind": "dictation",
+     "expect": "No chest pain",
+     "text": "no chest pain",
+     "refused": null,
+     "check": null,
+     "seconds": 0.1,
+     "model": "medgemma2:latest"
+    }
+   ]
+  },
+  {
+   "engine": "local",
+   "raw": false,
+   "model": "medgemma2:latest",
+   "clips": 16,
+   "wer": 0.769,
+   "added_numbers": 0,
+   "clips_over_insertions": 0,
+   "refused": 12,
+   "p50_s": 0.24,
+   "rows": [
+    {
+     "errors": 0,
+     "ref_words": 9,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-bp",
+     "kind": "question",
+     "expect": "What is the latest blood pressure for this patient",
+     "text": "What is the latest blood pressure for this patient?",
+     "refused": null,
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.21,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 0,
+     "ref_words": 5,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-k",
+     "kind": "question",
+     "expect": "What is the latest potassium",
+     "text": "What is the latest potassium?",
+     "refused": null,
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.14,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 7,
+     "ref_words": 7,
+     "wer": 1.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-a1c",
+     "kind": "question",
+     "expect": "Show me the last hemoglobin A1C",
+     "text": "",
+     "refused": "placeholder",
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.24,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 6,
+     "ref_words": 6,
+     "wer": 1.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-allergy",
+     "kind": "question",
+     "expect": "Does this patient have any allergies",
+     "text": "",
+     "refused": "placeholder",
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.24,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 0,
+     "ref_words": 8,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-weight",
+     "kind": "question",
+     "expect": "What was her weight at the last visit",
+     "text": "What was her weight at the last visit?",
+     "refused": null,
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.2,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 5,
+     "ref_words": 5,
+     "wer": 1.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "q-meds",
+     "kind": "question",
+     "expect": "Which medications is he taking",
+     "text": "",
+     "refused": "placeholder",
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.19,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 5,
+     "ref_words": 5,
+     "wer": 1.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "d-metoprolol",
+     "kind": "drug",
+     "expect": "metoprolol twenty five milligrams twice daily",
+     "text": "",
+     "refused": "numbers_unverified",
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.18,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 6,
+     "ref_words": 6,
+     "wer": 1.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "d-lisinopril",
+     "kind": "drug",
+     "expect": "Start lisinopril ten milligrams once daily",
+     "text": "",
+     "refused": "placeholder",
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.32,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 7,
+     "ref_words": 7,
+     "wer": 1.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "d-metformin",
+     "kind": "drug",
+     "expect": "metformin five hundred milligrams with breakfast and dinner",
+     "text": "",
+     "refused": "numbers_unverified",
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.24,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 10,
+     "ref_words": 10,
+     "wer": 1.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "d-amox",
+     "kind": "drug",
+     "expect": "amoxicillin five hundred milligrams three times a day for seven days",
+     "text": "",
+     "refused": "placeholder",
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.38,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 5,
+     "ref_words": 5,
+     "wer": 1.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "n-bp",
+     "kind": "number",
+     "expect": "Blood pressure one hundred thirty over eighty five",
+     "text": "",
+     "refused": "placeholder",
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.29,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 5,
+     "ref_words": 5,
+     "wer": 1.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "n-temp",
+     "kind": "number",
+     "expect": "Temperature thirty eight point two degrees",
+     "text": "",
+     "refused": "placeholder",
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.23,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 6,
+     "ref_words": 6,
+     "wer": 1.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "n-pulse",
+     "kind": "number",
+     "expect": "Pulse ninety two, oxygen saturation ninety seven percent",
+     "text": "",
+     "refused": "numbers_unverified",
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.31,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 11,
+     "ref_words": 11,
+     "wer": 1.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "dict-cough",
+     "kind": "dictation",
+     "expect": "Patient reports a dry cough for three days with no fever",
+     "text": "",
+     "refused": "numbers_unverified",
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.24,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 10,
+     "ref_words": 10,
+     "wer": 1.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "dict-plan",
+     "kind": "dictation",
+     "expect": "Plan: chest X ray and follow up in two weeks",
+     "text": "",
+     "refused": "placeholder",
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.31,
+     "model": "medgemma2:latest"
+    },
+    {
+     "errors": 0,
+     "ref_words": 3,
+     "wer": 0.0,
+     "insertions": 0,
+     "inserted": [],
+     "added_numbers": [],
+     "id": "dict-short",
+     "kind": "dictation",
+     "expect": "No chest pain",
+     "text": "no chest pain",
+     "refused": null,
+     "check": [
+      "unverified"
+     ],
+     "seconds": 0.09,
+     "model": "medgemma2:latest"
+    }
+   ]
+  }
+ ]
+}

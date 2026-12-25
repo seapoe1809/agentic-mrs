@@ -20,7 +20,7 @@ import AppShell from '../shell/app-shell.component';
 import PatientHeader from '../screens/patient-header.component';
 import { type ActiveVisit, useActiveVisit } from '../resources/patient-summary.resource';
 import type { PagedResult } from '../resources/paging';
-import { type MedicineRow, collapseRepeats, useMedicineHistory } from '../resources/medicines-history.resource';
+import { type MedicineRow, collapseRepeats, useMedicineHistory, withInpatient } from '../resources/medicines-history.resource';
 import { type PrefillMode, dosingLine, prefillPath, tidyOrderText } from '../resources/orders.resource';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { Button } from '../kit/primitives.component';
@@ -28,7 +28,9 @@ import { PlusIcon } from '../shell/icons.component';
 import { useShowButton } from '../shell/buttons';
 import { OrderText } from './chart-lists.component';
 import { useOrderBlocker } from './order-blocker';
-import { MedicineActionsSheet, StopMedicineSheet } from '../patient-summary/medications-section.component';
+import { MedicineActionsSheet, StopMedicineSheet, useMedicineStopRequest } from '../patient-summary/medications-section.component';
+import { type OrderAckFeature, OrderAckLines, useOrderAckFeature } from '../components/order-ack.component';
+import { type RequestStopFeature, useRequestStopFeature } from './use-stop-order';
 import { OverflowMenuVertical } from '@carbon/react/icons';
 import { useAssistantDraftEvent } from '../assistant/use-assistant-draft';
 import { useOnline } from '../hooks/useOnline';
@@ -46,6 +48,8 @@ export interface MedicinesViewProps {
   patientLoading?: boolean;
   activeVisit?: ActiveVisit | null;
   medicines: PagedResult<Array<MedicineRow>>;
+  /** BUG-0353: drug orders of the inpatient care setting (listed, no actions). Absent = not read. */
+  inpatient?: PagedResult<Array<MedicineRow>>;
   /** TASK-0036 #3/#7: renew / change dose of an active medicine, order a past one again (open New order prefilled). */
   onRenew?: (m: MedicineRow) => void;
   onChangeDose?: (m: MedicineRow) => void;
@@ -66,6 +70,11 @@ export interface MedicinesViewProps {
    * persona that records doses, or ?view=due from the ward / Tasks). Absent = the module is not there: no segment.
    */
   due?: { defaultDue: boolean; node: React.ReactNode };
+  /** TASK-0080b: read-only "Acknowledged by …" lines on active rows (as chart Orders). Absent = none. */
+  ack?: OrderAckFeature;
+  /** TASK-0079b: the nurse's Request stop in the row's ⋮ sheet (as chart Orders). Ignored with `onStop` (never both). */
+  requestStop?: RequestStopFeature;
+  online?: boolean;
 }
 
 /** Active rows the assistant meant: the bound order first, else by name (exact, then the name inside the row's name). */
@@ -96,6 +105,7 @@ export function MedicinesView({
   patientLoading,
   activeVisit,
   medicines,
+  inpatient,
   onRenew,
   onChangeDose,
   onOrderAgain,
@@ -104,9 +114,13 @@ export function MedicinesView({
   stopBlocked,
   assistantFocus,
   due,
+  ack,
+  requestStop,
+  online = true,
 }: MedicinesViewProps) {
   const { t } = useTranslation();
-  const rows = medicines.data ?? [];
+  const ask = useMedicineStopRequest(onStop ? undefined : requestStop, online);
+  const rows = withInpatient(medicines.data ?? [], inpatient?.data);
   // TASK-0074: Due · All medicines. The first choice follows `defaultDue` once the segment appears; then the user's.
   const [segment, setSegment] = useState<'due' | 'all' | null>(null);
   const view: 'due' | 'all' = due ? (segment ?? (due.defaultDue && !assistantFocus ? 'due' : 'all')) : 'all';
@@ -163,7 +177,9 @@ export function MedicinesView({
     const name = { name: m.name, interpolation: { escapeValue: false } };
     const stopped = stoppedIds.includes(m.uuid);
     const focused = focusIds.includes(m.uuid);
-    const live = !m.past && !stopped;
+    const live = !m.past && !stopped && !m.inpatient;
+    const askable = live && ask.canAsk(m.uuid);
+    const asked = live ? ask.askedFor(m.uuid) : undefined;
     const actions = (
       <>
         {focused ? <AlertBadge level="info">{t('fromAssistant', 'From Assistant')}</AlertBadge> : null}
@@ -173,7 +189,7 @@ export function MedicinesView({
             {t('renew', 'Renew')}
           </Button>
         ) : null}
-        {live && (onChangeDose || onStop) ? (
+        {live && (onChangeDose || onStop || askable) ? (
           <Button
             variant="ghost"
             iconOnly
@@ -184,14 +200,14 @@ export function MedicinesView({
             <OverflowMenuVertical size={20} aria-hidden="true" />
           </Button>
         ) : null}
-        {m.past && onOrderAgain ? (
+        {m.past && !m.inpatient && onOrderAgain ? (
           <Button variant="ghost" size="sm" onClick={() => onOrderAgain(m)} aria-label={t('orderAgainNamed', 'Order {{name}} again', name)}>
             {t('orderAgain', 'Order again')}
           </Button>
         ) : null}
       </>
     );
-    const hasActions = Boolean(focused || stopped || (live && (onRenew || onChangeDose || onStop)) || (m.past && onOrderAgain));
+    const hasActions = Boolean(focused || stopped || (live && (onRenew || onChangeDose || onStop || askable)) || (m.past && !m.inpatient && onOrderAgain));
     // TASK-0038 #13: repeats are meta text, not a dashed badge
     const ordered = m.times && m.times > 1 ? t('orderedNTimes', 'Ordered {{count}} times', { count: m.times }) : undefined;
     const by = m.orderer ? t('orderedByName', 'Ordered by {{name}}', { name: m.orderer, interpolation: { escapeValue: false } }) : undefined;
@@ -201,10 +217,17 @@ export function MedicinesView({
         id={m.past ? undefined : `amrs-med-${m.uuid}`}
         highlight={focused}
         title={m.name}
-        subtitle={<OrderText line={line} instructions={instructions} meta={[ordered, by].filter(Boolean).join(' · ') || undefined} />}
+        subtitle={
+          <>
+            <OrderText line={line} instructions={instructions} meta={[m.inpatient ? t('inpatientOrder', 'Inpatient order') : '', ordered, by].filter(Boolean).join(' · ') || undefined} />
+            {/* TASK-0080b: active rows only (past orders ask nothing); renders nothing when none */}
+            {ack && !m.past ? <OrderAckLines feature={ack} orderUuid={m.uuid} /> : null}
+            {live ? ask.lineFor(m.uuid) : null}
+          </>
+        }
         end={endWord}
         extra={hasActions ? actions : undefined}
-        ariaLabel={[focused ? t('fromAssistant', 'From Assistant') : '', m.name, line, instructions, endWord, stopped ? t('orderStoppedWord', 'Stopped') : '', ordered ?? '']
+        ariaLabel={[focused ? t('fromAssistant', 'From Assistant') : '', m.name, line, instructions, endWord, m.inpatient ? t('inpatientOrder', 'Inpatient order') : '', stopped ? t('orderStoppedWord', 'Stopped') : '', ordered ?? '', asked ? ask.text(asked) : '']
           .filter(Boolean)
           .join(', ')}
       />
@@ -214,8 +237,10 @@ export function MedicinesView({
   let body: React.ReactNode;
   if (medicines.error) {
     body = <SectionError blocking message={t('medicinesFailed', "Medicines didn't load. Try again.")} onRetry={medicines.retry} error={medicines.error} />;
-  } else if (!medicines.data) {
+  } else if (!medicines.data || (!rows.length && inpatient && !inpatient.data && !inpatient.error)) {
     body = <SkeletonList rows={4} label={t('loadingMedicines', 'Loading medicines')} />;
+  } else if (!rows.length && inpatient?.error) {
+    body = null; // the notice above says what is missing; "none ordered" is not known
   } else if (!rows.length) {
     body = (
       <EmptyLine
@@ -234,12 +259,16 @@ export function MedicinesView({
     body = (
       <>
         <Section title={t('activeMedicines', 'Active medicines')} meta={String(active.length)}>
-          {active.length ? <List label={t('activeMedicines', 'Active medicines')}>{active.map(row)}</List> : <EmptyNote>{t('noActiveMedicines', 'No active medicines.')}</EmptyNote>}
+          {active.length ? <List label={t('activeMedicines', 'Active medicines')}>{active.map(row)}</List> : inpatient?.error ? null : <EmptyNote>{t('noActiveMedicines', 'No active medicines.')}</EmptyNote>}
+          {active.some((m) => m.inpatient) && (onRenew || onChangeDose || onStop) ? (
+            <EmptyNote>{t('inpatientReadOnly', "Inpatient orders are shown to read. They can't be renewed, changed or stopped here.")}</EmptyNote>
+          ) : null}
         </Section>
         <Section title={t('pastMedicines', 'Past medicines')} meta={String(past.length)}>
           {past.length ? <List label={t('pastMedicines', 'Past medicines')}>{past.map(row)}</List> : <EmptyNote>{t('noPastMedicines', 'No past medicines.')}</EmptyNote>}
         </Section>
         <ListCapNotice page={medicines.page} onRetry={medicines.retry} what={t('medicinesWord', 'medicines')} />
+        {inpatient ? <ListCapNotice page={inpatient.page} onRetry={inpatient.retry} what={t('inpatientMedicinesWord', 'inpatient medicines')} /> : null}
       </>
     );
   }
@@ -300,16 +329,19 @@ export function MedicinesView({
             : undefined
         }
       />
-      {active.length ? (
+      {active.some((m) => !m.inpatient) ? (
         <div className={styles.patientCopy}>
           <ForThePatientButton onClick={() => setPatientCopy(true)} />
         </div>
+      ) : null}
+      {inpatient?.error && medicines.data ? (
+        <SectionError message={t('inpatientMedicinesFailed', "Inpatient orders didn't load, so medicines may be missing here. Try again.")} onRetry={inpatient.retry} error={inpatient.error} />
       ) : null}
       {body}
       </>
       ) : null}
       <PatientInstructionsSheet open={patientCopy} onClose={() => setPatientCopy(false)} patientUuid={patientUuid} patient={patient} />
-      {onChangeDose || onStop ? (
+      {onChangeDose || onStop || ask.on ? (
         <MedicineActionsSheet<MedicineRow>
           med={acting}
           line={acting ? lineOf(acting) : undefined}
@@ -324,8 +356,17 @@ export function MedicinesView({
                 }
               : undefined
           }
+          onRequestStop={
+            acting && ask.canAsk(acting.uuid)
+              ? (m) => {
+                  setActing(null);
+                  ask.ask({ uuid: m.uuid, name: m.name, line: lineOf(m) });
+                }
+              : undefined
+          }
         />
       ) : null}
+      {ask.sheet}
       {onStop ? (
         <StopMedicineSheet<MedicineRow & { line?: string }>
           med={stopping ? { ...stopping, line: lineOf(stopping) } : null}
@@ -364,8 +405,19 @@ export default function MedicinesScreen({ patientUuid }: { patientUuid: string }
   // TASK-0074: Medicines › Due (hidden on a 404 from an older module, or without the read privileges)
   const mar = useMarFeature(patientUuid);
   const [params] = useSearchParams();
+  const outpatientUuid = config.orders?.careSettingUuid ?? '';
+  const inpatientUuid = config.orders?.inpatientCareSettingUuid ?? '';
+  const readInpatient = Boolean(inpatientUuid) && inpatientUuid !== outpatientUuid;
+  const inpatient = useMedicineHistory(readInpatient ? patientUuid : '', inpatientUuid, config.orders?.drugOrderTypeUuid ?? '', config.paging?.listMaxPages);
+  // TASK-0080b / TASK-0079b: the chart Orders features (same probes, same SWR keys, same gating)
+  const ack = useOrderAckFeature({ read: true });
+  const directStop = !deceased && show('medicine.stop');
+  const requestStop = useRequestStopFeature(deceased || directStop ? '' : patientUuid, visit.data === undefined ? undefined : (visit.data?.uuid ?? null));
   return (
     <MedicinesView
+      ack={ack.read ? ack : undefined}
+      requestStop={deceased || directStop ? undefined : requestStop}
+      online={online}
       due={
         mar.shown
           ? {
@@ -388,7 +440,8 @@ export default function MedicinesScreen({ patientUuid }: { patientUuid: string }
             }
       }
       stopBlocked={!online ? t('offlineStop', 'Offline. Connect to stop an order.') : orderBlocked}
-      medicines={useMedicineHistory(patientUuid, config.orders?.careSettingUuid ?? '', config.orders?.drugOrderTypeUuid ?? '', config.paging?.listMaxPages)}
+      medicines={useMedicineHistory(patientUuid, outpatientUuid, config.orders?.drugOrderTypeUuid ?? '', config.paging?.listMaxPages)}
+      inpatient={readInpatient && config.orders?.drugOrderTypeUuid ? inpatient : undefined}
       onRenew={canOrder ? open('renew') : undefined}
       onChangeDose={canOrder ? open('change') : undefined}
       onOrderAgain={canOrder ? open('again') : undefined}

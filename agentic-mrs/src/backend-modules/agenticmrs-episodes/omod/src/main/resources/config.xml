@@ -12,12 +12,16 @@
   <version>${project.parent.version}</version>
   <package>org.openmrs.module.agenticmrsepisodes</package>
   <author>AgenticMRS contributors</author>
-  <description>Links encounters to episodes of care (patient programs); REST /agenticmrs/episodeencounter. Critical-result acknowledgement; REST /agenticmrs/criticalresult, /agenticmrs/criticalresultack (TASK-0039). Medicine reconciliation; REST /agenticmrs/medreview (TASK-0041). Own settings; REST /agenticmrs/me/userproperty, /agenticmrs/me/npub (TASK-0058). Order acknowledgement; REST /agenticmrs/orderack, /agenticmrs/orderack/pending (TASK-0065). Pending orders and cosign; REST /agenticmrs/pendingorder (TASK-0070). Supervising doctor for mid-level providers; REST /agenticmrs/supervisor/candidates, /agenticmrs/me/supervisor, encounter save rule (TASK-0071, ADR 0016). Internal consults; REST /agenticmrs/consult (TASK-0072, ADR 0017). Medication administration record: dose save guard on encounters of type Medication administration and REST /agenticmrs/mar (TASK-0074, TASK-0075, ADR 0018). Mark done / Undo on non-drug orders with an audit trail; REST /agenticmrs/order/{uuid}/complete, /undo-complete, /completion (TASK-0073, BUG-0330). TASK-0031, ADR 0009.</description>
+  <description>Links encounters to episodes of care (patient programs); REST /agenticmrs/episodeencounter. Critical-result acknowledgement; REST /agenticmrs/criticalresult, /agenticmrs/criticalresultack (TASK-0039). Medicine reconciliation; REST /agenticmrs/medreview (TASK-0041). Own settings; REST /agenticmrs/me/userproperty, /agenticmrs/me/npub (TASK-0058). Order acknowledgement; REST /agenticmrs/orderack, /agenticmrs/orderack/pending (TASK-0065). Pending orders and cosign; REST /agenticmrs/pendingorder (TASK-0070). Supervising doctor for mid-level providers; REST /agenticmrs/supervisor/candidates, /agenticmrs/me/supervisor, encounter save rule (TASK-0071, ADR 0016). Internal consults; REST /agenticmrs/consult (TASK-0072, ADR 0017). Medication administration record: dose save guard on encounters of type Medication administration and REST /agenticmrs/mar (TASK-0074, TASK-0075, ADR 0018). Mark done / Undo on non-drug orders with an audit trail; REST /agenticmrs/order/{uuid}/complete, /undo-complete, /completion (TASK-0073, BUG-0330). Staff credentialing (admin only): licences, DEA, applications, references, documents, expiry alerts; REST /agenticmrs/credentialing (TASK-0077, ADR 0019). Ordering blocked only by an administrator (provider deactivated / not credentialed; licence expiry alerts only); REST /agenticmrs/credentialing/provider/{uuid}/ordering, /deactivate, /reactivate, /agenticmrs/ordering/status (TASK-0085, ADR 0022). Signed under my supervision (doctor's own supervised orders and notes, read only); REST /agenticmrs/supervisor/signed (TASK-0083). TASK-0031, ADR 0009.</description>
   <activator>org.openmrs.module.agenticmrsepisodes.EpisodesActivator</activator>
   <require_version>2.8.0</require_version>
   <require_modules>
     <require_module>org.openmrs.module.webservices.rest</require_module>
   </require_modules>
+  <!-- 1.8.2 SEC-1594: the fhir2 refusal mapper (org.openmrs.module.agenticmrsepisodes.fhir) loads only with fhir2 -->
+  <aware_of_modules>
+    <aware_of_module>org.openmrs.module.fhir2</aware_of_module>
+  </aware_of_modules>
   <globalProperty>
     <property>agenticmrsepisodes.singleOpenProgramUuids</property>
     <defaultValue>b6a91e34-324c-4a29-b525-438fc91530c9,45c64aec-068c-472c-b023-0182ef898c0a,d15aba8b-07e5-41a1-a3ff-f920549481fb</defaultValue>
@@ -88,6 +92,30 @@
     <defaultValue></defaultValue>
     <description>Path of the HMAC-SHA256 key file shared with ai-gateway /v1/med-label (32 raw bytes, or 64 hex characters), read-only mount, outside the repo. The dose save trusts a label extraction only with a valid signed token; empty, missing or short key = every label check is not_done (SEC-1553, TASK-0075).</description>
   </globalProperty>
+  <globalProperty>
+    <property>agenticmrsepisodes.credentialing.config</property>
+    <defaultValue></defaultValue>
+    <description>Credentialing types, value lists, limits, alert thresholds and the reference-request mail template as JSON, written by kb-sync from knowledgebase/credentialing/credential-types.json + alerts.json (+ attribute-types.json uuids). Empty or invalid = credential writes refused (not configured). TASK-0077, ADR 0019.</description>
+  </globalProperty>
+  <globalProperty>
+    <property>agenticmrsepisodes.credentialing.storageDir</property>
+    <defaultValue></defaultValue>
+    <description>Folder for credential documents (PDF / JPEG / PNG). Empty = agenticmrs/credentials under the OpenMRS application data directory (never the web root). 1.8.2 (SEC-1782): must resolve (canonical path) to a folder inside the application data directory, and not the data directory itself; anything else is refused when saved and ignored (uploads and downloads refused) until fixed. TASK-0077.</description>
+  </globalProperty>
+  <globalProperty>
+    <property>agenticmrsepisodes.credentialing.expiryLastRun</property>
+    <defaultValue></defaultValue>
+    <description>Written by the module (1.8.3): last run of the daily credential expiry job, "yyyy-MM-ddTHH:mm:ss trigger expired=n providers=m" (server time, counts only). The job runs once a day at or after alerts.json expiry_run_time (default 01:30); a run of today here = no second scheduled run today. Empty = never ran. Admin run-now: POST /agenticmrs/credentialing/expiry/run-now. TASK-0077.</description>
+  </globalProperty>
+  <!-- 1.9.1 TASK-0085: ordering blocked only by an admin (provider deactivated / not credentialed); first, so a blocked supervising provider gets its message -->
+  <advice>
+    <point>org.openmrs.api.EncounterService</point>
+    <class>org.openmrs.module.agenticmrsepisodes.api.guard.OrderingPrivilegeGuard</class>
+  </advice>
+  <advice>
+    <point>org.openmrs.api.OrderService</point>
+    <class>org.openmrs.module.agenticmrsepisodes.api.guard.OrderingPrivilegeGuard</class>
+  </advice>
   <advice>
     <point>org.openmrs.api.EncounterService</point>
     <class>org.openmrs.module.agenticmrsepisodes.api.guard.SupervisorGuard</class>
@@ -104,6 +132,43 @@
     <point>org.openmrs.api.ObsService</point>
     <class>org.openmrs.module.agenticmrsepisodes.api.guard.MarGuard</class>
   </advice>
+  <advice>
+    <point>org.openmrs.api.AdministrationService</point>
+    <class>org.openmrs.module.agenticmrsepisodes.api.guard.StorageDirGuard</class>
+  </advice>
+  <advice>
+    <point>org.openmrs.api.UserService</point>
+    <class>org.openmrs.module.agenticmrsepisodes.api.guard.SecretUserPropertyGuard</class>
+  </advice>
+  <!-- 1.8.4 SEC-1624 residue: role / privilege / user writes through core drop the revoke filter's cache at commit -->
+  <advice>
+    <point>org.openmrs.api.UserService</point>
+    <class>org.openmrs.module.agenticmrsepisodes.api.session.SessionCacheAdvice</class>
+  </advice>
+  <!-- 1.9.4 TASK-0088: changing your own password (REST POST /password) clears core's forcePassword flag -->
+  <advice>
+    <point>org.openmrs.api.UserService</point>
+    <class>org.openmrs.module.agenticmrsepisodes.api.session.ForcePasswordAdvice</class>
+  </advice>
+  <!-- 1.8.2 SEC-1624: ends sessions of retired / moved users and after a revoke (auth epoch). Every path. -->
+  <filter>
+    <filter-name>agenticmrsSessionRevoke</filter-name>
+    <filter-class>org.openmrs.module.agenticmrsepisodes.web.filter.SessionRevokeFilter</filter-class>
+  </filter>
+  <filter-mapping>
+    <filter-name>agenticmrsSessionRevoke</filter-name>
+    <url-pattern>/*</url-pattern>
+  </filter-mapping>
+  <!-- 1.8.2 SEC-1786, 1.8.3 SEC-1798: secret user properties removed from EVERY /ws/rest JSON response (any path form, any depth); SEC-1792 exception bodies = 404 -->
+  <filter>
+    <filter-name>agenticmrsUserPropertyRedaction</filter-name>
+    <filter-class>org.openmrs.module.agenticmrsepisodes.web.filter.UserPropertyRedactionFilter</filter-class>
+  </filter>
+  <filter-mapping>
+    <filter-name>agenticmrsUserPropertyRedaction</filter-name>
+    <url-pattern>/ws/rest/*</url-pattern>
+  </filter-mapping>
+  <!-- SEC[P3|LOGGING|SEC-1792]: narrowed 1.8.3 (schema): the module filter above (UserPropertyRedactionFilter, every /ws/rest/* response) now turns a 200 whose JSON body is a serialized Java exception (top-level stackTrace array: core webservices.rest's answer for an unmapped path of 5+ segments, e.g. /ws/rest/v1/x/y/z/w/v, "No adapter for handler [UnknownResourceController]") into a plain 404 {"error":{"message":"Not found"}}, and removes stackTrace / detail from top-level error objects. Security 2026-12-24 (1.8.4 live): canonical JSON confirmed (anonymous /ws/rest/v1/x/y/z/w/v = 404, no frames). Left, P3 kept: (a) Accept: application/xml on the same path = 200 with a serialized stackTrace (anonymous); (b) the outer path forms that skip this module filter (raw-URI mapping, SEC-1798: /ws/%72est/v1/..., /ws/rest;a=b/v1/..., /ws//rest/v1/...) still answer 200 with the full serialized exception in JSON (18 KB, anonymous); (c) any signed-in user who sends a non-JSON Accept (text/plain, text/html, octet-stream, yaml) to a normal resource gets core's 500 HTML error page with ~130 stack frames (anonymous gets a 302). CWE-209, same class as SEC-1421. Fix with SEC-1798 (filter on /*, gateway refuses non-canonical prefixes) and a generic error page / Accept allow-list (owner: schema + setup) -->
   <privilege>
     <name>AgenticMRS: Acknowledge Orders</name>
     <description>Acknowledge an order (nurse seen / pharmacist verified / lab received / clerk ready to book) and see the pending list per scope; REST /agenticmrs/orderack. Used with Get Orders. Never changes the order (TASK-0065).</description>
@@ -140,6 +205,14 @@
     <name>AgenticMRS: Undo Any Order Completion</name>
     <description>Admin: undo someone else's Mark done on an order, or your own after 24 hours (REST /agenticmrs/order/{uuid}/undo-complete). Used with Edit Orders and Get Orders (TASK-0073, BUG-0330).</description>
   </privilege>
+  <privilege>
+    <name>AgenticMRS: View Credentials</name>
+    <description>See staff credentials (licences, DEA, certifications), applications, references, documents and expiry alerts; REST /agenticmrs/credentialing (GET). TASK-0077, ADR 0019.</description>
+  </privilege>
+  <privilege>
+    <name>AgenticMRS: Manage Credentials</name>
+    <description>Add, edit and void staff credentials, applications, references and documents (upload, AI pre-fill accept); REST /agenticmrs/credentialing writes. Used with View Credentials. TASK-0077.</description>
+  </privilege>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.EpisodeEncounter</mappedClass>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.CriticalResultAck</mappedClass>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.MedReview</mappedClass>
@@ -150,6 +223,11 @@
   <mappedClass>org.openmrs.module.agenticmrsepisodes.Consult</mappedClass>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.ConsultEvent</mappedClass>
   <mappedClass>org.openmrs.module.agenticmrsepisodes.OrderCompletionEvent</mappedClass>
+  <mappedClass>org.openmrs.module.agenticmrsepisodes.credentialing.Credential</mappedClass>
+  <mappedClass>org.openmrs.module.agenticmrsepisodes.credentialing.CredentialApplication</mappedClass>
+  <mappedClass>org.openmrs.module.agenticmrsepisodes.credentialing.CredentialReference</mappedClass>
+  <mappedClass>org.openmrs.module.agenticmrsepisodes.credentialing.CredentialDocument</mappedClass>
+  <mappedClass>org.openmrs.module.agenticmrsepisodes.credentialing.CredentialHistory</mappedClass>
   <messages>
     <lang>en</lang>
     <file>messages.properties</file>

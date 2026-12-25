@@ -50,6 +50,12 @@ public class MarDaoSqlTest {
 		assertTrue(MarDao.ACTIVE_DRUG_ORDERS_HQL.contains("o.voided = false"));
 		assertTrue(MarDao.ACTIVE_DRUG_ORDERS_HQL.contains("o.action <> :dc"));
 		assertTrue(MarDao.ACTIVE_DRUG_ORDERS_HQL.contains("o.dateStopped is null or o.dateStopped > :now"));
+		// BUG-0352: recently stopped / revised drug orders (never voided ones, never the DISCONTINUE action rows)
+		assertTrue(MarDao.RECENT_DRUG_ORDERS_HQL.contains("o.voided = false"));
+		assertTrue(MarDao.RECENT_DRUG_ORDERS_HQL.contains("o.action <> :dc"));
+		assertTrue(MarDao.RECENT_DRUG_ORDERS_HQL.contains("o.dateStopped is null or o.dateStopped > :since"));
+		assertTrue(MarDao.RECENT_DRUG_ORDERS_HQL.contains("o.autoExpireDate is null or o.autoExpireDate > :since"));
+		assertTrue(MarDao.DRUG_ORDER_BY_ID_HQL.contains("o.orderId = :id"));
 		assertTrue(MarDao.ADT_HQL.contains("v.stopDatetime is null"));
 		assertTrue(MarDao.LATEST_OBS_HQL.contains("order by o.obsDatetime desc"));
 		assertTrue(MarDao.ENCOUNTER_UUID_SQL.contains("uuid = :u"));

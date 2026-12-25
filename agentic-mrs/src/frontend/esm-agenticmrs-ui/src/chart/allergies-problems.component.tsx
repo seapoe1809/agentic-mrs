@@ -137,6 +137,8 @@ export interface AllergiesViewProps extends ChartScreenBase {
   onDelete: (r: AllergyRecord) => Promise<void>;
   /** Recorded allergy status (TASK-0027): "No known allergies" and "Allergies not recorded" are different facts. */
   allergyStatus?: AllergyStatus;
+  /** BUG-0351: the status read, when it has not answered: an empty list is then neither "none known" nor "not recorded". */
+  allergyStatusRead?: { error?: unknown; retry: () => void };
   /** TASK-0037: the chart assistant's add_allergy draft: Add allergy opens prefilled; only its Save tap writes. */
   assistantDraft?: AllergyPrefill & { seq: number };
   /** BUG-0120: the uuid the Add sheet's Save sends (a record with it is that sheet's own lost-reply try, not a duplicate). */
@@ -163,6 +165,7 @@ export function AllergiesView({
   onUpdate,
   onDelete,
   allergyStatus,
+  allergyStatusRead,
   assistantDraft,
   pendingAllergyUuid,
 }: AllergiesViewProps) {
@@ -206,6 +209,17 @@ export function AllergiesView({
     body = <SectionError blocking message={t('allergiesFailed', "Allergies didn't load. Try again.")} onRetry={records.retry} error={records.error} />;
   } else if (!records.data) {
     body = <SkeletonList rows={3} label={t('loadingAllergies', 'Loading allergies')} />;
+  } else if (!rows.length && allergyStatusRead && allergyStatus === undefined) {
+    body = allergyStatusRead.error ? (
+      <SectionError
+        blocking
+        message={t('allergyStatusFailed', "Couldn't check if allergies were asked about. Try again.")}
+        onRetry={allergyStatusRead.retry}
+        error={allergyStatusRead.error}
+      />
+    ) : (
+      <SkeletonList rows={3} label={t('loadingAllergies', 'Loading allergies')} />
+    );
   } else if (!rows.length) {
     body = (
       <EmptyLine
@@ -396,6 +410,7 @@ export function AllergiesScreen({ patientUuid }: { patientUuid: string }) {
       records={records}
       pendingAllergyUuid={allergyUuid}
       allergyStatus={allergyStatus.data}
+      allergyStatusRead={allergyStatus}
       can={{ add: show('allergy.add'), edit: show('allergy.edit'), delete: show('allergy.delete') }}
       useOptions={useOptions}
       onAdd={async (d) => {

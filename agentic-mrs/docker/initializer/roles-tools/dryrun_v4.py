@@ -6,7 +6,7 @@
 """TASK-0064 dry run of the v4 roles draft, per persona login. Writes nothing on the server.
 
 usage:
-  python3 -I dryrun_v4.py [--version v4|v5|v6|v7|v8|v9|v10|v11] [--csv PATH] [--dump PATH] [--catalog PATH] [--simulate OUT.json] [--json OUT.jsonl]
+  python3 -I dryrun_v4.py [--version v4|v5|v6|v7|v8|v9|v10|v11|v12|v13] [--csv PATH] [--dump PATH] [--catalog PATH] [--simulate OUT.json] [--json OUT.jsonl]
       offline: applies the CSV on top of the role dump (default: live-roles-after-v5-20261219.json; pre-v4 baseline: --dump live-roles-pre-v4-20261218.json) the way Initializer
       does (replace own privileges + inherited roles) and checks every persona login.
       --simulate OUT.json also writes the simulated post-apply dump, so verify.py can be dry-run on it.
@@ -58,6 +58,12 @@ Checks per login (persona files knowledgebase/ui/*.json, map src/frontend/esm-ag
           rules; order.complete is checked like every show: 1 button (ORDER_COMPLETE: Edit Orders + Get Orders).
 --version v11 (2026-12-20, TASK-0074 MAR + BUG-0330): default --dump live-roles-after-v10-20261220.json (live v10); the
           v10 rules; medicine.administer is checked like every show: 1 button (MAR_ADMINISTER).
+--version v12 (2026-12-24, TASK-0077 credentialing): default --dump live-roles-after-v11-20261220.json (live v11); the
+          v11 rules. Only Organizational: System Administrator changes (View + Manage Credentials): every other login
+          must show 'removed vs today: 0' and no APPROVED GRANT.
+--version v13 (2026-12-24, TASK-0086 credentialer): default --dump live-roles-after-v12-20261224.json (live v12); the
+          v12 rules plus the new login persona-credentialer (role Organizational: Credentialer, absent from the dump, so
+          'before' = 0 offline and every privilege is an APPROVED GRANT). Every other login must be unchanged vs v12.
 Exit 1 on any FAIL.
 """
 # SEC[P2|AUTHZ|SEC-1442]: the `--live` run (real per-persona session privileges: MUSTNOT / FORBID / EXPECT / WRITE) must run in `make gates-prod` (SEC-1440) after every roles apply and backend start; today it is run by hand, defaults to --version v4 (a stale draft) and logs in with the dev persona passwords over http (SEC-0182). Production: version pinned to the deployed roles, dedicated read-only check accounts from a secret store, exit 1 blocks the release (owner: setup + security)
@@ -68,7 +74,7 @@ ROOT = os.path.normpath(os.path.join(H, '..', '..', '..'))
 arg = lambda k, d=None: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
 VERSION = arg('--version', 'v4')
 CSV = arg('--csv', os.path.join(H, '..', 'roles', f'agenticmrs-roles.csv.{VERSION}-draft'))
-DUMP = arg('--dump', os.path.join(H, {'v7': 'live-roles-after-v6-20261219.json', 'v8': 'live-roles-after-v7-20261219.json', 'v9': 'live-roles-after-v8-20261219.json', 'v10': 'live-roles-after-v9-20261219.json', 'v11': 'live-roles-after-v10-20261220.json'}.get(VERSION, 'live-roles-after-v5-20261219.json')))
+DUMP = arg('--dump', os.path.join(H, {'v7': 'live-roles-after-v6-20261219.json', 'v8': 'live-roles-after-v7-20261219.json', 'v9': 'live-roles-after-v8-20261219.json', 'v10': 'live-roles-after-v9-20261219.json', 'v11': 'live-roles-after-v10-20261220.json', 'v12': 'live-roles-after-v11-20261220.json', 'v13': 'live-roles-after-v12-20261224.json'}.get(VERSION, 'live-roles-after-v5-20261219.json')))
 LIVE = '--live' in sys.argv
 CATALOG = arg('--catalog', os.path.join(H, 'privs-pre-v4-20261218.json'))
 EXP = json.load(open(os.path.join(H, f'persona-expectations-{VERSION}.json')))
@@ -94,7 +100,7 @@ FORBID = {"Manage Roles", "Manage Privileges", "Edit User Passwords", "Add Users
           "Manage Scheduler"}
 KNOWN_FORBID = {}  # R2 2026-12-18: was {'pharmacist': {'Get Users'}} via Inventory Dispensing (SEC-0401); now none
 BEFORE_BASELINE = {'doctor': 307, 'nurse': 307, 'midlevel': 307, 'pharmacist': 311, 'lab_tech': 305, 'clerk': 306,
-                   'super_admin': 306}  # TASK-0063 live session counts 2026-12-18 (re-read by verify_logins.py)
+                   'super_admin': 306, 'persona-credentialer': 0}  # v13: new login (TASK-0086)  # TASK-0063 live session counts 2026-12-18 (re-read by verify_logins.py)
 
 
 def button_map():
@@ -213,7 +219,7 @@ def main():
     # v8: on every backend start the reference application re-syncs Privilege Level: High / Full with the whole
     # privilege catalogue (seen live 2026-12-19), so the four episodes 1.4.0 privileges reach the admin chain; the
     # --dump (live v7) predates them. Admin chain only: no non-admin CSV role inherits a privilege level.
-    if VERSION in ('v8', 'v9', 'v10', 'v11'):
+    if VERSION in ('v8', 'v9', 'v10', 'v11', 'v12', 'v13'):
         for lvl in ('Privilege Level: High', 'Privilege Level: Full'):
             if lvl in ov:
                 ov[lvl] = dict(ov[lvl], own=set(ov[lvl]['own']) | set(EXP.get('newPrivileges') or {}))
@@ -232,7 +238,7 @@ def main():
             before = None
         else:
             after = session_set(ov, e['roles'])
-            before = session_set(today, now_roles[login])
+            before = session_set(today, now_roles.get(login, []))  # v13: a login not seeded yet = no roles today
         # buttons: on the session list (the phone hides on it, and server set >= session list); server-side checks:
         # session list + the implicit Authenticated role
         server = after | set(EXP['implicitAuthenticated'])

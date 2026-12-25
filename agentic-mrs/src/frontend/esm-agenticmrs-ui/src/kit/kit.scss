@@ -1085,7 +1085,13 @@
     opacity: 0;
   }
 }
+// BUG-0401: solid, not glass. The menu opens inside the app bar, which has its own backdrop-filter; a filter nested in
+// one only sees that parent, never the page, so the text behind stayed sharp through the 82 % fill. Sheets, the drawer
+// and toasts keep the glass: they are not inside a glass element, so their blur works.
 .menu {
+  background: var(--surface);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-hi), var(--sh-lg);
   position: absolute;
   z-index: 30;
   top: calc(100% + 8px);

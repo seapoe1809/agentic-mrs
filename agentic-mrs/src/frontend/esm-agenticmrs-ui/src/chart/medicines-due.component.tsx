@@ -16,6 +16,7 @@ import { Alert, AlertBadge, type AlertLevel } from '../components/alert.componen
 import { EmptyLine, SectionError } from '../components/section.component';
 import { ChipButton, ChipChoices } from '../components/chip-pick.component';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
+import { MarStaleNotice } from '../components/mar-lists.component';
 import { NoActiveVisit, useVisitStart } from '../components/visit-sheets.component';
 import { Field, List, ListRow, Section, SkeletonList, TextAreaField } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
@@ -25,13 +26,14 @@ import { useShowButton } from '../shell/buttons';
 import { readAllowed } from '../shell/button-privileges';
 import type { SessionUserLike } from '../assistant/privileges';
 import { type ActiveVisit, type AllergyItem, useAllergies, useCriticalResults } from '../resources/patient-summary.resource';
+import { useAllergyStatus } from '../resources/allergies.resource';
 import { type AllergyHit, allergyHits, normaliseAllergyClasses } from '../utils/allergy-match';
-import { formatClinicalDateTime, formatWait } from '../utils/format';
-import { httpStatus } from '../utils/errors';
+import { formatClinicalDateTime, formatDisplayDate, formatWait } from '../utils/format';
+import { httpStatus, serverMessage } from '../utils/errors';
 import { isNotSaved, isSaveConflict } from '../utils/client-uuid';
 import { useClientUuid } from '../hooks/useClientUuid';
 import { prepareLabelPhoto } from '../utils/image';
-import { PaediatricWeightLine, paediatricDoseInfo, useLatestWeight } from './paediatric-dose.component';
+import { PaediatricWeightLine, paediatricDoseInfo, useLatestWeight, weightAge, weightWhen } from './paediatric-dose.component';
 import {
   ALLERGY_OVERRIDES,
   type AllergyOverrideKey,
@@ -47,7 +49,9 @@ import {
   type MarPatientDue,
   type MarRead,
   type MarRecord,
+  type MarSlot,
   NOT_GIVEN_REASONS,
+  type OtherOrderDose,
   OTHER_REASON_UUIDS,
   OWN_CORRECTION_HOURS,
   UNDO_REASON,
@@ -56,7 +60,10 @@ import {
   drugName,
   forgetMyDose,
   formatNumber,
+  givenOnOtherOrder,
   groupDue,
+  isEarlierOrderRecord,
+  isEarlierOrderSlot,
   isInjectionRoute,
   labelNotCounted,
   mapPatientDue,
@@ -64,12 +71,18 @@ import {
   marHistoryUrl,
   marRefusal,
   nextDue,
+  otherOrderWarning,
   rememberMyDose,
   saveDose,
   savedLabelResult,
+  slotDoseText,
+  savedOnEarlierOrder,
+  savedWarnings,
+  slotOrder,
   timingOf,
   undoLeftMs,
   useMarPatientDue,
+  useSlotOrderDose,
   voidDose,
 } from '../resources/mar.resource';
 import {
@@ -159,6 +172,70 @@ function useRecordLine() {
     [`${word(r.outcome)} ${r.actual ? formatClinicalDateTime(r.actual, t, now) : ''}`.trim(), r.by ? t('marBy', 'by {{name}}', named(r.by)) : ''].filter(Boolean).join(' · ');
 }
 
+/**
+ * BUG-0352: "at 14:25" (today), "yesterday at 22:10", "on 21 Dec at 09:00", for a sentence ("… was given at 14:25 …").
+ */
+export function givenWhen(iso: string | null | undefined, t: ReturnType<typeof useTranslation>['t'], now: Date): string {
+  if (!iso || !dayjs(iso).isValid()) {
+    return '';
+  }
+  const d = dayjs(iso);
+  const time = d.format('HH:mm');
+  const today = dayjs(now).startOf('day');
+  if (d.isSame(today, 'day')) {
+    return t('marWhenToday', 'at {{time}}', { time });
+  }
+  if (d.isSame(today.subtract(1, 'day'), 'day')) {
+    return t('marWhenYesterday', 'yesterday at {{time}}', { time });
+  }
+  return t('marWhenDate', 'on {{date}} at {{time}}', { date: d.format(d.year() === today.year() ? 'D MMM' : 'D MMM YYYY'), time });
+}
+
+/**
+ * BUG-0352: the warning before a Given, in plain words. A dose found on another order names its time; the server's
+ * warning alone (no record in this list) still says to check.
+ */
+export function useOtherOrderWords() {
+  const { t } = useTranslation();
+  return (item: MarItem, dose: OtherOrderDose | undefined, warned: boolean, now: Date): string | undefined => {
+    if (dose) {
+      const v = { drug: dose.drug, when: givenWhen(dose.record.actual, t, now), ...noEsc };
+      return dose.where === 'earlier'
+        ? t('marGivenOnEarlierOrder', '{{drug}} was given {{when}} on the earlier order. Check before you give another dose.', v)
+        : t('marGivenOnOtherOrder', '{{drug}} was given {{when}} on another order. Check before you give another dose.', v);
+    }
+    return warned
+      ? t('marSameDrugOtherOrder', '{{drug}} has another order for this patient. Check it was not given already before you give a dose.', { drug: drugName(item), ...noEsc })
+      : undefined;
+  };
+}
+
+/** BUG-0352: "Given Today 14:25 · earlier order" / "· other order", the fact on the row. */
+function useOtherOrderLine() {
+  const { t } = useTranslation();
+  const word = useOutcomeWord();
+  return (dose: OtherOrderDose, now: Date) =>
+    [
+      `${word(dose.record.outcome)} ${dose.record.actual ? formatClinicalDateTime(dose.record.actual, t, now) : ''}`.trim(),
+      dose.where === 'earlier' ? t('marEarlierOrder', 'earlier order') : t('marOtherOrderNamed', 'other order ({{drug}})', { drug: dose.drug, ...noEsc }),
+    ].join(' · ');
+}
+
+/** BUG-0360: "14:30 · Not recorded · earlier order" for a missed slot of the earlier order (the style of the records). */
+function useEarlierSlotLine() {
+  const { t } = useTranslation();
+  // BUG-0361: + the slot's own (earlier) order dose when the server names it (1.7.8); never the renewed order's dose
+  return (slot: MarSlot) =>
+    [
+      hhmm(slot.scheduled),
+      slot.notRecorded ? t('marNotRecorded', 'Not recorded') : slot.status === 'overdue' ? t('marOverdue', 'Overdue') : '',
+      t('marEarlierOrder', 'earlier order'),
+      slotDoseText(slot) ?? '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+}
+
 const LATE_REASONS = ['patientAway', 'busy', 'lateFromPharmacy', 'afterDowntime', 'other'] as const;
 const EARLY_REASONS = ['procedure', 'patientRoutine', 'other'] as const;
 const SITES = ['leftArm', 'rightArm', 'leftThigh', 'rightThigh', 'abdomen', 'other'] as const;
@@ -227,7 +304,7 @@ function useChoiceWords() {
 }
 
 /** Badges as icon + word (colour is never the only signal). */
-function ItemBadges({ item, entry, now, mode }: { item: MarItem; entry?: DueEntry; now: Date; mode?: string }) {
+function ItemBadges({ item, entry, now, mode, otherOrder }: { item: MarItem; entry?: DueEntry; now: Date; mode?: string; otherOrder?: boolean }) {
   const { t } = useTranslation();
   const late = entry?.slot?.status === 'overdue' ? Math.max(0, dayjs(now).diff(dayjs(entry.slot.scheduled), 'minute')) : undefined;
   return (
@@ -241,6 +318,7 @@ function ItemBadges({ item, entry, now, mode }: { item: MarItem; entry?: DueEntr
         </AlertBadge>
       ) : null}
       {item.timeCritical ? <AlertBadge level="warning">{t('marTimeCritical', 'Time critical')}</AlertBadge> : null}
+      {otherOrder ? <AlertBadge level="warning">{t('marCheckOtherOrder', 'Check other order')}</AlertBadge> : null}
       {item.kind === 'UNSCHEDULED' ? <AlertBadge level="neutral">{t('marNoSetTimes', 'No set times')}</AlertBadge> : null}
     </>
   );
@@ -257,11 +335,13 @@ export function SafetyStrip({
   birthDate,
   due,
   allergies,
+  now,
 }: {
   patientUuid: string;
   birthDate?: string;
   due?: MarPatientDue;
   allergies: ReturnType<typeof useAllergies>;
+  now?: Date;
 }) {
   const { t } = useTranslation();
   const config = useConfig<AgenticConfig>();
@@ -269,7 +349,10 @@ export function SafetyStrip({
   const weight = useLatestWeight(patientUuid, child);
   const crit = useCriticalResults(patientUuid, config?.criticalInterpretationCodes ?? [], config?.criticalResultsLookbackCount ?? 50, config?.lab?.criticalWindowHours ?? 72);
   const list = allergies.data ?? [];
-  const notRecorded = Boolean(due?.warnings.includes('ALLERGIES_NOT_RECORDED'));
+  // BUG-0351: an empty list says nothing by itself. "No known allergies" only when the server's recorded status says so
+  // (the summary's read), never because the dose list, which also carries the warning, is missing.
+  const status = useAllergyStatus(patientUuid);
+  const notRecorded = Boolean(due?.warnings.includes('ALLERGIES_NOT_RECORDED')) || status.data === 'unknown';
   let allergyNode: React.ReactNode;
   if (allergies.error) {
     allergyNode = <SectionError message={t('marAllergiesFailed', "Allergies didn't load. Try again before you give a medicine.")} onRetry={allergies.retry} error={allergies.error} />;
@@ -287,18 +370,60 @@ export function SafetyStrip({
     );
   } else if (notRecorded) {
     allergyNode = <Alert level="warning" role="status" title={t('marAllergiesNotRecorded', 'Allergies not recorded. Ask the patient before you give a medicine.')} />;
-  } else {
+  } else if (status.data === 'none') {
     allergyNode = <p className={kitStyles.small}>{t('noKnownAllergies', 'No known allergies')}</p>;
+  } else if (status.error || status.data) {
+    // the status did not load, or it says there is a list and the list came empty
+    allergyNode = (
+      <Alert
+        level="warning"
+        role="status"
+        title={t('marAllergiesUnconfirmed', "Allergies couldn't be checked. Ask the patient before you give a medicine.")}
+        actions={
+          <Button
+            variant="moss"
+            onClick={() => {
+              status.retry();
+              allergies.retry();
+            }}
+          >
+            {t('tryAgain', 'Try again')}
+          </Button>
+        }
+      />
+    );
+  } else {
+    allergyNode = <p className={kitStyles.small}>{t('marAllergiesLoading', 'Loading allergies…')}</p>;
   }
   const w = weight.data;
+  const age = w ? weightAge({ at: w.at, birthDate, limits: config?.paediatric?.weightMaxAgeDays, now }) : undefined;
   const crits = crit.data ?? [];
   return (
     <div data-testid="mar-safety-strip" style={{ display: 'grid', gap: 8 }}>
       {allergyNode}
-      {child && (weight.data !== undefined || weight.error) ? (
-        w ? (
+      {child ? (
+        w && age?.old ? (
+          // BUG-0341: the same age rule as the dose sheet and the server, so the strip never shows an old weight as fine
+          <Alert
+            level="warning"
+            role="status"
+            title={t('marOldWeight', 'Weight {{kg}} kg · {{count}} days old ({{date}}). Weigh the child before weight-based doses.', {
+              defaultValue_one: 'Weight {{kg}} kg · {{count}} day old ({{date}}). Weigh the child before weight-based doses.',
+              kg: formatNumber(w.kg),
+              count: age.ageDays,
+              date: formatDisplayDate(w.at),
+            })}
+          />
+        ) : w && age ? (
           <p className={kitStyles.small} style={{ margin: 0 }}>
-            <b>{t('paedsWeight', 'Weight {{kg}} kg', { kg: formatNumber(w.kg) })}</b> · {formatClinicalDateTime(w.at, t)}
+            <b>{t('paedsWeight', 'Weight {{kg}} kg', { kg: formatNumber(w.kg) })}</b> · {weightWhen(t, w.at, age.ageDays)}
+          </p>
+        ) : weight.error ? (
+          // a failed read is not "no weight recorded"
+          <SectionError message={t('paedsWeightFailed', "The child's weight didn't load.")} onRetry={weight.retry} error={weight.error} />
+        ) : weight.data === undefined ? (
+          <p className={kitStyles.small} role="status" style={{ margin: 0 }}>
+            {t('paedsWeightLoading', 'Loading the weight…')}
           </p>
         ) : (
           <Alert level="warning" role="status" title={t('marNoWeight', 'No weight recorded. Weigh the child before weight-based doses.')} />
@@ -327,12 +452,19 @@ export interface SavedNote {
   label?: LabelResult;
   /** The server did not count the label check (stored not_done): LABEL_TOKEN_CONTEXT / LABEL_TOKEN_INVALID. */
   labelNotCounted?: 'context' | 'invalid';
+  /** BUG-0352: the server stored a warning that the medicine has another (or an earlier) order. */
+  otherOrder?: boolean;
+  /** BUG-0360: stored on the earlier order of the chain for its carried slot (SLOT_OF_RENEWED_ORDER). Informational. */
+  earlierOrder?: boolean;
 }
 
 type SheetMode = 'given' | 'not_given' | 'held';
 interface OpenSheet {
   entry: DueEntry;
   mode: SheetMode;
+  /** Tap budget 2026-12-24: a Held reason tapped on the Not given sheet (or the reverse) opens that sheet with it chosen. */
+  reason?: string;
+  note?: string;
 }
 
 export interface MedicinesDueProps {
@@ -351,6 +483,8 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
   const groupTitle = useGroupTitle();
   const recordLine = useRecordLine();
   const outcomeWord = useOutcomeWord();
+  const otherOrderLine = useOtherOrderLine();
+  const earlierSlotLine = useEarlierSlotLine();
   const config = useConfig<AgenticConfig>();
   const session = useSession();
   // BUG-0320: the right-patient gate reads the patient keyed on this uuid (same SWR key as the framework hook)
@@ -446,7 +580,10 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
   const row = (e: DueEntry, g: DueGroupKey) => {
     const item = e.item;
     const drug = drugName(item);
-    const line = doseLine(item);
+    // BUG-0361: a carried slot belongs to the earlier order: the row never shows the renewed order's dose, frequency or
+    // instructions; its dose is on the "earlier order" line (1.7.8), the route is the slot's order's when named
+    const carriedSlot = g !== 'recorded' && isEarlierOrderSlot(item, e.slot);
+    const line = carriedSlot ? (e.slot?.route?.display ?? item.route?.display ?? '') : doseLine(item);
     if (g === 'recorded' && e.record) {
       const r = e.record;
       const left = undoLeftMs(r.uuid, now.getTime());
@@ -454,42 +591,59 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
         <ListRow
           key={e.key}
           title={drug}
-          subtitle={[recordLine(r, now), r.scheduled ? t('marDueAt', 'due {{time}}', { time: hhmm(r.scheduled) }) : ''].filter(Boolean).join(' · ')}
+          subtitle={[
+            recordLine(r, now),
+            r.scheduled ? t('marDueAt', 'due {{time}}', { time: hhmm(r.scheduled) }) : '',
+            isEarlierOrderRecord(item, r) ? t('marEarlierOrder', 'earlier order') : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
           onClick={() => setHistory(item)}
           ariaLabel={t('marHistoryOf', 'Dose history: {{drug}}. {{line}}', { drug, line: recordLine(r, now), ...noEsc })}
           trailing={
-            left > 0 && online ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={undoing}
-                onClick={() => void undo(r.uuid, drug, r.actual ?? '')}
-                aria-label={t('marUndoNamed', 'Undo: {{drug}} at {{time}}', { drug, time: hhmm(r.actual), ...noEsc })}
-              >
-                {t('undo', 'Undo')}
-              </Button>
-            ) : correctable(r) ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setCorrecting({ item, record: r })}
-                aria-label={t('marInErrorNamed', 'Entered in error: {{drug}} at {{time}}', { drug, time: hhmm(r.actual), ...noEsc })}
-              >
-                {t('marInError', 'Entered in error')}
-              </Button>
+            // tap budget 2026-12-24: Entered in error is on the row next to Undo (no detour through the dose history)
+            (left > 0 && online) || correctable(r) ? (
+              <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {left > 0 && online ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={undoing}
+                    onClick={() => void undo(r.uuid, drug, r.actual ?? '')}
+                    aria-label={t('marUndoNamed', 'Undo: {{drug}} at {{time}}', { drug, time: hhmm(r.actual), ...noEsc })}
+                  >
+                    {t('undo', 'Undo')}
+                  </Button>
+                ) : null}
+                {correctable(r) ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setCorrecting({ item, record: r })}
+                    aria-label={t('marInErrorNamed', 'Entered in error: {{drug}} at {{time}}', { drug, time: hhmm(r.actual), ...noEsc })}
+                  >
+                    {t('marInError', 'Entered in error')}
+                  </Button>
+                ) : null}
+              </span>
             ) : undefined
           }
         />
       );
     }
-    const instructions = item.dosingInstructions?.trim() && item.dosingInstructions.trim() !== line ? item.dosingInstructions.trim() : undefined;
+    const instructions = !carriedSlot && item.dosingInstructions?.trim() && item.dosingInstructions.trim() !== line ? item.dosingInstructions.trim() : undefined;
     const prn = item.prn;
     const nextAllowed = prn?.nextAllowedAt && Date.parse(prn.nextAllowedAt) > now.getTime() ? prn.nextAllowedAt : undefined;
+    // BUG-0352: a dose of this medicine on an earlier order (renewal chain, 1.7.6) or on another order in this list
+    const elsewhere = givenOnOtherOrder(item, data);
+    const warnedOther = otherOrderWarning(item.warnings);
+    const lastEarlier = isEarlierOrderRecord(item, prn?.last);
     const prnLine =
       item.kind === 'PRN'
         ? prn?.last?.actual
           ? [
               t('marLastGiven', 'Last given {{time}}', { time: formatClinicalDateTime(prn.last.actual, t, now) }),
+              lastEarlier ? t('marEarlierOrder', 'earlier order') : '',
               typeof prn.givenLast24h === 'number' ? t('marIn24h', '{{n}} in 24 h', { n: prn.givenLast24h }) + (prn.maxPer24h ? ` / ${prn.maxPer24h}` : '') : '',
               nextAllowed ? t('marNextAllowed', 'next allowed from {{time}}', { time: formatClinicalDateTime(nextAllowed, t, now) }) : '',
             ]
@@ -500,6 +654,8 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
     const prnBlocked = item.kind === 'PRN' && (Boolean(prn?.limitReached) || Boolean(nextAllowed));
     const canAct = recordReady && g !== 'later';
     const when = e.slot ? hhmm(e.slot.scheduled) : undefined;
+    // BUG-0360: a missed slot of the earlier order, carried onto the renewed order: "14:30 · Not recorded · earlier order"
+    const carried = carriedSlot ? earlierSlotLine(e.slot!) : undefined;
     const spoken = { drug, ...noEsc };
     return (
       <ListRow
@@ -511,12 +667,31 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
             {instructions ? <span style={{ display: 'block' }}>{instructions}</span> : null}
             {item.kind === 'UNSCHEDULED' ? <span style={{ display: 'block' }}>{t('marNoSetTimesHint', 'No set times. Check the instructions and record each dose.')}</span> : null}
             {prnLine ? <span style={{ display: 'block' }}>{prnLine}</span> : null}
+            {carried ? (
+              <span style={{ display: 'block' }} data-testid="mar-earlier-slot-line">
+                {carried}
+              </span>
+            ) : null}
+            {elsewhere && !(lastEarlier && elsewhere.record.uuid === prn?.last?.uuid) ? (
+              <span style={{ display: 'block' }} data-testid="mar-other-order-line">
+                {otherOrderLine(elsewhere, now)}
+              </span>
+            ) : null}
           </>
         }
         end={when}
-        extra={<ItemBadges item={item} entry={e} now={now} mode={data?.secondCheckMode} />}
+        extra={<ItemBadges item={item} entry={e} now={now} mode={data?.secondCheckMode} otherOrder={Boolean(elsewhere) || warnedOther} />}
         onClick={() => setHistory(item)}
-        ariaLabel={[drug, line, when ? t('marDueAt', 'due {{time}}', { time: when }) : '', item.highAlert ? t('marHighAlert', 'High alert') : '', t('marOpenHistory', 'open dose history')]
+        ariaLabel={[
+          drug,
+          line,
+          when ? t('marDueAt', 'due {{time}}', { time: when }) : '',
+          carried ? t('marEarlierOrder', 'earlier order') : '',
+          carried ? (slotDoseText(e.slot) ?? '') : '',
+          item.highAlert ? t('marHighAlert', 'High alert') : '',
+          elsewhere ? otherOrderLine(elsewhere, now) : warnedOther ? t('marCheckOtherOrder', 'Check other order') : '',
+          t('marOpenHistory', 'open dose history'),
+        ]
           .filter(Boolean)
           .join(', ')}
         trailing={
@@ -550,6 +725,8 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
     body = <SectionError blocking message={t('marFailed', "Medicines due didn't load. Try again.")} onRetry={due.retry} error={due.error} />;
   } else if (!data) {
     body = <SkeletonList rows={4} label={t('marLoading', 'Loading medicines due')} />;
+  } else if (!data.configured && !data.results.length) {
+    body = null; // no rules loaded: the server sends no list, which is not "no active medicines" (the note above says so)
   } else if (!data.results.length) {
     body = <EmptyLine>{t('marNoActive', 'No active medicines for {{name}}. Medicines appear here when a doctor orders them.', named(name || t('thisPatient', 'this patient')))}</EmptyLine>;
   } else {
@@ -588,28 +765,47 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
 
   return (
     <div data-testid="medicines-due" style={{ display: 'grid', gap: 12 }}>
-      <SafetyStrip patientUuid={patientUuid} birthDate={patient?.birthDate} due={data} allergies={allergies} />
+      <SafetyStrip patientUuid={patientUuid} birthDate={patient?.birthDate} due={data} allergies={allergies} now={now} />
       {!online && data ? (
         <Alert level="warning" role="status" title={t('marOffline', "Offline. You can see the last list from {{time}}, but you can't record doses.", { time: due.savedAt ? hhmm(due.savedAt) : '–' })}>
           {t('marOfflineBody', 'If you give a dose now, write the time on paper and record it here when you are back online.')}
         </Alert>
       ) : null}
-      {data && !data.configured ? <Alert level="info" role="status" title={t('marNotConfigured', 'Recording doses is not set up on this server yet. Ask your admin.')} /> : null}
+      {online ? <MarStaleNotice read={due} /> : null}
+      {data && !data.configured ? (
+        <Alert level="info" role="status" title={t('marNotConfigured', 'Recording doses is not set up on this server yet. Ask your admin.')}>
+          {data.results.length ? undefined : t('marNotConfiguredBody', "Doses due can't be shown here. See All medicines for the active orders.")}
+        </Alert>
+      ) : null}
       {feature.canRecord && visit === null ? <NoActiveVisit purpose="medicine" patientName={name} online={online} visitStart={visitStart} /> : null}
       {saved ? (
         <Alert
-          level={saved.labelNotCounted ? 'warning' : 'success'}
+          level={saved.labelNotCounted || saved.otherOrder ? 'warning' : 'success'}
           role="status"
           title={t('marSavedLine', '{{outcome}}: {{drug}} at {{time}}.', { outcome: outcomeWord(saved.outcome), drug: saved.drug, time: hhmm(saved.at), ...noEsc })}
           onDismiss={() => setSaved(null)}
-          {...(saved.labelNotCounted
+          {...(saved.labelNotCounted || saved.otherOrder || saved.earlierOrder
             ? {
                 children: (
-                  <p style={{ margin: 0 }} data-testid="mar-label-not-counted">
-                    {saved.labelNotCounted === 'context'
-                      ? t('marLabelNotCountedContext', 'Label check: not done. The photo was taken for another dose or patient, so it was not counted.')
-                      : t('marLabelNotCountedInvalid', "Label check: not done. The server couldn't use this photo, so it was not counted.")}
-                  </p>
+                  <>
+                    {saved.labelNotCounted ? (
+                      <p style={{ margin: 0 }} data-testid="mar-label-not-counted">
+                        {saved.labelNotCounted === 'context'
+                          ? t('marLabelNotCountedContext', 'Label check: not done. The photo was taken for another dose or patient, so it was not counted.')
+                          : t('marLabelNotCountedInvalid', "Label check: not done. The server couldn't use this photo, so it was not counted.")}
+                      </p>
+                    ) : null}
+                    {saved.earlierOrder ? (
+                      <p style={{ margin: 0 }} data-testid="mar-saved-earlier-order">
+                        {t('marSavedOnEarlierOrder', 'Saved on the earlier order. It was due before the order was changed.')}
+                      </p>
+                    ) : null}
+                    {saved.otherOrder ? (
+                      <p style={{ margin: 0 }} data-testid="mar-saved-other-order">
+                        {t('marSavedOtherOrder', '{{drug}} has another order for this patient. Check in Given and recorded that it was not given twice.', { drug: saved.drug, ...noEsc })}
+                      </p>
+                    ) : null}
+                  </>
                 ),
               }
             : {})}
@@ -634,7 +830,7 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
       <DoseSheet
         open={sheet}
         onClose={() => setSheet(null)}
-        onSwitch={(mode) => setSheet((s) => (s ? { ...s, mode } : s))}
+        onSwitch={(mode, carry) => setSheet((s) => (s ? { entry: s.entry, mode, ...(carry?.reason ? { reason: carry.reason } : {}), ...(carry?.note ? { note: carry.note } : {}) } : s))}
         patientUuid={patientUuid}
         patient={patient}
         patientLoading={byUuid.isLoading}
@@ -642,6 +838,7 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
         visit={visit}
         allergies={allergies.data}
         allergyHitsOf={(item) => allergyHits([item.drug?.display ?? undefined, item.concept?.display ?? undefined], allergies.data, allergyClasses)}
+        otherOrderOf={(item) => ({ dose: givenOnOtherOrder(item, data), warned: otherOrderWarning(item.warnings) })}
         mode2nd={data?.secondCheckMode}
         label={feature.label}
         gatewayBase={feature.gatewayBase}
@@ -713,7 +910,8 @@ type SaveProblem =
 export interface DoseSheetProps {
   open: OpenSheet | null;
   onClose: () => void;
-  onSwitch: (mode: SheetMode) => void;
+  /** Another outcome for the same dose; `carry` = the reason (of that outcome's set) and note the user already chose. */
+  onSwitch: (mode: SheetMode, carry?: { reason?: string; note?: string }) => void;
   patientUuid: string;
   patient?: BannerPatient;
   patientLoading?: boolean;
@@ -721,6 +919,8 @@ export interface DoseSheetProps {
   visit?: ActiveVisit | null;
   allergies?: Array<AllergyItem>;
   allergyHitsOf: (item: MarItem) => Array<AllergyHit>;
+  /** BUG-0352: a dose of this medicine on an earlier / other order, and the server's warning (display only). */
+  otherOrderOf?: (item: MarItem) => { dose?: OtherOrderDose; warned: boolean };
   mode2nd?: string;
   label: 'checking' | 'on' | 'off';
   gatewayBase?: string;
@@ -729,6 +929,31 @@ export interface DoseSheetProps {
   onSaved: (n: SavedNote) => void;
   onListNote: (text: string) => void;
   now?: Date;
+}
+
+const reasonNorm = (s: string | undefined | null) => (s ?? '').trim().toLocaleLowerCase();
+
+/**
+ * BUG-0366: one chip per as-needed reason. The order's own condition is compared (trimmed, case-insensitive) with each
+ * fixed reason's key and translated label; on a match the fixed chip stands for it (fixed label, but the key still
+ * carries the order's own text, so what is saved is unchanged). Otherwise the order's condition is its own first chip.
+ * Nothing is preselected: the nurse taps the reason (a default needs owner sign-off, DEFERRED 2026-12-24).
+ */
+export function prnReasonOptions(
+  condition: string | undefined | null,
+  fixed: ReadonlyArray<{ key: string; label: string }>,
+): { options: Array<{ key: string; label: string }> } {
+  const cond = condition?.trim() ?? '';
+  if (!cond) {
+    return { options: [...fixed] };
+  }
+  const condKey = `cond:${cond}`;
+  const n = reasonNorm(cond);
+  const hit = fixed.findIndex((f) => reasonNorm(f.key) === n || reasonNorm(f.label) === n);
+  if (hit >= 0) {
+    return { options: fixed.map((f, i) => (i === hit ? { key: condKey, label: f.label } : f)) };
+  }
+  return { options: [{ key: condKey, label: cond }, ...fixed] };
 }
 
 /** Codes after which the sheet closes and the list says why (the dose cannot be recorded as it stands). */
@@ -751,6 +976,7 @@ function DoseSheetBody({
   visit,
   allergies,
   allergyHitsOf,
+  otherOrderOf,
   mode2nd,
   label,
   gatewayBase,
@@ -762,6 +988,8 @@ function DoseSheetBody({
 }: DoseSheetProps) {
   const { t } = useTranslation();
   const words = useChoiceWords();
+  const otherOrderWords = useOtherOrderWords();
+  const earlierSlotLine = useEarlierSlotLine();
   const fileId = useId();
   const fileRef = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
@@ -777,8 +1005,13 @@ function DoseSheetBody({
   const [problem, setProblem] = useState<SaveProblem | null>(null);
   const [atText, setAtText] = useState('');
   const [changeTime, setChangeTime] = useState(false);
-  const [reason, setReason] = useState('');
-  const [note, setNote] = useState('');
+  // a reason of this outcome's set chosen on the other sheet (tap budget 2026-12-24: Held in one tap from Not given)
+  const [reason, setReason] = useState(() => {
+    const r = open?.reason;
+    const set = open?.mode === 'held' ? HELD_REASONS : NOT_GIVEN_REASONS;
+    return r && set.some((x) => x.uuid === r) ? r : '';
+  });
+  const [note, setNote] = useState(open?.note ?? '');
   const [timingKey, setTimingKey] = useState<string | undefined>();
   const [timingOther, setTimingOther] = useState('');
   const [forceTiming, setForceTiming] = useState(false);
@@ -799,10 +1032,25 @@ function DoseSheetBody({
   const [skipKey, setSkipKey] = useState<string | undefined>();
   const [showErrors, setShowErrors] = useState(false);
   // one photo = one dose: a token taken for another order or patient is dropped (and stays dropped)
-  const orderNow = open?.entry?.item?.order ?? '';
+  // BUG-0360: a carried slot's dose is saved on (and its photo taken for) the earlier order
+  const orderNow = open?.entry?.item ? slotOrder(open.entry.item, open.entry.slot) : '';
   useEffect(() => {
     setLabelState((st) => (st.s === 'read' && !sameLabelContext(st.ctx, { order: orderNow, patient: patientUuid }) ? { s: 'otherDose' } : st));
   }, [orderNow, patientUuid]);
+
+  // BUG-0361: a carried slot is given at the earlier order's dose (on the slot, module 1.7.8+; not named = no save)
+  const slotDose = useSlotOrderDose(open?.entry?.item, open?.entry?.slot, open?.mode === 'given');
+  // BUG-0363: a refusal (and its "Record as Not given") is scrolled into view and focused, so it is never below the fold
+  const problemRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const wrap = problemRef.current;
+    if (!problem || !wrap) {
+      return;
+    }
+    wrap.scrollIntoView?.({ block: 'center' });
+    const msg = wrap.querySelector<HTMLElement>('[role="alert"]') ?? wrap;
+    msg.focus?.({ preventScroll: true });
+  }, [problem]);
 
   const entry = open?.entry;
   const item = entry?.item;
@@ -810,13 +1058,19 @@ function DoseSheetBody({
     return null;
   }
   const mode = open.mode;
-  const doseCtx: LabelContext = { order: item.order, patient: patientUuid };
+  const carried = isEarlierOrderSlot(item, entry.slot);
+  const doseCtx: LabelContext = { order: slotOrder(item, entry.slot), patient: patientUuid };
   // the same rule in this render (before the effect above runs): never show or send another dose's token
   const labelState: LabelState = labelRaw.s === 'read' && !sameLabelContext(labelRaw.ctx, doseCtx) ? { s: 'otherDose' } : labelRaw;
   const now = fixedNow ?? new Date();
   const given = mode === 'given';
   const drug = drugName(item);
-  const line = doseLine(item);
+  // BUG-0361: the order this dose belongs to, as it was ordered (a carried slot: the earlier order's dose and route)
+  const doseItem: MarItem =
+    slotDose.state === 'ready' ? { ...item, dose: slotDose.dose, doseUnits: slotDose.doseUnits, route: slotDose.route ?? item.route } : item;
+  const earlierDose = slotDose.state === 'ready';
+  const doseWaiting = given && slotDose.state === 'missing';
+  const line = doseLine(doseItem);
   const prn = item.kind === 'PRN';
   const at = changeTime && atText ? new Date(atText) : now;
   const atValid = !changeTime || (atText !== '' && Number.isFinite(at.getTime()) && at.getTime() <= now.getTime() + 60_000 && at.getTime() >= now.getTime() - 24 * 3600_000);
@@ -825,14 +1079,17 @@ function DoseSheetBody({
   const timingWords = timing === 'early' ? words.early : words.late;
   const timingReason = timingKey === 'other' ? timingOther.trim() : timingKey ? (timingWords[timingKey] ?? '') : '';
   const hits = allergyHitsOf(item);
+  const other = otherOrderOf?.(item);
+  const otherText = given ? otherOrderWords(item, other?.dose, Boolean(other?.warned), now) : undefined;
   const allergyStop = given && (Boolean(item.allergyMatch) || forceAllergy);
   const reasons: ReadonlyArray<{ key: string; uuid: string }> = mode === 'held' ? HELD_REASONS : NOT_GIVEN_REASONS;
   const reasonWords = mode === 'held' ? words.held : words.notGiven;
   const reasonOther = OTHER_REASON_UUIDS.includes(reason);
   const prnFor = givenFor === 'other' ? givenForOther.trim() : givenFor?.startsWith('cond:') ? givenFor.slice(5) : (givenFor ?? '');
-  const freeDose = typeof item.dose !== 'number';
-  const doseNumber = freeDose ? Number(dose) : (item.dose as number);
-  const injection = isInjectionRoute(item.route?.display);
+  const freeDose = typeof doseItem.dose !== 'number';
+  // never the renewed order's dose for a carried slot: nothing is sent until the earlier order's dose is known
+  const doseNumber = doseWaiting ? Number.NaN : freeDose ? Number(dose) : (doseItem.dose as number);
+  const injection = isInjectionRoute(doseItem.route?.display);
   const siteText = site === 'other' ? siteOther.trim() : site ? words.site[site] : '';
   const highAlert = Boolean(item.highAlert);
   const aiLabel = mode2nd === 'ai_label';
@@ -858,7 +1115,9 @@ function DoseSheetBody({
   if (allergyStop && (!allergyKey || (allergyKey === 'other' && !allergyNote.trim()))) {
     missing.push(t('marAddAllergyWhy', 'Add why you are giving it.'));
   }
-  if (given && freeDose && !(doseNumber > 0)) {
+  if (given && slotDose.state === 'missing') {
+    missing.push(t('marEarlierDoseMissingNote', "Saving is off: the earlier order's dose is not in the list."));
+  } else if (given && freeDose && !(doseNumber > 0)) {
     missing.push(t('marAddDose', 'Enter the dose given.'));
   }
   if (!atValid) {
@@ -895,8 +1154,10 @@ function DoseSheetBody({
       missing.push(t('marAddSkipReason', 'Add why the label was not checked.'));
     }
   }
+  // tap budget 2026-12-24: "I checked, it's correct: save" is the choice and the save in one tap (the reason typed first)
+  const mismatchLine = t('marResolveMismatch2', 'Retake the photo, say why it is correct and tap "I checked, it\'s correct: save", or don\'t give it.');
   if (verdict?.kind === 'mismatch' && !(labelChecked && labelNote.trim())) {
-    missing.push(t('marResolveMismatch', 'Retake the photo, choose "I checked, it\'s correct" with a reason, or don\'t give it.'));
+    missing.push(mismatchLine);
   }
   if (verdict?.kind === 'required' && !skipText) {
     // 400 labelCheckRequired (1.7.1): the server could not verify the label check (no / invalid / expired token, AI
@@ -910,7 +1171,7 @@ function DoseSheetBody({
     missing.push(t('marSecondCheckNotOnPhone', "A second check is required, and this phone can't record one yet. Ask your admin to set the second check to the label photo."));
   }
 
-  const draft = (): DoseDraft => {
+  const draft = (checkedNow: boolean): DoseDraft => {
     const labelJson = labelState.s === 'read' ? labelState.json : undefined;
     const allergyUuid = allergyKey ? ALLERGY_OVERRIDES.find((x) => x.key === allergyKey)?.uuid : undefined;
     return {
@@ -927,7 +1188,7 @@ function DoseSheetBody({
       ...(given && needOverride && override.trim() ? { overrideReason: override.trim() } : {}),
       ...(allergyStop && allergyUuid ? { allergyOverride: allergyUuid, ...(allergyNote.trim() ? { allergyOverrideNote: allergyNote.trim() } : {}) } : {}),
       ...(given && labelJson ? { labelCheck: labelJson } : {}),
-      ...(given && verdict?.kind === 'mismatch' && labelChecked ? { labelOverride: true, labelNote: labelNote.trim() } : {}),
+      ...(given && verdict?.kind === 'mismatch' && checkedNow ? { labelOverride: true, labelNote: labelNote.trim() } : {}),
       ...(given && verdict?.kind !== 'mismatch' && skipText ? { labelNote: skipText } : {}),
     };
   };
@@ -935,8 +1196,34 @@ function DoseSheetBody({
   /** The server's refusal → the field it names opens (the same uuid is kept: nothing was saved). */
   const mapRefusal = (code: MarCode, message?: string) => {
     setShowErrors(true);
+    if ((code === 'orderNotActive' || code === 'doseMismatch') && carried && given) {
+      // BUG-0360: a Given for a dose time of the earlier order after it was renewed or changed: the sheet stays open
+      // with the server's words and a one-tap switch to Not given (nothing was saved). BUG-0361: the same for a dose
+      // the server says is not the earlier order's dose (its words name that dose).
+      setProblem({
+        kind: 'refused',
+        code,
+        message:
+          message ??
+          (code === 'doseMismatch'
+            ? t('marRefusedEarlierSlotDose', "Not recorded. The dose given is not the earlier order's dose. Record it as Not given and ask the prescriber.")
+            : t('marRefusedEarlierSlotGiven', 'Not recorded. This dose was due on the earlier order, before it was changed. Record it as Not given and ask the prescriber.')),
+      });
+      return;
+    }
     if (CLOSE_CODES.includes(code)) {
-      onListNote(message ?? t('marNotRecordedRefresh', 'Not recorded. The list was reloaded: check the dose.'));
+      // BUG-0352: the server's own words; plain words per refusal when it sends none
+      const fallback =
+        code === 'duplicate'
+          ? t('marRefusedDuplicate', 'Not recorded. This dose is already recorded. Check Given and recorded before you give it again.')
+          : code === 'tooSoon'
+            ? t('marRefusedTooSoon', 'Not recorded. It is too soon after the last dose. Check when it was last given.')
+            : code === 'prnLimit'
+              ? t('marRefusedPrnLimit', 'Not recorded. The most doses allowed in 24 hours are already given.')
+              : code === 'orderNotActive'
+                ? t('marRefusedOrderNotActive', 'Not recorded. This order is no longer active. Check All medicines.')
+                : t('marNotRecordedRefresh', 'Not recorded. The list was reloaded: check the dose.');
+      onListNote(message ?? fallback);
       onClose();
       return;
     }
@@ -957,10 +1244,20 @@ function DoseSheetBody({
     setProblem({ kind: 'refused', code, message });
   };
 
-  const save = async () => {
+  const save = async (opts?: { confirmMismatch?: boolean }) => {
     if (inFlight.current) {
       return;
     }
+    // the mismatch is resolved by the user's own tap on "I checked, it's correct: save" with a reason (never by Save)
+    const checkedNow = labelChecked || (opts?.confirmMismatch === true && verdict?.kind === 'mismatch' && Boolean(labelNote.trim()));
+    if (opts?.confirmMismatch) {
+      if (!labelNote.trim()) {
+        setShowErrors(true);
+        return;
+      }
+      setLabelChecked(true);
+    }
+    const blocking = checkedNow ? missing.filter((m) => m !== mismatchLine) : missing;
     if (labelRaw.s === 'read' && labelState.s === 'otherDose') {
       // taken for another order / patient: never sent, ask for a new photo
       setLabelState({ s: 'otherDose' });
@@ -975,19 +1272,21 @@ function DoseSheetBody({
       setShowErrors(true);
       return;
     }
-    if (missing.length) {
+    if (blocking.length) {
       setShowErrors(true);
       return;
     }
     inFlight.current = true;
     setBusy(true);
     setProblem(null);
-    const d = draft();
+    const d = draft(checkedNow);
     try {
       const body = buildDoseBody({ uuid, patientUuid, visitUuid: visit!.uuid, locationUuid, draft: d });
       const res = await saveDose(body);
       renew();
       const notCounted = given ? labelNotCounted(res.record) : undefined;
+      const otherOrder = otherOrderWarning(savedWarnings(res.record));
+      const onEarlier = savedOnEarlierOrder(savedWarnings(res.record));
       // LABEL_TOKEN_CONTEXT / _INVALID: the server stored the label check as not_done (the photo was not counted)
       const result = given ? (savedLabelResult(res.record) ?? (notCounted ? 'not_done' : undefined)) : undefined;
       const r = reasons.find((x) => x.uuid === reason);
@@ -1000,6 +1299,8 @@ function DoseSheetBody({
         ...(!given ? { reason: r ? reasonWords[r.key] : '' } : {}),
         ...(result ? { label: result } : {}),
         ...(notCounted ? { labelNotCounted: notCounted } : {}),
+        ...(otherOrder ? { otherOrder } : {}),
+        ...(onEarlier ? { earlierOrder: true } : {}),
       });
       if (res.outcome === 'already-saved') {
         showToast(t('marSavedFirstTry', 'Recorded. It reached the server the first time.'), 'info');
@@ -1015,8 +1316,12 @@ function DoseSheetBody({
         setProblem({ kind: 'forbidden' });
       } else {
         const r = marRefusal(e);
+        const said = serverMessage(e);
         if (r) {
           mapRefusal(r.code, r.message);
+        } else if (said && /^Not recorded\b/.test(said)) {
+          // a refusal without its code (another REST path): the server's words, nothing was saved
+          setProblem({ kind: 'refused', message: said });
         } else {
           setProblem({ kind: 'failed' });
         }
@@ -1040,7 +1345,7 @@ function DoseSheetBody({
       return;
     }
     // a new photo replaces the last extraction and its token; it is for THIS dose only (order + patient)
-    const ctx: LabelContext = { order: item.order, patient: patientUuid };
+    const ctx: LabelContext = { order: slotOrder(item, entry.slot), patient: patientUuid };
     setLabelState({ s: 'reading' });
     setVerdict(null);
     setLabelChecked(false);
@@ -1207,6 +1512,11 @@ function DoseSheetBody({
             <b>{drug}</b>
             {item.drug?.dosageForm?.display ? <span className={kitStyles.small}> · {item.drug.dosageForm.display}</span> : null}
           </p>
+          {carried && entry.slot ? (
+            <p className={kitStyles.small} style={{ margin: 0 }} data-testid="mar-sheet-earlier-slot">
+              {earlierSlotLine(entry.slot)}
+            </p>
+          ) : null}
           {item.dateActivated && now.getTime() - Date.parse(item.dateActivated) < 24 * 3600_000 ? (
             <p className={kitStyles.small} style={{ margin: 0 }}>
               <AlertBadge level="info">{t('marNewToday', 'New or changed today')}</AlertBadge>
@@ -1218,9 +1528,11 @@ function DoseSheetBody({
             </p>
           ) : null}
         </section>
+        {/* BUG-0352: given on another order of the same medicine: said before Save (the server decides what is saved) */}
+        {otherText ? <Alert level="warning" role="status" title={otherText} data-testid="mar-other-order-warning" /> : null}
         {/* 4. dose: fixed to the order (a different dose is a new order); free-text orders type it */}
         {given ? (
-          freeDose ? (
+          doseWaiting ? null : freeDose ? (
             <Field
               label={t('marDoseGiven', 'Dose given')}
               inputMode="decimal"
@@ -1230,12 +1542,26 @@ function DoseSheetBody({
               error={fieldErr(!(doseNumber > 0), t('marAddDose', 'Enter the dose given.'))}
             />
           ) : (
-            <p style={{ margin: 0 }}>{t('marDoseAsOrdered', 'Dose: {{dose}} (as ordered)', { dose: `${formatNumber(item.dose as number)} ${item.doseUnits?.display ?? ''}`.trim(), ...noEsc })}</p>
+            <p style={{ margin: 0 }} data-testid="mar-sheet-dose">
+              {earlierDose
+                ? t('marDoseAsOrderedEarlier', 'Dose: {{dose}} (as ordered on the earlier order)', { dose: `${formatNumber(doseItem.dose as number)} ${doseItem.doseUnits?.display ?? ''}`.trim(), ...noEsc })
+                : t('marDoseAsOrdered', 'Dose: {{dose}} (as ordered)', { dose: `${formatNumber(doseItem.dose as number)} ${doseItem.doseUnits?.display ?? ''}`.trim(), ...noEsc })}
+            </p>
           )
         ) : null}
-        {given ? <PaediatricWeightLine patientUuid={patientUuid} birthDate={patient?.birthDate} dose={freeDose ? dose : String(item.dose)} doseUnit={item.doseUnits?.display ?? undefined} /> : null}
+        {given && doseWaiting ? (
+          <Alert
+            level="critical"
+            role="alert"
+            title={t('marEarlierDoseMissing', "The list doesn't show the earlier order's dose, so this dose can't be saved here. Record it as Not given and ask the prescriber, or ask your admin.")}
+            data-testid="mar-earlier-dose-error"
+          />
+        ) : null}
+        {given && !doseWaiting ? (
+          <PaediatricWeightLine patientUuid={patientUuid} birthDate={patient?.birthDate} dose={freeDose ? dose : String(doseItem.dose)} doseUnit={doseItem.doseUnits?.display ?? undefined} />
+        ) : null}
         {/* 5. route (the order's) */}
-        {item.route?.display ? <p style={{ margin: 0 }}>{t('marRoute', 'Route: {{route}}', { route: item.route.display, ...noEsc })}</p> : null}
+        {doseItem.route?.display ? <p style={{ margin: 0 }}>{t('marRoute', 'Route: {{route}}', { route: doseItem.route.display, ...noEsc })}</p> : null}
         {needOverride ? (
           <Field
             label={needOverride === 'weight' ? t('marWeightReason', 'Why give it without a recent weight?') : t('marRouteReason', 'Reason for the route')}
@@ -1318,12 +1644,13 @@ function DoseSheetBody({
             ) : null}
             <ChipChoices<string>
               label={t('marGivenFor', 'Given for')}
-              options={[
-                ...(item.asNeededCondition?.trim() ? [{ key: `cond:${item.asNeededCondition.trim()}`, label: item.asNeededCondition.trim() }] : []),
-                { key: 'Pain', label: t('marForPain', 'Pain') },
-                { key: 'Fever', label: t('marForFever', 'Fever') },
-                { key: 'Nausea', label: t('marForNausea', 'Nausea') },
-              ]}
+              options={
+                prnReasonOptions(item.asNeededCondition, [
+                  { key: 'Pain', label: t('marForPain', 'Pain') },
+                  { key: 'Fever', label: t('marForFever', 'Fever') },
+                  { key: 'Nausea', label: t('marForNausea', 'Nausea') },
+                ]).options
+              }
               value={givenFor && givenFor !== 'other' ? givenFor : undefined}
               onChange={setGivenFor}
               after={
@@ -1346,10 +1673,25 @@ function DoseSheetBody({
               onChange={setReason}
               error={fieldErr(!reason, t('marChooseReason', 'Choose a reason.'))}
             />
-            <Button size="sm" variant="ghost" onClick={() => onSwitch(mode === 'held' ? 'not_given' : 'held')}>
-              {mode === 'held' ? t('marSwitchNotGiven', 'Not given instead') : t('marSwitchHeld', 'Held (clinical decision) instead')}
-            </Button>
             {mode === 'held' ? <p className={kitStyles.small}>{t('marHeldTell', 'The prescriber is not told automatically. Tell them if the order should change.')}</p> : null}
+            {/* tap budget 2026-12-24: the other outcome's reasons on this sheet; one tap switches and chooses it */}
+            <div data-testid="mar-other-outcome-reasons">
+              <ChipChoices<string>
+                label={mode === 'held' ? t('marOrNotGivenWhy', 'Or not given (patient, supply or access): why?') : t('marOrHeldWhy', 'Or held (clinical decision): why?')}
+                options={(mode === 'held' ? NOT_GIVEN_REASONS : HELD_REASONS).map((r) => ({
+                  key: r.uuid,
+                  // "Other" says which outcome it is, so the two "Other" chips on this sheet differ
+                  label:
+                    r.key === 'other'
+                      ? mode === 'held'
+                        ? t('marOtherNotGiven', 'Other, not given')
+                        : t('marOtherHeld', 'Other, held')
+                      : (mode === 'held' ? words.notGiven : words.held)[r.key],
+                }))}
+                value={undefined}
+                onChange={(r) => onSwitch(mode === 'held' ? 'not_given' : 'held', { reason: r, ...(note.trim() ? { note } : {}) })}
+              />
+            </div>
           </div>
         ) : null}
         {/* 8. high alert (always), then the label step or the second check */}
@@ -1374,8 +1716,9 @@ function DoseSheetBody({
             line={line}
             onTake={takePhoto}
             onSkip={() => setLabelState({ s: 'skipped' })}
-            checked={labelChecked}
-            onChecked={setLabelChecked}
+            onConfirmChecked={() => void save({ confirmMismatch: true })}
+            confirmBlocked={busy || missing.some((m) => m !== mismatchLine)}
+            confirmSpoken={t('marICheckedSaveSpoken', "I checked the label, it's correct. Save: {{drug}} given to {{name}}", { drug, name: patientName, ...noEsc })}
             labelNote={labelNote}
             onLabelNote={setLabelNote}
             onDontGive={() => onSwitch('not_given')}
@@ -1413,7 +1756,17 @@ function DoseSheetBody({
           onChange={(e) => setNote(e.target.value)}
           error={fieldErr(!given && reasonOther && !note.trim(), t('marAddOtherNote', 'Add a note for Other.'))}
         />
-        {problemText ? <Alert level={problem?.kind === 'forbidden' || problem?.kind === 'offline' ? 'warning' : 'critical'} role="alert" title={problemText} /> : null}
+        {problemText ? (
+          // BUG-0363: scrolled into view and focused when it appears (the effect above), the way out right under it
+          <div ref={problemRef} style={{ display: 'grid', gap: 8, scrollMarginBlock: 16 }} data-testid="mar-sheet-problem">
+            <Alert level={problem?.kind === 'forbidden' || problem?.kind === 'offline' ? 'warning' : 'critical'} role="alert" tabIndex={-1} title={problemText} />
+            {problem?.kind === 'refused' && (problem.code === 'orderNotActive' || problem.code === 'doseMismatch') && carried && given ? (
+              <Button variant="secondary" onClick={() => onSwitch('not_given')} data-testid="mar-switch-not-given">
+                {t('marRecordNotGivenInstead', 'Record as Not given')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </Sheet>
   );
@@ -1431,8 +1784,9 @@ function LabelStep({
   line,
   onTake,
   onSkip,
-  checked,
-  onChecked,
+  onConfirmChecked,
+  confirmBlocked,
+  confirmSpoken,
   labelNote,
   onLabelNote,
   onDontGive,
@@ -1448,8 +1802,11 @@ function LabelStep({
   line: string;
   onTake: () => void;
   onSkip: () => void;
-  checked: boolean;
-  onChecked: (v: boolean) => void;
+  /** "I checked, it's correct: save" (the explicit choice and the save in one tap; needs the reason). */
+  onConfirmChecked: () => void;
+  /** Something else still blocks the save (patient not loaded, offline, …): the footer line says what. */
+  confirmBlocked: boolean;
+  confirmSpoken: string;
   labelNote: string;
   onLabelNote: (v: string) => void;
   onDontGive: () => void;
@@ -1567,19 +1924,17 @@ function LabelStep({
               {t('marDontGive', "Don't give")}
             </Button>
           </div>
-          <ChipButton pressed={checked} onClick={() => onChecked(!checked)}>
-            {t('marIChecked', "I checked, it's correct")}
-          </ChipButton>
-          {checked ? (
-            <Field
-              label={t('marSayWhy', 'Say why (required)')}
-              value={labelNote}
-              autoFocus
-              maxLength={500}
-              onChange={(e) => onLabelNote(e.target.value)}
-              error={showErrors && !labelNote.trim() ? t('marRequired', 'Required.') : undefined}
-            />
-          ) : null}
+          {/* tap budget 2026-12-24: the reason field is open at once; the button is the choice and the save */}
+          <Field
+            label={t('marWhyCorrect', "If you checked and it's correct, say why (required to give it)")}
+            value={labelNote}
+            maxLength={500}
+            onChange={(e) => onLabelNote(e.target.value)}
+            error={showErrors && !labelNote.trim() ? t('marRequired', 'Required.') : undefined}
+          />
+          <Button variant="primary" onClick={onConfirmChecked} disabled={confirmBlocked || !labelNote.trim()} aria-label={confirmSpoken} data-testid="mar-label-checked-save">
+            {t('marICheckedSave', "I checked, it's correct: save")}
+          </Button>
         </>
       ) : null}
       {verdict?.kind === 'unreadable' ? (
@@ -1623,6 +1978,9 @@ function LabelStep({
 
 // ---------------- dose history + entered in error ----------------
 
+/** How far past now the dose history asks: covers clocks that differ between phones. */
+export const HISTORY_AHEAD_MS = 5 * 60_000;
+
 export function DoseHistorySheet({
   item,
   patientUuid,
@@ -1643,7 +2001,9 @@ export function DoseHistorySheet({
   const { t } = useTranslation();
   const recordLine = useRecordLine();
   // the longest period the server allows (72 h), read only while the sheet is open
-  const until = useMemo(() => new Date(Math.floor(now.getTime() / 60_000) * 60_000), [item]); // eslint-disable-line react-hooks/exhaustive-deps
+  // BUG-0350: to a little after now, on the real clock (`now` moves every 30 s): a dose recorded a second ago, or on a
+  // phone whose clock is a bit ahead, is in the period. Not rounded: each opening is its own read, never an old answer.
+  const until = useMemo(() => new Date(Date.now() + HISTORY_AHEAD_MS), [item]); // eslint-disable-line react-hooks/exhaustive-deps
   const url = item ? marHistoryUrl(path, patientUuid, until) : null;
   const { data, error, mutate } = useSWR(url, (u: string) => openmrsFetch(u).then((r) => mapPatientDue(r?.data)), { shouldRetryOnError: false });
   const mine = data?.results.find((i) => i.order === item?.order);
@@ -1708,9 +2068,11 @@ export function EnteredInErrorSheet({
   const { t } = useTranslation();
   const words = useChoiceWords();
   const recordLine = useRecordLine();
+  const actuallyId = useId();
   const [why, setWhy] = useState<string | undefined>();
   const [other, setOther] = useState('');
-  const [actually, setActually] = useState<'yes' | 'no' | 'unsure' | undefined>();
+  // the answer last tapped (kept for the stored text and for a Try again after a failed void)
+  const [answered, setActually] = useState<'yes' | 'no' | 'unsure' | undefined>();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [showErrors, setShowErrors] = useState(false);
@@ -1723,12 +2085,17 @@ export function EnteredInErrorSheet({
   }, [target?.record.uuid]);
   const given = target?.record.outcome === 'given';
   const whyText = why === 'other' ? other.trim() : why ? (words.error[why] ?? '') : '';
-  const ready = Boolean(whyText) && (!given || Boolean(actually)) && online;
-  const confirm = async () => {
+  const ready = Boolean(whyText) && online;
+  // tap budget 2026-12-24: for a Given record the answer to "was it actually given?" is the Mark button itself
+  const confirm = async (answer?: 'yes' | 'no' | 'unsure') => {
     if (!target || busy) {
       return;
     }
-    if (!ready) {
+    if (given && answer) {
+      setActually(answer);
+    }
+    const actually = given ? answer : undefined;
+    if (!ready || (given && !actually)) {
       setShowErrors(true);
       return;
     }
@@ -1757,14 +2124,41 @@ export function EnteredInErrorSheet({
       onClose={onClose}
       title={t('marInErrorTitle', 'Entered in error?')}
       footer={
-        <>
-          <Button onClick={onClose} disabled={busy}>
-            {t('cancel', 'Cancel')}
-          </Button>
-          <Button variant="danger" onClick={() => void confirm()} disabled={busy || !ready}>
-            {busy ? t('saving', 'Saving…') : t('marConfirmInError', 'Mark as entered in error')}
-          </Button>
-        </>
+        given ? (
+          <div style={{ display: 'grid', gap: 8, width: '100%' }} data-testid="mar-in-error-answers">
+            <p className={kitStyles.small} id={actuallyId} style={{ margin: 0 }}>
+              <b>{t('marActuallyGiven', 'Was the dose actually given?')}</b> {t('marActuallyGivenMarks', 'Your answer marks the record.')}
+            </p>
+            {!whyText ? (
+              <p className={kitStyles.small} role="status" style={{ margin: 0 }}>
+                {t('marChooseErrorFirst', 'Choose why it is in error first.')}
+              </p>
+            ) : null}
+            {(
+              [
+                ['yes', t('marMarkWasGiven', 'It was given: mark'), t('marMarkWasGivenSpoken', 'Mark as entered in error. The dose was given.')],
+                ['no', t('marMarkNotGiven', 'It was not given: mark'), t('marMarkNotGivenSpoken', 'Mark as entered in error. The dose was not given.')],
+                ['unsure', t('marMarkNotSure', 'Not sure: mark'), t('marMarkNotSureSpoken', 'Mark as entered in error. Not sure if the dose was given.')],
+              ] as const
+            ).map(([k, word, spoken]) => (
+              <Button key={k} variant="danger" onClick={() => void confirm(k)} disabled={busy || !ready} aria-label={spoken} aria-describedby={actuallyId}>
+                {busy && answered === k ? t('saving', 'Saving…') : word}
+              </Button>
+            ))}
+            <Button onClick={onClose} disabled={busy}>
+              {t('cancel', 'Cancel')}
+            </Button>
+          </div>
+        ) : (
+          <>
+            <Button onClick={onClose} disabled={busy}>
+              {t('cancel', 'Cancel')}
+            </Button>
+            <Button variant="danger" onClick={() => void confirm()} disabled={busy || !ready}>
+              {busy ? t('saving', 'Saving…') : t('marConfirmInError', 'Mark as entered in error')}
+            </Button>
+          </>
+        )
       }
     >
       {target ? (
@@ -1783,19 +2177,6 @@ export function EnteredInErrorSheet({
             error={showErrors && !whyText ? t('marChooseReason', 'Choose a reason.') : undefined}
           />
           {why === 'other' ? <Field label={t('marSayWhy', 'Say why (required)')} value={other} maxLength={200} autoFocus onChange={(e) => setOther(e.target.value)} /> : null}
-          {given ? (
-            <ChipChoices<'yes' | 'no' | 'unsure'>
-              label={t('marActuallyGiven', 'Was the dose actually given?')}
-              options={[
-                { key: 'yes', label: t('yes', 'Yes') },
-                { key: 'no', label: t('no', 'No') },
-                { key: 'unsure', label: t('marNotSure', 'Not sure') },
-              ]}
-              value={actually}
-              onChange={setActually}
-              error={showErrors && !actually ? t('marRequired', 'Required.') : undefined}
-            />
-          ) : null}
           {!online ? <Alert level="warning" role="status" title={t('marOfflineSave', 'Offline. Connect to record this dose.')} /> : null}
           {problem ? <Alert level="critical" role="alert" title={problem} /> : null}
         </div>

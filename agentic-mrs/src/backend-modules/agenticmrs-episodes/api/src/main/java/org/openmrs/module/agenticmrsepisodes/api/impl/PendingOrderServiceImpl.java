@@ -45,6 +45,9 @@ import org.openmrs.module.agenticmrsepisodes.PendingOrder;
 import org.openmrs.module.agenticmrsepisodes.PendingOrderEvent;
 import org.openmrs.module.agenticmrsepisodes.api.PendingOrderService;
 import org.openmrs.module.agenticmrsepisodes.api.SupervisorService;
+import org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialChecks;
+import org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialingServiceImpl;
+import org.openmrs.module.agenticmrsepisodes.api.guard.OrderingPrivilegeGuard;
 import org.openmrs.module.agenticmrsepisodes.api.db.PendingOrderDao;
 import org.openmrs.module.agenticmrsepisodes.api.db.PendingOrderDao.Party;
 import org.openmrs.util.RoleConstants;
@@ -228,13 +231,48 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 		        : dao.getProvidersOf(user.getPerson());
 	}
 
+	/**
+	 * TASK-0085: every provider of the user's person, retired (deactivated) ones too; read only when the user has no
+	 * active provider, so a deactivated clinician gets the plain "deactivated by an administrator" refusal (and can
+	 * still Return) instead of "a provider record is required". Seam (core lookup with Get Providers lent).
+	 */
+	protected List<Provider> allProvidersOf(User user) {
+		if (user == null || user.getPerson() == null) {
+			return Collections.<Provider> emptyList();
+		}
+		Context.addProxyPrivilege(org.openmrs.util.PrivilegeConstants.GET_PROVIDERS);
+		try {
+			return new ArrayList<Provider>(Context.getProviderService().getProvidersByPerson(user.getPerson(), true));
+		}
+		finally {
+			Context.removeProxyPrivilege(org.openmrs.util.PrivilegeConstants.GET_PROVIDERS);
+		}
+	}
+
+	/** TASK-0085: true when every line of the basket is a DISCONTINUE (a stop never needs ordering privileges). */
+	static boolean onlyStops(Map<String, Object> basket) {
+		if (basket == null || !(basket.get("orders") instanceof List) || ((List<?>) basket.get("orders")).isEmpty()) {
+			return false;
+		}
+		for (Object row : (List<?>) basket.get("orders")) {
+			if (!(row instanceof Map) || !"DISCONTINUE".equalsIgnoreCase(String.valueOf(((Map<?, ?>) row).get("action")))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	boolean mine(Provider p, User me) {
 		return p != null && me != null && samePerson(p.getPerson(), me.getPerson());
 	}
 
-	/** The cosign rule: Cosign Orders + Add Orders on a non-retired user of the provider's person. */
+	/**
+	 * The cosign rule: Cosign Orders + Add Orders on a non-retired user of the provider's person. TASK-0085: and the
+	 * provider can order (not deactivated, not marked not credentialed by an admin), so /cosigners and
+	 * /cosigners/default leave blocked providers out. Licence expiry plays no part.
+	 */
 	boolean eligible(Provider p) {
-		if (p == null || Boolean.TRUE.equals(p.getRetired()) || p.getPerson() == null) {
+		if (p == null || Boolean.TRUE.equals(p.getRetired()) || p.getPerson() == null || !CredentialChecks.canOrder(p)) {
 			return false;
 		}
 		for (User u : dao.getUsersOf(p.getPerson())) {
@@ -255,6 +293,9 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 			throw new APIAuthenticationException("you cannot cosign or return your own order");
 		}
 		List<Provider> mineList = providersOf(me);
+		if (mineList.isEmpty()) {
+			mineList = allProvidersOf(me); // TASK-0085: a deactivated cosigner may still Return; cosign then says why not
+		}
 		if (mineList.isEmpty()) {
 			throw new APIAuthenticationException("a provider record is required to cosign or return orders");
 		}
@@ -298,6 +339,9 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 	 * patient, of the same class (drug / test) and the same orderable (drug, else concept).</li>
 	 * <li>orderType (the phone's "Other" test order): an existing, non-retired order type whose java class is
 	 * org.openmrs.TestOrder.</li>
+	 * <li>DISCONTINUE (TASK-0078): previousOrder = an existing, active order of THIS patient, of the line's class, not
+	 * itself a DISCONTINUE; a careSetting, if given, is the previous order's. Not active (any more) = 400
+	 * {@link BasketJson#CODE_STOP_NOT_ACTIVE}: at cosign the pending order stays pending, so the cosigner can Return it.</li>
 	 * </ul>
 	 */
 	void checkOrdersAgainstDb(Map<String, Object> basket, Patient patient) {
@@ -305,6 +349,11 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 		for (Map<String, Object> o : BasketJson.orders(basket)) {
 			String type = BasketJson.text(o.get("type"));
 			String prevUuid = BasketJson.text(o.get("previousOrder"));
+			if (BasketJson.DISCONTINUE.equals(BasketJson.text(o.get("action")))) {
+				checkStopAgainstDb(o, i, type, prevUuid, patient);
+				i++;
+				continue;
+			}
 			if (prevUuid != null) {
 				Order prev = dao.find(Order.class, prevUuid);
 				if (prev == null) {
@@ -313,7 +362,7 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 				if (!samePerson(prev.getPatient(), patient)) {
 					throw new ValidationException("orders[" + i + "].previousOrder is another patient's order");
 				}
-				if (!prev.isActive(now())) {
+				if (!prev.isActive(now()) || prev.getAction() == Order.Action.DISCONTINUE) {
 					throw new ValidationException("orders[" + i + "].previousOrder is not active any more (stopped, expired "
 					        + "or voided); start a new order instead");
 				}
@@ -334,6 +383,82 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 				}
 			}
 			i++;
+		}
+	}
+
+	/** TASK-0078: the previous order of a DISCONTINUE line (see {@link #checkOrdersAgainstDb}). */
+	void checkStopAgainstDb(Map<String, Object> o, int i, String type, String prevUuid, Patient patient) {
+		Order prev = prevUuid == null ? null : dao.find(Order.class, prevUuid);
+		if (prev == null) {
+			throw BasketJson.failure(BasketJson.CODE_INVALID, "orders[" + i + "].previousOrder " + prevUuid
+			        + " is not a known order");
+		}
+		if (!samePerson(prev.getPatient(), patient)) {
+			throw BasketJson.failure(BasketJson.CODE_INVALID, "orders[" + i + "].previousOrder is another patient's order");
+		}
+		boolean drug = "drugorder".equals(type);
+		if (drug != (prev instanceof DrugOrder) || (!drug && !(prev instanceof TestOrder))) {
+			throw BasketJson.failure(BasketJson.CODE_INVALID, "orders[" + i + "].previousOrder is a different kind of order");
+		}
+		if (!prev.isActive(now()) || prev.getAction() == Order.Action.DISCONTINUE) {
+			throw BasketJson.failure(BasketJson.CODE_STOP_NOT_ACTIVE, describeOrder(prev)
+			        + " is not active any more (stopped, expired or voided), so there is nothing to stop");
+		}
+		String cs = BasketJson.text(o.get("careSetting"));
+		if (cs != null && (prev.getCareSetting() == null || !cs.equals(prev.getCareSetting().getUuid()))) {
+			throw BasketJson.failure(BasketJson.CODE_INVALID, "orders[" + i + "].careSetting is not the care setting of the"
+			        + " order to stop");
+		}
+	}
+
+	/**
+	 * TASK-0078: one pending stop per order. Another PENDING pending order of this patient that already asks to stop
+	 * the same order = 400 {@link BasketJson#CODE_DUPLICATE_STOP} (no double stop at cosign).
+	 */
+	// SEC[P4|INPUT|SEC-1800]: the one-pending-stop check reads the patient's PENDING rows and parses their basket JSON; two stop requests submitted at the same instant can both pass it (no row lock / unique key on the stopped order). Harmless for the chart (the second cosign is refused because the order is already stopped) but it leaves a second request in the cosigner's inbox; add a lock or an indexed stop column if it shows up (owner: schema)
+	void checkNoPendingStop(Map<String, Object> basket, Patient patient) {
+		List<String> stops = BasketJson.stoppedOrders(basket);
+		if (stops.isEmpty()) {
+			return;
+		}
+		for (PendingOrder other : dao.list(Party.PATIENT, patient, Collections.singletonList(PendingOrder.PENDING), 0, 0)) {
+			List<String> theirs = BasketJson.stoppedOrders(BasketJson.parse(other.getBasketJson()));
+			for (String prev : stops) {
+				if (theirs.contains(prev)) {
+					Order o = dao.find(Order.class, prev);
+					throw BasketJson.failure(BasketJson.CODE_DUPLICATE_STOP, "A stop request for "
+					        + (o == null ? "this order" : describeOrder(o)) + " is already waiting for cosign");
+				}
+			}
+		}
+	}
+
+	/**
+	 * TASK-0078: a DISCONTINUE line of the cosign payload gets what core needs to stop the previous order, copied from
+	 * that order (never from the client): concept, drug (drug orders), care setting, order type (test orders: the
+	 * "Other" order's own type). Core then sets the previous order's date stopped when it saves the encounter.
+	 */
+	void fillStopLines(Map<String, Object> payload) {
+		for (Map<String, Object> o : BasketJson.orders(payload)) {
+			if (!BasketJson.DISCONTINUE.equals(BasketJson.text(o.get("action")))) {
+				continue;
+			}
+			Order prev = dao.find(Order.class, BasketJson.text(o.get("previousOrder")));
+			if (prev == null) {
+				throw BasketJson.failure(BasketJson.CODE_INVALID, "the order to stop was not found");
+			}
+			if (prev.getConcept() != null) {
+				o.put("concept", prev.getConcept().getUuid());
+			}
+			if (prev instanceof DrugOrder && ((DrugOrder) prev).getDrug() != null) {
+				o.put("drug", ((DrugOrder) prev).getDrug().getUuid());
+			}
+			if (prev.getCareSetting() != null) {
+				o.put("careSetting", prev.getCareSetting().getUuid());
+			}
+			if (prev instanceof TestOrder && prev.getOrderType() != null) {
+				o.put("orderType", prev.getOrderType().getUuid());
+			}
 		}
 	}
 
@@ -443,6 +568,10 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 			Map<String, Object> line = new LinkedHashMap<String, Object>();
 			line.put("type", type);
 			line.put("action", BasketJson.text(o.get("action")));
+			if (BasketJson.DISCONTINUE.equals(BasketJson.text(o.get("action")))) {
+				out.add(describeStop(o, line));
+				continue;
+			}
 			List<String> parts = new ArrayList<String>();
 			String name;
 			if ("drugorder".equals(type)) {
@@ -500,6 +629,34 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 			out.add(line);
 		}
 		return out;
+	}
+
+	/**
+	 * TASK-0078: a stop line, from the database: name = the order to stop (drug, else concept), detail = "Reason: ... ·
+	 * stops <the order>", plus {@code previousOrder}, {@code reason} and {@code stops} for the phone ("Stop {name}").
+	 */
+	Map<String, Object> describeStop(Map<String, Object> o, Map<String, Object> line) {
+		String prevUuid = BasketJson.text(o.get("previousOrder"));
+		Order prev = prevUuid == null ? null : dao.find(Order.class, prevUuid);
+		String name = null;
+		if (prev instanceof DrugOrder && ((DrugOrder) prev).getDrug() != null) {
+			name = ((DrugOrder) prev).getDrug().getName();
+		} else if (prev != null) {
+			name = conceptName(prev.getConcept());
+		}
+		String reason = BasketJson.text(o.get("orderReasonNonCoded"));
+		String stops = prev == null ? "an order that was not found" : describeOrder(prev);
+		List<String> parts = new ArrayList<String>();
+		if (reason != null) {
+			parts.add("Reason: " + reason);
+		}
+		parts.add("stops " + stops);
+		line.put("name", name);
+		line.put("detail", join(parts));
+		line.put("previousOrder", prevUuid);
+		line.put("reason", reason);
+		line.put("stops", stops);
+		return line;
 	}
 
 	/** The previous order as one line: "Paracetamol 500 mg tablet (1 Tablet · Oral · Twice daily · 5 Days)". */
@@ -715,6 +872,7 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 		}
 		Map<String, Object> b = BasketJson.validate(basket, pUuid, vUuid);
 		checkOrdersAgainstDb(b, patient);
+		checkNoPendingStop(b, patient);
 		String lUuid = BasketJson.locationOf(b);
 		Location location = lUuid == null ? null : dao.find(Location.class, lUuid);
 		if (lUuid != null && location == null) {
@@ -722,7 +880,20 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 		}
 		List<Provider> mineList = providersOf(me);
 		if (mineList.isEmpty()) {
+			mineList = allProvidersOf(me); // TASK-0085: deactivated = 400 submitterNotPrivileged below, not 403
+		}
+		if (mineList.isEmpty()) {
 			throw new APIAuthenticationException("a provider record is required to send orders for cosign");
+		}
+		// TASK-0085: a blocked submitter (deactivated / not credentialed by an admin) cannot send orders; a basket of
+		// stop requests only is still accepted (stopping never adds risk). Licence / DEA expiry never blocks.
+		Provider submitter = CredentialingServiceImpl.orderingProvider(mineList);
+		if (!CredentialChecks.canOrder(submitter) && !onlyStops(b)) {
+			String state = CredentialChecks.orderingState(submitter);
+			throw OrderingPrivilegeGuard.refuse(OrderingPrivilegeGuard.CODE_SUBMITTER, submitter,
+			    "You can't send orders for cosign: " + OrderingPrivilegeGuard.because(state).replace("this provider record",
+			        "your provider record").replace("marked them", "marked you")
+			            + ". Request stop still works. Nothing was sent.");
 		}
 		String cUuid = trim(cosignerUuid);
 		if (cUuid == null) {
@@ -734,6 +905,12 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 		}
 		if (mine(cosigner, me)) {
 			throw new ValidationException("you cannot be the cosigner of your own order");
+		}
+		if (!CredentialChecks.canOrder(cosigner)) {
+			throw OrderingPrivilegeGuard.refuse(OrderingPrivilegeGuard.CODE_COSIGNER, cosigner,
+			    OrderingPrivilegeGuard.name(cosigner) + " can't cosign orders now: "
+			            + OrderingPrivilegeGuard.because(CredentialChecks.orderingState(cosigner))
+			            + ". Choose another cosigner. Nothing was sent.");
 		}
 		if (!eligible(cosigner)) {
 			throw new ValidationException("the chosen cosigner cannot cosign orders (needs " + PRIV_COSIGN + " and "
@@ -764,7 +941,7 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 		p.setVisit(visit);
 		p.setLocation(location);
 		p.setSubmittedBy(me);
-		p.setSubmitterProvider(mineList.get(0));
+		p.setSubmitterProvider(submitter);
 		p.setCosigner(cosigner);
 		p.setStatus(PendingOrder.PENDING);
 		p.setBasketJson(BasketJson.toJson(b));
@@ -799,16 +976,35 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 		// TASK-0071: a mid-level cosigner signs under their supervising doctor (user property, eligible), recorded as a
 		// third encounter provider; 400 "Choose your supervising doctor first" before anything is built. The encounter
 		// save advice (SupervisorGuard) checks the same rule again on the saved encounter.
+		Map<String, Object> submitted = BasketJson.parse(p.getBasketJson());
+		// TASK-0085: a blocked cosigner (deactivated / not credentialed by an admin) cannot cosign new orders; the
+		// pending order stays pending and Return still works. A stop-only request may still be cosigned.
+		if (!CredentialChecks.canOrder(acting) && !onlyStops(submitted)) {
+			throw OrderingPrivilegeGuard.refuse(OrderingPrivilegeGuard.CODE_COSIGNER, acting,
+			    OrderingPrivilegeGuard.name(acting) + " can't cosign orders now: "
+			            + OrderingPrivilegeGuard.because(CredentialChecks.orderingState(acting))
+			            + ". The order is still waiting for cosign; you can return it.");
+		}
 		SupervisorService sup = supervisors();
 		Provider supervisor = sup.requireSupervisorFor(me);
+		if (supervisor != null && !CredentialChecks.canOrder(supervisor) && !onlyStops(submitted)) {
+			throw OrderingPrivilegeGuard.refuse(OrderingPrivilegeGuard.CODE_SUPERVISOR, supervisor,
+			    "Your supervising doctor " + OrderingPrivilegeGuard.name(supervisor) + " can't sign orders now: "
+			            + OrderingPrivilegeGuard.because(CredentialChecks.orderingState(supervisor))
+			            + ". Choose another supervising doctor; the order is still waiting for cosign.");
+		}
 		String patientUuid = p.getPatient().getUuid();
 		String visitUuid = p.getVisit() == null ? null : p.getVisit().getUuid();
-		Map<String, Object> submitted = BasketJson.parse(p.getBasketJson());
 		Map<String, Object> basket = submitted;
 		Map<String, Object> diff = null;
 		if (editedBasket != null) {
 			Map<String, Object> edited = BasketJson.validate(editedBasket, patientUuid, visitUuid);
 			Map<String, Object> d = BasketJson.diff(submitted, edited);
+			if (!BasketJson.isEmptyDiff(d) && (BasketJson.hasStop(submitted) || BasketJson.hasStop(edited))) {
+				// TASK-0078 (DEFERRED 2026-12-24): stop lines are cosigned as sent or returned, never edited
+				throw BasketJson.failure(BasketJson.CODE_INVALID,
+				    "a stop request cannot be edited; cosign it as sent or return it with a reason");
+			}
 			if (!BasketJson.isEmptyDiff(d)) {
 				basket = edited;
 				diff = d;
@@ -822,6 +1018,7 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 		checkOrdersAgainstDb(basket, p.getPatient());
 		Map<String, Object> payload = BasketJson.forCosign(basket, patientUuid, visitUuid, acting.getUuid(),
 		    p.getSubmitterProvider().getUuid(), submitterRoleUuid(), EncounterRole.UNKNOWN_ENCOUNTER_ROLE_UUID);
+		fillStopLines(payload);
 		if (supervisor != null) {
 			BasketJson.addEncounterProvider(payload, supervisor.getUuid(), sup.getSupervisorEncounterRole().getUuid());
 		}

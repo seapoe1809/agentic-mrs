@@ -2,22 +2,22 @@
 
 > **USE AT YOUR OWN RISK; THE SOFTWARE MAKER MAKES NONE OR ANY IMPLIED WARRANTIES**. Our app lives in
 > [`agentic-mrs/`](agentic-mrs/README.md); the rest of this repository is the unchanged upstream OpenMRS distro.
-> The AI assistant needs [Ollama](https://ollama.com/download) with the MedGemma 2 model (`ollama pull medgemma2`);
-> setup steps are in [`agentic-mrs/README.md`](agentic-mrs/README.md#ai-assistant-ollama--medgemma-2).
+> **AI and privacy:** the shipped settings are for development and send assistant requests to Claude in the cloud when Claude
+> Code is installed. Use synthetic data only. It can run locally on [Ollama](https://ollama.com/download) with MedGemma 2
+> instead; see [Run it](agentic-mrs/README.md#run-it).
 >
-> | Today | Patient summary | Chart assistant | Dark theme |
+> | Today | Patient summary | Queue | Dark theme |
 > |---|---|---|---|
-> | <img src="agentic-mrs/docs/screenshots/light-01-today.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-10-summary.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-11b-chart-assistant.png" width="190"> | <img src="agentic-mrs/docs/screenshots/dark-01-today.png" width="190"> |
-> | **Manage queues** (super_admin) | **Admin note** (clerk) | **Lab bar** (lab_tech) | **Role gate** (clerk) |
-> | <img src="agentic-mrs/docs/screenshots/light-12-manage-queues.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-13-clerk-note.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-14-lab-tech-bar.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-15-role-gate.png" width="190"> |
-> | **Send for cosign** (nurse) | **Awaiting cosign** (doctor) | **Orders to acknowledge** (nurse) | **Supervising doctor** (midlevel) |
-> | <img src="agentic-mrs/docs/screenshots/light-16-send-for-cosign.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-17-awaiting-cosign.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-18-orders-to-acknowledge.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-19-supervisor-pick.png" width="190"> |
-> | Pick the cosigning doctor by typing 2 letters | Cosign, Edit and cosign, or Return | New orders waiting for a nurse's check | Chosen at sign-in, can be skipped |
-> | **Consult** (pharmacist) | **Medicines due** (nurse) | **Give a dose** (nurse) | **Mark done** (nurse) |
-> | <img src="agentic-mrs/docs/screenshots/light-20-consults.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-21-medicines-due.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-22-give-dose.png" width="190"> | <img src="agentic-mrs/docs/screenshots/light-23-mark-done.png" width="190"> |
-> | A consult with the patient banner, Accept or Write answer | Due list with the safety strip on top | Confirm sheet with "Check the label" | "Done by" name and time on nursing orders |
+> | <img src="agentic-mrs/docs/screenshots/site/light-01-today.png" width="190"> | <img src="agentic-mrs/docs/screenshots/chart/light-01-summary.png" width="190"> | <img src="agentic-mrs/docs/screenshots/queue/light-01-queue.png" width="190"> | <img src="agentic-mrs/docs/screenshots/agenticmrs/dark-01-today.png" width="190"> |
+> | **Order templates** | **Awaiting cosign** | **Ordering blocked** | **Signed under my supervision** |
+> | <img src="agentic-mrs/docs/screenshots/clinician/light-01-order-templates-pick.png" width="190"> | <img src="agentic-mrs/docs/screenshots/clinician/light-04-awaiting-cosign.png" width="190"> | <img src="agentic-mrs/docs/screenshots/clinician/light-03-ordering-blocked.png" width="190"> | <img src="agentic-mrs/docs/screenshots/clinician/light-06-supervised-list.png" width="190"> |
+> | **Medicines due (nurse)** | **Give a dose (nurse)** | **Request stop (nurse)** | **Notes** |
+> | <img src="agentic-mrs/docs/screenshots/nursing/light-01-medicines-due.png" width="190"> | <img src="agentic-mrs/docs/screenshots/nursing/light-02-give-dose.png" width="190"> | <img src="agentic-mrs/docs/screenshots/nursing/light-04-request-stop.png" width="190"> | <img src="agentic-mrs/docs/screenshots/documentation/light-01-notes.png" width="190"> |
+> | **Credentialing** | **Add staff member** | **Messages** | **Checkout** |
+> | <img src="agentic-mrs/docs/screenshots/credentialing/light-01-home.png" width="190"> | <img src="agentic-mrs/docs/screenshots/credentialing/light-04-add-staff.png" width="190"> | <img src="agentic-mrs/docs/screenshots/messenger/light-01-messages.png" width="190"> | <img src="agentic-mrs/docs/screenshots/billing/light-01-checkout.png" width="190"> |
 >
-> Phone screens on synthetic (Synthea) patients; the persona rows show what each role sees, including cosign and supervision, consults and medicines. Captured 2026-12-20. More in the [screenshot gallery](agentic-mrs/README.md#screenshots-phone).
+> Phone screens with synthetic patients and staff, captured 2026-12-25. Every module has its own section with screenshots and
+> what's new in the [AgenticMRS README](agentic-mrs/README.md#contents), including [known issues](agentic-mrs/README.md#known-issues).
 
 This project holds the build configuration for the OpenMRS 3.0 reference application, found on
 https://dev3.openmrs.org and https://o3.openmrs.org.

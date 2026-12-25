@@ -7,11 +7,16 @@
  */
 package org.openmrs.module.agenticmrsepisodes.web;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -114,5 +119,88 @@ public class ConfigXmlTest {
 			classes.add(mapped.item(i).getTextContent().trim());
 		}
 		assertTrue(classes.contains("org.openmrs.module.agenticmrsepisodes.OrderCompletionEvent"));
+	}
+
+	@Test
+	public void credentialingDeclared() throws Exception {
+		Document d = config();
+		Set<String> privs = texts(d, "privilege", "name");
+		assertTrue(privs.contains(org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialingService.PRIV_VIEW));
+		assertTrue(privs.contains(org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialingService.PRIV_MANAGE));
+		Set<String> gps = texts(d, "globalProperty", "property");
+		assertTrue(gps.contains(org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialingConfig.GP));
+		assertTrue(gps.contains(org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialingService.GP_STORAGE_DIR));
+		assertTrue("1.8.3", gps.contains(org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialingService.GP_EXPIRY_LAST_RUN));
+		Set<String> classes = new HashSet<String>();
+		NodeList mapped = d.getElementsByTagName("mappedClass");
+		for (int i = 0; i < mapped.getLength(); i++) {
+			classes.add(mapped.item(i).getTextContent().trim());
+		}
+		for (String c : new String[] { "Credential", "CredentialApplication", "CredentialReference", "CredentialDocument" }) {
+			assertTrue(c, classes.contains("org.openmrs.module.agenticmrsepisodes.credentialing." + c));
+		}
+	}
+
+	/** 1.8.2: SEC-1624 / SEC-1786 filters, the two new advices, the history entity, fhir2 aware-of (SEC-1594). */
+	@Test
+	public void sessionRevokeRedactionAndGuardsDeclared() throws Exception {
+		Document d = config();
+		Map<String, String> filters = new HashMap<String, String>();
+		NodeList f = d.getElementsByTagName("filter");
+		for (int i = 0; i < f.getLength(); i++) {
+			Element e = (Element) f.item(i);
+			filters.put(e.getElementsByTagName("filter-name").item(0).getTextContent().trim(),
+			    e.getElementsByTagName("filter-class").item(0).getTextContent().trim());
+		}
+		assertEquals("org.openmrs.module.agenticmrsepisodes.web.filter.SessionRevokeFilter",
+		    filters.get("agenticmrsSessionRevoke"));
+		assertEquals("org.openmrs.module.agenticmrsepisodes.web.filter.UserPropertyRedactionFilter",
+		    filters.get("agenticmrsUserPropertyRedaction"));
+		Map<String, String> mappings = new HashMap<String, String>();
+		NodeList m = d.getElementsByTagName("filter-mapping");
+		for (int i = 0; i < m.getLength(); i++) {
+			Element e = (Element) m.item(i);
+			mappings.put(e.getElementsByTagName("filter-name").item(0).getTextContent().trim(),
+			    e.getElementsByTagName("url-pattern").item(0).getTextContent().trim());
+		}
+		assertEquals("/*", mappings.get("agenticmrsSessionRevoke"));
+		assertEquals("/ws/rest/*", mappings.get("agenticmrsUserPropertyRedaction"));
+		for (String c : filters.values()) {
+			assertNotNull(c, Class.forName(c));
+		}
+		Set<String> advice = new HashSet<String>();
+		NodeList nodes = d.getElementsByTagName("advice");
+		for (int i = 0; i < nodes.getLength(); i++) {
+			Element e = (Element) nodes.item(i);
+			advice.add(e.getElementsByTagName("point").item(0).getTextContent().trim() + " "
+			        + e.getElementsByTagName("class").item(0).getTextContent().trim());
+		}
+		assertTrue(advice.contains("org.openmrs.api.UserService org.openmrs.module.agenticmrsepisodes.api.guard.SecretUserPropertyGuard"));
+		assertTrue("1.8.4 SEC-1624 residue", advice.contains(
+		    "org.openmrs.api.UserService org.openmrs.module.agenticmrsepisodes.api.session.SessionCacheAdvice"));
+		assertTrue(advice.contains("org.openmrs.api.AdministrationService org.openmrs.module.agenticmrsepisodes.api.guard.StorageDirGuard"));
+		// 1.9.1 TASK-0085: the ordering guard on both services, registered before SupervisorGuard (runs first)
+		List<String> order = new ArrayList<String>();
+		for (int i = 0; i < nodes.getLength(); i++) {
+			Element e = (Element) nodes.item(i);
+			order.add(e.getElementsByTagName("point").item(0).getTextContent().trim() + " "
+			        + e.getElementsByTagName("class").item(0).getTextContent().trim());
+		}
+		String og = "org.openmrs.module.agenticmrsepisodes.api.guard.OrderingPrivilegeGuard";
+		String sg = "org.openmrs.module.agenticmrsepisodes.api.guard.SupervisorGuard";
+		for (String point : new String[] { "org.openmrs.api.EncounterService", "org.openmrs.api.OrderService" }) {
+			assertTrue(point, order.contains(point + " " + og));
+			assertTrue(point, order.indexOf(point + " " + og) < order.indexOf(point + " " + sg));
+		}
+		assertNotNull(Class.forName(og));
+		NodeList mapped = d.getElementsByTagName("mappedClass");
+		Set<String> classes = new HashSet<String>();
+		for (int i = 0; i < mapped.getLength(); i++) {
+			classes.add(mapped.item(i).getTextContent().trim());
+		}
+		assertTrue(classes.contains("org.openmrs.module.agenticmrsepisodes.credentialing.CredentialHistory"));
+		NodeList aware = d.getElementsByTagName("aware_of_module");
+		assertEquals(1, aware.getLength());
+		assertEquals("org.openmrs.module.fhir2", aware.item(0).getTextContent().trim());
 	}
 }

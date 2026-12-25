@@ -31,6 +31,18 @@ map $http_x_real_ip $forwarded_ip {
   default $remote_addr;
 }
 
+# AgenticMRS (SEC-1776 / SEC-1599): rate limits for the two staff-document bodies (credentialing /document upload, 11 MB,
+# and /agenticmrs-ai/v1/credential-extract, 10 MB). Two buckets per location: per signed-in session (JSESSIONID; no
+# cookie = per client address) and a per-address ceiling, plus at most 4 bodies in flight per address. Human pace is
+# a few documents a minute; a refusal is 429. Zones are http-level, shared by the port-80 and HTTP/2 servers (ADR 0013).
+map $cookie_JSESSIONID $amrs_doc_session {
+  ""      $binary_remote_addr;
+  default $cookie_JSESSIONID;
+}
+limit_req_zone $amrs_doc_session   zone=amrs_doc_session:1m rate=20r/m;
+limit_req_zone $binary_remote_addr zone=amrs_doc_addr:1m    rate=60r/m;
+limit_conn_zone $binary_remote_addr zone=amrs_doc_conn:1m;
+
 server {
   listen [::]:80;
   listen       80;

@@ -11,17 +11,51 @@ import { useConfig } from '@openmrs/esm-framework';
 import type { AgenticConfig } from '../config-schema';
 import { Button } from '../kit/primitives.component';
 import { MicIcon } from '../shell/icons.component';
-import { useChartingClient } from './charting-client';
+import { asTranscript, type Transcript, useChartingClient } from './charting-client';
 import { toWav16k } from './wav';
 import styles from './notes-ai.scss';
 import { useShowButton } from '../shell/buttons';
 
 /**
  * Dictation (TASK-0023): mic -> MediaRecorder -> 16 kHz WAV -> ai-gateway /v1/transcribe -> LOCAL speech-to-text
- * (MedGemma 2 on this computer). No browser/cloud speech API. The text is inserted into the box for the clinician to
+ * (a dedicated local recogniser on this computer since BUG-0395). No browser/cloud speech API. The text is inserted into the box for the clinician to
  * edit; typing always works. Audio is kept in memory only, never stored on the phone.
+ * BUG-0395 follow-up: a transcript the gateway refused puts nothing in the box ('refused'); one it flagged (`check`) is
+ * inserted with a "check numbers and drug names" hint (`checkReasons`). Nothing is ever sent or saved by itself.
  */
-export type DictationState = 'idle' | 'starting' | 'recording' | 'transcribing' | 'failed' | 'denied' | 'empty' | 'unsupported';
+export type DictationState =
+  | 'idle'
+  | 'starting'
+  | 'recording'
+  | 'transcribing'
+  | 'failed'
+  | 'denied'
+  | 'empty'
+  | 'refused'
+  | 'unsupported';
+
+type TFn = (key: string, fallback: string, opts?: Record<string, unknown>) => string;
+
+/**
+ * The hint shown after a flagged transcript (`check: true`) is put in the box. `action` = what the user taps next
+ * ("Send" in the assistant, "save" in a note). Reasons from the gateway guard: numbers, low_confidence, unverified.
+ */
+export function checkHint(t: TFn, reasons: Array<string>, action: 'send' | 'save'): string {
+  const unclear = reasons.includes('low_confidence');
+  if (reasons.includes('unverified')) {
+    return action === 'send'
+      ? t('voiceCheckUnverified', 'Speech-to-text could not be checked. Read every word, number and drug name, then tap Send.')
+      : t('dictationCheckUnverified', 'Speech-to-text could not be checked. Read every word, number and drug name before you save.');
+  }
+  if (unclear) {
+    return action === 'send'
+      ? t('voiceCheckUnclear', 'Some words were unclear. Check numbers and drug names, then tap Send.')
+      : t('dictationCheckUnclear', 'Some words were unclear. Check numbers and drug names before you save.');
+  }
+  return action === 'send'
+    ? t('voiceCheckNumbers', 'Check numbers and drug names, then tap Send.')
+    : t('dictationCheckNumbers', 'Check numbers and drug names before you save.');
+}
 
 /** Whether this browser can record at all (needs a secure context: https or localhost). */
 export function canRecord(): boolean {
@@ -41,9 +75,11 @@ export function insertAt(value: string, text: string, start?: number | null, end
   return { value: next, caret: (before + pre + text).length };
 }
 
-export function useDictation(onText: (text: string) => void, maxSeconds: number) {
+export function useDictation(onText: (text: string, transcript: Transcript) => void, maxSeconds: number) {
   const client = useChartingClient();
   const [state, setState] = useState<DictationState>(() => (canRecord() ? 'idle' : 'unsupported'));
+  /** Reasons to re-read the last inserted words (null = not flagged, or nothing inserted yet). */
+  const [checkReasons, setCheckReasons] = useState<Array<string> | null>(null);
   const [seconds, setSeconds] = useState(0);
   const rec = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -85,6 +121,7 @@ export function useDictation(onText: (text: string) => void, maxSeconds: number)
       return;
     }
     setState('starting');
+    setCheckReasons(null);
     let s: MediaStream;
     try {
       s = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -104,12 +141,17 @@ export function useDictation(onText: (text: string) => void, maxSeconds: number)
       abort.current = ctl;
       try {
         const wav = await toWav16k(new Blob(chunks, { type: r.mimeType || chunks[0]?.type || 'audio/webm' }));
-        const text = await client.transcribe(wav, ctl.signal);
+        const result = asTranscript(await client.transcribe(wav, ctl.signal));
         if (ctl.signal.aborted) {
           return;
         }
-        if (text) {
-          onTextRef.current(text);
+        if (result.refused) {
+          // BUG-0395: the gateway did not trust the words; never put any of them in the box
+          setState('refused');
+        } else if (result.text) {
+          // SEC[P3|AI-OUTPUT|SEC-1897]: a transcript flagged check (numbers, low confidence, unverified engine) is still put in the box with only a hint; nothing forces a re-read or an edit before Send / Save note, and the flag is not kept with the saved note (provenance, SEC-0132)
+          onTextRef.current(result.text, result);
+          setCheckReasons(result.check ? result.checkReasons : null);
           setState('idle');
         } else {
           setState('empty');
@@ -133,7 +175,7 @@ export function useDictation(onText: (text: string) => void, maxSeconds: number)
     }, 250);
   }, [cleanup, client, maxSeconds, stop]);
 
-  return { state, seconds, start, stop };
+  return { state, seconds, start, stop, checkReasons };
 }
 
 const mmss = (n: number) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
@@ -142,7 +184,7 @@ const mmss = (n: number) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, 
 export function DictateButton({ label, onText, disabled }: { label: string; onText: (text: string) => void; disabled?: boolean }) {
   const { t } = useTranslation();
   const config = useConfig<AgenticConfig>();
-  const { state, seconds, start, stop } = useDictation(onText, config.notesAi?.maxDictationSeconds ?? 110);
+  const { state, seconds, start, stop, checkReasons } = useDictation(onText, config.notesAi?.maxDictationSeconds ?? 110);
   const show = useShowButton();
   if (state === 'unsupported' || !show('note.dictate')) {
     return null;
@@ -151,7 +193,9 @@ export function DictateButton({ label, onText, disabled }: { label: string; onTe
     failed: t('dictationFailed', "Dictation didn't work this time. Try again, or type."),
     denied: t('dictationDenied', 'Microphone is blocked. Allow it in the browser settings, or type.'),
     empty: t('dictationEmpty', "Didn't catch any words. Try again closer to the phone."),
+    refused: t('dictationRefused', "The words weren't clear enough to use. Nothing was added. Try again, or type."),
   };
+  const idleLine = state === 'idle' && checkReasons ? checkHint(t as TFn, checkReasons, 'save') : '';
   return (
     <span className={styles.dictate}>
       {state === 'recording' ? (
@@ -173,7 +217,7 @@ export function DictateButton({ label, onText, disabled }: { label: string; onTe
         </Button>
       )}
       <span role="status" aria-live="polite" className={styles.dictateStatus}>
-        {state === 'recording' ? t('recordingHint', 'Recording. Speak, then tap Stop.') : status[state] ?? ''}
+        {state === 'recording' ? t('recordingHint', 'Recording. Speak, then tap Stop.') : status[state] ?? idleLine}
       </span>
     </span>
   );

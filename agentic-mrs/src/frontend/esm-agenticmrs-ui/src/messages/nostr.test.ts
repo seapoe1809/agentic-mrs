@@ -7,6 +7,7 @@
  */
 import {
   chartLink,
+  encodeNsec,
   groupThreads,
   identityFromNsec,
   mailtoHref,
@@ -49,13 +50,15 @@ describe('Nostr DM crypto (NIP-17, TASK-0021)', () => {
   });
 
   it('keys: nsec -> identity, npub/hex -> pubkey, garbage -> null', () => {
-    const again = identityFromNsec(alice.nsec);
+    const again = identityFromNsec(encodeNsec(alice));
     expect(again?.pubkey).toBe(alice.pubkey);
     expect(identityFromNsec('nsec1garbage')).toBeNull();
     expect(identityFromNsec(undefined)).toBeNull();
     expect(pubkeyFromNpub(alice.npub)).toBe(alice.pubkey);
     expect(pubkeyFromNpub(alice.pubkey)).toBe(alice.pubkey);
-    expect(pubkeyFromNpub(alice.nsec)).toBeNull();
+    expect(pubkeyFromNpub(encodeNsec(alice))).toBeNull();
+    // SEC-1786: the identity holds the secret once, as bytes; no nsec1 text copy to leak into state / logs
+    expect(Object.values(alice).some((v) => typeof v === 'string' && v.startsWith('nsec1'))).toBe(false);
     expect(pubkeyFromNpub('npub1xyz')).toBeNull();
   });
 

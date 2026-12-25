@@ -497,7 +497,7 @@ describe('#11 prescription essentials', () => {
         { allergies: [], diagnoses: ['Angina'] },
       ),
     ).toBe(
-      'Referral letter\nTo: Cardiology\nUrgency: Urgent\nReason for referral: Chest pain\nDiagnoses: Angina\nAllergies: none recorded',
+      'Referral letter\nTo: Cardiology\nUrgency: Urgent\nReason for referral: Chest pain\nDiagnoses: Angina\nAllergies: not recorded or not confirmed. Ask the patient.',
     );
   });
 });

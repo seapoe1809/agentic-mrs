@@ -8,11 +8,13 @@
 import { saveOnce } from '../utils/client-uuid';
 import { ownedBy, verifyEncounter } from './verify.resource';
 import { useMemo } from 'react';
-import { restBaseUrl } from '@openmrs/esm-framework';
+import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
+import type { AgenticConfig } from '../config-schema';
 import { openmrsFetch } from '../utils/server-text';
 import { httpStatus, serverMessage } from '../utils/errors';
 import { PAGE_SIZE } from './paging';
 import { useTrackedSWR } from './use-tracked-swr';
+import { type RawEncounterProvider, onePersonInRole } from './encounter-people';
 
 // Wards and beds (TASK-0026 P8; desktop @openmrs/esm-ward-app 12.1 + bedmanagement 7.2 + emrapi 3.5). Existing REST
 // only, the calls desktop makes (read from the served bundle, checked live 2026-12-06):
@@ -202,14 +204,15 @@ interface RestRequest {
     uuid?: string;
     encounterDatetime?: string;
     location?: { display?: string } | null;
-    encounterProviders?: Array<{ provider?: { display?: string } }>;
+    encounterProviders?: Array<RawEncounterProvider>;
   } | null;
 }
 
 export const REQUEST_REP =
-  'custom:(dispositionType,disposition:(display),dispositionLocation:(uuid,display),patient:(uuid,display),visit:(uuid),dispositionEncounter:(uuid,encounterDatetime,location:(display),encounterProviders:(provider:(display))))';
+  'custom:(dispositionType,disposition:(display),dispositionLocation:(uuid,display),patient:(uuid,display),visit:(uuid),dispositionEncounter:(uuid,encounterDatetime,location:(display),encounterProviders:(voided,encounterRole:(uuid),provider:(uuid,display))))';
 
-export function mapRequests(raw: { results?: Array<RestRequest> } | undefined): Array<WardRequest> {
+/** `requesterRoles`: encounter roles that mean "asked for it" (BUG-0400: by role; none or several = no name). */
+export function mapRequests(raw: { results?: Array<RestRequest> } | undefined, requesterRoles: Array<string | undefined>): Array<WardRequest> {
   return (raw?.results ?? [])
     .filter((r) => r.patient?.uuid)
     .map((r) => {
@@ -227,17 +230,21 @@ export function mapRequests(raw: { results?: Array<RestRequest> } | undefined): 
         toName: r.dispositionLocation?.display,
         fromName: e?.location?.display,
         requested: e?.encounterDatetime,
-        requestedBy: e?.encounterProviders?.[0]?.provider?.display?.replace(/^.*? - /, ''),
+        requestedBy: onePersonInRole(e?.encounterProviders, requesterRoles)?.name,
       };
     })
     .sort((a, b) => (a.requested ?? '').localeCompare(b.requested ?? '')); // first come, first served
 }
 
-/** Admission and transfer requests waiting for any ward (one call; filtered per ward on screen). */
-export function useWardRequests() {
+/**
+ * Admission and transfer requests waiting for any ward (one call; filtered per ward on screen). `adtRole` = the role the
+ * phone's own requests are saved with (emrapi clinicianEncounterRole); a desktop request sits on a note (Clinician).
+ */
+export function useWardRequests(adtRole?: string) {
+  const config = useConfig<AgenticConfig>();
   return useTrackedSWR<{ results?: Array<RestRequest> }, Array<WardRequest>>(
     `${restBaseUrl}/emrapi/inpatient/request?dispositionType=ADMIT,TRANSFER&v=${REQUEST_REP}`,
-    mapRequests,
+    (raw) => mapRequests(raw, [adtRole, config?.visitNote?.encounterRoleUuid]),
   );
 }
 

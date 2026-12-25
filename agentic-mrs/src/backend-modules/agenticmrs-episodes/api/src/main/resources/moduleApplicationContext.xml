@@ -144,6 +144,11 @@
     <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
   </bean>
 
+  <!-- SEC-1531: refuses dose record writes that did not pass MarGuard (fhir2, nested references in stock REST bodies).
+       Core's HibernateSessionFactoryBean adds every org.hibernate.Interceptor bean to its interceptor chain; this bean must
+       not depend on the session factory. -->
+  <bean id="agenticmrsepisodes.MarFlushGuard" class="org.openmrs.module.agenticmrsepisodes.api.guard.MarFlushGuard"/>
+
   <!-- TASK-0073 / BUG-0330: Mark done / Undo on non-drug orders with an append-only audit -->
   <bean id="agenticmrsepisodes.OrderCompletionDao" class="org.openmrs.module.agenticmrsepisodes.api.db.OrderCompletionDao">
     <property name="sessionFactory" ref="dbSessionFactory"/>
@@ -155,6 +160,67 @@
     <property name="target">
       <bean class="org.openmrs.module.agenticmrsepisodes.api.impl.OrderCompletionServiceImpl">
         <property name="dao" ref="agenticmrsepisodes.OrderCompletionDao"/>
+      </bean>
+    </property>
+    <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
+    <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
+  </bean>
+
+  <!-- TASK-0077: staff credentialing (ADR 0019), admin only (AgenticMRS: View / Manage Credentials) -->
+  <bean id="agenticmrsepisodes.CredentialingDao" class="org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialingDao">
+    <property name="sessionFactory" ref="dbSessionFactory"/>
+  </bean>
+
+  <bean id="agenticmrsepisodes.CredentialingService"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+    <property name="target">
+      <bean class="org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialingServiceImpl">
+        <property name="dao" ref="agenticmrsepisodes.CredentialingDao"/>
+        <!-- 1.9.4 TASK-0088: the add-staff writes run in one transaction in a core daemon thread -->
+        <property name="transactionManager"><ref bean="transactionManager"/></property>
+      </bean>
+    </property>
+    <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
+    <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
+  </bean>
+
+  <!-- 1.8.3: the daily credential expiry job, scheduled by the module (core 2.9's JobRunr cannot run the legacy task:
+       no Hibernate session on its worker). Started / stopped by EpisodesActivator with the module's daemon token. -->
+  <bean id="agenticmrsepisodes.CredentialExpiryRunner"
+        class="org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialExpiryRunner" destroy-method="stop">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+  </bean>
+
+  <!-- 1.8.2 SEC-1624: session revoke (retired / role change / auth epoch); used by the omod SessionRevokeFilter and
+       the SEC-1786 SecretUserPropertyGuard advice. Plain JDBC reads of users / user_role / user_property. -->
+  <bean id="agenticmrsepisodes.AccountSessionDao" class="org.openmrs.module.agenticmrsepisodes.api.session.AccountSessionDao">
+    <property name="sessionFactory" ref="dbSessionFactory"/>
+  </bean>
+
+  <bean id="agenticmrsepisodes.AccountSessionService"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+    <property name="target">
+      <bean class="org.openmrs.module.agenticmrsepisodes.api.session.AccountSessionServiceImpl">
+        <property name="dao" ref="agenticmrsepisodes.AccountSessionDao"/>
+      </bean>
+    </property>
+    <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
+    <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
+  </bean>
+
+  <!-- 1.8.3 SEC-1790 / SEC-1798: per-user secrets (Nostr secret key) in agenticmrs_user_secret, not user_property -->
+  <bean id="agenticmrsepisodes.UserSecretDao" class="org.openmrs.module.agenticmrsepisodes.api.secret.UserSecretDao">
+    <property name="sessionFactory" ref="dbSessionFactory"/>
+  </bean>
+
+  <bean id="agenticmrsepisodes.UserSecretService"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+    <property name="target">
+      <bean class="org.openmrs.module.agenticmrsepisodes.api.secret.UserSecretServiceImpl">
+        <property name="dao" ref="agenticmrsepisodes.UserSecretDao"/>
       </bean>
     </property>
     <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
@@ -245,6 +311,30 @@
       <list>
         <value>org.openmrs.module.agenticmrsepisodes.api.OrderCompletionService</value>
         <ref bean="agenticmrsepisodes.OrderCompletionService"/>
+      </list>
+    </property>
+  </bean>
+  <bean parent="serviceContext">
+    <property name="moduleService">
+      <list>
+        <value>org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialingService</value>
+        <ref bean="agenticmrsepisodes.CredentialingService"/>
+      </list>
+    </property>
+  </bean>
+  <bean parent="serviceContext">
+    <property name="moduleService">
+      <list>
+        <value>org.openmrs.module.agenticmrsepisodes.api.session.AccountSessionService</value>
+        <ref bean="agenticmrsepisodes.AccountSessionService"/>
+      </list>
+    </property>
+  </bean>
+  <bean parent="serviceContext">
+    <property name="moduleService">
+      <list>
+        <value>org.openmrs.module.agenticmrsepisodes.api.secret.UserSecretService</value>
+        <ref bean="agenticmrsepisodes.UserSecretService"/>
       </list>
     </property>
   </bean>

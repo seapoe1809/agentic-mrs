@@ -206,6 +206,9 @@ export const BUTTON_PRIVILEGES: Partial<Record<ButtonId, ReadonlyArray<ReadonlyA
   'order.acknowledge': [['Get Orders', 'AgenticMRS: Acknowledge Orders']],
   // TASK-0070: Send for cosign (a cosign persona's New order also needs only this, shell/buttons.ts)
   'order.submitForCosign': [COSIGN_SUBMIT],
+  // TASK-0079: Request stop = a DISCONTINUE line in the same pending order (write-path-privileges.json order.requestStop,
+  // cycle 8 setup); useShowButton checks this entry plus the Send for cosign module probe
+  'order.requestStop': [COSIGN_SUBMIT],
   'order.cosign': [COSIGN_DECIDE],
   // TASK-0070: the pending-order lists (GET ?cosigner=me / ?submitter=me): Get Orders + Submit or Cosign
   'nav.cosignInbox': [['Get Orders', 'AgenticMRS: Cosign Orders'], ['Get Orders', 'AgenticMRS: Submit Orders For Cosign']],
@@ -259,8 +262,10 @@ export function personAddAllowed(user: SessionUserLike | undefined | null): bool
  * - TASK-0072 consults.read (Consults for me, My consult requests, the chart's Consults): Request or Respond To Consults.
  * - TASK-0074 mar.read (chart Medicines › Due, dose history): GET /agenticmrs/mar?patient= needs Get Orders + Get
  *   Observations; mar.ward (ward Medicines chip, Tasks "Medicines due") adds Get Patients (MarController).
+ * - TASK-0083 supervisor.signed (More › Signed under my supervision): GET /agenticmrs/supervisor/signed needs Get
+ *   Encounters (SupervisorServiceImpl.getSignedUnderMySupervision).
  */
-export type ReadId = 'instructions.open' | 'bills.pending' | 'results.critical' | 'consults.read' | 'mar.read' | 'mar.ward';
+export type ReadId = 'instructions.open' | 'bills.pending' | 'results.critical' | 'consults.read' | 'mar.read' | 'mar.ward' | 'supervisor.signed';
 export const READ_PRIVILEGES: Record<ReadId, ReadonlyArray<ReadonlyArray<string>>> = {
   'instructions.open': [['Get Orders', 'Get Care Settings']],
   'bills.pending': [['View Cashier Bills']],
@@ -269,6 +274,7 @@ export const READ_PRIVILEGES: Record<ReadId, ReadonlyArray<ReadonlyArray<string>
   'consults.read': [['AgenticMRS: Request Consults'], ['AgenticMRS: Respond To Consults']],
   'mar.read': [['Get Orders', 'Get Observations']],
   'mar.ward': [['Get Orders', 'Get Observations', 'Get Patients']],
+  'supervisor.signed': [['Get Encounters']],
 };
 
 /** May this session make the read? Unknown privileges (signed out, no list, the jest mock) = yes: never hide on missing data. */

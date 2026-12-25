@@ -59,6 +59,9 @@ export interface SafetyStripProps {
    * list is never shown as "No known allergies" or "Allergies not recorded" before the status is known.
    */
   allergyStatusLoading?: boolean;
+  /** BUG-0351: the status read failed: an empty list then reads "couldn't be checked", never "not recorded" or "none". */
+  allergyStatusFailed?: boolean;
+  onRetryAllergyStatus?: () => void;
   /** Opens the in-app Add allergy sheet (TASK-0022). Absent = "Record" goes to the full chart. */
   onAddAllergy?: () => void;
   /**
@@ -135,6 +138,8 @@ export default function SafetyStrip(props: SafetyStripProps) {
     newPatient,
     allergyStatus,
     allergyStatusLoading,
+    allergyStatusFailed,
+    onRetryAllergyStatus,
     onAddAllergy,
   } = props;
   // TASK-0049 (cold path): allergies (with their status) and critical results paint as soon as they answer; patient
@@ -284,6 +289,18 @@ export default function SafetyStrip(props: SafetyStripProps) {
               onAddAllergy ? (
                 <Button variant="secondary" size="sm" onClick={onAddAllergy}>
                   {t('addAllergy', 'Add allergy')}
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : list.length === 0 && (allergyStatus === 'list' || (allergyStatus === undefined && allergyStatusFailed)) ? (
+          <SafetyRow
+            level="warning"
+            title={<h3 className={styles.subheading}>{t('allergiesUnconfirmed', "Allergies couldn't be checked. Ask the patient.")}</h3>}
+            action={
+              onRetryAllergyStatus ? (
+                <Button variant="moss" size="sm" onClick={onRetryAllergyStatus}>
+                  {t('tryAgain', 'Try again')}
                 </Button>
               ) : undefined
             }

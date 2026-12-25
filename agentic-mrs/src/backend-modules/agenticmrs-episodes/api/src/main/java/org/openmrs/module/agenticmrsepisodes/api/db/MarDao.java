@@ -18,6 +18,7 @@ import org.hibernate.SessionFactory;
 import org.hibernate.SQLQuery;
 import org.hibernate.StatelessSession;
 import org.hibernate.Transaction;
+import org.hibernate.proxy.HibernateProxy;
 import org.hibernate.query.NativeQuery;
 import org.hibernate.type.StandardBasicTypes;
 import org.openmrs.DrugOrder;
@@ -52,13 +53,13 @@ public class MarDao {
 	 * One row per (dose group, wanted member): group id, order id, encounter uuid, actual time, member, values. SEC-1551:
 	 * a record counts only inside a non-voided encounter of the Medication administration type ({@code :et}) of the
 	 * order's patient ({@code :pid} = encounter patient = group person = member person); an obs of the group concept
-	 * pinned to the order from any other encounter or person is not a record.
+	 * pinned to the order from any other encounter or person is not a record, nor is a member in another encounter.
 	 */
 	static final String RECORDS_SQL = "select g.obs_id as gid, g.order_id as oid, e.uuid as euuid, g.obs_datetime as actual,"
 	        + " g.creator as creator, m.concept_id as qid, m.value_coded as coded, m.value_datetime as dt"
 	        + " from obs g join encounter e on e.encounter_id = g.encounter_id"
 	        + " left join obs m on m.obs_group_id = g.obs_id and m.voided = 0 and m.concept_id in (:qs)"
-	        + " and m.person_id = g.person_id"
+	        + " and m.person_id = g.person_id and m.encounter_id = g.encounter_id"
 	        + " where g.order_id in (:os) and g.concept_id = :gc and g.voided = 0 and e.voided = 0"
 	        + " and e.encounter_type = :et and e.patient_id = :pid and g.person_id = :pid"
 	        + " order by g.obs_datetime, g.obs_id";
@@ -70,6 +71,12 @@ public class MarDao {
 	static final String ACTIVE_DRUG_ORDERS_HQL = "from DrugOrder o where o.patient = :p and o.voided = false"
 	        + " and o.action <> :dc and o.dateActivated <= :now and (o.dateStopped is null or o.dateStopped > :now)"
 	        + " and (o.autoExpireDate is null or o.autoExpireDate > :now) order by o.dateActivated, o.orderId";
+
+	static final String RECENT_DRUG_ORDERS_HQL = "from DrugOrder o where o.patient = :p and o.voided = false"
+	        + " and o.action <> :dc and o.dateActivated <= :now and (o.dateStopped is null or o.dateStopped > :since)"
+	        + " and (o.autoExpireDate is null or o.autoExpireDate > :since) order by o.dateActivated, o.orderId";
+
+	static final String DRUG_ORDER_BY_ID_HQL = "from DrugOrder o where o.orderId = :id";
 
 	static final String LATEST_OBS_HQL = "from Obs o where o.person = :p and o.concept.uuid = :c and o.voided = false"
 	        + " and o.obsDatetime <= :d order by o.obsDatetime desc, o.obsId desc";
@@ -176,6 +183,43 @@ public class MarDao {
 	public List<DrugOrder> getActiveDrugOrders(Patient patient, Date now) {
 		return sessionFactory.getCurrentSession().createQuery(ACTIVE_DRUG_ORDERS_HQL).setHibernateFlushMode(FlushMode.MANUAL)
 		        .setParameter("p", patient).setParameter("dc", Order.Action.DISCONTINUE).setParameter("now", now).list();
+	}
+
+	/**
+	 * BUG-0352: drug orders of the patient (not voided, not a DISCONTINUE action, started by {@code now}) that are
+	 * active now OR stopped / expired after {@code since}: the due list and the same-drug warning also see an order
+	 * that was stopped or revised a short time ago. Read only, FlushMode MANUAL (never flushes the caller's session).
+	 */
+	@SuppressWarnings("unchecked")
+	public List<DrugOrder> getDrugOrdersSince(Patient patient, Date since, Date now) {
+		return sessionFactory.getCurrentSession().createQuery(RECENT_DRUG_ORDERS_HQL).setHibernateFlushMode(FlushMode.MANUAL)
+		        .setParameter("p", patient).setParameter("dc", Order.Action.DISCONTINUE).setParameter("now", now)
+		        .setParameter("since", since).list();
+	}
+
+	/**
+	 * BUG-0352: the order this one revised or renewed ({@code Order.previousOrder}) when it is a drug order, else null.
+	 * Read by id with a fresh query (a lazy association may hold an {@code Order} proxy that is not a DrugOrder),
+	 * FlushMode MANUAL; never locks, never flushes.
+	 */
+	public DrugOrder previousDrugOrder(Order child) {
+		Order p = child == null ? null : child.getPreviousOrder();
+		if (p == null || p.getOrderId() == null) {
+			return null;
+		}
+		// BUG-0365: an earlier order already loaded in this session is used as is (no query). Only a real DrugOrder, or
+		// an initialised proxy of one, qualifies; anything else is read by id below, as before.
+		Object loaded = p;
+		if (p instanceof HibernateProxy) {
+			org.hibernate.proxy.LazyInitializer li = ((HibernateProxy) p).getHibernateLazyInitializer();
+			loaded = li.isUninitialized() ? null : li.getImplementation();
+		}
+		if (loaded instanceof DrugOrder) {
+			return (DrugOrder) loaded;
+		}
+		Object o = sessionFactory.getCurrentSession().createQuery(DRUG_ORDER_BY_ID_HQL)
+		        .setHibernateFlushMode(FlushMode.MANUAL).setParameter("id", p.getOrderId()).uniqueResult();
+		return o instanceof DrugOrder ? (DrugOrder) o : null;
 	}
 
 	/** The newest non-voided obs of a concept for the person at or before {@code at} (e.g. weight), or null. */

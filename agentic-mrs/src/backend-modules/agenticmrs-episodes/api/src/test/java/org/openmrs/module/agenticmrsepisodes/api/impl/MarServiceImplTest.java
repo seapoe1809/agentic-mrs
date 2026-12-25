@@ -199,6 +199,41 @@ public class MarServiceImplTest {
 		expect(MarService.CODE_ORDER_NOT_ACTIVE, () -> f.svc.checkSave(early));
 	}
 
+	/**
+	 * TASK-0078: a nurse's Request stop, cosigned by the doctor at 12:00, is a core DISCONTINUE order (the cosigning
+	 * doctor as orderer, previousOrder = bd), and core sets bd's date stopped, exactly as a direct Stop does. The dose
+	 * guard reads only that field (the DISCONTINUE row is not returned by the active-order query), so the 20:00 slot
+	 * is no longer due and a dose for it is refused.
+	 */
+	@Test
+	public void task0078_slots_after_a_cosigned_stop_are_no_longer_due() {
+		MarDue.PatientList before = f.svc.getDueForPatient(f.patient, d("2026-12-19T00:00"), d("2026-12-20T00:00"));
+		boolean due20 = false;
+		for (MarDue.Item i : before.items) {
+			for (MarSchedule.Slot s : i.slots) {
+				due20 |= i.order == bd && s.scheduled.equals(d("2026-12-19T20:00"));
+			}
+		}
+		assertTrue("20:00 is due before the stop", due20);
+		DrugOrder stop = new DrugOrder(900); // what the cosign creates (never in the active-order list)
+		stop.setAction(Order.Action.DISCONTINUE);
+		stop.setPreviousOrder(bd);
+		stop.setPatient(f.patient);
+		stop.setDateActivated(d("2026-12-19T12:00"));
+		stop.setOrderReasonNonCoded("Patient refused");
+		bd.setDateStopped(d("2026-12-19T12:00")); // core's discontinue of the previous order
+		MarDue.PatientList after = f.svc.getDueForPatient(f.patient, d("2026-12-19T00:00"), d("2026-12-20T00:00"));
+		for (MarDue.Item i : after.items) {
+			for (MarSchedule.Slot s : i.slots) {
+				assertFalse("no slot after the cosigned stop: " + s.scheduled, i.order == bd
+				        && !s.scheduled.before(d("2026-12-19T12:00")));
+			}
+		}
+		f.now = d("2026-12-19T20:05");
+		expect(MarService.CODE_ORDER_NOT_ACTIVE,
+		    () -> f.svc.checkSave(f.dose(bd, MarConcepts.GIVEN, "2026-12-19T20:05", "2026-12-19T20:00")));
+	}
+
 	@Test
 	public void visit_is_required() {
 		Encounter e = givenOnTime();

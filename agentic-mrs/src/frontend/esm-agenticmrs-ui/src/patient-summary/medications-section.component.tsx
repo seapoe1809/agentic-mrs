@@ -27,6 +27,11 @@ import { type SaveError, SaveErrorAlert, toSaveError } from './edit-common';
 import editStyles from './summary-edit.scss';
 import type { PagedResult } from '../resources/paging';
 import { phonePatientPath } from '../utils/paths';
+import { type OrderAckFeature, OrderAckLines, useOrderAckFeature } from '../components/order-ack.component';
+import { type RequestStopFeature, useRequestStopFeature } from '../chart/use-stop-order';
+import { RequestStopSheet } from '../chart/request-stop-sheet.component';
+import { useActiveVisit } from '../resources/patient-summary.resource';
+import { useOnline } from '../hooks/useOnline';
 import styles from './summary-sections.scss';
 
 const SHOWN = 3;
@@ -45,6 +50,74 @@ interface Props {
   stopBlocked?: string;
   /** "Add medicine": opens the drug order form (Sign order). Absent = no button. */
   onAdd?: () => void;
+}
+
+interface ViewProps extends Props {
+  /** TASK-0080b: read-only "Acknowledged by …" lines (useOrderAckFeature({ read })). Absent = none. */
+  ack?: OrderAckFeature;
+  /** TASK-0079b: the nurse's Request stop (useRequestStopFeature). Ignored when `onStop` is there (never both). */
+  requestStop?: RequestStopFeature;
+  online?: boolean;
+}
+
+/** What the Request stop sheet needs about one medicine (chart Medicines rows, Summary rows). */
+export interface MedicineToStop {
+  uuid: string;
+  name: string;
+  line?: string;
+}
+
+/**
+ * TASK-0079b: Request stop for medicine lists (Summary, chart Medicines), on the chart Orders contract: the same
+ * RequestStopSheet and the same feature object (switch + COSIGN_ONLY_IDS + Send for cosign + episodes >= 1.9.0, from
+ * useRequestStopFeature; one shared pending-orders read). A stop already asked for (server list, or sent from here) =
+ * the quiet "Stop requested · waiting for …" line and no second request. Medicines are drug orders (orderTypeUuid = the
+ * configured drug order type), so the stop line is a drugorder DISCONTINUE.
+ */
+export function useMedicineStopRequest(feature: RequestStopFeature | undefined, online: boolean) {
+  const { t } = useTranslation();
+  const config = useConfig<AgenticConfig>();
+  const drugType = config?.orders?.drugOrderTypeUuid;
+  const [asking, setAsking] = useState<MedicineToStop | null>(null);
+  const [requested, setRequested] = useState<Record<string, string | undefined>>({});
+  const askedFor = (uuid: string): { cosignerName?: string } | undefined =>
+    feature ? (feature.pending[uuid] ?? (uuid in requested ? { cosignerName: requested[uuid] } : undefined)) : undefined;
+  const text = (s: { cosignerName?: string }) =>
+    s.cosignerName
+      ? t('stopRequestedWaitingFor', 'Stop requested · waiting for {{name}}', { name: s.cosignerName, interpolation: { escapeValue: false } })
+      : t('stopRequestedWaiting', 'Stop requested · waiting for cosign');
+  const lineFor = (uuid: string) => {
+    const s = askedFor(uuid);
+    return s ? (
+      <span className={kitStyles.small} style={{ display: 'block', overflowWrap: 'anywhere' }} data-testid="stop-requested">
+        {text(s)}
+      </span>
+    ) : null;
+  };
+  const sheet = feature ? (
+    <RequestStopSheet
+      open={Boolean(asking)}
+      title={asking?.name}
+      line={asking?.line}
+      online={online}
+      blocked={feature.blocked}
+      path={feature.path}
+      visitUuid={feature.visitUuid}
+      onClose={() => setAsking(null)}
+      onStale={feature.onStale}
+      onSend={async (reason, cosigner) => {
+        const m = asking;
+        if (!m) {
+          return;
+        }
+        await feature.onSend({ uuid: m.uuid, name: m.name, type: 'Drug Order', orderTypeUuid: drugType }, reason, cosigner);
+        setRequested((r) => ({ ...r, [m.uuid]: cosigner.name }));
+      }}
+    />
+  ) : null;
+  /** Request stop may be offered on this (active, not stopped here) row. */
+  const canAsk = (uuid: string) => Boolean(feature) && !askedFor(uuid);
+  return { on: Boolean(feature), askedFor, text, lineFor, canAsk, ask: setAsking, sheet };
 }
 
 /** What the Stop confirm shows: the name and the dosing (a ready `line`, or dose · route · frequency). */
@@ -154,6 +227,7 @@ export function MedicineActionsSheet<T extends { name: string; highAlert?: boole
   onRenew,
   onChange,
   onStop,
+  onRequestStop,
 }: {
   med: T | null;
   line?: string;
@@ -161,6 +235,8 @@ export function MedicineActionsSheet<T extends { name: string; highAlert?: boole
   onRenew?: (m: T) => void;
   onChange?: (m: T) => void;
   onStop?: (m: T) => void;
+  /** TASK-0079b: the nurse's Request stop (never with onStop). */
+  onRequestStop?: (m: T) => void;
 }) {
   const { t } = useTranslation();
   const name = med?.name ?? '';
@@ -189,15 +265,38 @@ export function MedicineActionsSheet<T extends { name: string; highAlert?: boole
               {t('stop', 'Stop')}
             </Button>
           ) : null}
+          {onRequestStop && !onStop ? (
+            <Button variant="ghost" block onClick={() => onRequestStop(med)} aria-haspopup="dialog" aria-label={t('requestStopNamed', 'Request stop for {{name}}', named)}>
+              {t('requestStop', 'Request stop')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </Sheet>
   );
 }
 
+/**
+ * The Summary's Active medicines with the chart features read here (the summary screen passes only its own props):
+ * TASK-0080b ack lines from step 2 (`secondary`) on, TASK-0079b Request stop for a cosign persona (the visit is read
+ * only then; same SWR key as the summary's own visit read).
+ */
+export default function MedicationsSection(props: Props) {
+  const secondary = useSummaryLoadPhase().secondary;
+  const show = useShowButton();
+  const ack = useOrderAckFeature({ read: secondary });
+  const asking = !props.onStop && show('order.requestStop');
+  const visit = useActiveVisit(asking ? props.patientUuid : '');
+  const requestStop = useRequestStopFeature(asking ? props.patientUuid : '', visit.data === undefined ? undefined : (visit.data?.uuid ?? null));
+  const online = useOnline();
+  return <MedicationsSectionView {...props} ack={secondary && ack.read ? ack : undefined} requestStop={asking ? requestStop : undefined} online={online} />;
+}
+
 /** Active medicines: high-alert first, first 3 shown as dense rows, then "View all N medicines". */
-export default function MedicationsSection({ result, patientUuid, chartBasePath, savedAtStamp, onStop, stopBlocked, onAdd }: Props) {
+export function MedicationsSectionView({ result, patientUuid, chartBasePath, savedAtStamp, onStop, stopBlocked, onAdd, ack, requestStop, online = true }: ViewProps) {
   const { t } = useTranslation();
+  // TASK-0079b: never next to a direct Stop (COSIGN_ONLY_IDS already hides it from a direct signer)
+  const ask = useMedicineStopRequest(onStop ? undefined : requestStop, online);
   const [stopping, setStopping] = useState<MedicationItem | null>(null);
   const [acting, setActing] = useState<MedicationItem | null>(null);
   // Stopped here: shown as "Stopped" without a Stop button until the list reloads (no second discontinue, BUG-0001).
@@ -266,13 +365,27 @@ export default function MedicationsSection({ result, patientUuid, chartBasePath,
         <List>
           {data.active.slice(0, expanded ? undefined : SHOWN).map((m) => {
             const stopped = stoppedIds.includes(m.id);
+            const askable = !stopped && ask.canAsk(m.id);
+            const asked = stopped ? null : ask.lineFor(m.id);
+            // TASK-0080b: read-only "Acknowledged by …" under the dosing line (renders nothing when none)
+            const lines = ack ? <OrderAckLines feature={ack} orderUuid={m.id} /> : null;
             return (
               <ListRow
                 key={m.id}
                 title={m.name}
-                subtitle={lineOf(m)}
+                subtitle={
+                  lines || asked ? (
+                    <>
+                      {lineOf(m)}
+                      {lines}
+                      {asked}
+                    </>
+                  ) : (
+                    lineOf(m)
+                  )
+                }
                 end={
-                  (canChange || onStop) && !stopped ? (
+                  (canChange || onStop || askable) && !stopped ? (
                     <Button
                       variant="ghost"
                       iconOnly
@@ -331,7 +444,7 @@ export default function MedicationsSection({ result, patientUuid, chartBasePath,
       }
     >
       {content}
-      {canChange || onStop ? (
+      {canChange || onStop || ask.on ? (
         <MedicineActionsSheet
           med={acting}
           line={acting ? lineOf(acting) : undefined}
@@ -346,8 +459,17 @@ export default function MedicationsSection({ result, patientUuid, chartBasePath,
                 }
               : undefined
           }
+          onRequestStop={
+            acting && ask.canAsk(acting.id)
+              ? (m) => {
+                  setActing(null);
+                  ask.ask({ uuid: m.id, name: m.name, line: lineOf(m) });
+                }
+              : undefined
+          }
         />
       ) : null}
+      {ask.sheet}
       {onStop ? (
         <StopMedicineSheet
           med={stopping}

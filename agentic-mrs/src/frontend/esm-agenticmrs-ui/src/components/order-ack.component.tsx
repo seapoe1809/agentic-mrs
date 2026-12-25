@@ -10,6 +10,7 @@ import { useConfig } from '@openmrs/esm-framework';
 import { useTranslation } from '../utils/i18n';
 import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
+import { userHasPrivileges } from '../assistant/privileges';
 import { Alert, AlertBadge } from './alert.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { showToast } from '../kit/overlays.component';
@@ -44,18 +45,33 @@ export interface OrderAckFeature {
   types: AckOrderTypes;
   /** Signed-in user uuid (is this acknowledgement mine?). */
   me?: string;
+  /**
+   * TASK-0080: read "Acknowledged by …" lines on rows outside the user's scopes (doctor, mid-level: no scope at all).
+   * Asked for only by the chart Orders screen; Get Orders + the module answering. Absent = same as `on`.
+   */
+  read?: boolean;
 }
 
-/** The order acknowledgement feature for the signed-in user (one probe request per session, none for a doctor). */
-export function useOrderAckFeature(): OrderAckFeature {
+/** TASK-0080: who may read one order's acknowledgements (GET ?order= needs Get Orders; every persona holds it). */
+const ACK_READ_PRIVILEGES = ['Get Orders'];
+
+/**
+ * The order acknowledgement feature for the signed-in user (one probe request per session). Without `read` a doctor's
+ * phone asks nothing (Tasks, Laboratory, Dispensing); with `read` (chart Orders, TASK-0080) the same shared probe is sent
+ * for any user holding Get Orders, so the ordering clinician can see who acknowledged their orders.
+ */
+export function useOrderAckFeature(opts?: { read?: boolean }): OrderAckFeature {
   const config = useConfig<AgenticConfig>();
   const session = useSession();
   const show = useShowButton();
   const policy = usePersonaPolicy();
   const keys = policy.acknowledgeScopeKeys;
   const allowed = show('order.acknowledge') && keys.length > 0;
+  const user = session?.user as Parameters<typeof userHasPrivileges>[0];
+  // unknown privileges (no list in the session) = yes, as buttonAllowed: the server decides (403 = hidden, no message)
+  const readAllowed = Boolean(opts?.read) && (!Array.isArray(user?.privileges) || userHasPrivileges(user, ACK_READ_PRIVILEGES));
   const path = config?.criticalAck?.path;
-  const availability = useOrderAckAvailability(path, allowed, session?.user?.uuid);
+  const availability = useOrderAckAvailability(path, allowed || readAllowed, session?.user?.uuid);
   const types = useMemo<AckOrderTypes>(
     () => ({
       drugOrderTypeUuid: config?.orders?.drugOrderTypeUuid,
@@ -66,6 +82,7 @@ export function useOrderAckFeature(): OrderAckFeature {
   );
   return {
     on: allowed && availability === 'available',
+    read: (allowed || readAllowed) && availability === 'available',
     availability,
     keys,
     path,
@@ -291,6 +308,32 @@ export function OrderAckControl({ feature, orderUuid, name, scope, online, mode,
         </span>
       ))}
       <AckNote note={action.note} />
+    </span>
+  );
+}
+
+/**
+ * TASK-0080: read-only "Acknowledged by {name} ({role}) · {time}" lines for an order row the user cannot acknowledge
+ * (doctor, mid-level, or a scope holder on a row outside their scope). No button, no Undo. One shared GET ?order= per
+ * order (SWR key = the URL, so a second render of the same order asks nothing). Nothing while the module is missing, and
+ * nothing when the read fails (silent; SWR asks again on the next view). Voided (undone) acknowledgements are dropped by
+ * mapOrderAcks.
+ */
+export function OrderAckLines({ feature, orderUuid, now }: { feature: OrderAckFeature; orderUuid: string; now?: Date }) {
+  const line = useAckLine();
+  const enabled = feature.read ?? feature.on;
+  const acks = useOrderAcks(feature.path, orderUuid, enabled);
+  const list = enabled && !acks.error ? (acks.data ?? []) : [];
+  if (!list.length) {
+    return null;
+  }
+  return (
+    <span className={kitStyles.small} style={{ display: 'grid', gap: 4, marginTop: 4, width: '100%', overflowWrap: 'anywhere' }} data-testid="order-ack-lines">
+      {list.map((a) => (
+        <span key={a.uuid} data-testid="order-ack-line">
+          {line(a, now)}
+        </span>
+      ))}
     </span>
   );
 }

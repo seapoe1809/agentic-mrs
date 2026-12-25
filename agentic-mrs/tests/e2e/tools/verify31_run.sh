@@ -51,8 +51,8 @@ for s in "$@"; do
     banner360) pw $s V29_VP=360x800 V29_THEME=dark -- specs/verify29-banner.spec.ts --project=phone-360x800-dark ;;
     admit390) pw $s V25_LOGINS=login-doctor,login-clerk V25_ONLY=ward.admit -- specs/writes.spec.ts --project=phone-390x844-light --grep @writes ;;
     admit360) pw $s V25_LOGINS=login-doctor,login-clerk V25_ONLY=ward.admit V26_VP=360x800 V26_THEME=dark -- specs/writes.spec.ts --project=phone-360x800-dark --grep @writes ;;
-    cosign390) pw $s X=1 -- specs/cosign.spec.ts --project=phone-390x844-light ;;
-    cosign360) pw $s V28_VP=360x800 V28_THEME=dark -- specs/cosign.spec.ts --project=phone-360x800-dark ;;
+    cosign390) pw $s V28_ONLY="${V28_ONLY:-}" -- specs/cosign.spec.ts --project=phone-390x844-light ;;
+    cosign360) pw $s V28_ONLY="${V28_ONLY:-}" V28_VP=360x800 V28_THEME=dark -- specs/cosign.spec.ts --project=phone-360x800-dark ;;
     ack390) pw $s X=1 -- specs/order-ack.spec.ts --project=phone-390x844-light ;;
     ack360) pw $s V28_VP=360x800 V28_THEME=dark -- specs/order-ack.spec.ts --project=phone-360x800-dark ;;
     matrix390) pw $s X=1 -- specs/persona-matrix.spec.ts --project=phone-390x844-light ;;

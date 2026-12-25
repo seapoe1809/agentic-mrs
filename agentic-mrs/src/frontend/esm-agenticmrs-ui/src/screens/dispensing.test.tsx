@@ -338,3 +338,22 @@ describe('L-12 forbidden states (TASK-0035)', () => {
     expect(within(sheet).getByRole('button', { name: 'Dispense' })).toBeInTheDocument();
   });
 });
+
+describe('BUG-0351 an empty allergy list is read with its recorded status', () => {
+  it.each([
+    ['none', ok('none' as const), 'No known allergies'],
+    ['unknown', ok('unknown' as const), 'Allergies not recorded. Ask the patient before you dispense.'],
+    ['failed', { error: new Error('x'), isLoading: false, retry: jest.fn() }, "Allergies couldn't be checked. Ask the patient before you dispense."],
+    ['loading', { isLoading: true, retry: jest.fn() }, null],
+  ])('%s', async (_n, status, words) => {
+    const base = { useAllergies: () => ok([]), useValueSet: () => ok([]), useSubstitutes: () => ok([]), useAllergyStatus: () => status };
+    setup({ hooks: base as DispensingViewProps['hooks'] });
+    await userEvent.click(screen.getByRole('button', { name: 'Open Amlodipine 5mg for Asha Example' }));
+    const sheet = screen.getByRole('dialog', { name: 'Amlodipine 5mg' });
+    if (words) {
+      expect(within(sheet).getByText(words)).toBeInTheDocument();
+    } else {
+      expect(within(sheet).queryByText(/No known|not recorded|No allergies/)).not.toBeInTheDocument();
+    }
+  });
+});

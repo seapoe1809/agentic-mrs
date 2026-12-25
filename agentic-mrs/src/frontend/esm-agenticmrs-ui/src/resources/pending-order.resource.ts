@@ -7,11 +7,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { openmrsFetch } from '../utils/server-text';
-import { serverMessage } from '../utils/errors';
+import { restBaseUrl } from '@openmrs/esm-framework';
+import { httpStatus, isPermissionDenied, serverErrorCodes, serverMessage } from '../utils/errors';
+import { isSaveConflict } from '../utils/client-uuid';
 import { useTrackedSWR } from './use-tracked-swr';
 import type { BasketDraft, BasketItem, CodedOption, DrugItem, OrderEncounterPayload, OrderEntryConfig } from './orders.resource';
 import { newBasketId } from './orders.resource';
-import { type Cosigner, PENDING_LIST_LIMIT, type RawCosigner, mapCosigner, pendingOrderBase } from './pending-order-urls';
+import { type CosignAvailability, type Cosigner, PENDING_LIST_LIMIT, type RawCosigner, mapCosigner, pendingOrderBase } from './pending-order-urls';
 
 export { type CosignAvailability, PENDING_LIST_LIMIT, availabilityOf, inboxUrl, pendingOrderBase, sentUrl } from './pending-order-urls';
 // TASK-0071: the cosigner row shape lives with the URLs (no React, no order code), so the supervisor feature shares it
@@ -64,6 +66,10 @@ export interface RawPendingLine {
   detail?: string;
   /** 1.5.0: the same "replaces …" text on its own (REVISE only). */
   replaces?: string | null;
+  /** TASK-0078 (1.9.0), DISCONTINUE only: the order to stop, the reason, and the stopped order as text. */
+  previousOrder?: string | null;
+  reason?: string | null;
+  stops?: string | null;
 }
 export interface RawPendingEvent {
   action?: string;
@@ -110,6 +116,10 @@ export interface PendingLine {
   detail?: string;
   /** REVISE: what it replaces ("Paracetamol 500 mg tablet ORD-12 (1 Tablet · Oral …)"), from the server. */
   replaces?: string;
+  /** TASK-0079, DISCONTINUE (a stop request): the active order it asks to stop, the reason, that order as text. */
+  previousOrder?: string;
+  reason?: string;
+  stops?: string;
 }
 export interface PendingEvent {
   action: string;
@@ -166,6 +176,147 @@ export function splitReplaces(l: Pick<RawPendingLine, 'detail' | 'replaces'>): {
   return { ...(detail ? { detail } : {}), ...(replaces ? { replaces } : {}) };
 }
 
+// ---------------- TASK-0079: stop requests (a DISCONTINUE line, episodes module 1.9.0, TASK-0078 contract) ----------------
+
+export const STOP_ACTION = 'DISCONTINUE';
+/** The server takes 1..255 characters of reason on a stop line (orderReasonNonCoded). */
+export const STOP_REASON_MAX = 255;
+/** The first episodes module that accepts a DISCONTINUE line in a pending order. */
+export const STOP_REQUEST_MIN_VERSION = '1.9.0';
+
+const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+/**
+ * A stop line: the reason and the stopped order are their own fields (1.9.0). Its `detail` ("Reason: … · stops …")
+ * repeats them, so it is kept only when the server sent neither.
+ */
+function stopParts(l: RawPendingLine): Pick<PendingLine, 'previousOrder' | 'reason' | 'stops' | 'detail'> {
+  const reason = text(l.reason);
+  const stops = text(l.stops);
+  const previousOrder = text(l.previousOrder);
+  const detail = !reason && !stops ? text(l.detail) : undefined;
+  return { ...(previousOrder ? { previousOrder } : {}), ...(reason ? { reason } : {}), ...(stops ? { stops } : {}), ...(detail ? { detail } : {}) };
+}
+
+/** Is this pending order a stop request (any line asks to stop an active order)? */
+export const isStopRequest = (row: Pick<PendingOrderItem, 'lines'>) => row.lines.some((l) => l.action === STOP_ACTION);
+
+export interface PendingStop {
+  pendingUuid: string;
+  cosignerName?: string;
+}
+/** The active orders a PENDING request asks to stop -> that request (chart Orders: the quiet line, no second request). */
+export function pendingStopsByOrder(list: PendingList | undefined): Record<string, PendingStop> {
+  const out: Record<string, PendingStop> = {};
+  for (const r of list?.rows ?? []) {
+    if (r.status !== 'PENDING') {
+      continue;
+    }
+    for (const l of r.lines) {
+      if (l.action === STOP_ACTION && l.previousOrder && !out[l.previousOrder]) {
+        out[l.previousOrder] = { pendingUuid: r.uuid, ...(r.cosignerName ? { cosignerName: r.cosignerName } : {}) };
+      }
+    }
+  }
+  return out;
+}
+
+/** The keys the server allows on a stop line (TASK-0078): everything else (concept, drug, dose …) is a 400. */
+const STOP_LINE_KEYS = ['type', 'action', 'patient', 'careSetting', 'orderer', 'previousOrder', 'orderReasonNonCoded'] as const;
+
+/**
+ * The stop request's basket: buildDiscontinuePayload() (the direct Stop's encounter) without the encounter's client
+ * uuid and without concept / drug / order uuids on the stop line (the server copies the orderable from the order at
+ * cosign time and refuses them here). Reason trimmed, at most 255 characters.
+ */
+export function stopRequestBasket(payload: OrderEncounterPayload): OrderEncounterPayload {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { uuid, ...rest } = payload;
+  return {
+    ...rest,
+    orders: rest.orders.map((o) => {
+      if (o.action !== STOP_ACTION) {
+        return o;
+      }
+      const line: Record<string, unknown> = {};
+      for (const k of STOP_LINE_KEYS) {
+        if (o[k] !== undefined) {
+          line[k] = o[k];
+        }
+      }
+      const reason = typeof o.orderReasonNonCoded === 'string' ? o.orderReasonNonCoded.trim().slice(0, STOP_REASON_MAX) : '';
+      return { ...line, orderReasonNonCoded: reason };
+    }),
+  } as OrderEncounterPayload;
+}
+
+export type StopRequestErrorKind = 'duplicate' | 'notActive' | 'refused' | 'forbidden' | 'conflict' | 'failed';
+export const STOP_ERROR_CODES = {
+  invalid: 'agenticmrs.pendingOrder.invalid',
+  duplicate: 'agenticmrs.pendingOrder.duplicateStopRequest',
+  notActive: 'agenticmrs.pendingOrder.stopNotActive',
+} as const;
+export const isStopNotActive = (e: unknown) => httpStatus(e) === 400 && serverErrorCodes(e).includes(STOP_ERROR_CODES.notActive);
+
+/** What went wrong on Send for cosign of a stop request (copy guide 3.1: what happened, then what to do). */
+export function stopRequestError(e: unknown): { kind: StopRequestErrorKind; detail?: string } {
+  if (isSaveConflict(e)) {
+    return { kind: 'conflict' };
+  }
+  if (httpStatus(e) === 400) {
+    const codes = serverErrorCodes(e);
+    const detail = pendingErrorText(e);
+    const kind: StopRequestErrorKind = codes.includes(STOP_ERROR_CODES.duplicate) ? 'duplicate' : codes.includes(STOP_ERROR_CODES.notActive) ? 'notActive' : 'refused';
+    return detail ? { kind, detail } : { kind };
+  }
+  if (isPermissionDenied(e)) {
+    return { kind: 'forbidden' };
+  }
+  return { kind: 'failed' };
+}
+
+/** "1.9.0" >= "1.9.0" (numeric parts; a "-SNAPSHOT" or other suffix is ignored). Unknown = no. */
+export function versionAtLeast(version: string | undefined | null, min: string): boolean {
+  const parts = (v: string) => v.split(/[.-]/).slice(0, 3).map((x) => Number.parseInt(x, 10));
+  if (!version || !/^\d+(\.\d+)*/.test(version)) {
+    return false;
+  }
+  const a = parts(version);
+  const b = parts(min);
+  for (let i = 0; i < b.length; i++) {
+    const x = Number.isFinite(a[i]) ? a[i] : 0;
+    if (x !== b[i]) {
+      return x > b[i];
+    }
+  }
+  return true;
+}
+
+/** GET /module/agenticmrsepisodes: any signed-in user may read it (webservices.rest checkReadonlyPrivilege). */
+export const episodesModuleUrl = () => `${restBaseUrl}/module/agenticmrsepisodes?v=custom:(uuid,version,started)`;
+
+/**
+ * TASK-0079: does the server take stop requests (episodes module >= 1.9.0, started)? The pending-order endpoints of
+ * 1.4.0..1.8.x answer the same, so this is a version check (one GET, cached by SWR for the session). Not asked when
+ * `enabled` is false. 404 / 403 / no answer / older / not started = hidden (no message), like the other cycle features.
+ */
+export function useStopRequestSupport(enabled: boolean): CosignAvailability {
+  const res = useTrackedSWR<{ version?: string | null; started?: boolean | null }, { ok: boolean }>(enabled ? episodesModuleUrl() : null, (raw) => ({
+    ok: raw?.started !== false && versionAtLeast(raw?.version ?? undefined, STOP_REQUEST_MIN_VERSION),
+  }));
+  if (!enabled) {
+    return 'off';
+  }
+  if (res.data) {
+    return res.data.ok ? 'available' : 'missing';
+  }
+  if (res.error) {
+    const s = httpStatus(res.error);
+    return s === 404 || s === 403 ? 'missing' : 'unknown';
+  }
+  return 'checking';
+}
+
 const STATUSES: ReadonlyArray<PendingStatus> = ['PENDING', 'COSIGNED', 'RETURNED', 'WITHDRAWN'];
 const asStatus = (s: unknown): PendingStatus => (STATUSES.includes(s as PendingStatus) ? (s as PendingStatus) : 'PENDING');
 
@@ -192,12 +343,11 @@ export function mapPendingOrder(o: RawPendingOrder): PendingOrderItem {
     returnReason: o.returnReason?.trim() || undefined,
     lines: (o.lines ?? [])
       .filter((l) => l && (l.name || l.detail))
-      .map((l) => ({
-        kind: l.type === 'drugorder' ? 'drug' : 'test',
-        action: (l.action ?? 'NEW').toUpperCase(),
-        name: (l.name ?? '').trim(),
-        ...splitReplaces(l),
-      })),
+      .map((l): PendingLine => {
+        const action = (l.action ?? 'NEW').toUpperCase();
+        const base = { kind: l.type === 'drugorder' ? ('drug' as const) : ('test' as const), action, name: (l.name ?? '').trim() };
+        return action === STOP_ACTION ? { ...base, ...stopParts(l) } : { ...base, ...splitReplaces(l) };
+      }),
     edited: Boolean(o.cosignedBasket),
     previousPendingOrder: prev ?? undefined,
     events: (o.events ?? []).map((e) => ({
@@ -408,6 +558,33 @@ type RawOrder = Record<string, unknown>;
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'object' && v && typeof (v as Ref).uuid === 'string' ? (v as Ref).uuid : undefined);
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : typeof v === 'string' && Number(v) > 0 ? Number(v) : undefined);
 
+export interface PendingDose {
+  /** The medicine's name as the server resolved it (the order line). */
+  name: string;
+  drugUuid: string;
+  dose: number;
+  unitUuid: string;
+}
+
+/**
+ * BUG-0397: the dose, unit and medicine of each drug line of a WAITING request, for the dose notice on Order for cosign.
+ * Lines and basket orders pair by index; if they don't line up (count or type), nothing: a notice never names the wrong
+ * medicine.
+ */
+export function pendingDoses(p: Pick<PendingOrderItem, 'status' | 'basket' | 'lines'> | undefined): Array<PendingDose> {
+  const orders = (Array.isArray(p?.basket?.orders) ? p!.basket!.orders : []) as Array<RawOrder>;
+  if (!p || p.status !== 'PENDING' || orders.length !== p.lines.length || orders.some((o, i) => (o?.type === 'drugorder') !== (p.lines[i].kind === 'drug'))) {
+    return [];
+  }
+  return orders.flatMap((o, i) => {
+    const drugUuid = str(o.drug);
+    const unitUuid = str(o.doseUnits);
+    const dose = num(o.dose);
+    const line = p.lines[i];
+    return line.kind === 'drug' && line.action !== STOP_ACTION && line.name && drugUuid && unitUuid && dose ? [{ name: line.name, drugUuid, dose, unitUuid }] : [];
+  });
+}
+
 /**
  * The stored basket back into New order basket lines, so a cosigner can edit it (or a nurse can edit a returned order).
  * Names come from the server's `lines` (same index), never from the client's own text; coded values (units, route,
@@ -464,6 +641,7 @@ export function basketItemsFromPending(
         quantity,
         quantityUnits,
         asNeeded: o.asNeeded === true,
+        ...(o.asNeeded === true && str(o.asNeededCondition)?.trim() ? { asNeededCondition: str(o.asNeededCondition)!.trim() } : {}),
         instructions,
       };
       items.push({ id: newBasketId(), draft: d });

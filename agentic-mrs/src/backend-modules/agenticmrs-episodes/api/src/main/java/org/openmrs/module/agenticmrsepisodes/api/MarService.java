@@ -49,6 +49,47 @@ public interface MarService extends OpenmrsService {
 	/** Longest due-list period (hours). */
 	int MAX_PERIOD_HOURS = 72;
 
+	/** Look-ahead of the due list when the request has no {@code to} (hours). */
+	int DEFAULT_AHEAD_HOURS = 12;
+
+	/** Look-back of the due list when the request has no {@code from} and no rules are loaded (hours). */
+	int DEFAULT_BACK_HOURS = 12;
+
+	/**
+	 * BUG-0352 (1.7.6): earlier orders of a revision chain ({@code Order.previousOrder}: Renew, Change dose = REVISE /
+	 * RENEW) are followed this many steps at most, and only while they stopped within {@link #MAX_PERIOD_HOURS} of now.
+	 * DRAFT, awaiting the owner's clinical sign-off (harness/board/DEFERRED.md 2026-12-23).
+	 * BUG-0360 (1.7.7): the earlier orders' past slots with no record (within late_entry_max_hours, before each order
+	 * ended) are listed on the renewed item ({@code earlierOrder}); a dose for one is stored on that earlier order, also
+	 * when the client names the renewed order. DRAFT (DEFERRED 2026-12-23 BUG-0360).
+	 * BUG-0361 (1.7.8): every slot carries the dose, dose units, route and order number of the order it belongs to (the
+	 * earlier order's for a carried slot); a Given on a carried slot is checked against that dose. BUG-0362 (1.7.8): no
+	 * earlier slot is carried onto, or recorded through, an as-needed order (400 orderNotActive). DRAFT (DEFERRED
+	 * 2026-12-23 BUG-0361 / BUG-0362).
+	 * BUG-0364 (1.7.9): an earlier order's slot still in its window at the renewal / change is the active (scheduled)
+	 * order's own slot ({@code earlierOrder: false}, the active order's dose); a Given / Not given / Held for it, at a
+	 * dose time while the active order is active, is stored on the active order (warning {@code SLOT_OPEN_AT_RENEWAL})
+	 * and checked against its dose; covered by the active order's own slot within half its interval = not listed.
+	 * Slots whose window had closed stay carried (1.7.7 / 1.7.8). DRAFT (DEFERRED 2026-12-23 BUG-0364).
+	 */
+	int CHAIN_MAX_DEPTH = 10;
+
+	/**
+	 * BUG-0356 (1.7.6): the look-back (ms) of the due list when the request has no {@code from}: at least
+	 * {@code late_entry_max_hours} of the knowledgebase rules (a dose can still be recorded that late, so an empty slot
+	 * stays on the list as Overdue / Not recorded, proposal §5.3), never less than {@link #DEFAULT_BACK_HOURS}, and
+	 * capped so that the default period (+ {@link #DEFAULT_AHEAD_HOURS}) stays within {@link #MAX_PERIOD_HOURS}. The
+	 * patient list, the ward list and the Tasks counts all use this default.
+	 */
+	static long defaultLookbackMillis(MarConfig c) {
+		int hours = DEFAULT_BACK_HOURS;
+		if (c != null && c.lateEntryMaxHours > hours) {
+			hours = c.lateEntryMaxHours;
+		}
+		hours = Math.min(hours, MAX_PERIOD_HOURS - DEFAULT_AHEAD_HOURS);
+		return hours * 3600000L;
+	}
+
 	// error codes (REST error.globalErrors[0].code on POST /encounter and DELETE /encounter; the phone maps them)
 	String CODE_NOT_CONFIGURED = "agenticmrs.mar.notConfigured";
 

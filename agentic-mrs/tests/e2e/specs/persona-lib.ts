@@ -31,6 +31,7 @@ export const LOGINS: Array<{ key: string; file: string }> = [
   { key: 'login-lab_tech', file: 'lab_tech' },
   { key: 'login-clerk', file: 'clerk' },
   { key: 'login-super_admin', file: 'super_admin' },
+  { key: 'login-credentialer', file: 'credentialer' }, // VERIFY43: roles v13 (TASK-0086), username persona-credentialer
 ];
 
 export function personaFile(file: string): { show: Record<string, number>; note_policy: any; order_policy: any } {

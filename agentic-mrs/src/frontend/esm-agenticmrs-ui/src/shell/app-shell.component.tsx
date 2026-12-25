@@ -39,7 +39,7 @@ import {
 } from './icons.component';
 import NavDrawer from './nav-drawer.component';
 import { openFullSystem } from './desktop-links';
-import { hasMessagingKey, useUnreadCount } from '../messages/unread';
+import { useUnreadCount } from '../messages/unread';
 import { useShellPath } from './shell-path';
 import { goUpTo, useHistoryTrail } from '../hooks/useLeaveGuard';
 import { applyTheme, useThemePreference } from './theme';
@@ -142,12 +142,16 @@ function MenuButton() {
   );
 }
 
-/** Relay connection + unread badge on every screen once the user has a messaging key (TASK-0021). Lazy: no crypto in the shell chunk. */
+/**
+ * Relay connection + unread badge on every screen (TASK-0021). Since episodes 1.8.2 the session carries no key
+ * (SEC-1786), so the connector itself asks GET /agenticmrs/me/messaging-key once per user and starts only with a key.
+ * Lazy: no crypto in the shell chunk (and the crypto part loads only for key holders).
+ */
 const MessagingConnector = React.lazy(() => import('../messages/connector.component'));
 function Messaging() {
   const session = useSession();
   const config = useConfig<AgenticConfig>();
-  return config?.messaging?.enabled !== false && hasMessagingKey(session as Parameters<typeof hasMessagingKey>[0]) ? (
+  return config?.messaging?.enabled !== false && session?.authenticated && session?.user?.uuid ? (
     <React.Suspense fallback={null}>
       <MessagingConnector />
     </React.Suspense>

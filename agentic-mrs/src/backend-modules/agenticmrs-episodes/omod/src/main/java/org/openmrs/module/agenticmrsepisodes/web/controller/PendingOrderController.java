@@ -34,6 +34,8 @@ import org.openmrs.module.agenticmrsepisodes.PendingOrder;
 import org.openmrs.module.agenticmrsepisodes.PendingOrderEvent;
 import org.openmrs.module.agenticmrsepisodes.api.PendingOrderService;
 import org.openmrs.module.agenticmrsepisodes.api.PendingOrderService.CosignResult;
+import org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialChecks;
+import org.openmrs.module.agenticmrsepisodes.api.guard.OrderingPrivilegeGuard;
 import org.openmrs.module.agenticmrsepisodes.api.PendingOrderService.DefaultCosigner;
 import org.openmrs.module.agenticmrsepisodes.api.PendingOrderService.EncounterBuilder;
 import org.openmrs.module.agenticmrsepisodes.api.impl.BasketJson;
@@ -65,6 +67,7 @@ import org.springframework.web.bind.annotation.ResponseBody;
  * <li>{@code POST /{uuid}/cosign} {"basket"?}, {@code /return} {"reason"}, {@code /withdraw} {"reason"?}</li>
  * <li>{@code GET /cosigners?q=} and {@code GET /cosigners/default?visit=}</li>
  * </ul>
+ * TASK-0078: a basket line may be {@code action: "DISCONTINUE"} (Request stop); contract in harness/board/TASK-0078.md.
  * The full contract (request / response JSON) is in harness/board/TASK-0070.md. Literal paths win over the
  * {resource}/{uuid} patterns of {@link AgenticmrsRestController}. 400 = validation, 403 = privilege / wrong user
  * (signed in), 401 = not signed in, 404 = unknown pending order.
@@ -96,7 +99,7 @@ public class PendingOrderController extends BaseRestController {
 			throw e;
 		}
 		catch (APIException e) {
-			throw new IllegalRequestException(e.getMessage());
+			throw badRequest(e);
 		}
 	}
 
@@ -139,7 +142,7 @@ public class PendingOrderController extends BaseRestController {
 			throw e;
 		}
 		catch (APIException e) {
-			throw new IllegalRequestException(e.getMessage());
+			throw badRequest(e);
 		}
 		List<Object> out = new ArrayList<Object>();
 		for (PendingOrder p : rows) {
@@ -167,7 +170,7 @@ public class PendingOrderController extends BaseRestController {
 			throw e;
 		}
 		catch (APIException e) {
-			throw new IllegalRequestException(e.getMessage());
+			throw badRequest(e);
 		}
 		List<Object> out = new ArrayList<Object>();
 		for (Provider p : found) {
@@ -210,7 +213,7 @@ public class PendingOrderController extends BaseRestController {
 			throw e;
 		}
 		catch (APIException e) {
-			throw new IllegalRequestException(e.getMessage());
+			throw badRequest(e);
 		}
 		List<Object> orders = new ArrayList<Object>();
 		for (Order o : res.getOrders()) {
@@ -225,6 +228,7 @@ public class PendingOrderController extends BaseRestController {
 		r.add("encounter", res.getEncounter() == null ? null : ref(res.getEncounter().getUuid(), null));
 		r.add("orders", orders);
 		r.add("alreadyCosigned", res.isAlreadyCosigned());
+		r.add("warnings", cosignWarnings(res.getPendingOrder()));
 		return r;
 	}
 
@@ -241,7 +245,7 @@ public class PendingOrderController extends BaseRestController {
 			throw e;
 		}
 		catch (APIException e) {
-			throw new IllegalRequestException(e.getMessage());
+			throw badRequest(e);
 		}
 	}
 
@@ -258,7 +262,7 @@ public class PendingOrderController extends BaseRestController {
 			throw e;
 		}
 		catch (APIException e) {
-			throw new IllegalRequestException(e.getMessage());
+			throw badRequest(e);
 		}
 	}
 
@@ -398,6 +402,43 @@ public class PendingOrderController extends BaseRestController {
 		return p;
 	}
 
+	/**
+	 * 400 for a service refusal. TASK-0078: a refusal with an {@code agenticmrs.pendingOrder.*} code (stop requests:
+	 * invalid, duplicateStopRequest, stopNotActive) keeps it, so core REST answers 400 with
+	 * {@code error.globalErrors[0] = {code, message}} (the module's convention, as agenticmrs.mar.* / supervisor.*);
+	 * every other refusal stays the plain {@code error.message} it was before.
+	 */
+	static RuntimeException badRequest(APIException e) {
+		if (e instanceof ValidationException && ((ValidationException) e).getErrors() != null
+		        && ((ValidationException) e).getErrors().getGlobalError() != null) {
+			String code = ((ValidationException) e).getErrors().getGlobalError().getCode();
+			// TASK-0085: agenticmrs.ordering.* (submitter / cosigner / supervisor / orderer blocked by an admin) too
+			if (code != null && (code.startsWith("agenticmrs.pendingOrder.") || code.startsWith("agenticmrs.ordering."))) {
+				return e;
+			}
+		}
+		return new IllegalRequestException(e.getMessage());
+	}
+
+	/**
+	 * TASK-0085: the submitter was blocked by an admin after sending (deactivated / not credentialed): the cosign
+	 * still goes through (the cosigner is the orderer of record), and the response says so:
+	 * {@code [{code: agenticmrs.ordering.submitterNotPrivileged, message}]}. Empty otherwise.
+	 */
+	static List<Object> cosignWarnings(PendingOrder p) {
+		List<Object> out = new ArrayList<Object>();
+		Provider s = p == null ? null : p.getSubmitterProvider();
+		if (s != null && !CredentialChecks.canOrder(s)) {
+			SimpleObject w = new SimpleObject();
+			w.add("code", OrderingPrivilegeGuard.CODE_SUBMITTER);
+			w.add("message", OrderingPrivilegeGuard.name(s) + " sent this order and can't order now: "
+			        + OrderingPrivilegeGuard.because(CredentialChecks.orderingState(s))
+			        + ". Your cosign was saved; you are the orderer.");
+			out.add(w);
+		}
+		return out;
+	}
+
 	// ── seams (overridden in tests) ───────────────────────────────────────────────────────────────────────────
 
 	protected PendingOrderService service() {
@@ -426,7 +467,7 @@ public class PendingOrderController extends BaseRestController {
 		};
 	}
 
-	// SEC[P2|INPUT|SEC-1484]: platform-wide, stock webservices.rest 3.6.0 (this call, and every core REST POST): when a body gives a reference as an object with a uuid, ConversionUtil.convertMap loads that persistent entity and calls setProperty for every other key (bytecode checked), so e.g. POST /obs {"concept":{"uuid":"..","<prop>":..}} or {"order":{...}} by any Add Observations holder may change a Concept / Drug / Order / Location / Person with no Manage / Edit privilege, flushed by Hibernate at commit. Not run (read-only review); verify with a rollback-only test, re-rate to P1 if it flushes, and block it (servlet filter or convert wrapper refusing non-uuid keys in nested refs) before production (owner: setup + schema; SEC-REVIEW-2026-12-19c)
+	// SEC[P1|INPUT|SEC-1484]: P2 -> P1 by security 2026-12-22 (SEC-REVIEW-2026-12-22): confirmed in an H2 test. Platform-wide, stock webservices.rest 3.6.0 (this call, and every core REST POST): when a body gives a reference as an object with a uuid, ConversionUtil.convertMap loads that persistent entity and sets every other key, and the next commit writes it with no privilege check for that entity. A login with only Add / Edit Visits re-dated another patient's encounter and renamed a Location through POST /visit/{uuid}. Block it before production (servlet filter or convert wrapper refusing non-uuid keys in nested references) (owner: setup + schema)
 	/** POST /encounter's conversion step on {@code resource} (the REST Encounter resource). */
 	@SuppressWarnings("unchecked")
 	static Encounter convertEncounter(Object resource, Map<String, Object> payload) {

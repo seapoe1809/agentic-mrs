@@ -84,7 +84,9 @@
     "consult.request": 0,
     "consult.respond": 0,
     "order.complete": 1,
-    "medicine.administer": 1
+    "medicine.administer": 1,
+    "order.requestStop": 1,
+    "supervisor.signedList": 0
   },
   "proposed_show": {},
   "order_policy": {

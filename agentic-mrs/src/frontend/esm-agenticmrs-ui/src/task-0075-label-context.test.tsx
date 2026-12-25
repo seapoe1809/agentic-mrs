@@ -53,6 +53,8 @@ const INSULIN: MarItem = {
 };
 const due = (results: Array<MarItem>): MarPatientDue => ({ patient: PATIENT_UUID, configured: true, secondCheckMode: 'ai_label', warnings: [], counts: {}, results });
 const PATIENT_URL = `/ws/rest/v1/agenticmrs/mar?patient=${PATIENT_UUID}`;
+// BUG-0356: the due list is read with `from` = now - late_entry_max_hours (the dose history also sends `to`)
+const isDueUrl = (u: string) => u.startsWith(`${PATIENT_URL}&from=`) && !u.includes('&to=');
 const JPEG = () => new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], 'l.jpg', { type: 'image/jpeg' });
 const READ = { legible: true, label: { drug_name: 'Insulin regular' }, engine: 'medgemma', model: 'm', local: true, token: 'v2.tok' };
 
@@ -162,7 +164,7 @@ describe('TASK-0075 mar resource: the server warnings on a saved dose', () => {
 describe('TASK-0075 Check the label: one photo = one dose', () => {
   it('400 invalid_context: "Couldn\'t check the label. Try again." + Retake photo; nothing to send', async () => {
     serve((url) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([INSULIN]);
       }
       if (url.endsWith('/status')) {
@@ -188,7 +190,7 @@ describe('TASK-0075 Check the label: one photo = one dose', () => {
   it('warning LABEL_TOKEN_CONTEXT after save: the dose shows a not_done label check (not counted)', async () => {
     let posted: ReturnType<typeof buildDoseBody> | undefined;
     serve((url, init) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([INSULIN]);
       }
       if (url.endsWith('/status')) {

@@ -15,7 +15,7 @@ Every action a user can take on the phone, by screen. Source: `knowledgebase/ui/
 | Patient chart › Summary | 20 | 8 | 2 |
 | Patient chart › Vitals | 2 | 0 | 1 |
 | Patient chart › Results | 1 | 0 | 1 |
-| Patient chart › Orders | 4 | 4 | 0 |
+| Patient chart › Orders | 5 | 4 | 0 |
 | Patient chart › New order | 2 | 2 | 0 |
 | New order | 1 | 0 | 0 |
 | Patient chart › Notes | 1 | 1 | 0 |
@@ -43,14 +43,15 @@ Every action a user can take on the phone, by screen. Source: `knowledgebase/ui/
 | Laboratory | 3 | 2 | 1 |
 | Dispensing | 4 | 1 | 0 |
 | Wards | 3 | 0 | 1 |
-| More | 1 | 1 | 1 |
+| More | 2 | 1 | 1 |
 | Settings | 0 | 2 | 0 |
 | Awaiting cosign | 2 | 0 | 0 |
 | Sign in; More | 1 | 0 | 0 |
 | Patient chart › Request a consult | 1 | 0 | 0 |
 | Consults for me; Consult | 1 | 0 | 0 |
 | Patient chart › Medicines › Due; Wards › ward › Medicines; Tasks › Medicines due | 1 | 0 | 0 |
-| **Total** | **77** | **64** | **21** |
+| Settings › Order templates | 0 | 1 | 0 |
+| **Total** | **79** | **65** | **21** |
 
 ## Personas
 
@@ -58,13 +59,14 @@ One file per persona: `knowledgebase/ui/<persona>.json` (build guide: `knowledge
 
 | Persona | Roles (existing O3 role names) | Switches shown | Roles note |
 |---|---|---:|---|
-| Doctor (`doctor`) | Organizational: Doctor | 53 of 77 |  |
-| Nurse (`nurse`) | Organizational: Nurse | 38 of 77 |  |
-| Mid-level provider (NP / PA / clinical officer) (`midlevel`) | Organizational: Mid-level Provider | 54 of 77 | TASK-0064 v5 (applied in dev 2026-12-19): the server role 'Organizational: Mid-level Provider' exists (same privileges as Doctor; cosign = cycle 4, supervisor = cycle 5) and the midlevel login holds it, so mid-levels no longer match doctor.json. Before: no mid-level role; the midlevel login held 'Organizational: Doctor' and matched both personas (PERSONAS.md 2.4 / 2.5). |
-| Pharmacist (`pharmacist`) | Organizational: Pharmacist, Inventory Dispensing | 26 of 77 | 'Organizational: Pharmacist' is the intended role (cycle 2, TASK-0061): it does not exist on the dev server (GET /ws/rest/v1/role, 2026-12-18). Until it does, the pharmacist login holds the stock 'Inventory Dispensing' role (TASK-0063), so that role matches this persona. Any user holding 'Inventory Dispensing' also merges with this persona (PERSONAS.md 2.4 / 2.5). 'Application: Uses Patient Summary' is held by many logins and is deliberately not listed. Owner 2026-12-19 (TASK-0067): medication-order privileges (Add Orders) and order_policy.sign = direct for drug orders only (order_types ['drug']). The phone offers only the Medicines tab of New order, and Stop / Renew / Change dose / Order again only on drug orders. The server cannot limit Add Orders to drug orders (SEC-1430): over REST the pharmacist can place any order type. |
-| Lab technician (`lab_tech`) | Organizational: Lab Technician | 12 of 77 | Checked on the dev server (GET /ws/rest/v1/role, 2026-12-18): 'Organizational: Lab Technician' exists and the lab_tech login holds it (TASK-0063). 'Application: Uses Patient Summary' is held by many logins and is deliberately not listed. |
-| Clerk (registration / front desk) (`clerk`) | Organizational: Registration Clerk | 26 of 77 | Owner 2026-12-19 (TASK-0067): the clerk uploads records, reads the whole chart (the clinical read baseline every persona holds) and writes observations and admin notes; registers and edits patients, assigns beds (ward admit / transfer / discharge), runs queues, appointments and checkout. Clinical writes stay off: allergies, conditions, orders / medicines, results, lab, dispense, vitals, programs / episodes, care plan. Judgement (humanizer): record.delete stays 0. Deleting a record voids its obs (DELETE /attachment needs Edit Observations), the server cannot limit that to the clerk's own uploads, and Edit Observations would let the front desk change any clinical obs (vitals, results). A mis-scan is removed by a clinician or the admin. Acknowledge order is off for the clerk until a ReferralOrder order type exists and the server filters the clerk scope without core Get Orders (TASK-0065 handoff; derived.review_flags). |
-| Super admin (`admin`) | System Developer, Organizational: System Administrator | 77 of 77 | Same id 'admin' as the existing persona in buttons.json, so nothing that reads 'admin' breaks. This file replaces that entry. |
+| Doctor (`doctor`) | Organizational: Doctor | 54 of 79 |  |
+| Nurse (`nurse`) | Organizational: Nurse | 39 of 79 |  |
+| Mid-level provider (NP / PA / clinical officer) (`midlevel`) | Organizational: Mid-level Provider | 54 of 79 | TASK-0064 v5 (applied in dev 2026-12-19): the server role 'Organizational: Mid-level Provider' exists (same privileges as Doctor; cosign = cycle 4, supervisor = cycle 5) and the midlevel login holds it, so mid-levels no longer match doctor.json. Before: no mid-level role; the midlevel login held 'Organizational: Doctor' and matched both personas (PERSONAS.md 2.4 / 2.5). |
+| Pharmacist (`pharmacist`) | Organizational: Pharmacist, Inventory Dispensing | 26 of 79 | 'Organizational: Pharmacist' is the intended role (cycle 2, TASK-0061): it does not exist on the dev server (GET /ws/rest/v1/role, 2026-12-18). Until it does, the pharmacist login holds the stock 'Inventory Dispensing' role (TASK-0063), so that role matches this persona. Any user holding 'Inventory Dispensing' also merges with this persona (PERSONAS.md 2.4 / 2.5). 'Application: Uses Patient Summary' is held by many logins and is deliberately not listed. Owner 2026-12-19 (TASK-0067): medication-order privileges (Add Orders) and order_policy.sign = direct for drug orders only (order_types ['drug']). The phone offers only the Medicines tab of New order, and Stop / Renew / Change dose / Order again only on drug orders. The server cannot limit Add Orders to drug orders (SEC-1430): over REST the pharmacist can place any order type. |
+| Lab technician (`lab_tech`) | Organizational: Lab Technician | 12 of 79 | Checked on the dev server (GET /ws/rest/v1/role, 2026-12-18): 'Organizational: Lab Technician' exists and the lab_tech login holds it (TASK-0063). 'Application: Uses Patient Summary' is held by many logins and is deliberately not listed. |
+| Clerk (registration / front desk) (`clerk`) | Organizational: Registration Clerk | 26 of 79 | Owner 2026-12-19 (TASK-0067): the clerk uploads records, reads the whole chart (the clinical read baseline every persona holds) and writes observations and admin notes; registers and edits patients, assigns beds (ward admit / transfer / discharge), runs queues, appointments and checkout. Clinical writes stay off: allergies, conditions, orders / medicines, results, lab, dispense, vitals, programs / episodes, care plan. Judgement (humanizer): record.delete stays 0. Deleting a record voids its obs (DELETE /attachment needs Edit Observations), the server cannot limit that to the clerk's own uploads, and Edit Observations would let the front desk change any clinical obs (vitals, results). A mis-scan is removed by a clinician or the admin. Acknowledge order is off for the clerk until a ReferralOrder order type exists and the server filters the clerk scope without core Get Orders (TASK-0065 handoff; derived.review_flags). |
+| Super admin (`admin`) | System Developer, Organizational: System Administrator | 79 of 79 | Same id 'admin' as the existing persona in buttons.json, so nothing that reads 'admin' breaks. This file replaces that entry. |
+| Credentialer (staff credentialing) (`credentialer`) | Organizational: Credentialer | 0 of 79 | Owner 2026-12-24 (DEFERRED 'Owner decisions', TASK-0086): 'build a credentialer access with only order privileges in credential db otherwise read only on other areas', read as write access only inside the credentialing records. Role Organizational: Credentialer (roles v13) = Application: Uses Patient Summary (the read set every persona has, TASK-0067) + AgenticMRS: View Credentials + AgenticMRS: Manage Credentials. Every switch below is 0: no orders, notes, vitals, allergies, results, uploads to the chart, queues, appointments, registration, ward, dispense, checkout, messages or assistant. Settings › Credentialing is not a switch: the phone shows it to any session with View Credentials and its add / edit / upload / extract / request reference actions with Manage Credentials (credentialing.resource.ts canViewCredentials / canManageCredentials). |
 
 Policies. Wired on the phone now: note types, visit diagnoses, sign = none (hides order entry) and acknowledge (TASK-0066: `acknowledge_scope_keys` = the server scopes of Acknowledge order and the Tasks list). Cosign and supervisor are exposed only (later cycles). Display only: the server decides.
 
@@ -77,399 +79,410 @@ Policies. Wired on the phone now: note types, visit diagnoses, sign = none (hide
 | `lab_tech` | none | – | – | – | no | – | no | `lab`: test orders (acknowledge = request / specimen received) |
 | `clerk` | none | – | – | – | no | admin | no | `clerk`: referral and follow-up orders (acknowledge = ready to book / booked) |
 | `admin` | direct | lab, order_set, drug, other, referral, consult | – | nurse, pharmacist | no | all | yes | `nurse`, `pharmacist`, `lab`, `clerk`: all |
+| `credentialer` | none | – | – | – | no | – | no | – |
 
 ## Patient chart › Summary
 
 Route: `/patient/:uuid/summary`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `visit.start` | Start visit | Action dock → Start visit → sheet: Start visit · also: Patient chart › New note (Start visit and save); Patient chart › Immunizations; Queue (Start visit and add) | Starts a visit (visit type, location, now) so vitals, notes and orders can be saved. | New visit | Add Visits | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 |
-| `visit.end` | End visit | Action dock → Finish visit → sheet: Finish visit · also: Wards (after discharge: Finish visit) | Ends the open visit and takes the patient out of any queue. | Visit stop time; ends the patient's queue entries | Edit Visits | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 |
-| `queue.add` | Add to queue | Action dock → Add to queue → sheet: Add to queue · also: Patients (row: Queue); Patient chart › Menu (top right) | Puts the patient in a queue at this location, with a priority (starts a visit if none is open). | New queue entry (and visit if none) | Manage Queue Entries | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 |
-| `allergy.add` | Add allergy / Record | Safety strip → Record / Add allergy (also dock: Record allergies) → sheet: Save · also: Patient chart › Allergies (Add allergy) | Records an allergy (allergen, reaction, severity) or 'no known allergies'. | Allergy | Add Allergies | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 |
-| `diagnosis.add` | Add diagnoses | Problems section → Add → sheet: Save N diagnoses · also: Patient chart › Problems (Add diagnoses) | Adds one or more diagnoses to the problem list (search, or type as written). | Conditions (problem list) | Edit Conditions | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| `immunization.add` | Add immunization | Immunizations section → Add → sheet: Save · also: Patient chart › Immunizations (Give vaccines → Save N vaccines) | Records a vaccine dose given (vaccine, date, dose, lot). | Immunization | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
-| `medicine.add` | Add medicine | Medicines section → Add · also: Patient chart › Medicines (Add medicine) | Opens New order on the medicine tab. Nothing is saved until Sign order. | none (opens New order) | Add Orders | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 |
-| `medicine.stop` | Stop medicine | Medicines section → row → Stop → confirm: Stop medicine · also: Patient chart › Medicines | Stops (discontinues) an active medicine order. | Discontinue order | Add Orders | yes | 1 | 0 | 1 | 1 | 0 | 0 | 1 |
-| `contact.edit` | Add / Edit contact details | Contact section → Add / Edit (also avatar sheet → Edit phone and address) → Save | Adds or changes the patient's phone number and address. | Person phone attribute and address | Edit People | yes | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
-| `vitals.record` | Record vitals | Vitals section → Record · also: Patient chart › Vitals history (Record vitals) | Opens the Vitals screen to record a new set. | none (opens Vitals) | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
-| `patient.photo` | Add or change the patient photo | Header → tap the avatar → Photo sheet: Take photo / Upload photo → Save photo | Takes or uploads the patient's ID photo and saves it to the chart. | Patient photo (complex observation) | Add Observations | yes | 0 | 1 | 0 | 0 | 0 | 1 | 1 |
-| `pcp.edit` | Set the primary care provider | Care team → Primary care provider: Add / Change (also avatar sheet) → pick → Save | Sets or changes the patient's primary care provider (can add an outside doctor as a new person). | Relationship (ends the old one); new person if added | Add Relationships | yes | 1 | 0 | 1 | 0 | 0 | 1 | 1 |
-| `proxy.edit` | Set the health care proxy | Care team → Health care proxy: Add / Change → pick → Save | Sets or changes the patient's health care proxy (can add a new person). | Relationship; new person if added | Add Relationships | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| `careTeam.add` | Add a specialist to the care team | Care team → Specialists: Add → pick → Save | Adds a specialist to the patient's care team. | Relationship | Add Relationships | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| `family.link` | Link a family member | Family → Link (child: Link guardian) → pick or add a person → Link | Links a family member, parent or guardian to the patient (can add a person who is not a patient). | Relationship; new person if added | Add Relationships | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 |
-| `family.unlink` | Unlink a family member | Family → member → Unlink → reason → Unlink | Ends a family or guardian link ('No longer linked') or removes it ('Linked by mistake'). | Relationship end date, or relationship voided | Edit Relationships | yes | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
-| `episode.start` | Start an episode of care | Header → Episodes of care: Start → sheet: Start episode (or End current and start) | Starts an episode of care (for example a pregnancy or a TB course). | Program enrolment (episode) | Add Patient Programs | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
-| `episode.end` | End an episode of care | Episodes of care → Manage → End episode (also Save date for the start date) | Ends the open episode of care, or corrects its start date. | Program enrolment end (or start) date | Edit Patient Programs | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| `carePlan.add` | Add a care plan | Care plan → Care plans: Add → sheet: Save care plan | Adds a care plan (type, title, goals). | Program enrolment (care plan) | Add Patient Programs | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
-| `carePlan.aiSummary` | AI patient summary (display only) | Care plan → Summarise with AI | Asks the AI for a short summary of the patient. Display only, never saved. | read only | none (signed in) | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 |
-| `result.acknowledge` | Acknowledge a critical result | Safety strip → critical result → Acknowledge → sheet: Acknowledge (note) · also: Patient chart › Results (critical row → Acknowledge) | Records that you saw a critical result, with your name, the time and an optional note. | Critical result acknowledgement | Get Observations | no | – | – | – | – | – | – | – |
-| `result.undoAck` | Undo acknowledgement | Toast after Acknowledge → Undo | Takes back an acknowledgement you just made. | Critical result acknowledgement (removed) | Get Observations | no | – | – | – | – | – | – | – |
-| `medicine.renew` | Renew medicine | Medicines section → row → Renew · also: Patient chart › Medicines; Patient chart › Orders | Opens New order prefilled to renew the medicine. Nothing is saved until Sign order (a cosign persona: Send for cosign, nothing is ordered until a doctor cosigns). | none (opens New order) | Add Orders or AgenticMRS: Submit Orders For Cosign + Get Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
-| `medicine.changeDose` | Change dose | Medicines section → row → Change dose · also: Patient chart › Medicines; Review medicines sheet (Change dose…) | Opens New order prefilled to change the dose. Nothing is saved until Sign order (a cosign persona: Send for cosign, nothing is ordered until a doctor cosigns). | none (opens New order) | Add Orders or AgenticMRS: Submit Orders For Cosign + Get Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
-| `medicine.review` | Review medicines (reconciliation) | Medicines section head → Review medicines → sheet: Save review · also: Patient chart › Medicines | Records that the medicine list was reviewed with the patient, including outside medicines. | Medicine review record | Get Orders + Add Observations | no (hidden with `medicine.add`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
-| `carePlan.complete` | Mark care plan completed | Care plan → plan → Mark completed → sheet: Mark completed | Marks a care plan as completed on a date. | Program enrolment completion date | Edit Patient Programs | no (hidden with `carePlan.add`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) |
-| `guardian.phone` | Add or change the guardian's phone | Family → Parent or guardian → Add phone / Change phone → Save | Saves the parent's or guardian's phone number. | Guardian person phone attribute | Edit People | no (hidden with `family.link`) | (1) | (1) | (1) | (0) | (0) | (1) | (1) |
-| `guardian.consent` | Record guardian consent | Family → Consent from parent or guardian → scope → Save | Records a parent's or guardian's consent decision (given, withdrawn, refused) for one scope. | Consent observation group | Add Observations | no (hidden with `family.link`) | (1) | (1) | (1) | (0) | (0) | (1) | (1) |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `visit.start` | Start visit | Action dock → Start visit → sheet: Start visit · also: Patient chart › New note (Start visit and save); Patient chart › Immunizations; Queue (Start visit and add) | Starts a visit (visit type, location, now) so vitals, notes and orders can be saved. | New visit | Add Visits | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 |
+| `visit.end` | End visit | Action dock → Finish visit → sheet: Finish visit · also: Wards (after discharge: Finish visit) | Ends the open visit and takes the patient out of any queue. | Visit stop time; ends the patient's queue entries | Edit Visits | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 |
+| `queue.add` | Add to queue | Action dock → Add to queue → sheet: Add to queue · also: Patients (row: Queue); Patient chart › Menu (top right) | Puts the patient in a queue at this location, with a priority (starts a visit if none is open). | New queue entry (and visit if none) | Manage Queue Entries | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 |
+| `allergy.add` | Add allergy / Record | Safety strip → Record / Add allergy (also dock: Record allergies) → sheet: Save · also: Patient chart › Allergies (Add allergy) | Records an allergy (allergen, reaction, severity) or 'no known allergies'. | Allergy | Add Allergies | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 |
+| `diagnosis.add` | Add diagnoses | Problems section → Add → sheet: Save N diagnoses · also: Patient chart › Problems (Add diagnoses) | Adds one or more diagnoses to the problem list (search, or type as written). | Conditions (problem list) | Edit Conditions | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `immunization.add` | Add immunization | Immunizations section → Add → sheet: Save · also: Patient chart › Immunizations (Give vaccines → Save N vaccines) | Records a vaccine dose given (vaccine, date, dose, lot). | Immunization | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `medicine.add` | Add medicine | Medicines section → Add · also: Patient chart › Medicines (Add medicine) | Opens New order on the medicine tab. Nothing is saved until Sign order. | none (opens New order) | Add Orders | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 |
+| `medicine.stop` | Stop medicine | Medicines section → row → Stop → confirm: Stop medicine · also: Patient chart › Medicines | Stops (discontinues) an active medicine order. | Discontinue order | Add Orders | yes | 1 | 0 | 1 | 1 | 0 | 0 | 1 | 0 |
+| `contact.edit` | Add / Edit contact details | Contact section → Add / Edit (also avatar sheet → Edit phone and address) → Save | Adds or changes the patient's phone number and address. | Person phone attribute and address | Edit People | yes | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 |
+| `vitals.record` | Record vitals | Vitals section → Record · also: Patient chart › Vitals history (Record vitals) | Opens the Vitals screen to record a new set. | none (opens Vitals) | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `patient.photo` | Add or change the patient photo | Header → tap the avatar → Photo sheet: Take photo / Upload photo → Save photo | Takes or uploads the patient's ID photo and saves it to the chart. | Patient photo (complex observation) | Add Observations | yes | 0 | 1 | 0 | 0 | 0 | 1 | 1 | 0 |
+| `pcp.edit` | Set the primary care provider | Care team → Primary care provider: Add / Change (also avatar sheet) → pick → Save | Sets or changes the patient's primary care provider (can add an outside doctor as a new person). | Relationship (ends the old one); new person if added | Add Relationships | yes | 1 | 0 | 1 | 0 | 0 | 1 | 1 | 0 |
+| `proxy.edit` | Set the health care proxy | Care team → Health care proxy: Add / Change → pick → Save | Sets or changes the patient's health care proxy (can add a new person). | Relationship; new person if added | Add Relationships | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `careTeam.add` | Add a specialist to the care team | Care team → Specialists: Add → pick → Save | Adds a specialist to the patient's care team. | Relationship | Add Relationships | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `family.link` | Link a family member | Family → Link (child: Link guardian) → pick or add a person → Link | Links a family member, parent or guardian to the patient (can add a person who is not a patient). | Relationship; new person if added | Add Relationships | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 |
+| `family.unlink` | Unlink a family member | Family → member → Unlink → reason → Unlink | Ends a family or guardian link ('No longer linked') or removes it ('Linked by mistake'). | Relationship end date, or relationship voided | Edit Relationships | yes | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| `episode.start` | Start an episode of care | Header → Episodes of care: Start → sheet: Start episode (or End current and start) | Starts an episode of care (for example a pregnancy or a TB course). | Program enrolment (episode) | Add Patient Programs | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `episode.end` | End an episode of care | Episodes of care → Manage → End episode (also Save date for the start date) | Ends the open episode of care, or corrects its start date. | Program enrolment end (or start) date | Edit Patient Programs | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `carePlan.add` | Add a care plan | Care plan → Care plans: Add → sheet: Save care plan | Adds a care plan (type, title, goals). | Program enrolment (care plan) | Add Patient Programs | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `carePlan.aiSummary` | AI patient summary (display only) | Care plan → Summarise with AI | Asks the AI for a short summary of the patient. Display only, never saved. | read only | none (signed in) | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 |
+| `result.acknowledge` | Acknowledge a critical result | Safety strip → critical result → Acknowledge → sheet: Acknowledge (note) · also: Patient chart › Results (critical row → Acknowledge) | Records that you saw a critical result, with your name, the time and an optional note. | Critical result acknowledgement | Get Observations | no | – | – | – | – | – | – | – | – |
+| `result.undoAck` | Undo acknowledgement | Toast after Acknowledge → Undo | Takes back an acknowledgement you just made. | Critical result acknowledgement (removed) | Get Observations | no | – | – | – | – | – | – | – | – |
+| `medicine.renew` | Renew medicine | Medicines section → row → Renew · also: Patient chart › Medicines; Patient chart › Orders | Opens New order prefilled to renew the medicine. Nothing is saved until Sign order (a cosign persona: Send for cosign, nothing is ordered until a doctor cosigns). | none (opens New order) | Add Orders or AgenticMRS: Submit Orders For Cosign + Get Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) | (0) |
+| `medicine.changeDose` | Change dose | Medicines section → row → Change dose · also: Patient chart › Medicines; Review medicines sheet (Change dose…) | Opens New order prefilled to change the dose. Nothing is saved until Sign order (a cosign persona: Send for cosign, nothing is ordered until a doctor cosigns). | none (opens New order) | Add Orders or AgenticMRS: Submit Orders For Cosign + Get Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) | (0) |
+| `medicine.review` | Review medicines (reconciliation) | Medicines section head → Review medicines → sheet: Save review · also: Patient chart › Medicines | Records that the medicine list was reviewed with the patient, including outside medicines. | Medicine review record | Get Orders + Add Observations | no (hidden with `medicine.add`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) | (0) |
+| `carePlan.complete` | Mark care plan completed | Care plan → plan → Mark completed → sheet: Mark completed | Marks a care plan as completed on a date. | Program enrolment completion date | Edit Patient Programs | no (hidden with `carePlan.add`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) | (0) |
+| `guardian.phone` | Add or change the guardian's phone | Family → Parent or guardian → Add phone / Change phone → Save | Saves the parent's or guardian's phone number. | Guardian person phone attribute | Edit People | no (hidden with `family.link`) | (1) | (1) | (1) | (0) | (0) | (1) | (1) | (0) |
+| `guardian.consent` | Record guardian consent | Family → Consent from parent or guardian → scope → Save | Records a parent's or guardian's consent decision (given, withdrawn, refused) for one scope. | Consent observation group | Add Observations | no (hidden with `family.link`) | (1) | (1) | (1) | (0) | (0) | (1) | (1) | (0) |
 
 ## Patient chart › Vitals
 
 Route: `/patient/:uuid/vitals`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `vitals.save` | Save vitals | Footer → Save vitals (out-of-range: Values checked, save) | Saves the vitals entered on this screen. | Encounter with vitals observations | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
-| `vitals.addMetric` | New custom vitals metric (creates a concept) | Custom section → New metric → sheet: Create metric | Creates a new custom vitals metric (name, units, range) for every patient. | New concept, added to the custom vitals set | Manage Concepts | yes | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `vitals.save` | Save vitals | Footer → Save vitals (out-of-range: Values checked, save) | Saves the vitals entered on this screen. | Encounter with vitals observations | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `vitals.addMetric` | New custom vitals metric (creates a concept) | Custom section → New metric → sheet: Create metric | Creates a new custom vitals metric (name, units, range) for every patient. | New concept, added to the custom vitals set | Manage Concepts | yes | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 
 ## Patient chart › Results
 
 Route: `/patient/:uuid/results`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `result.add` | Add a result (type, photo or PDF) | Add a result → type values, or Take photo / Choose PDF → Save / Upload | Adds an outside result by typing the values, or as a photo or PDF. | Encounter with result observations, or attachment | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 1 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `result.add` | Add a result (type, photo or PDF) | Add a result → type values, or Take photo / Choose PDF → Save / Upload | Adds an outside result by typing the values, or as a photo or PDF. | Encounter with result observations, or attachment | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 1 | 0 | 1 | 0 |
 
 ## Patient chart › Orders
 
 Route: `/patient/:uuid/orders`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `order.new` | New order / Place an order | Top: New order / empty: Place an order · also: Patient chart › Summary (Order lab, Care plan → Add order) | Opens New order (lab tests, order sets, medicines, other, referral). | none (opens New order) | Add Orders | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 |
-| `order.stop` | Stop order | Active order row → Stop → confirm: Stop order (reason) | Stops (discontinues) an active order. | Discontinue order | Add Orders | yes | 1 | 0 | 1 | 1 | 0 | 0 | 1 |
-| `order.acknowledge` | Acknowledge order | Active order row → Acknowledge (one tap; Undo in the toast). Shown only on rows the persona's acknowledge_scope_keys cover; 'Acknowledged by {name} · {time}' under the row once done. · also: Laboratory (request row: Acknowledge = request received; separate from Start test); Dispensing (prescription row: Acknowledge = pharmacist verification; Dispense warns while a drug order is not verified); Tasks (Orders to acknowledge, per scope; admin picks the scope) | Records that you saw a new order and will act on it (nurse: order seen; pharmacist: medication order verified; lab tech: request received; clerk: referral or follow-up ready to book). The order itself is not changed. | Order acknowledgement (who, when, scope). The order is not changed. | Get Orders + AgenticMRS: Acknowledge Orders | yes | 0 | 1 | 0 | 1 | 1 | 0 | 1 |
-| `order.complete` | Mark order done | Active test or other order row → Mark done (one tap, no sheet; Undo in the toast). Not on drug orders (Dispense / medicine given own those) and not on a test the lab has started. 'Done by {name} · {time}' under the row once done, for everyone. | Records that a nursing, procedure or other order was carried out (for example a dressing change or a bedside test). | Order fulfiller status COMPLETED + fulfiller comment 'Done by {name} · {time}'. Undo puts back the status and comment from before the tap. | Edit Orders + Get Orders | yes | 0 | 1 | 0 | 0 | 0 | 0 | 1 |
-| `instructions.open` | For the patient (plain instructions) | Orders / Medicines / New order → For the patient · also: Patient chart › Medicines; Patient chart › New order | Opens plain-language instructions for the patient (medicines, tests, next visit). Hidden on purpose for a session that may not read orders (BUG-0226: Get Orders + Get Care Settings; roles v7, TASK-0067, gives every persona both, the front desk included); the phone checks the read privileges below (button-privileges.ts READ_PRIVILEGES). | read only | Get Orders + Get Care Settings | no | – | – | – | – | – | – | – |
-| `instructions.print` | Print or save patient instructions as PDF | For the patient sheet → Print or save PDF | Prints the patient instructions, or saves them as a PDF. | none (leaves the app as paper or a PDF) | none (signed in) | no | – | – | – | – | – | – | – |
-| `instructions.share` | Share patient instructions | For the patient sheet → Share | Shares the patient instructions through the phone's share menu. | none (leaves the app) | none (signed in) | no | – | – | – | – | – | – | – |
-| `order.again` | Order again | Past order row → Order again · also: Patient chart › Medicines | Opens New order prefilled with a past order. Nothing is saved until Sign order (a cosign persona: Send for cosign, nothing is ordered until a doctor cosigns). | none (opens New order) | Add Orders or AgenticMRS: Submit Orders For Cosign + Get Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `order.new` | New order / Place an order | Top: New order / empty: Place an order · also: Patient chart › Summary (Order lab, Care plan → Add order) | Opens New order (lab tests, order sets, medicines, other, referral). | none (opens New order) | Add Orders | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 |
+| `order.stop` | Stop order | Active order row → Stop → confirm: Stop order (reason) | Stops (discontinues) an active order. | Discontinue order | Add Orders | yes | 1 | 0 | 1 | 1 | 0 | 0 | 1 | 0 |
+| `order.acknowledge` | Acknowledge order | Active order row → Acknowledge (one tap; Undo in the toast). Shown only on rows the persona's acknowledge_scope_keys cover; 'Acknowledged by {name} · {time}' under the row once done. · also: Laboratory (request row: Acknowledge = request received; separate from Start test); Dispensing (prescription row: Acknowledge = pharmacist verification; Dispense warns while a drug order is not verified); Tasks (Orders to acknowledge, per scope; admin picks the scope) | Records that you saw a new order and will act on it (nurse: order seen; pharmacist: medication order verified; lab tech: request received; clerk: referral or follow-up ready to book). The order itself is not changed. | Order acknowledgement (who, when, scope). The order is not changed. | Get Orders + AgenticMRS: Acknowledge Orders | yes | 0 | 1 | 0 | 1 | 1 | 0 | 1 | 0 |
+| `order.complete` | Mark order done | Active test or other order row → Mark done (one tap, no sheet; Undo in the toast). Not on drug orders (Dispense / medicine given own those) and not on a test the lab has started. 'Done by {name} · {time}' under the row once done, for everyone. | Records that a nursing, procedure or other order was carried out (for example a dressing change or a bedside test). | Order fulfiller status COMPLETED + fulfiller comment 'Done by {name} · {time}'. Undo puts back the status and comment from before the tap. | Edit Orders + Get Orders | yes | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
+| `order.requestStop` | Request stop (nurse) | Active order or medicine row → Request stop → sheet: reason chips (Patient refused, Side effect, No longer needed, Ordered twice, Other + words), Cosigning doctor (pre-filled as on Send for cosign) → Send for cosign. The row then reads 'Stop requested · waiting for {name}' and offers no second request. Only for personas whose order_policy.sign is 'cosign'; a direct signer keeps Stop (nobody sees both). · also: Awaiting cosign (doctor, mid-level, admin): 'Stop {order}' lines, Cosign stops it, Return keeps it active; no Edit and cosign | Asks a doctor to stop an active order. Nothing stops until the doctor cosigns (Awaiting cosign shows 'Stop {order}' with the reason); on Return the order stays active and the nurse sees the reason. | Pending order (DISCONTINUE line: previousOrder + reason); on cosign the server writes the DISCONTINUE order under the cosigning doctor | AgenticMRS: Submit Orders For Cosign | yes | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
+| `instructions.open` | For the patient (plain instructions) | Orders / Medicines / New order → For the patient · also: Patient chart › Medicines; Patient chart › New order | Opens plain-language instructions for the patient (medicines, tests, next visit). Hidden on purpose for a session that may not read orders (BUG-0226: Get Orders + Get Care Settings; roles v7, TASK-0067, gives every persona both, the front desk included); the phone checks the read privileges below (button-privileges.ts READ_PRIVILEGES). | read only | Get Orders + Get Care Settings | no | – | – | – | – | – | – | – | – |
+| `instructions.print` | Print or save patient instructions as PDF | For the patient sheet → Print or save PDF | Prints the patient instructions, or saves them as a PDF. | none (leaves the app as paper or a PDF) | none (signed in) | no | – | – | – | – | – | – | – | – |
+| `instructions.share` | Share patient instructions | For the patient sheet → Share | Shares the patient instructions through the phone's share menu. | none (leaves the app) | none (signed in) | no | – | – | – | – | – | – | – | – |
+| `order.again` | Order again | Past order row → Order again · also: Patient chart › Medicines | Opens New order prefilled with a past order. Nothing is saved until Sign order (a cosign persona: Send for cosign, nothing is ordered until a doctor cosigns). | none (opens New order) | Add Orders or AgenticMRS: Submit Orders For Cosign + Get Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) | (0) |
 
 ## Patient chart › New order
 
 Route: `/patient/:uuid/orders/new`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `order.sign` | Sign order | Review step → Sign order / Sign N orders | Signs and sends every order in the basket. | Order encounter with the orders | Add Orders | yes | 1 | 0 | 1 | 1 | 0 | 0 | 1 |
-| `referral.save` | Save referral | Referral tab → Save referral | Saves an outside referral letter to the chart (as a visit note). | Encounter with the referral note | Add Encounters + Add Observations | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| `order.review` | Review order (basket) | Footer → Add another / Save to basket → Review order | Puts the order in the basket and shows every order before signing (a cosign persona: before Send for cosign). | none (basket on this phone) | Add Orders or AgenticMRS: Submit Orders For Cosign + Get Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
-| `referral.print` | Print or save referral as PDF | Referral tab → Print or save PDF | Prints the referral letter, or saves it as a PDF. | none (leaves the app as paper or a PDF) | none (signed in) | no (hidden with `referral.save`) | (1) | (0) | (1) | (0) | (0) | (0) | (1) |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `order.sign` | Sign order | Review step → Sign order / Sign N orders | Signs and sends every order in the basket. | Order encounter with the orders | Add Orders | yes | 1 | 0 | 1 | 1 | 0 | 0 | 1 | 0 |
+| `referral.save` | Save referral | Referral tab → Save referral | Saves an outside referral letter to the chart (as a visit note). | Encounter with the referral note | Add Encounters + Add Observations | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `order.review` | Review order (basket) | Footer → Add another / Save to basket → Review order | Puts the order in the basket and shows every order before signing (a cosign persona: before Send for cosign). | none (basket on this phone) | Add Orders or AgenticMRS: Submit Orders For Cosign + Get Orders | no (hidden with `order.new`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) | (0) |
+| `referral.print` | Print or save referral as PDF | Referral tab → Print or save PDF | Prints the referral letter, or saves it as a PDF. | none (leaves the app as paper or a PDF) | none (signed in) | no (hidden with `referral.save`) | (1) | (0) | (1) | (0) | (0) | (0) | (1) | (0) |
 
 ## New order
 
 Route: `/patient/:uuid/orders/new`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `order.submitForCosign` | Send for cosign | Review step → Cosigning doctor box (pre-filled: the doctor on the visit, else the last one used; type 2+ letters of a last name to change) + optional note → Send for cosign. Replaces Sign order for personas whose order_policy.sign is 'cosign'. Also Edit and resend of a returned order (?resend=). · also: Assistant order cards (Review order to send for cosign); Orders / Medicines (Renew, Change dose, Order again open New order and end in Send for cosign); Tasks (Sent for cosign: pending and returned, Edit and resend, Withdraw) | Sends the order basket to a doctor to cosign. Nothing reaches the lab, pharmacy or the active order list until the doctor cosigns. | Pending order (held server-side; not an OpenMRS Order yet) with the chosen cosigner and the note | AgenticMRS: Submit Orders For Cosign | yes | 0 | 1 | 0 | 0 | 0 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `order.submitForCosign` | Send for cosign | Review step → Cosigning doctor box (pre-filled: the doctor on the visit, else the last one used; type 2+ letters of a last name to change) + optional note → Send for cosign. Replaces Sign order for personas whose order_policy.sign is 'cosign'. Also Edit and resend of a returned order (?resend=). · also: Assistant order cards (Review order to send for cosign); Orders / Medicines (Renew, Change dose, Order again open New order and end in Send for cosign); Tasks (Sent for cosign: pending and returned, Edit and resend, Withdraw) | Sends the order basket to a doctor to cosign. Nothing reaches the lab, pharmacy or the active order list until the doctor cosigns. | Pending order (held server-side; not an OpenMRS Order yet) with the chosen cosigner and the note | AgenticMRS: Submit Orders For Cosign | yes | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
 
 ## Patient chart › Notes
 
 Route: `/patient/:uuid/notes`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `note.write` | Write note | Top: Write note / empty: Write the first note · also: Patient chart › Summary (Notes section → Write) | Opens a new visit note. | none (opens New note) | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 1 | 0 | 1 | 1 |
-| `note.move` | Move note to another episode | Note row → Move → sheet: Move note | Moves a note to another episode of care (or to none). | Episode-to-encounter link | Edit Encounters | no (hidden with `note.write`) | (1) | (1) | (1) | (1) | (0) | (1) | (1) |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `note.write` | Write note | Top: Write note / empty: Write the first note · also: Patient chart › Summary (Notes section → Write) | Opens a new visit note. | none (opens New note) | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 1 | 0 | 1 | 1 | 0 |
+| `note.move` | Move note to another episode | Note row → Move → sheet: Move note | Moves a note to another episode of care (or to none). | Episode-to-encounter link | Edit Encounters | no (hidden with `note.write`) | (1) | (1) | (1) | (1) | (0) | (1) | (1) | (0) |
 
 ## Patient chart › New note
 
 Route: `/patient/:uuid/notes/new`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `note.save` | Save note | Footer → Save note (no visit: Start visit and save) | Saves the visit note (or hand-over note), with its visit diagnoses. | Encounter with note observations and diagnoses | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 1 | 0 | 1 | 1 |
-| `note.aiDraft` | Draft with AI | Chart assist → A few words → Draft with AI | Asks the AI to draft the note sections from a few words. You read and edit before saving. | none (fills the form) | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 |
-| `note.dictate` | Dictate | Next to each note section → Dictate / Stop | Turns speech into text in a note section (local speech-to-text). | none (fills the form) | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `note.save` | Save note | Footer → Save note (no visit: Start visit and save) | Saves the visit note (or hand-over note), with its visit diagnoses. | Encounter with note observations and diagnoses | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 1 | 0 | 1 | 1 | 0 |
+| `note.aiDraft` | Draft with AI | Chart assist → A few words → Draft with AI | Asks the AI to draft the note sections from a few words. You read and edit before saving. | none (fills the form) | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 |
+| `note.dictate` | Dictate | Next to each note section → Dictate / Stop | Turns speech into text in a note section (local speech-to-text). | none (fills the form) | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 |
 
 ## Patient chart › Allergies
 
 Route: `/patient/:uuid/allergies`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `allergy.edit` | Edit allergy | Allergy row → Edit → sheet: Save | Changes an allergy's reaction, severity or comment. | Allergy | Edit Allergies | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 |
-| `allergy.delete` | Delete allergy | Allergy row → Delete → confirm: Delete allergy | Removes an allergy entered by mistake. | Allergy (voided) | Remove Allergies | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `allergy.edit` | Edit allergy | Allergy row → Edit → sheet: Save | Changes an allergy's reaction, severity or comment. | Allergy | Edit Allergies | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 |
+| `allergy.delete` | Delete allergy | Allergy row → Delete → confirm: Delete allergy | Removes an allergy entered by mistake. | Allergy (voided) | Remove Allergies | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
 
 ## Patient chart › Problems
 
 Route: `/patient/:uuid/problems`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `condition.edit` | Mark problem resolved / active again | Problem row → Edit / Mark resolved… / Mark active again | Edits a problem, marks it resolved (with a date) or active again. | Condition | Edit Conditions | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| `condition.delete` | Delete problem | Problem row → Delete… → confirm: Delete problem | Removes a problem entered by mistake. | Condition (voided) | Edit Conditions | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `condition.edit` | Mark problem resolved / active again | Problem row → Edit / Mark resolved… / Mark active again | Edits a problem, marks it resolved (with a date) or active again. | Condition | Edit Conditions | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `condition.delete` | Delete problem | Problem row → Delete… → confirm: Delete problem | Removes a problem entered by mistake. | Condition (voided) | Edit Conditions | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
 
 ## Patient chart › Immunizations
 
 Route: `/patient/:uuid/immunizations`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `immunization.edit` | Edit a vaccine dose | Dose row → edit date / dose number / lot → Save | Corrects the date, dose number or lot of a recorded dose. | Immunization | Add Encounters + Add Observations | no (hidden with `immunization.add`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) |
-| `immunization.remove` | Remove a vaccine dose | Dose row → Remove dose… → confirm: Remove dose | Removes a dose recorded by mistake. | Immunization (deleted) | Add Encounters + Add Observations | no (hidden with `immunization.add`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `immunization.edit` | Edit a vaccine dose | Dose row → edit date / dose number / lot → Save | Corrects the date, dose number or lot of a recorded dose. | Immunization | Add Encounters + Add Observations | no (hidden with `immunization.add`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) | (0) |
+| `immunization.remove` | Remove a vaccine dose | Dose row → Remove dose… → confirm: Remove dose | Removes a dose recorded by mistake. | Immunization (deleted) | Add Encounters + Add Observations | no (hidden with `immunization.add`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) | (0) |
 
 ## Patient chart › Programs
 
 Route: `/patient/:uuid/programs`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `program.enrol` | Enrol in a program | Enrol in a program → sheet: Enrol | Enrols the patient in a program (program, date, first states). | Program enrolment | Add Patient Programs | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
-| `program.complete` | Complete program | Program row → Complete → sheet: Complete program | Completes a program enrolment on a date. | Program enrolment completion date | Edit Patient Programs | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| `program.changeState` | Change program status | Program row → Change status → sheet: Change status | Changes the patient's status within a program. | Program enrolment state | Edit Patient Programs | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `program.enrol` | Enrol in a program | Enrol in a program → sheet: Enrol | Enrols the patient in a program (program, date, first states). | Program enrolment | Add Patient Programs | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `program.complete` | Complete program | Program row → Complete → sheet: Complete program | Completes a program enrolment on a date. | Program enrolment completion date | Edit Patient Programs | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `program.changeState` | Change program status | Program row → Change status → sheet: Change status | Changes the patient's status within a program. | Program enrolment state | Edit Patient Programs | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
 
 ## Patient chart › Records
 
 Route: `/patient/:uuid/records`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `record.add` | Add record (attachment) | Add record → sheet: Take photo / Choose file → Upload · also: Patient chart › Summary (Records → Add); Patient chart › New note (Add record) | Uploads a scanned record or photo (type, date, caption) to the chart. | Attachment | Create Attachments | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 |
-| `record.delete` | Delete record (attachment) | Open a record → Delete record… → confirm: Delete record | Deletes a scanned record or photo from the chart. | Attachment (deleted) | Create Attachments | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| `record.share` | Share a record | Open a record → Share | Shares the record file through the phone's share menu. | none (leaves the app) | none (signed in) | no | – | – | – | – | – | – | – |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `record.add` | Add record (attachment) | Add record → sheet: Take photo / Choose file → Upload · also: Patient chart › Summary (Records → Add); Patient chart › New note (Add record) | Uploads a scanned record or photo (type, date, caption) to the chart. | Attachment | Create Attachments | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 |
+| `record.delete` | Delete record (attachment) | Open a record → Delete record… → confirm: Delete record | Deletes a scanned record or photo from the chart. | Attachment (deleted) | Create Attachments | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `record.share` | Share a record | Open a record → Share | Shares the record file through the phone's share menu. | none (leaves the app) | none (signed in) | no | – | – | – | – | – | – | – | – |
 
 ## Patient chart › Clinical forms
 
 Route: `/patient/:uuid/forms`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `form.fill` | Fill clinical form (open, submit) | Form row → open → fill → Submit | Fills and submits a clinical form for this visit. | Encounter with the form's observations | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `form.fill` | Fill clinical form (open, submit) | Form row → open → fill → Submit | Fills and submits a clinical form for this visit. | Encounter with the form's observations | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 1 | 0 | 0 | 1 | 0 |
 
 ## Patient chart › Visits
 
 Route: `/patient/:uuid/visits`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `visit.summary` | Visit summary / Discharge summary | Visit row → Visit summary (Finish visit sheet and Wards: Discharge summary) · also: Patient chart › Summary (Finish visit sheet); Wards | Opens the printable visit or discharge summary. | read only | none (signed in) | no | – | – | – | – | – | – | – |
-| `visitSummary.saveToChart` | Save discharge summary to chart | Discharge summary sheet → Save to chart | Saves the discharge summary (hospital course, home medicines, diagnoses) as a note in the chart. | Encounter with the discharge note | Add Encounters + Add Observations | no | – | – | – | – | – | – | – |
-| `visitSummary.print` | Print or save the visit summary as PDF | Visit / discharge summary sheet → Print or save PDF | Prints the summary, or saves it as a PDF on this phone. | none (leaves the app as paper or a PDF) | none (signed in) | no | – | – | – | – | – | – | – |
-| `visitSummary.share` | Share the visit summary | Visit / discharge summary sheet → Share | Shares the summary through the phone's share menu (another app). | none (leaves the app) | none (signed in) | no | – | – | – | – | – | – | – |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `visit.summary` | Visit summary / Discharge summary | Visit row → Visit summary (Finish visit sheet and Wards: Discharge summary) · also: Patient chart › Summary (Finish visit sheet); Wards | Opens the printable visit or discharge summary. | read only | none (signed in) | no | – | – | – | – | – | – | – | – |
+| `visitSummary.saveToChart` | Save discharge summary to chart | Discharge summary sheet → Save to chart | Saves the discharge summary (hospital course, home medicines, diagnoses) as a note in the chart. | Encounter with the discharge note | Add Encounters + Add Observations | no | – | – | – | – | – | – | – | – |
+| `visitSummary.print` | Print or save the visit summary as PDF | Visit / discharge summary sheet → Print or save PDF | Prints the summary, or saves it as a PDF on this phone. | none (leaves the app as paper or a PDF) | none (signed in) | no | – | – | – | – | – | – | – | – |
+| `visitSummary.share` | Share the visit summary | Visit / discharge summary sheet → Share | Shares the summary through the phone's share menu (another app). | none (leaves the app) | none (signed in) | no | – | – | – | – | – | – | – | – |
 
 ## Patient chart › Appointments
 
 Route: `/patient/:uuid/appointments`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `appointment.book` | Book appointment | Book appointment → sheet: Book · also: Patient chart › Summary (Care plan → Book visit) | Books an appointment (service, date, time). | Appointment | Manage Appointments or Manage Own Appointments | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 |
-| `appointment.checkIn` | Check in | Today's appointment row → Check in | Checks the patient in for today's appointment. | Appointment status Checked in | Manage Appointments or Manage Own Appointments | yes | 0 | 1 | 0 | 0 | 0 | 1 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `appointment.book` | Book appointment | Book appointment → sheet: Book · also: Patient chart › Summary (Care plan → Book visit) | Books an appointment (service, date, time). | Appointment | Manage Appointments or Manage Own Appointments | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 |
+| `appointment.checkIn` | Check in | Today's appointment row → Check in | Checks the patient in for today's appointment. | Appointment status Checked in | Manage Appointments or Manage Own Appointments | yes | 0 | 1 | 0 | 0 | 0 | 1 | 1 | 0 |
 
 ## Patient chart › Bill and checkout
 
 Route: `/patient/:uuid/checkout`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `checkout.takePayment` | Take payment in Billing | Footer → Take payment in Billing (Summary dock: Checkout opens this screen) · also: Patient chart › Summary (dock: Checkout) | Opens the Billing app for this patient to take payment. | none on the phone (the Billing app takes the payment) | Manage Cashier Bills | yes | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
-| `checkout.addItem` | Add item in Billing | Empty bill → Add item in Billing | Opens the Billing app to add a bill item. | none on the phone (the Billing app adds the item) | Manage Cashier Bills | yes | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `checkout.takePayment` | Take payment in Billing | Footer → Take payment in Billing (Summary dock: Checkout opens this screen) · also: Patient chart › Summary (dock: Checkout) | Opens the Billing app for this patient to take payment. | none on the phone (the Billing app takes the payment) | Manage Cashier Bills | yes | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 |
+| `checkout.addItem` | Add item in Billing | Empty bill → Add item in Billing | Opens the Billing app to add a bill item. | none on the phone (the Billing app adds the item) | Manage Cashier Bills | yes | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 |
 
 ## Patient chart › Edit patient details
 
 Route: `/patient/:uuid/edit`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `patient.edit` | Edit patient details (name, sex, birth) | Menu → This patient · Admin → Edit patient details; avatar sheet → Edit name, sex and birth → Save changes · also: Patient chart › Summary (avatar sheet); Patient chart › Menu (top right) | Corrects the patient's name, sex and date of birth. | Person name, sex, birth date | Edit People | yes | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `patient.edit` | Edit patient details (name, sex, birth) | Menu → This patient · Admin → Edit patient details; avatar sheet → Edit name, sex and birth → Save changes · also: Patient chart › Summary (avatar sheet); Patient chart › Menu (top right) | Corrects the patient's name, sex and date of birth. | Person name, sex, birth date | Edit People | yes | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 |
 
 ## Patient chart › Menu (top right)
 
 Route: `any /patient/:uuid/* screen`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `shell.messageAboutPatient` | Message about this patient | This patient · Admin → Message about this patient | Opens Messages with a link to this chart attached (link only, no chart details). | none (opens Messages) | none (signed in) | no | – | – | – | – | – | – | – |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `shell.messageAboutPatient` | Message about this patient | This patient · Admin → Message about this patient | Opens Messages with a link to this chart attached (link only, no chart details). | none (opens Messages) | none (signed in) | no | – | – | – | – | – | – | – | – |
 
 ## Every screen (top bar, menu, bottom bar)
 
 Route: `all`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `assistant.open` | Assistant | Bottom bar → Ask (also Menu → Assistant) | Opens the assistant. | read only | none (signed in) | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| `shell.fullSystem` | Full system (desktop) | App screens: Account menu → Full system; patient screens: Menu → Desktop → Full system | Opens the full desktop system. The only way to the desktop from the phone. | this phone: remembers you chose the desktop | none (signed in) | no | – | – | – | – | – | – | – |
-| `shell.darkMode` | Dark mode | Account menu → Dark mode | Turns dark mode on or off on this phone. | this phone only | none (signed in) | no | – | – | – | – | – | – | – |
-| `shell.signOut` | Sign out | Menu → Sign out (also More, no-access screen) → confirm: Sign out · also: More | Signs you out of this phone. | ends the server session | none (signed in) | no | – | – | – | – | – | – | – |
-| `shell.signInAgain` | Sign in again | Sheet over any screen when the session ran out → Sign in (location) | Signs you in again without losing the form you were filling. | new server session; work location set again | none (signed in) | no | – | – | – | – | – | – | – |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `assistant.open` | Assistant | Bottom bar → Ask (also Menu → Assistant) | Opens the assistant. | read only | none (signed in) | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 0 |
+| `shell.fullSystem` | Full system (desktop) | App screens: Account menu → Full system; patient screens: Menu → Desktop → Full system | Opens the full desktop system. The only way to the desktop from the phone. | this phone: remembers you chose the desktop | none (signed in) | no | – | – | – | – | – | – | – | – |
+| `shell.darkMode` | Dark mode | Account menu → Dark mode | Turns dark mode on or off on this phone. | this phone only | none (signed in) | no | – | – | – | – | – | – | – | – |
+| `shell.signOut` | Sign out | Menu → Sign out (also More, no-access screen) → confirm: Sign out · also: More | Signs you out of this phone. | ends the server session | none (signed in) | no | – | – | – | – | – | – | – | – |
+| `shell.signInAgain` | Sign in again | Sheet over any screen when the session ran out → Sign in (location) | Signs you in again without losing the form you were filling. | new server session; work location set again | none (signed in) | no | – | – | – | – | – | – | – | – |
 
 ## Assistant (sheet over any screen)
 
 Route: `all`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `assistant.voice` | Voice input | Composer → Voice input | Speak your request instead of typing (local speech-to-text). | read only | none (signed in) | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| `assistant.send` | Send to the assistant | Composer → Send | Sends your request to the assistant. It only suggests: nothing is saved until you confirm on the screen it opens. | read only | none (signed in) | no (hidden with `assistant.open`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) |
-| `assistant.openPatient` | Assistant card: Open patient | Answer card → Open patient (tool open_patient) | Opens the patient's summary (or a pick list when several match). | none (the opened screen's own button writes) | none (signed in) | no (hidden with `assistant.open`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) |
-| `assistant.searchByPhone` | Assistant card: Find patient by phone | Answer card → Find patient by phone (tool search_by_phone) | Searches patients by phone number and opens the match. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `assistant.open`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) |
-| `assistant.openScreen` | Assistant card: Open a screen | Answer card → Open a screen (tool open_screen) | Opens the named chart screen or app screen. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `assistant.open`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) |
-| `assistant.showTasks` | Assistant card: Show my tasks | Answer card → Show my tasks (tool show_tasks) | Opens Tasks. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `assistant.open`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) |
-| `assistant.openCheckout` | Assistant card: Open bill | Answer card → Open bill (tool open_checkout) | Opens Bill and checkout for the patient. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `checkout.takePayment`) | (0) | (0) | (0) | (0) | (0) | (1) | (1) |
-| `assistant.recordVitals` | Assistant card: Open Record vitals | Answer card → Open Record vitals (tool record_vitals) | Opens Vitals prefilled with the values you said. Save vitals is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `vitals.save`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) |
-| `assistant.draftNote` | Assistant card: Open note draft | Answer card → Open note draft (tool draft_note) | Opens New note prefilled. Save note is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `note.save`) | (1) | (1) | (1) | (1) | (0) | (1) | (1) |
-| `assistant.draftClinicalNote` | Assistant card: Open clinical note draft | Answer card → Open clinical note draft (tool draft_clinical_note) | Opens New note with the drafted sections. Save note is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `note.save`) | (1) | (1) | (1) | (1) | (0) | (1) | (1) |
-| `assistant.draftOrder` | Assistant card: Open order draft | Answer card → Open order draft (tool draft_order) | Opens New order prefilled (one or more lab tests or a medicine). Sign order is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `order.sign`) | (1) | (0) | (1) | (1) | (0) | (0) | (1) |
-| `assistant.changeMedication` | Assistant card: Open medicine to stop or change | Answer card → Open medicine to stop or change (tool change_medication) | Opens Medicines at the medicine (stop confirm or dose change). Stop medicine / Sign order is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `medicine.stop`) | (1) | (0) | (1) | (1) | (0) | (0) | (1) |
-| `assistant.addAllergy` | Assistant card: Open allergies to add | Answer card → Open allergies to add (tool add_allergy) | Opens Add allergy prefilled. Save is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `allergy.add`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) |
-| `assistant.startEpisode` | Assistant card: Open Start episode | Answer card → Open Start episode (tool start_episode) | Opens the episode sheet to start an episode of care. Start episode is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `episode.start`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) |
-| `assistant.endEpisode` | Assistant card: Open End episode | Answer card → Open End episode (tool end_episode) | Opens the episode sheet to end the open episode. End episode is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `episode.end`) | (1) | (0) | (1) | (0) | (0) | (0) | (1) |
-| `assistant.startVisit` | Assistant card: Open Start visit | Answer card → Open Start visit (tool start_visit) | Opens the Start visit sheet. Start visit is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `visit.start`) | (1) | (1) | (1) | (0) | (0) | (1) | (1) |
-| `assistant.endVisit` | Assistant card: Open End visit | Answer card → Open End visit (tool end_visit) | Opens the Finish visit sheet. Finish visit is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `visit.end`) | (1) | (1) | (1) | (0) | (0) | (1) | (1) |
-| `assistant.addToQueue` | Assistant card: Open Add to queue | Answer card → Open Add to queue (tool add_to_queue) | Opens Add to queue with the queue and priority picked. Add to queue is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `queue.add`) | (1) | (1) | (1) | (0) | (0) | (1) | (1) |
-| `assistant.queueTransition` | Assistant card: Open the queue / Send to… | Answer card → Open the queue / Send to… (tool queue_transition) | Opens the queue (call in, done) or the Send to sheet. The queue's own button is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `queue.callIn`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) |
-| `assistant.checkInAppointment` | Assistant card: Open appointments | Answer card → Open appointments (tool check_in_appointment) | Opens Appointments at today's appointment. Check in is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `appointment.checkIn`) | (0) | (1) | (0) | (0) | (0) | (1) | (1) |
-| `assistant.bookAppointment` | Assistant card: Open Book appointment | Answer card → Open Book appointment (tool book_appointment) | Opens Book appointment prefilled (service, date, time). Book is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `appointment.book`) | (1) | (1) | (1) | (0) | (0) | (1) | (1) |
-| `assistant.addImmunization` | Assistant card: Open Give vaccines | Answer card → Open Give vaccines (tool add_immunization) | Opens Give vaccines with the vaccines picked. Save is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `immunization.add`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) |
-| `assistant.reviewLabs` | Assistant card: Open lab results | Answer card → Open lab results (tool review_labs) | Opens Results (new or flagged first). | none (the opened screen's own button writes) | none (signed in) | no (hidden with `assistant.open`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) |
-| `assistant.sendMessage` | Assistant card: Review message to send | Answer card → Review message to send (tool send_message) | Opens Messages with the colleague and text prefilled. Send is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `message.send`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `assistant.voice` | Voice input | Composer → Voice input | Speak your request instead of typing (local speech-to-text). | read only | none (signed in) | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 0 |
+| `assistant.send` | Send to the assistant | Composer → Send | Sends your request to the assistant. It only suggests: nothing is saved until you confirm on the screen it opens. | read only | none (signed in) | no (hidden with `assistant.open`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) | (0) |
+| `assistant.openPatient` | Assistant card: Open patient | Answer card → Open patient (tool open_patient) | Opens the patient's summary (or a pick list when several match). | none (the opened screen's own button writes) | none (signed in) | no (hidden with `assistant.open`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) | (0) |
+| `assistant.searchByPhone` | Assistant card: Find patient by phone | Answer card → Find patient by phone (tool search_by_phone) | Searches patients by phone number and opens the match. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `assistant.open`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) | (0) |
+| `assistant.openScreen` | Assistant card: Open a screen | Answer card → Open a screen (tool open_screen) | Opens the named chart screen or app screen. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `assistant.open`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) | (0) |
+| `assistant.showTasks` | Assistant card: Show my tasks | Answer card → Show my tasks (tool show_tasks) | Opens Tasks. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `assistant.open`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) | (0) |
+| `assistant.openCheckout` | Assistant card: Open bill | Answer card → Open bill (tool open_checkout) | Opens Bill and checkout for the patient. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `checkout.takePayment`) | (0) | (0) | (0) | (0) | (0) | (1) | (1) | (0) |
+| `assistant.recordVitals` | Assistant card: Open Record vitals | Answer card → Open Record vitals (tool record_vitals) | Opens Vitals prefilled with the values you said. Save vitals is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `vitals.save`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) | (0) |
+| `assistant.draftNote` | Assistant card: Open note draft | Answer card → Open note draft (tool draft_note) | Opens New note prefilled. Save note is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `note.save`) | (1) | (1) | (1) | (1) | (0) | (1) | (1) | (0) |
+| `assistant.draftClinicalNote` | Assistant card: Open clinical note draft | Answer card → Open clinical note draft (tool draft_clinical_note) | Opens New note with the drafted sections. Save note is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `note.save`) | (1) | (1) | (1) | (1) | (0) | (1) | (1) | (0) |
+| `assistant.draftOrder` | Assistant card: Open order draft | Answer card → Open order draft (tool draft_order) | Opens New order prefilled (one or more lab tests or a medicine). Sign order is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `order.sign`) | (1) | (0) | (1) | (1) | (0) | (0) | (1) | (0) |
+| `assistant.changeMedication` | Assistant card: Open medicine to stop or change | Answer card → Open medicine to stop or change (tool change_medication) | Opens Medicines at the medicine (stop confirm or dose change). Stop medicine / Sign order is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `medicine.stop`) | (1) | (0) | (1) | (1) | (0) | (0) | (1) | (0) |
+| `assistant.addAllergy` | Assistant card: Open allergies to add | Answer card → Open allergies to add (tool add_allergy) | Opens Add allergy prefilled. Save is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `allergy.add`) | (1) | (1) | (1) | (1) | (0) | (0) | (1) | (0) |
+| `assistant.startEpisode` | Assistant card: Open Start episode | Answer card → Open Start episode (tool start_episode) | Opens the episode sheet to start an episode of care. Start episode is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `episode.start`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) | (0) |
+| `assistant.endEpisode` | Assistant card: Open End episode | Answer card → Open End episode (tool end_episode) | Opens the episode sheet to end the open episode. End episode is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `episode.end`) | (1) | (0) | (1) | (0) | (0) | (0) | (1) | (0) |
+| `assistant.startVisit` | Assistant card: Open Start visit | Answer card → Open Start visit (tool start_visit) | Opens the Start visit sheet. Start visit is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `visit.start`) | (1) | (1) | (1) | (0) | (0) | (1) | (1) | (0) |
+| `assistant.endVisit` | Assistant card: Open End visit | Answer card → Open End visit (tool end_visit) | Opens the Finish visit sheet. Finish visit is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `visit.end`) | (1) | (1) | (1) | (0) | (0) | (1) | (1) | (0) |
+| `assistant.addToQueue` | Assistant card: Open Add to queue | Answer card → Open Add to queue (tool add_to_queue) | Opens Add to queue with the queue and priority picked. Add to queue is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `queue.add`) | (1) | (1) | (1) | (0) | (0) | (1) | (1) | (0) |
+| `assistant.queueTransition` | Assistant card: Open the queue / Send to… | Answer card → Open the queue / Send to… (tool queue_transition) | Opens the queue (call in, done) or the Send to sheet. The queue's own button is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `queue.callIn`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) | (0) |
+| `assistant.checkInAppointment` | Assistant card: Open appointments | Answer card → Open appointments (tool check_in_appointment) | Opens Appointments at today's appointment. Check in is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `appointment.checkIn`) | (0) | (1) | (0) | (0) | (0) | (1) | (1) | (0) |
+| `assistant.bookAppointment` | Assistant card: Open Book appointment | Answer card → Open Book appointment (tool book_appointment) | Opens Book appointment prefilled (service, date, time). Book is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `appointment.book`) | (1) | (1) | (1) | (0) | (0) | (1) | (1) | (0) |
+| `assistant.addImmunization` | Assistant card: Open Give vaccines | Answer card → Open Give vaccines (tool add_immunization) | Opens Give vaccines with the vaccines picked. Save is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `immunization.add`) | (1) | (1) | (1) | (0) | (0) | (0) | (1) | (0) |
+| `assistant.reviewLabs` | Assistant card: Open lab results | Answer card → Open lab results (tool review_labs) | Opens Results (new or flagged first). | none (the opened screen's own button writes) | none (signed in) | no (hidden with `assistant.open`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) | (0) |
+| `assistant.sendMessage` | Assistant card: Review message to send | Answer card → Review message to send (tool send_message) | Opens Messages with the colleague and text prefilled. Send is the only write. | none (the opened screen's own button writes) | none (signed in) | no (hidden with `message.send`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) | (0) |
 
 ## Sign in
 
 Route: `/login`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `login.signIn` | Sign in | Username + password → Sign in | Signs you in. | new server session | none (signed in) | no | – | – | – | – | – | – | – |
-| `login.chooseLocation` | Choose work location | After sign in → Choose a location · also: More (Work location) | Sets where you work today; also your default at the next sign-in. | session location; your default-location user property | none (signed in) | no | – | – | – | – | – | – | – |
-| `login.forgotPassword` | Forgot password? | Below the password → Forgot password? | Tells you to ask your clinic admin to reset it. | read only | none (signed in) | no | – | – | – | – | – | – | – |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `login.signIn` | Sign in | Username + password → Sign in | Signs you in. | new server session | none (signed in) | no | – | – | – | – | – | – | – | – |
+| `login.chooseLocation` | Choose work location | After sign in → Choose a location · also: More (Work location) | Sets where you work today; also your default at the next sign-in. | session location; your default-location user property | none (signed in) | no | – | – | – | – | – | – | – | – |
+| `login.forgotPassword` | Forgot password? | Below the password → Forgot password? | Tells you to ask your clinic admin to reset it. | read only | none (signed in) | no | – | – | – | – | – | – | – | – |
 
 ## Patients
 
 Route: `/patients`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `patient.register` | Register patient | No match → Register new patient (also Menu → This app → Register patient) → Register · also: Register patient; Menu (This app) | Opens Register patient; Register saves a new patient with a generated ID. | New patient (person, name, identifier) | Add Patients | yes | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
-| `patients.scanId` | Scan ID card | Search bar → Scan ID card | Not available yet: says so and asks you to search by name or ID. | read only | none (signed in) | no | – | – | – | – | – | – | – |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `patient.register` | Register patient | No match → Register new patient (also Menu → This app → Register patient) → Register · also: Register patient; Menu (This app) | Opens Register patient; Register saves a new patient with a generated ID. | New patient (person, name, identifier) | Add Patients | yes | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 |
+| `patients.scanId` | Scan ID card | Search bar → Scan ID card | Not available yet: says so and asks you to search by name or ID. | read only | none (signed in) | no | – | – | – | – | – | – | – | – |
 
 ## Queue
 
 Route: `/queue`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `queue.callIn` | Call in | Waiting row → Call in (sheet: Call in / Call in and open chart) | Calls the patient in: status changes to In service. | Queue entry status | Manage Queue Entries | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| `queue.callNext` | Call next | Top → Call next | Calls in the next waiting patient (highest priority, longest wait). | Queue entry status | Manage Queue Entries | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| `queue.done` | Done (out of queue) | In-service row → Done | Takes the patient out of the queue (done). | Queue entry end time | Manage Queue Entries | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| `queue.sendTo` | Send to another queue | Queue row → Send to… → sheet: Send to {queue} (also chart dock: Send to…, after vitals) · also: Patient chart › Summary (dock: Send to…); Patient chart › Vitals (after save) | Moves the patient to another queue (for example from triage to the doctor), with a priority. | Queue entry ended; new queue entry | Manage Queue Entries | no (hidden with `queue.callIn`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) |
-| `queue.undoSend` | Undo send to queue | Toast after Send to → Undo | Takes back a send you just made: the patient goes back to the first queue. | Queue entry (transition undone) | Manage Queue Entries | no (hidden with `queue.callIn`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `queue.callIn` | Call in | Waiting row → Call in (sheet: Call in / Call in and open chart) | Calls the patient in: status changes to In service. | Queue entry status | Manage Queue Entries | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 0 |
+| `queue.callNext` | Call next | Top → Call next | Calls in the next waiting patient (highest priority, longest wait). | Queue entry status | Manage Queue Entries | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 0 |
+| `queue.done` | Done (out of queue) | In-service row → Done | Takes the patient out of the queue (done). | Queue entry end time | Manage Queue Entries | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 0 |
+| `queue.sendTo` | Send to another queue | Queue row → Send to… → sheet: Send to {queue} (also chart dock: Send to…, after vitals) · also: Patient chart › Summary (dock: Send to…); Patient chart › Vitals (after save) | Moves the patient to another queue (for example from triage to the doctor), with a priority. | Queue entry ended; new queue entry | Manage Queue Entries | no (hidden with `queue.callIn`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) | (0) |
+| `queue.undoSend` | Undo send to queue | Toast after Send to → Undo | Takes back a send you just made: the patient goes back to the first queue. | Queue entry (transition undone) | Manage Queue Entries | no (hidden with `queue.callIn`) | (1) | (1) | (1) | (1) | (1) | (1) | (1) | (0) |
 
 ## Queue › Manage queues
 
 Route: `/queue/manage`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `queue.create` | Add a queue | Add queue (empty: Add the first queue) → sheet: name, service, location → Add queue · also: Queue (Set up queues / Manage queues link); Menu (This app → Manage queues) | Creates a new queue (name, description, service, location). Admin only. | New queue | Manage Queues | yes | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
-| `queue.edit` | Edit a queue | Queue row → sheet: Edit queue → Save changes | Renames or edits a queue. Admin only. | Queue | Manage Queues | yes | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
-| `queue.retire` | Retire a queue | Queue row → Edit queue → Retire queue… → confirm: Retire queue | Retires a queue so no one is added to it. Admin only. | Queue (retired) | Manage Queues | yes | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `queue.create` | Add a queue | Add queue (empty: Add the first queue) → sheet: name, service, location → Add queue · also: Queue (Set up queues / Manage queues link); Menu (This app → Manage queues) | Creates a new queue (name, description, service, location). Admin only. | New queue | Manage Queues | yes | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| `queue.edit` | Edit a queue | Queue row → sheet: Edit queue → Save changes | Renames or edits a queue. Admin only. | Queue | Manage Queues | yes | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| `queue.retire` | Retire a queue | Queue row → Edit queue → Retire queue… → confirm: Retire queue | Retires a queue so no one is added to it. Admin only. | Queue (retired) | Manage Queues | yes | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 
 ## Messages
 
 Route: `/messages, /messages/:pubkey`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `message.new` | New message | Top: New message / empty: Message a colleague | Starts a message to a colleague. | none (opens the thread) | none (signed in) | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| `message.send` | Send message | Thread composer → Send | Sends an encrypted direct message to a colleague (may carry a chart link, never chart details). | Encrypted message on the clinic relay (not the chart) | none (signed in) | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| `message.removeChartLink` | Remove chart link from message | Thread composer → Patient chart link attached → Remove | Takes the patient chart link out of the message before sending. | none (composer only) | none (signed in) | no | – | – | – | – | – | – | – |
-| `message.email` | Email a colleague | Thread header → Email (relay down: Email) | Opens your email app to write to the colleague instead. | none (leaves the app) | none (signed in) | no | – | – | – | – | – | – | – |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `message.new` | New message | Top: New message / empty: Message a colleague | Starts a message to a colleague. | none (opens the thread) | none (signed in) | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 0 |
+| `message.send` | Send message | Thread composer → Send | Sends an encrypted direct message to a colleague (may carry a chart link, never chart details). | Encrypted message on the clinic relay (not the chart) | none (signed in) | yes | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 0 |
+| `message.removeChartLink` | Remove chart link from message | Thread composer → Patient chart link attached → Remove | Takes the patient chart link out of the message before sending. | none (composer only) | none (signed in) | no | – | – | – | – | – | – | – | – |
+| `message.email` | Email a colleague | Thread header → Email (relay down: Email) | Opens your email app to write to the colleague instead. | none (leaves the app) | none (signed in) | no | – | – | – | – | – | – | – | – |
 
 ## Laboratory
 
 Route: `/lab`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `lab.start` | Start test (take the request) | Request → Start test | Takes the lab request: status In progress. | Order fulfiller status IN_PROGRESS | Edit Orders | yes | 0 | 0 | 0 | 0 | 1 | 0 | 1 |
-| `lab.decline` | Decline test request | Request → Decline → reason → Decline request | Declines the lab request with a reason. | Order fulfiller status DECLINED | Edit Orders | yes | 0 | 0 | 0 | 0 | 1 | 0 | 1 |
-| `lab.enterResults` | Enter / save lab results | Request → Enter results → Save results (chart Results: Enter result) · also: Patient chart › Results (Enter result) | Enters the results of an ordered test and completes the request. | Observations on the order's encounter; order status COMPLETED | Edit Orders + Edit Encounters + Add Observations | yes | 0 | 0 | 0 | 0 | 1 | 0 | 1 |
-| `lab.markDone` | Mark lab request done | Request → Enter results → Mark done | Marks the request done when results were entered elsewhere. | Order fulfiller status COMPLETED | Edit Orders | no (hidden with `lab.enterResults`) | (0) | (0) | (0) | (0) | (1) | (0) | (1) |
-| `lab.notifyCritical` | Record who was told about a critical result | After saving a critical result → Message / I told someone else / Save without read-back | Records who was told about a critical value, how, and the read-back. | Critical notification observation group | Add Observations | no (hidden with `lab.enterResults`) | (0) | (0) | (0) | (0) | (1) | (0) | (1) |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `lab.start` | Start test (take the request) | Request → Start test | Takes the lab request: status In progress. | Order fulfiller status IN_PROGRESS | Edit Orders | yes | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 0 |
+| `lab.decline` | Decline test request | Request → Decline → reason → Decline request | Declines the lab request with a reason. | Order fulfiller status DECLINED | Edit Orders | yes | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 0 |
+| `lab.enterResults` | Enter / save lab results | Request → Enter results → Save results (chart Results: Enter result) · also: Patient chart › Results (Enter result) | Enters the results of an ordered test and completes the request. | Observations on the order's encounter; order status COMPLETED | Edit Orders + Edit Encounters + Add Observations | yes | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 0 |
+| `lab.markDone` | Mark lab request done | Request → Enter results → Mark done | Marks the request done when results were entered elsewhere. | Order fulfiller status COMPLETED | Edit Orders | no (hidden with `lab.enterResults`) | (0) | (0) | (0) | (0) | (1) | (0) | (1) | (0) |
+| `lab.notifyCritical` | Record who was told about a critical result | After saving a critical result → Message / I told someone else / Save without read-back | Records who was told about a critical value, how, and the read-back. | Critical notification observation group | Add Observations | no (hidden with `lab.enterResults`) | (0) | (0) | (0) | (0) | (1) | (0) | (1) | (0) |
 
 ## Dispensing
 
 Route: `/dispensing`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `dispense.dispense` | Dispense medication | Prescription → Dispense (again) → check quantity → Dispense | Records that the medicine was handed over (quantity, instructions). | Medication dispense | Task: stockmanagement.stockItems.dispense or Edit Medication Dispense | yes | 0 | 0 | 0 | 1 | 0 | 0 | 1 |
-| `dispense.pause` | Pause prescription (with reason) | Prescription → Pause → reason → Confirm pause | Pauses a prescription with a reason. | Medication dispense (on hold) and request status | Task: stockmanagement.stockItems.dispense or Edit Medication Dispense | yes | 0 | 0 | 0 | 1 | 0 | 0 | 1 |
-| `dispense.close` | Close prescription (with reason) | Prescription → Close prescription → reason → Confirm close | Closes a prescription with a reason (no more dispensing). | Medication dispense (declined) and request status | Task: stockmanagement.stockItems.dispense or Edit Medication Dispense | yes | 0 | 0 | 0 | 1 | 0 | 0 | 1 |
-| `dispense.substitute` | Dispense a different formulation (substitution) | Dispense form → pick a different formulation | Dispenses a different formulation than prescribed (substitution, with reason). | Medication dispense with substitution | Task: stockmanagement.stockItems.dispense or Edit Medication Dispense | yes | 0 | 0 | 0 | 1 | 0 | 0 | 1 |
-| `dispense.retryStatus` | Update prescription status | Prescription → Update status (after a status save failed) | Saves the pause or close status again after it did not reach the server. | Medication request fulfiller status | Task: stockmanagement.stockItems.dispense or Edit Medication Dispense | no (hidden with `dispense.pause`) | (0) | (0) | (0) | (1) | (0) | (0) | (1) |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `dispense.dispense` | Dispense medication | Prescription → Dispense (again) → check quantity → Dispense | Records that the medicine was handed over (quantity, instructions). | Medication dispense | Task: stockmanagement.stockItems.dispense or Edit Medication Dispense | yes | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 |
+| `dispense.pause` | Pause prescription (with reason) | Prescription → Pause → reason → Confirm pause | Pauses a prescription with a reason. | Medication dispense (on hold) and request status | Task: stockmanagement.stockItems.dispense or Edit Medication Dispense | yes | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 |
+| `dispense.close` | Close prescription (with reason) | Prescription → Close prescription → reason → Confirm close | Closes a prescription with a reason (no more dispensing). | Medication dispense (declined) and request status | Task: stockmanagement.stockItems.dispense or Edit Medication Dispense | yes | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 |
+| `dispense.substitute` | Dispense a different formulation (substitution) | Dispense form → pick a different formulation | Dispenses a different formulation than prescribed (substitution, with reason). | Medication dispense with substitution | Task: stockmanagement.stockItems.dispense or Edit Medication Dispense | yes | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 |
+| `dispense.retryStatus` | Update prescription status | Prescription → Update status (after a status save failed) | Saves the pause or close status again after it did not reach the server. | Medication request fulfiller status | Task: stockmanagement.stockItems.dispense or Edit Medication Dispense | no (hidden with `dispense.pause`) | (0) | (0) | (0) | (1) | (0) | (0) | (1) | (0) |
 
 ## Wards
 
 Route: `/ward, /ward/:wardUuid`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `ward.admit` | Admit to ward (from an admission or transfer request) | Ward → Admission requests → Admit to {ward} (chart: Menu → Admit to ward… → Admit now) · also: Patient chart › Menu (Admit to ward…) | Admits the patient to a ward (from an admission or transfer request), or admits now from the chart. | Admission encounter (and bed) | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 |
-| `ward.transfer` | Request transfer to another ward | Ward patient → Transfer → Request transfer (chart: Admit to ward… → Request admission) | Requests a transfer to another ward, or requests admission from the chart. | Encounter with a disposition (transfer / admit request) | Add Encounters + Add Observations | yes | 1 | 0 | 1 | 0 | 0 | 1 | 1 |
-| `ward.discharge` | Discharge from ward | Ward patient → Discharge → Confirm discharge | Discharges the patient from the ward and frees the bed. | Discharge encounter; bed freed | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `ward.admit` | Admit to ward (from an admission or transfer request) | Ward → Admission requests → Admit to {ward} (chart: Menu → Admit to ward… → Admit now) · also: Patient chart › Menu (Admit to ward…) | Admits the patient to a ward (from an admission or transfer request), or admits now from the chart. | Admission encounter (and bed) | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 |
+| `ward.transfer` | Request transfer to another ward | Ward patient → Transfer → Request transfer (chart: Admit to ward… → Request admission) | Requests a transfer to another ward, or requests admission from the chart. | Encounter with a disposition (transfer / admit request) | Add Encounters + Add Observations | yes | 1 | 0 | 1 | 0 | 0 | 1 | 1 | 0 |
+| `ward.discharge` | Discharge from ward | Ward patient → Discharge → Confirm discharge | Discharges the patient from the ward and frees the bed. | Discharge encounter; bed freed | Add Encounters + Add Observations | yes | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 |
 
 ## More
 
 Route: `/more`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `location.add` | Add location | Work location → Choose a location → Add location → Add and use (also Sign in) · also: Sign in | Creates a new location (name, tags) and works there. | New location | Manage Locations | yes | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
-| `more.theme` | Theme (System / Light / Dark) | Appearance → Theme | Chooses light, dark or the phone's setting for these screens. | this phone only | none (signed in) | no | – | – | – | – | – | – | – |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `location.add` | Add location | Work location → Choose a location → Add location → Add and use (also Sign in) · also: Sign in | Creates a new location (name, tags) and works there. | New location | Manage Locations | yes | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| `supervisor.signedList` | Signed under my supervision | More → More tools → Signed under my supervision: read-only list by day, newest first (7 / 30 / 90 days, 25 a page, Show more). Row: patient, identifier, the orders (Stop / Change / Renew words) or the note type, 'Signed by {mid-level}', time. Tap a row: chart Orders (order) or Visit notes (note). No approve step. | Read-only list for a doctor of the orders and notes mid-levels signed with them as supervising provider (encounter role 'Supervising provider'). Only the caller's own supervision. | Nothing (read only) | Get Encounters | yes | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| `more.theme` | Theme (System / Light / Dark) | Appearance → Theme | Chooses light, dark or the phone's setting for these screens. | this phone only | none (signed in) | no | – | – | – | – | – | – | – | – |
 
 ## Settings
 
 Route: `/settings`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `settings.engine` | Choose the assistant engine | Assistant engine → MedGemma / Claude Code / Auto / simple rules | Chooses which AI answers the assistant. System administrators only: the ai-gateway checks the role; others see it read only. | AI gateway setting | none (signed in) | no | – | – | – | – | – | – | – |
-| `settings.checkAgain` | Check engines again | Assistant engine → Check again | Checks again which assistant engines are reachable. | read only | none (signed in) | no | – | – | – | – | – | – | – |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `settings.engine` | Choose the assistant engine | Assistant engine → MedGemma / Claude Code / Auto / simple rules | Chooses which AI answers the assistant. System administrators only: the ai-gateway checks the role; others see it read only. | AI gateway setting | none (signed in) | no | – | – | – | – | – | – | – | – |
+| `settings.checkAgain` | Check engines again | Assistant engine → Check again | Checks again which assistant engines are reachable. | read only | none (signed in) | no | – | – | – | – | – | – | – | – |
 
 ## Awaiting cosign
 
 Route: `/cosign/:pendingUuid`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `order.cosign` | Cosign / return order | Awaiting cosign list (or Orders › Awaiting cosign on the chart) → the order → Cosign (one tap) / Edit and cosign (opens New order with the basket, ends in Cosign) / Return (reason required) · also: Patient chart › Orders (Awaiting cosign section); New order (?cosign=: Edit and cosign) | A doctor approves a nurse's pending order (it becomes a real signed order under the doctor's name, the nurse recorded as submitter), changes it first, or returns it with a reason. | Order encounter with the orders (cosigner = orderer, submitter recorded); pending order status and audit event | AgenticMRS: Cosign Orders + Add Orders + Add Encounters + Add Observations + Get Visits + Get Concepts + Get Observations + Get Care Settings + Get Providers | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| `nav.cosignInbox` | Awaiting cosign | Today tile 'Awaiting your cosign' (count) and Tasks section; Menu → This app → Awaiting cosign · also: Today (tile with the count); Tasks (Awaiting your cosign); Menu → This app | Orders sent to you to cosign, oldest first: patient, who sent them, when, what. Tap one to cosign, edit or return it. | read only | Get Orders + AgenticMRS: Cosign Orders or Get Orders + AgenticMRS: Submit Orders For Cosign | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `order.cosign` | Cosign / return order | Awaiting cosign list (or Orders › Awaiting cosign on the chart) → the order → Cosign (one tap) / Edit and cosign (opens New order with the basket, ends in Cosign) / Return (reason required) · also: Patient chart › Orders (Awaiting cosign section); New order (?cosign=: Edit and cosign) | A doctor approves a nurse's pending order (it becomes a real signed order under the doctor's name, the nurse recorded as submitter), changes it first, or returns it with a reason. | Order encounter with the orders (cosigner = orderer, submitter recorded); pending order status and audit event | AgenticMRS: Cosign Orders + Add Orders + Add Encounters + Add Observations + Get Visits + Get Concepts + Get Observations + Get Care Settings + Get Providers | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
+| `nav.cosignInbox` | Awaiting cosign | Today tile 'Awaiting your cosign' (count) and Tasks section; Menu → This app → Awaiting cosign · also: Today (tile with the count); Tasks (Awaiting your cosign); Menu → This app | Orders sent to you to cosign, oldest first: patient, who sent them, when, what. Tap one to cosign, edit or return it. | read only | Get Orders + AgenticMRS: Cosign Orders or Get Orders + AgenticMRS: Submit Orders For Cosign | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
 
 ## Sign in; More
 
 Route: `/login, /more`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `supervisor.select` | Choose supervising doctor | Sign in: after Choose a location → 'Who is supervising you today?' → Keep (saved doctor, 1 tap) or type 2+ letters of a last name → pick → Continue (Not now skips). More → Supervising doctor → Change. New order review / New note: 'Choose your supervising doctor first' → Choose supervising doctor (sheet, same picker) · also: More (Supervising doctor); New order review (Choose your supervising doctor first); New note (Choose your supervising doctor first); Awaiting cosign → order (a mid-level cosigner) | Mid-level only: picks the supervising doctor for this session (also the default next time). Every order, visit note and hand-over they save records that doctor as a second encounter provider (role 'Supervising provider'). Nobody is asked to approve anything (no cosign). | User property agenticmrs.defaultSupervisor (your own user only); the supervisor is then sent as an encounter provider on each order / note encounter | Add Orders | yes | 0 | 0 | 1 | 0 | 0 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `supervisor.select` | Choose supervising doctor | Sign in: after Choose a location → 'Who is supervising you today?' → Keep (saved doctor, 1 tap) or type 2+ letters of a last name → pick → Continue (Not now skips). More → Supervising doctor → Change. New order review / New note: 'Choose your supervising doctor first' → Choose supervising doctor (sheet, same picker) · also: More (Supervising doctor); New order review (Choose your supervising doctor first); New note (Choose your supervising doctor first); Awaiting cosign → order (a mid-level cosigner) | Mid-level only: picks the supervising doctor for this session (also the default next time). Every order, visit note and hand-over they save records that doctor as a second encounter provider (role 'Supervising provider'). Nobody is asked to approve anything (no cosign). | User property agenticmrs.defaultSupervisor (your own user only); the supervisor is then sent as an encounter provider on each order / note encounter | Add Orders | yes | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
 
 ## Patient chart › Request a consult
 
 Route: `/patient/:uuid/consults/new`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `consult.request` | Request a consult | Summary Consults section or chart Consults → Request a consult → Ask: Service (chips) or Colleague (type 2+ letters of a last name, pick) → Question (required) → Urgency chips → Context (optional) → Send consult request (5 taps + typing) · also: Today (My consult requests tile: answered / declined); Tasks (My consult requests; answered / declined alert); Menu › This app › My consult requests; Consult screen (Withdraw, Close) | Asks a service or a named colleague inside the clinic to see this patient, with a question and an urgency. The requester can withdraw it while it is open and sees the answer or the decline on Today and Tasks. | Consult record (REQUESTED) with an audit event; withdraw = WITHDRAWN. No order and no encounter. | AgenticMRS: Request Consults | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `consult.request` | Request a consult | Summary Consults section or chart Consults → Request a consult → Ask: Service (chips) or Colleague (type 2+ letters of a last name, pick) → Question (required) → Urgency chips → Context (optional) → Send consult request (5 taps + typing) · also: Today (My consult requests tile: answered / declined); Tasks (My consult requests; answered / declined alert); Menu › This app › My consult requests; Consult screen (Withdraw, Close) | Asks a service or a named colleague inside the clinic to see this patient, with a question and an urgency. The requester can withdraw it while it is open and sees the answer or the decline on Today and Tasks. | Consult record (REQUESTED) with an audit event; withdraw = WITHDRAWN. No order and no encounter. | AgenticMRS: Request Consults | yes | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
 
 ## Consults for me; Consult
 
 Route: `/consults, /consult/:consultUuid, /patient/:uuid/notes/new?consult=:consultUuid`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `consult.respond` | Accept / decline / answer a consult | Today tile or Tasks section 'Consults for me' (emergency first) → the consult (patient banner, question) → Accept (1 tap) or Write answer (opens the visit-note composer for that patient; Save note saves the note and then answers and closes the consult) or Decline… (sheet, reason required). Buttons come from the server's allowedActions only. · also: Today (Consults for me tile); Tasks (Consults for me); Menu › This app › Consults for me; New note (Answering a consult card) | The consultant accepts or declines a consult (with a reason), answers it with a consult note saved through the normal visit-note flow (the mid-level supervisor rule applies there) and closes it. The requester sees it on Today and Tasks. | Consult status + audit event (ACCEPTED / DECLINED / ANSWERED + CLOSED); the answer is a Visit Note encounter linked by uuid | AgenticMRS: Respond To Consults + Add Encounters + Add Observations + Get Visits + Get Concepts + Get Observations | yes | 1 | 0 | 1 | 1 | 0 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `consult.respond` | Accept / decline / answer a consult | Today tile or Tasks section 'Consults for me' (emergency first) → the consult (patient banner, question) → Accept (1 tap) or Write answer (opens the visit-note composer for that patient; Save note saves the note and then answers and closes the consult) or Decline… (sheet, reason required). Buttons come from the server's allowedActions only. · also: Today (Consults for me tile); Tasks (Consults for me); Menu › This app › Consults for me; New note (Answering a consult card) | The consultant accepts or declines a consult (with a reason), answers it with a consult note saved through the normal visit-note flow (the mid-level supervisor rule applies there) and closes it. The requester sees it on Today and Tasks. | Consult status + audit event (ACCEPTED / DECLINED / ANSWERED + CLOSED); the answer is a Visit Note encounter linked by uuid | AgenticMRS: Respond To Consults + Add Encounters + Add Observations + Get Visits + Get Concepts + Get Observations | yes | 1 | 0 | 1 | 1 | 0 | 0 | 1 | 0 |
 
 ## Patient chart › Medicines › Due; Wards › ward › Medicines; Tasks › Medicines due
 
 Route: `/patient/:uuid/medicines?view=due`
 
-| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `medicine.administer` | Record a medicine dose (given / not given / held) | Due list row → Given (or Give for as-needed) / Not given → one confirm sheet in the rights order (patient, allergy soft stop, medicine, dose, route, site, time, Early / Late reason, high-alert warning, Check the label photo) → Save: given / not given / held. Undo on the row for 10 min; Entered in error from the dose history. The ward and Tasks lists only open the patient's Due list (never record from a list). | Records that one dose of an active medicine order was given, not given (with the reason) or held (clinical reason), with the time. The server checks every rule (active order, duplicate dose, interval, time window, allergy, child weight, label check). | One encounter 'Medication administration' per dose with one obs group linked to the order (outcome, scheduled time, dose, site, reasons, label check token). Undo / Entered in error voids it with a reason. | AgenticMRS: Administer Medications + Add Encounters + Add Observations + Get Visits + Get Concepts + Get Observations + Get Orders + Get Allergies | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `medicine.administer` | Record a medicine dose (given / not given / held) | Due list row → Given (or Give for as-needed) / Not given → one confirm sheet in the rights order (patient, allergy soft stop, medicine, dose, route, site, time, Early / Late reason, high-alert warning, Check the label photo) → Save: given / not given / held. Undo on the row for 10 min; Entered in error from the dose history. The ward and Tasks lists only open the patient's Due list (never record from a list). | Records that one dose of an active medicine order was given, not given (with the reason) or held (clinical reason), with the time. The server checks every rule (active order, duplicate dose, interval, time window, allergy, child weight, label check). | One encounter 'Medication administration' per dose with one obs group linked to the order (outcome, scheduled time, dose, site, reasons, label check token). Undo / Entered in error voids it with a reason. | AgenticMRS: Administer Medications + Add Encounters + Add Observations + Get Visits + Get Concepts + Get Observations + Get Orders + Get Allergies | yes | 1 | 1 | 1 | 0 | 0 | 0 | 1 | 0 |
+
+## Settings › Order templates
+
+Route: `/settings/order-templates`
+
+| id | Button | Where on the screen | What it does | Writes | Privileges | Switch | doctor | nurse | midlevel | pharmacist | lab_tech | clerk | admin | credentialer |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `settings.orderTemplates` | Order templates (admin) | Ordering → Order templates | Admins build standard order templates (medicine dose / route / how often / how long; test or Other urgency and instructions). Clinicians see them as one-tap chips on New order; never pre-selected, Review + Sign unchanged (TASK-0084, ADR 0021). Edit = new version + retire the old one; Retire needs a reason. | Order template (stock ordertemplates module, order_template) | Manage OrderTemplates | no | – | – | – | – | – | – | – | – |
 
 ## Navigation only
 
@@ -582,6 +595,8 @@ Server call and component files (relative to `src/frontend/esm-agenticmrs-ui/src
 | `consult.respond` | POST /agenticmrs/consult/{uuid}/accept {}; /decline {reason}; POST /encounter (the note) then /answer {encounter, close: true}; /close {}. GET /agenticmrs/consult?assignee=me&status=REQUESTED,ACCEPTED. Episodes module 1.6.0; hidden on a 404 (older module). | resources/consult.resource.ts, components/consult.component.tsx, screens/consult.component.tsx, screens/consult-lists.component.tsx, screens/notes.component.tsx, screens/today.component.tsx, screens/tasks.component.tsx |
 | `order.complete` | POST /order/{uuid}/fulfillerdetails/ {fulfillerStatus: COMPLETED, fulfillerComment}; Undo: the same call with the earlier values (null clears); GET /order/{uuid}?v=custom:(uuid,fulfillerStatus,fulfillerComment) before a resend after an unknown outcome. | components/order-complete.component.tsx, resources/order-complete.resource.ts, chart/chart-lists.component.tsx |
 | `medicine.administer` | POST /encounter (client uuid, ADR 0014); GET /agenticmrs/mar?patient= \| ?location=; DELETE /encounter/{uuid}?reason=; ai-gateway POST /v1/med-label (label photo, extraction only) | chart/medicines-due.component.tsx, resources/mar.resource.ts, resources/med-label.resource.ts, chart/medicines.component.tsx, components/mar-lists.component.tsx, screens/ward.component.tsx, screens/tasks.component.tsx |
+| `order.requestStop` | POST /agenticmrs/pendingorder {uuid, cosigner, patient, basket with one DISCONTINUE line}; GET /agenticmrs/pendingorder?patient= (the pending line); GET /module/agenticmrsepisodes (version >= 1.9.0, else hidden) | chart/chart-lists.component.tsx, chart/request-stop-sheet.component.tsx, chart/use-stop-order.ts, resources/pending-order.resource.ts, screens/cosign.component.tsx, screens/cosign-lists.component.tsx, shell/buttons.ts, shell/persona-policy.ts |
+| `supervisor.signedList` | GET /agenticmrs/supervisor/signed?since=&startIndex=&limit=25; GET /module/agenticmrsepisodes (version >= 1.9.2 and started, else hidden) | resources/supervised.resource.ts, screens/supervised-list.component.tsx, screens/more.component.tsx, shell/button-privileges.ts, shell/buttons.ts |
 | `result.acknowledge` | POST /agenticmrs/criticalresultack | patient-summary/safety-strip.component.tsx, components/critical-ack.component.tsx, chart/chart-lists.component.tsx, resources/results.resource.ts |
 | `result.undoAck` | DELETE /agenticmrs/criticalresultack/{uuid} | components/critical-ack.component.tsx, resources/results.resource.ts |
 | `medicine.renew` | none | patient-summary/medications-section.component.tsx, chart/medicines.component.tsx, chart/chart-lists.component.tsx |
@@ -623,6 +638,7 @@ Server call and component files (relative to `src/frontend/esm-agenticmrs-ui/src
 | `more.theme` | none | screens/more.component.tsx |
 | `settings.engine` | PUT ai-gateway /settings | screens/settings.component.tsx, assistant/settings-client.ts |
 | `settings.checkAgain` | GET ai-gateway /settings?refresh=1 | screens/settings.component.tsx, assistant/settings-client.ts |
+| `settings.orderTemplates` | POST /ordertemplates/orderTemplate, DELETE /ordertemplates/orderTemplate/{uuid}?reason= | order-templates/settings-entry.component.tsx, order-templates/order-templates-home.component.tsx, order-templates/template-form-sheet.component.tsx, order-templates/template-sheets.component.tsx, resources/order-templates.resource.ts |
 | `assistant.send` | POST ai-gateway /assist | assistant/assistant-sheet.component.tsx, assistant/client.ts |
 | `assistant.openPatient` | none | assistant/assistant-sheet.component.tsx, assistant/executors.ts, assistant/contract.ts |
 | `assistant.searchByPhone` | none | assistant/assistant-sheet.component.tsx, assistant/executors.ts, assistant/contract.ts |

@@ -98,6 +98,12 @@ public final class MarSchedule {
 
 		public final String by;
 
+		/** BUG-0352: the order the record was saved on (uuid, order number); set by the service, null in pure tests. */
+		public String orderUuid, orderNumber;
+
+		/** BUG-0352: saved on an earlier order of the revision chain (Renew / Change dose) of the order it is shown for. */
+		public boolean earlierOrder;
+
 		public Record(String uuid, String outcome, Date actual, Date scheduled, String by) {
 			this.uuid = uuid;
 			this.outcome = outcome;
@@ -122,6 +128,29 @@ public final class MarSchedule {
 		public boolean notRecorded;
 
 		public Record record;
+
+		/**
+		 * BUG-0360: a past slot of an earlier order of the revision chain (Renew / Change dose) with no record, shown on
+		 * the renewed order's item; a dose for it is stored on that order ({@link #orderUuid}). Set by the service.
+		 */
+		public boolean earlierOrder;
+
+		/** BUG-0360: the order the slot belongs to when {@link #earlierOrder}; null = the item's own order. */
+		public String orderUuid, orderNumber;
+
+		/**
+		 * BUG-0361: the earlier order itself when {@link #earlierOrder} (its dose, dose units and route are shown on the
+		 * slot, REST {@code slots[].dose} / {@code doseUnits} / {@code route}); null = the item's own order. Set by the
+		 * service.
+		 */
+		public org.openmrs.DrugOrder sourceOrder;
+
+		/**
+		 * BUG-0364: a slot of an earlier order of the chain that was still in its window at the renewal / change and is
+		 * now the item's own slot (not {@link #earlierOrder}; the item's order, dose and checks). Internal (not in
+		 * REST: the slot reads as any own slot). Set by the service. DRAFT (ADR 0018 amendment 2026-12-23 d).
+		 */
+		public boolean openAtRenewal;
 	}
 
 	/** PRN summary. */

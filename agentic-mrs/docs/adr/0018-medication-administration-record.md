@@ -76,3 +76,80 @@ windows, TJC MM.06.01.01 and NPSG.01.01.01, NABH 5th ed. MOM. Details and URLs: 
 - Each dose save costs one row lock and one indexed query (`obs.order_id`).
 - The global property mount for `sync/generated/globalproperties` must be added to `docker/compose.agenticmrs.yml`
   (setup handoff) before the feature can work live.
+
+## Amendment 2026-12-22 (SEC-1531; built in 1.7.5, not deployed, security review pending)
+- The service advice stays the place where the rules run. A Hibernate interceptor (`MarFlushGuard`) is added behind it:
+  an insert, change or void of a dose encounter, its obs or its providers that the advice has not checked is refused when
+  Hibernate writes it. This covers fhir2 and nested references in stock REST bodies.
+- It reads Hibernate's loaded state and never flushes or commits the caller's session (SEC-1580/1581).
+- It also refuses a move of an obs or provider out of or into a dose, an order on a dose encounter, and deletes.
+- Not covered: direct SQL, diagnoses / conditions attached to a dose encounter through their own services, and a detached obs
+  or provider object moved out of a dose (no stock route known).
+
+## Amendment 2026-12-23 (BUG-0352 / BUG-0356; built in 1.7.6, not deployed). DRAFT clinical rule, awaiting owner sign-off
+- **Revision chains.** A dose recorded on an earlier order of the same chain (`Order.previousOrder`: phone Renew, Change
+  dose = REVISE / RENEW) counts as a dose of the newer order: the duplicate-slot check (R2), the minimum interval and the
+  as-needed interval / 24 h count (R3), and the due-list slot and as-needed state. The walk is bounded: at most 10 steps,
+  only orders that ended within 72 h of now, same patient and same drug concept, no loops. Refusals keep their codes
+  (`duplicate`, `tooSoon`, `prnLimit`) and name the earlier order. Records carry `order` + `earlierOrder` in REST.
+- **Stop + order again** (DISCONTINUE then NEW, no link): another order of the same drug concept that ended with a Given
+  within 24 h of this dose gives the soft warning `SAME_DRUG_OTHER_ORDER` (stored with the dose, never a refusal).
+- **Default look-back.** `GET /agenticmrs/mar` without `from` looks back `late_entry_max_hours` (knowledgebase, at least
+  12 h, capped at 60 h so the default period stays ≤ 72 h), so an empty slot stays Overdue / Not recorded (proposal §5.3).
+- Rules are best guesses logged in `harness/board/DEFERRED.md` (2026-12-23 schema). Concurrency gap: SEC-1590.
+
+## Amendment 2026-12-23 b (BUG-0360; built in 1.7.7, not deployed). DRAFT clinical rule, awaiting owner sign-off
+- **Missed slots survive a renewal.** On the renewed (or dose-changed) order's due item, the past slots of the chain's
+  earlier orders that have no record, from max(`from`, now − `late_entry_max_hours`) up to the time each earlier order
+  ended, are listed with their own status (overdue / Not recorded, or due now) and `earlierOrder: true` + `order` = that
+  order's uuid (REST `slots[].order`, `slots[].earlierOrder`). No slot of an earlier order is invented at or after the
+  renewal; a time that is also a slot of a later order of the chain is listed once, on the later order. Scheduled earlier
+  orders only; an as-needed renewed item carries none.
+- **Recording one.** A late Given / Not given / Held for such a slot is stored on the earlier order (the order active at
+  that dose time), with the stored warning `SLOT_OF_RENEWED_ORDER`. Accepted whether the client names the renewed order
+  (current phone: the server resolves the slot time) or the earlier order. Every existing check applies, with the chain's
+  records (duplicate, Not given after Given, minimum interval), the earlier order's dose / route / schedule, R11
+  (`late_entry_max_hours`, on the dose time and on the slot). A Given must have been given while the earlier order was
+  active (a late entry); Not given / Held may be recorded now. The renewed order must be active; a voided earlier order's
+  slots are neither listed nor recordable; a stopped order without an active successor stays refused (R1).
+- Best guesses in `harness/board/DEFERRED.md` (2026-12-23 BUG-0360). Lookup / lock-order gap: SEC-1591 (P3).
+
+## Amendment 2026-12-23 c (BUG-0361 / BUG-0362; built in 1.7.8, not deployed). DRAFT clinical rule, awaiting owner sign-off
+- **Every slot names its order's dose.** `GET /agenticmrs/mar` items: `slots[].orderNumber`, `slots[].dose` (number or
+  null), `slots[].doseUnits` and `slots[].route` (`{uuid, display}` or null), taken from the order the slot belongs to (the
+  earlier order for a carried slot, else the item's order). The phone shows and sends this dose for a carried slot.
+- **Dose check unchanged** (against the earlier order for a carried slot); its refusal (`agenticmrs.mar.doseMismatch`) on a
+  carried slot names the earlier order, its dose in words and the slot time.
+- **As-needed successor carries nothing, and nothing can be recorded for it.** A dose for an earlier scheduled order's
+  slot whose active successor is as needed is refused (`agenticmrs.mar.orderNotActive`), whichever order the client names,
+  the same rule as the due list. Best guesses in `harness/board/DEFERRED.md` (2026-12-23 BUG-0361 / BUG-0362).
+
+## Amendment 2026-12-23 d (BUG-0364; built in 1.7.9, not deployed). DRAFT clinical rule, awaiting owner sign-off
+- **The active order governs the doses after a renewal or change.** A slot of an earlier order whose window (the
+  earlier order's window, for example +/-30 min) was still open when the order was renewed or changed belongs to the
+  new, active order. It is listed once as that order's own slot (`earlierOrder: false`, `order` = the active order,
+  its dose, units and route), whether or not it is recorded. Before this, the result depended on the minute the doctor
+  signed.
+- **Recording it.** A Given, Not given or Held with a dose time while the active order is active is stored on the
+  active order and checked against its dose, with the stored warning `SLOT_OPEN_AT_RENEWAL` (audit). It is accepted
+  whichever order the client names (`slots[].order` = the active order, or the earlier order). The timing (on time,
+  early, late) uses the slot's original window. All chain checks still apply: one Given per dose time across the chain,
+  the minimum interval, and the as-needed interval and count.
+- **Order in force at the dose time.** A dose time before the renewal (a late entry for a dose given under the earlier
+  order) stays on the earlier order with its dose (1.7.7 / 1.7.8 rules).
+- **One slot.** If the active order has its own slot within half its dosing interval of that time, that slot is the
+  dose. The earlier slot is not listed, and a dose for it after the renewal is refused (`orderNotActive`, "...is now the
+  HH:MM dose of order ORD-n. Refresh the list"). If the frequency changes to times that skip the open slot, the slot is
+  kept once on the new order.
+- **Unchanged.** Slots whose window had closed before the renewal stay carried on the earlier order (amendments b and
+  c, R-8 late-Given rule). Nothing is taken over by an as-needed, one-time or unscheduled active order. Only the newest
+  renewal is compared: a slot of an order two renewals back is taken over only if it was still open at the newest one.
+  Best guesses in `harness/board/DEFERRED.md` (2026-12-23 BUG-0364).
+
+## Amendment 2026-12-24 e (BUG-0365 / SEC-1592; built in 1.7.10, not deployed). DRAFT clinical rule, awaiting owner sign-off
+- **Which links make a chain.** Amendments a to d apply only along `previousOrder` links where the newer order's action
+  is REVISE or RENEW (phone: REVISE for Renew and Change dose; stock O3: RENEW / REVISE). A NEW order that names a
+  previousOrder starts its own chain and inherits no doses, PRN state or missed slots (as Stop + Order again; the
+  `SAME_DRUG_OTHER_ORDER` warning still applies). Patient, drug concept, 10-step and 72 h limits are unchanged.
+- **Label audit (SEC-1593).** The stored label (obs 118) also records `takenForOrder`, the order uuid signed into the
+  label token. Best guesses in `harness/board/DEFERRED.md` (2026-12-24 BUG-0365).

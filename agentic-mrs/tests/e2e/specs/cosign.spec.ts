@@ -691,6 +691,9 @@ test(`@cosign ${CFG}`, async ({ browser }) => {
   if (want('D')) {
     const M = await open('midlevel');
     let reqD = '';
+    // TASK-0071: a mid-level signs and cosigns only with a supervising doctor chosen; set here, cleared at the end of the part
+    const setSup = (supervisor: string | null) => M.page.request.post(`${REST}/agenticmrs/me/supervisor`, { data: { supervisor } });
+    await setSup(U.doctor.provider);
     await rec('D', 'nurse picks the midlevel in the combobox and sends', async () => {
       await build(nurse, PD, 'hb');
       await nurse.getByTestId('cosigner-chosen').waitFor({ timeout: 15_000 });
@@ -727,6 +730,7 @@ test(`@cosign ${CFG}`, async ({ browser }) => {
       return sign && !box && !send ? { sign, cosignBox: box, send } : fail('midlevel review', { sign, box, send });
     }, M.page);
     append('cosign-errors.jsonl', { cfg: CFG, login: 'midlevel', pageErrors: M.errs });
+    await setSup(null);
     await M.ctx.close();
   }
 

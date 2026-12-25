@@ -188,7 +188,7 @@ describe('default location (user property defaultLocation)', () => {
 
   it('saveDefaultLocation (TASK-0058) posts ONE key to the own-settings endpoint; no other property is re-sent', async () => {
     fetchMock.mockImplementation(async (url: string, init?: { method?: string }) =>
-      init?.method === 'POST' ? { data: { key: 'defaultLocation', set: true } } : { data: { user: { uuid: 'u1', userProperties: props } } },
+      init?.method === 'POST' ? { data: { key: 'defaultLocation', set: true } } : { data: { key: 'defaultLocation', value: props.defaultLocation } },
     );
     await saveDefaultLocation('l9');
     expect(posts()).toHaveLength(1);
@@ -201,7 +201,7 @@ describe('default location (user property defaultLocation)', () => {
       if (url.includes('/agenticmrs/me/')) {
         throw httpErr(404);
       }
-      return init?.method === 'POST' ? { data: {} } : { data: { user: { uuid: 'u1', userProperties: props } } };
+      return init?.method === 'POST' ? { data: {} } : { data: { key: 'defaultLocation', value: props.defaultLocation } };
     });
     await expect(saveDefaultLocation('l9')).rejects.toThrow('http 404');
     expect(posts()).toHaveLength(1);
@@ -213,7 +213,7 @@ describe('default location (user property defaultLocation)', () => {
       if (init?.method === 'POST') {
         throw httpErr(403);
       }
-      return { data: { user: { uuid: 'u1', userProperties: props } } };
+      return { data: { key: 'defaultLocation', value: props.defaultLocation } };
     });
     await expect(saveDefaultLocation('l9')).resolves.toBeUndefined();
     expect(posts()).toHaveLength(1);
@@ -224,13 +224,13 @@ describe('default location (user property defaultLocation)', () => {
       if (init?.method === 'POST') {
         throw httpErr(500);
       }
-      return { data: { user: { uuid: 'u1', userProperties: props } } };
+      return { data: { key: 'defaultLocation', value: props.defaultLocation } };
     });
     await expect(saveDefaultLocation('l9')).rejects.toThrow('http 500');
   });
 
   it('saveDefaultLocation does not write when the default is already that place', async () => {
-    fetchMock.mockResolvedValue({ data: { user: { uuid: 'u1', userProperties: { defaultLocation: 'l9' } } } });
+    fetchMock.mockResolvedValue({ data: { key: 'defaultLocation', value: 'l9' } });
     await saveDefaultLocation('l9');
     expect(fetchMock.mock.calls.filter(([, i]) => i?.method === 'POST')).toHaveLength(0);
   });
@@ -240,8 +240,8 @@ describe('default location (user property defaultLocation)', () => {
       if (url.includes('/Location?_tag=Login')) {
         return { data: { resourceType: 'Bundle', total: locations.length, entry: locations.map((resource) => ({ resource })) } };
       }
-      if (url.includes('/session?v=custom:(user:(uuid,userProperties))')) {
-        return { data: { user: { uuid: 'u1', userProperties: defaultLocation ? { defaultLocation } : {} } } };
+      if (url.includes('/agenticmrs/me/userproperty?key=defaultLocation')) {
+        return { data: { key: 'defaultLocation', value: defaultLocation } };
       }
       if (init?.method === 'POST') {
         return { data: {} };

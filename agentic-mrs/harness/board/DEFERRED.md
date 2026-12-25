@@ -844,3 +844,311 @@ CMS timing windows; doctors + mid-levels + nurses record doses; allergy soft sto
 
 ## 2026-12-20 · SEC-1563 · orchestrator decision (owner may change)
 Fix rather than accept: the signed label token is bound to the order + patient (BCMA practice: each scan is tied to the patient and the order). Spec in TASK-0075 "Token bound to order + patient".
+
+## 2026-12-23 BUG-0352 / BUG-0356 phone side (humanizer) — best guesses, built, not deployed
+- **Lookback = `late_entry_max_hours`** (24 h, knowledgebase) for the summary row, Medicines › Due and the ward / Tasks counts. A missed slot older than that leaves the list; the server refuses a later entry anyway (R11). Whether such a dose should still show (e.g. "Not recorded, ask the prescriber") is a clinical decision.
+- **Setting not loaded** (config `mar.lateEntryMaxHours` = 0) → read 60 h back (72 h server maximum − the server's 12 h ahead), so a missing setting never hides a missed dose. The dose sheet's "last 24 hours" time bound is unchanged (still typed; the server checks).
+- **Given and recorded** now lists records back to `from` − 24 h (the server's rule), i.e. up to 48 h; the group stays collapsed.
+- **Renewal-chain contract (1.7.6) guessed**: a record of an earlier order is recognised by `record.earlierOrder: true` or `record.order` (uuid or ref) ≠ the item's order; item warnings `SAME_DRUG_*` or any code with `EARLIER_ORDER` / `PREVIOUS_ORDER` count as "another order". 1.7.5 sends none of these: only `SAME_DRUG_OTHER_ORDER` + same-concept orders in the list are used.
+- **Warning only, never a block** on the phone: "Check other order" badge + a line before Save, no extra tap or confirm (tap budget unchanged). The server's duplicate / interval refusal is the stop.
+- **Refusals on 500**: a body with an `agenticmrs.mar.` code is treated as a refusal on 500 too (BUG-0355 lesson); a "Not recorded. …" message with no code is shown in the sheet.
+
+## 2026-12-23 BUG-0352 / BUG-0356 server side (schema, episodes 1.7.6) — best guesses, built, not deployed; clinical sign-off needed
+- **Chain = `Order.previousOrder`** (REVISE / RENEW), followed at most **10 steps** (`MarService.CHAIN_MAX_DEPTH`) and only
+  while an earlier order **ended within 72 h** of now (`MAX_PERIOD_HOURS`: a save reaches back at most
+  `late_entry_max_hours` 24 h + the 24 h count window; a due list at most 72 h). The walk stops at another patient, another
+  drug concept, a loop or a non-drug order. A voided earlier order still counts (its dose records are valid until voided).
+- **What carries over:** one Given per slot (by scheduled time, so a slot of the new order filled on the old one reads
+  given), Not given / Held after a Given refused, minimum interval (half the new order's interval), PRN interval and
+  24 h count, one-time doses once (a revised STAT already given cannot be given again on the revision; a new STAT order
+  is needed). Interval / count use the NEW order's frequency.
+- **Stop + order again** (no link): warning `SAME_DRUG_OTHER_ORDER` only when the ended same-concept order has a Given
+  within **24 h** of the dose (an ended order with no recent dose is no double-dose risk, so no noise). Never a refusal.
+  Whether this should be a hard stop inside the minimum interval is a clinical decision (owner).
+- **Default look-back** without `from` = max(12 h, `late_entry_max_hours`), capped at 60 h (72 h − 12 h ahead). Patient
+  list, ward list and Tasks counts share it (all go through the same controller default; the phone now sends `from` anyway).
+- Not done (BUG-0352 "Also"): doses of a stopped order with no successor are not shown on the Due screen (R1 stands);
+  the chart history still has them. Owner/humanizer to decide whether Due shows "given minutes ago on a stopped order".
+- Concurrency: only the newest order row is locked; SEC-1590 (P3) tags the sub-second race of a save on the old order
+  during the renewal commit.
+
+## 2026-12-23 BUG-0360 server side (schema, episodes 1.7.7) — best guesses, built, not deployed; clinical sign-off needed
+- **Carry over** (proposal §5.3 "an empty slot stays until someone records Given / Not given"; late-entry practice): the
+  renewed item lists the chain's earlier orders' past slots with no record, from max(`from`, now − `late_entry_max_hours`)
+  to when each earlier order ended, as `earlierOrder: true` + `order: <that order's uuid>`. Status is computed as usual:
+  overdue (Not recorded once the next dose time of the medicine, on any order of the chain, has come) or due now (a slot
+  whose window was still open at the renewal). Counts, ward list and Tasks pick them up (same slots list).
+- **Not invented:** no slot of an earlier order at or after the renewal; a time that is also a slot of a later order of the
+  chain is listed once (the later order's). Voided earlier orders: not listed, not recordable.
+- **Scope guess:** only scheduled earlier orders, and only on non-as-needed renewed items (the phone sends no dose time for
+  as-needed items). Scheduled → as-needed change: the old missed slots are not carried (owner to decide; alternative: the
+  renew review warns "2 doses not recorded" before Sign, BUG-0360 "Fix idea").
+- **Storage:** the dose is stored on the earlier order (the order active at the slot time), warning
+  `SLOT_OF_RENEWED_ORDER` stored with it. Current phone body (obs.order = renewed order + the slot time) is resolved on the
+  server; a body naming the earlier order is accepted as well.
+- **Given vs Not given:** a late **Given** is accepted only if its dose time is while the earlier order was active (late
+  entry of a dose given before the renewal). A Given after the renewal for an old slot is refused (`orderNotActive`, "record
+  it as Not given and ask the prescriber"), because after the renewal the new order's schedule and dose decide. **Not given /
+  Held** may be recorded now. Owner to confirm (alternative: allow "Given late" after renewal under the old order's dose).
+- **Bounds:** the slot and the dose time must both be within `late_entry_max_hours` (24 h); the renewed order must be
+  active now; chain walk as 1.7.6 (10 steps, ended within 72 h, same patient + drug concept). Checks use the earlier
+  order's dose, route and schedule and the whole chain's records.
+- SEC-1591 (P3, INPUT): a body naming the earlier order finds the active successor by walking each active same-drug
+  order's chain; the successor's row is locked after the earlier one (tagged, not hardened).
+
+## 2026-12-23 BUG-0360 phone side (humanizer) — best guesses, built, not deployed
+- **Order sent for a carried slot = `slots[].order`** (the earlier order), and the label photo is taken for that order too, so the signed token's order matches the order named on save (the server verifies the token against the order the client named). The server also accepts the renewed order; we chose the earlier one because the dose is stored there.
+- **One-tap switch to Not given only after a refused Given** on a carried slot (`orderNotActive`); the sheet stays open instead of closing (all other `orderNotActive` refusals still close the sheet). The phone does not pre-block Given on a carried slot: the server decides which dose times may still be Given.
+- **"Overdue" instead of "Not recorded"** in the carried line while the server has not yet marked the slot `notRecorded`.
+- **`SLOT_OF_RENEWED_ORDER` = information** ("Saved on the earlier order. It was due before the order was changed."), success level, no double-dose line.
+
+## 2026-12-23 BUG-0361 / BUG-0362 server side (schema, episodes 1.7.8) — best guesses, built, not deployed; clinical sign-off needed
+- **Slot dose (BUG-0361):** every slot of `GET /agenticmrs/mar` carries `orderNumber`, `dose`, `doseUnits`, `route` of the
+  order it belongs to (earlier order for `earlierOrder: true`, else the item's order). Chosen over "accept either dose"
+  (the BUG-0361 fix idea's alternative) because the dose given before a change is the earlier order's dose; accepting the
+  new dose for an old slot would chart a dose nobody ordered at that time.
+- **Dose check kept** against the earlier order for a carried slot. Refusal words on a carried slot (`doseMismatch`):
+  "Not recorded. The dose given (2) is not the dose of the earlier order ORD-n (1 Tablet, Oral) for the 19 Dec 14:30
+  dose. This dose was due before the order was changed: record the earlier order's dose, or ask the prescriber."
+  Own slots keep the 1.7.7 words.
+- **As-needed successor (BUG-0362):** a late entry (Given / Not given / Held) for an earlier scheduled order's slot whose
+  active successor is as needed is refused, `orderNotActive`, "Not recorded. The HH:MM dose belongs to the earlier order
+  ORD-n, which was changed to as needed at HH:MM. Missed doses of the earlier schedule are not carried to an as-needed
+  order. Ask the prescriber and record it in a note." Same rule as the due list (`plan.kind != PRN`). Keeps the parked
+  "PRN-change scope" (DEFERRED 2026-12-23 BUG-0360): if the owner decides to carry them, both the list and the save change.
+
+## 2026-12-23 BUG-0361 / BUG-0363 phone (humanizer) — best guesses, built, not deployed
+- **1.7.8 contract (confirmed by the orchestrator; `dose: null` + `orderNumber` = free text, no order read):** `slots[].dose` is a number (finite) for a carried slot; `doseUnits` / `route` are refs
+  `{uuid, display}`; `orderNumber` a string. Only carried slots (`earlierOrder` or `slots[].order` ≠ item order) use them;
+  own slots keep the item's dose (the schema note says every slot carries them; same values). `dose: null` or absent →
+  the phone reads the earlier order (`GET /order/{uuid}?v=custom:(uuid,dose,doseUnits:(uuid,display),route:(uuid,display),orderNumber)`),
+  so a free-text earlier order is confirmed before the nurse types a dose.
+- **Units / route absent on the slot (1.7.8):** units are not borrowed from the new order (the line shows the number
+  alone); the route falls back to the item's route (display only; the server's `routeChange` still decides).
+- **`doseMismatch` on a carried slot** offers Record as Not given (owner's task). The schema words say "record the earlier
+  order's dose, or ask the prescriber"; the phone shows them as sent, and offers Not given. Clinical sign-off still open
+  (DEFERRED 2026-12-23 BUG-0360).
+- **BUG-0363:** every sheet problem is scrolled to the centre and focused (not only the Record as Not given cases), since
+  focus was on a Save button the problem now sits below. The "Recorded … Undo" toast over the sheet top is unchanged.
+
+## 2026-12-23 BUG-0364 server side (schema, episodes 1.7.9) — best guesses, built, not deployed; clinical sign-off needed
+- **Rule (industry practice: once an order is renewed or changed, the active order governs the later administrations):**
+  a slot of an earlier order of the chain whose window (the earlier order's window) was still open at the renewal or
+  change (`slot + window >= renewal`) is the active order's own slot: listed once, `earlierOrder: false`, `order` = the
+  active order, with its dose, units and route. Recorded or not (a Given before the renewal reads given). ADR 0018
+  amendment 2026-12-23 d.
+- **Save:** a dose for it whose dose time is while the active order is active is stored on the active order, with
+  stored warning `SLOT_OPEN_AT_RENEWAL`, and checked against the active order's dose, route and plan. This is accepted
+  with either body shape (obs.order = the active order, as the current phone sends, or = the earlier order). Timing uses
+  the slot's original window. Chain checks are unchanged (duplicate, Not given after Given, minimum interval, PRN interval
+  and count).
+- **Dose time before the renewal** (a late entry of a dose given under the earlier order): stays on the earlier order
+  with its dose (1.7.7 / 1.7.8). The phone shows the slot with the new dose, so after Change dose the nurse must edit the
+  dose for such a late entry. Owner and humanizer to decide whether the phone should switch the dose shown when the time
+  entered is before the renewal.
+- **Duplicate guard (choice):** if the active order has its own slot within half its dosing interval of that time
+  (`|own - slot| < interval / 2`), the active order's slot is the dose. The earlier slot is not listed, and a dose for it
+  after the renewal is refused with `orderNotActive` ("...is now the HH:MM dose of order ORD-n. Refresh the list and record
+  it there.").
+- **Frequency change (choice):** if the new frequency's times do not include the open slot, it is still kept once on the
+  new order, under the new order's dose, unless the duplicate guard applies. The next dose follows the new schedule.
+  Alternative: drop it and let the new schedule decide.
+- **Scope:** only a scheduled active order takes a slot over. An as-needed active order carries nothing (BUG-0362), and
+  one-time or unscheduled active orders keep the carried behaviour. Only the newest renewal is compared: with two
+  renewals inside one window, a slot of the oldest order is taken over only if still open at the newest renewal, and
+  otherwise it stays carried on the oldest order. Rare, parked.
+- **Closed-window slots:** these stay carried (R-8 late-Given rule unchanged).
+
+## 2026-12-24 BUG-0365 / SEC-1592 server side (schema, episodes 1.7.10) — DRAFT, built, not deployed; clinical sign-off needed
+- **Rule (DRAFT):** a revision chain (ADR 0018 amendments 2026-12-23 a to d: carried doses, PRN state, missed slots,
+  taken-over open slots) follows an `Order.previousOrder` link only when the newer order's action is REVISE or RENEW.
+  NEW (or DISCONTINUE, or no action) ends the chain, even when a previousOrder is named. Same patient, same drug concept,
+  at most 10 steps and only earlier orders that ended in the last 72 h: unchanged.
+- **Who sends what:** the phone sends REVISE for both Renew and Change dose (`orders.resource.ts`: RENEW left the old
+  order active in core, DEFERRED 2026-12-07). Stock O3 sends RENEW for Renew and REVISE for Modify. Both are followed.
+- **Effect:** a NEW order that names a stopped order of the same drug starts fresh, like Stop + Order again. It inherits
+  no doses, no PRN interval or 24 h count, and no missed slots. The cross-order safety flag `SAME_DRUG_OTHER_ORDER` still
+  shows the stopped order's recent dose (warning, not a refusal). Owner to confirm. The alternative is to refuse a NEW
+  order that names a previousOrder at order save time, which would be a core / order-entry change.
+- **SEC-1593 (audit, not clinical):** the stored label (obs 118) now also has `takenForOrder` (the order uuid signed into
+  the label token). The dose's own order stays in obs.order.
+
+## 2026-12-24 PRN Give: preselect the order's own condition? (BUG-0366, proposal, not built; owner sign-off needed)
+- **Proposal:** when a nurse opens Give on an as-needed order that has an as-needed condition (e.g. "pain"), the "Given
+  for" chip for that condition starts selected. The nurse can tap another reason or Other. With no condition on the
+  order, nothing is selected. Saves one tap per as-needed dose.
+- **Why parked:** a default "given for" reason is clinical documentation behaviour (the record could show the order's
+  condition without the nurse actively choosing it). Today the sheet opens with no reason chosen, and Save is blocked
+  until the nurse taps one (BUG-0366 fix keeps this).
+- **If approved:** a few lines in `src/frontend/esm-agenticmrs-ui/src/chart/medicines-due.component.tsx` (initial
+  `givenFor` = `cond:<order condition>` for a PRN Given) plus test updates in `bug-0366.test.tsx` / `task-0074.test.tsx`.
+
+## 2026-12-24 TASK-0077 credentialing (owner decisions parked)
+- **Expired licence or DEA blocks ordering?** Built: alerts only (90/60/30 days, expired). Not built: blocking orders or controlled-substance orders for a provider whose licence or DEA has expired. Industry practice is to suspend privileges at expiry (Joint Commission MS.06); needs the owner's clinical/roles approval.
+- **Who else may open Credentialing?** Built: super_admin only (owner, 2026-12-24). A credentialer/clerk persona later is a roles change.
+- **Outbound reminders (email/SMS) for expiring credentials:** not built; references use a mailto: link in the user's own mail app, and the server sends nothing.
+- **Primary-source verification lookups** (NPPES, DEA, state boards, NMC): not built; these need external services. Verified-on/by is entered by hand.
+
+## 2026-12-24 TASK-0076 account tool (setup; decisions parked, details in TASK-0076 "Build 2026-12-24")
+- **Exactly one role = the persona's primary role** (first `roles` entry in `knowledgebase/ui/<persona>.json`); the other entries (pharmacist + Inventory Dispensing) are phone matching roles and are never assigned. Owner: confirm.
+- **Service-account role** drafted as a gen_v4 block (`harness/board/proposed/TASK-0076-service-account-role-gen_v4-proposal.md`), not applied: core makes the operator hold every privilege it assigns, so the role inherits the six staff roles (option A). Owner: roles approval.
+- **Same-day leaver = backend restart** until a session revoke exists (SEC-1624 P1: retired users' existing sessions keep working, verified live).
+- **Roles check in `make gates-prod`** drafted in TASK-0076, not applied (gate change). `make accounts-test` not wired into unit.sh (gate change).
+
+## 2026-12-24 SEC-1594 (smoke_v14, clone): patient merge with dose records
+- **Built/now:** a merge of two patients is refused and fully rolled back when either patient has a MAR dose record (the dose guard refuses the move). No bypass. Not built: a defined path for duplicate-record clean-up of patients who have doses (e.g. move doses as an audited correction, or merge only non-MAR data). Owner decision; until then duplicates with doses must be left unmerged and flagged.
+- **Built/now (2026-12-24, legacy screen):** a patient with a dose record who was voided cannot be restored. The legacy "Restore Patient" (`unvoidPatient`) is refused by the dose guard and rolled back, and REST unvoid stops earlier on the voided identifiers. Not built: a path to restore a patient voided by mistake when they have doses (for example, restore everything except the voided doses as an audited correction). Owner decision, decided together with the merge question above. Until then, do not void patients who have doses.
+
+## 2026-12-24 SEC-1787 / SEC-1598 / SEC-1781 (setup follow-up)
+- **Dev key rotation:** `make rotate-dev-key` exists and was tested on a clone. The exposed dev key is not rotated yet, because a ui-tester run was live and the rotation restarts the backend. Run `make rotate-dev-key ARGS="--yes --restart"` at the next quiet moment (runbook `docs/ops/secrets-rotation.md`).
+- **Agent deny rule** for `openmrs-runtime.properties` (like `.env`): a `.claude` settings change, so a human decision. Best guess: deny `docker exec * cat */openmrs-runtime.properties` and `Read` of any copied runtime properties file.
+- **Cloud engine for staff documents:** dev keeps `allow_cloud_for_staff_pii: true` (synthetic documents). Production uses medgemma only until a provider with a BAA / DPA is approved by a human (`production_allow_cloud_for_staff_pii`).
+- **Multipart in RAM:** a tmpfs on Tomcat work / temp is staged. A module-level resolver bean (`maxInMemorySize` = 11 MB) was not built: it would change every upload, and the core bean lives in openmrs-web.jar.
+
+## 2026-12-24 SEC-1781 gateway pre-check privilege list (owner sign-off)
+- ai-gateway config `features.credentialing_upload.privileges` (View + Manage Credentials) mirrors the module's own check so nginx can refuse uploads before reading the body. The module still decides. It is a privilege map in config, so roles/privileges sign-off applies. Built as a mirror only; no new grants.
+- Coupling: document uploads now fail closed (503 `authz_unavailable`) when the ai-gateway is down.
+
+## 2026-12-24 episodes 1.8.4 (schema): approvals and policy left open
+- **DONE 2026-12-24 (owner-approved: "delete old keys and old expiry jobs"):** -39 EXECUTED 21:58:57Z on local dev, and the 3
+  superseded copies deleted (see "Deploy 1.8.4" below). Enabling it needs the GP AND a forced module setup (core 2.9 skips module
+  Liquibase when `module.agenticmrsepisodes.version` = the loaded version). Original entry:
+- **-39 (delete the moved user_property copies of the Nostr key): owner approval.** Built gated off. To enable it, set GP
+  `agenticmrsepisodes.secrets.removeUserPropertyCopies` = `true` and restart the backend. Steps and rollback SQL are in
+  TASK-0077 "1.8.4". Rows whose value differs from the module table (a key changed after the move) are kept by -39 by
+  design. Whether to delete those too is an owner decision (best guess: yes, they are superseded keys, after a dump).
+- **Session check fails open on a DB error (SEC-1624 residue):** an authentication-policy call (fail closed = everyone
+  signed out during a DB blip). Unchanged. Best guess: keep fail-open, plus an alert on repeated failures.
+- **Implicit Authenticated / Anonymous role edits** are not compared by the role-definition check (they would end every
+  session). Core 2.9's RolePrivilegeCache already applies them to privilege checks. Owner: keep as is unless 2.8 is deployed.
+- **Receipt key policy (SEC-1784):** once a key is configured, unsigned AI readings are refused (400 extractionUnsigned).
+  Production key custody (gateway + backend only, rotation) is for setup / owner. No change to roles or privileges.
+- No change to `agenticmrs-roles.csv` or other role / privilege content was needed for these fixes.
+
+## 2026-12-24 Deploy 1.8.4 (setup): stale JobRunr jobs + rotated-key copies (owner approval)
+- **DONE 2026-12-24 21:56-22:05Z, owner-approved 2026-12-24 ("delete old keys and old expiry jobs"), local dev only.** Dump first:
+  `docker/data/backups/openmrs-pre-delete-oldkeys-20261224-205219Z.sql.gz` (6,996,442 B, gzip OK, "Dump completed on 2026-12-24
+  20:52:19", 269 CREATE TABLE, sha256 `5e0adef1…b096`). JobRunr delete: before 3, deleted 3, after 0 (no "AgenticMRS credential
+  expiry" job left, jobrunr_jobs 18 -> 15, recurring entry still absent). GP `agenticmrsepisodes.secrets.removeUserPropertyCopies` =
+  true inserted. First backend restart 21:56:04Z did NOT run -39 ("agenticmrsepisodes module did not change, skipping setup": core
+  2.9 runs module Liquibase only when GP `module.agenticmrsepisodes.version` differs from the loaded module). Set that GP to
+  `1.8.4-rerun-setup-39`, second backend restart 21:58:46Z: -39 EXECUTED 21:58:57Z (Liquibase 1874, 39 agenticmrs), core wrote the GP
+  back to 1.8.4, nsec copies 6 -> 3. The superseded-copy delete: before 3 differing, deleted 3; user_property nsec rows **0**,
+  agenticmrs_user_secret nostr.nsec **6** with sha256 unchanged. `dev-keys.json.pre-rotation` deleted. The removeUserPropertyCopies
+  GP is left in place (no effect: -39 is recorded). **Old exposed key values still exist in DB dumps** (this fresh one and
+  `openmrs-pre-task0077-1.8.4-20261224-201916Z.sql.gz`, plus older dumps); kept (not deleted). Rollback to 1.8.2 now NEEDS the
+  insert-back SQL (TASK-0077 1.8.4 section A "Rollback SQL"); the `update` below no longer applies (no rows left to update).
+  Evidence: `tests/e2e/artifacts/setup-delete-oldkeys-20261224/`. Original entry:
+- **Stale core JobRunr jobs of the retired credential expiry task (core table delete = owner approval; NOT run).** -35
+  retired the scheduler row (start_on_startup 0, started 0) and the stock scheduler screen's Stop (= core
+  `SchedulerService.shutdownTask`, reversible with Start) removed the recurring JobRunr entry
+  (`jobrunr_recurring_jobs` id `5c0a1f57-0077-4a10-9a03-000000000001`). Core has no API for the remaining one-off jobs
+  (random job ids, so `shutdownTask` does not find them): 2 SCHEDULED for 2026-12-25 01:30 UTC (created by the 1.8.2 H
+  test) and 1 FAILED. When they fire they fail inside core, or the legacy task hands over to the module runner, which
+  runs at most once a day. So the effect is ERROR lines in the log only. To clear them (dump first):
+  `delete from jobrunr_jobs where id in ('87982f8a-d204-4929-ab1d-d8b584d34898', '9b6eac95-a1ca-4687-bfc2-242d015e1e4f',
+  'e3fc36e9-2e55-42af-9fee-32fb7e76d151') and json_value(jobAsJson, '$.jobName') = 'AgenticMRS credential expiry';`
+  (expect 3 rows). Best guess: approve. These are leftovers of a retired task and hold no data.
+- **Rotated Nostr keys of admin, clerk, persona-therapist:** the new keys are only in `agenticmrs_user_secret`. The
+  `user_property` copies still hold the OLD (exposed) keys, hidden by the redaction filter. Because they differ from the
+  table, -39 keeps them by design (see "episodes 1.8.4" above). Best guess: when -39 is approved, also delete these 3
+  superseded copies: `delete up from user_property up join agenticmrs_user_secret s on s.user_id = up.user_id and
+  s.kind = 'nostr.nsec' where up.property = 'agenticmrs.nostr.nsec' and up.property_value <> s.secret_value;` (expect 3).
+  Rollback to 1.8.2 would serve these old keys again (1.8.2 reads user_property), so before a rollback, run
+  `update user_property up join agenticmrs_user_secret s on s.user_id = up.user_id and s.kind = 'nostr.nsec' set
+  up.property_value = s.secret_value where up.property = 'agenticmrs.nostr.nsec';`
+
+## 2026-12-24 TASK-0078 / TASK-0079 Request stop (orchestrator, best guesses; owner may change)
+- The order stays active until a doctor cosigns the stop (hold until cosigned, same as nurse orders, PERSONAS.md §5). Not built: active-then-cosign (verbal / telephone orders), owner-gated.
+- A reason is required (chips + Other text). Edit and cosign is not offered on stop lines (Cosign or Return only).
+- Only the nurse gets Request stop; doctor, mid-level, pharmacist (drug orders) and admin keep the direct Stop.
+- Not built (owner-gated, unchanged): order sentences (dose content) in `knowledgebase/clinical/order-defaults.json` (kb-sync refuses them until clinical sign-off); expired licence / DEA blocking orders (TASK-0077); credentialer persona access; clerk referral acknowledge (needs a ReferralOrder type).
+
+## 2026-12-24 Owner decisions (resolved, owner's words)
+"create ability to build by admin standard order templates; expired license shouldnt block ordering only deactivating or non credentialing of provider by admin should; build a credentialer access with only order privileges in credential db otherwise read only on other areas. leave face unlock for now."
+- **Order templates:** admin-built standard order templates are approved to build (TASK-0084). Templates are admin-authored config; clinical content of any shipped template stays draft until the owner signs it.
+- **Expired licence/DEA:** does NOT block ordering (keeps alerting only). Ordering is blocked only when an admin deactivates the provider or marks them not credentialed (TASK-0085).
+- **Credentialer persona:** approved (TASK-0086). Interpreted as: write access only inside the credentialing records; read-only everywhere else; no ordering, no chart writes. "Only order privileges in credential db" read as "only write privileges in the credential DB" — confirm if a different meaning was intended.
+- **Face/biometric unlock:** left for later.
+
+## 2026-12-24 TASK-0084 / TASK-0085 (orchestrator, best guesses; owner may change)
+- **Order templates (TASK-0084):** stored in the stock ordertemplates `order_template` table, one orderable per template; edit = new version + retire the old (history = the version chain). Admin-only authoring (a pharmacist / P&T reviewer persona later is a roles change). Templates never pre-selected; no dose-range checking exists or is added. No review-due date yet (Joint Commission MM.04.01.01 asks for periodic review).
+- **Ordering block (TASK-0085):** two admin states: Deactivated (core provider retire) and Not credentialed (new provider attribute "Ordering Privileges"). A provider without the attribute counts as credentialed. DISCONTINUE stays allowed for a blocked provider; their active orders are not stopped automatically. If the submitter is blocked after submitting, the doctor may still cosign (with a warning). An admin cannot block their own provider. Refused attempts are logged, not stored.
+- **Expired DEA (US):** stays alert-only for controlled substances as the owner decided; 21 CFR 1306.03 needs a current registration to prescribe them, so decide again before US production (SEC tag in TASK-0085).
+
+
+## 2026-12-24 TASK-0079 (humanizer, best guesses; owner may change)
+- **Request stop sits on the row** (like the doctor's Stop, BUG-0260), not inside the ⋯ sheet: 3 taps (Request stop, reason chip, Send for cosign) instead of the 4 budgeted.
+- **Reason chips:** Patient refused · Side effect · No longer needed · Ordered twice · Other (own words, required). The chip words are sent as the stop reason (orderReasonNonCoded, max 255).
+- **Server support check:** `GET /module/agenticmrsepisodes` version >= 1.9.0 (any signed-in user may read it); no probe write. Hidden on older / missing / no answer.
+- **Returned stop request:** no Edit and resend; the nurse asks again from the order row (the server accepts a new request after return / withdraw).
+- **Admin `order.requestStop` = 1** (owner rule: every admin switch 1); no effect because admin signs directly (COSIGN_ONLY_IDS).
+
+## 2026-12-24 TASK-0085 build (schema, best guesses; owner may change)
+- Submit naming a cosigner whom an admin blocked = 400 `cosignerNotPrivileged` (the order would otherwise wait forever).
+- A blocked cosigner may still cosign a stop-only request (stopping never adds risk, same rule as the guard).
+- A deactivated clinician's retired provider is still used to identify them, so submit / cosign answer 400 with the plain code and Return still works (before: 403 "a provider record is required").
+- A user with several provider records: `GET /ordering/status` reports the first one that can order.
+- An extra non-blocking notice `deaExpiring` besides `licenceExpired`, `licenceExpiring`, `deaExpired`.
+- The Ordering Privileges attribute is written directly (not through core saveProvider), because core refuses a provider that lacks a min-1 licence attribute; staff without a licence on file can still be marked.
+- `attribute-types.json` `license_expiry` description changed from "Expired licence blocks ordering privileges (TASK later)" to "Expiry raises alerts only; it does not block ordering" (owner decision 2026-12-24).
+- SEC tag of the expired-DEA rule uses category AUTHZ (the gate has no CLINICAL-LEGAL category): SEC-1821, P2, decide before US production.
+
+## 2026-12-24 TASK-0086 credentialer chart read (resolved)
+- Owner answered "yes" to "Should the credentialer be able to read patient charts?" Keep the roles v13 draft's chart read set (SEC-1812 stays as the production review tag). Credentialer write access stays limited to credentialing records.
+
+## 2026-12-24 TASK-0083 build (schema, best guesses; owner may change)
+- "Signed under my supervision" filters and sorts by encounter date-time (what the chart shows), not by the save time (date_created): a back-dated note appears at its clinical time.
+- Window: default last 7 days (as the task), `since` older than 90 days is clamped to 90 days; page 25, max 50.
+- Only the caller's non-retired provider records count (a deactivated doctor's old supervision is not listed).
+- The list carries no obs values / note text (order names, encounter type, obs count only); the row opens the chart for the content.
+- Any unknown query parameter is 400 (makes "no supervisor= parameter" explicit).
+
+## 2026-12-24 TASK-0083 phone (humanizer, best guesses; owner may change)
+- More › Signed under my supervision only (not a Today tile): it is "nice to have" and read only; Today stays for work waiting on you.
+- Period chips 7 / 30 / 90 days (the server's default and clamp); 30 / 90 send `since` = start of that day.
+- Row tap opens the chart's Orders (order rows) or Visit notes (note rows), not scrolled to that order / note: those screens take no focus parameter yet (handoff in TASK-0083).
+
+## 2026-12-24 TASK-0088 build (schema, best guesses; owner may change)
+- Owner (2026-12-24): "new provider will have new login too": `POST /credentialing/provider` always creates person + login + provider together (no "provider without login" option). The login gets exactly ONE role from a fixed allow-list (doctor, nurse, midlevel, pharmacist, lab_tech, clerk, credentialer = roles v13 primary roles); admin / super_admin / System Developer / any admin-class role (also inherited) = 400 `roleNotAllowed`. Same lists as the account tool (amrs_accounts.py).
+- Proxy privileges work (verified on real core): Add People / Get People / Get Global Properties for the person, Add Users + Get Users / Roles / People / GPs + every privilege of the chosen role for core createUser (core refuses to give a role whose privileges the creator lacks). No roles change. Tagged SEC-1848 (P1: a credentialer can mint a clinical login and sees its temporary password; proposal before production: a second admin activates the login, password delivered out of band).
+- The provider row is inserted through the module DAO, not core saveProvider: core's ProviderValidator refuses a provider without the min-1 licence attributes (licence no., authority, expiry), and a new staff member has none yet (same reason as the TASK-0085 attribute write). Consequence: until the first licence is saved, a stock REST edit of that provider fails core validation, and saving an NPI before any licence fails (the summary sync goes through saveProvider). Options for the owner: relax `min` of the licence attributes to 0 in attribute-types.json, or keep as is (SEC-1847).
+- New staff start with Ordering Privileges `not_credentialed` (TASK-0085), Credential Status `pending`, Staff Category = the persona's label unless the caller sends `category`.
+- Identifier clash (case-insensitive, inactive staff count) = hard 400 `duplicateIdentifier`. Same given + family name with the same birth date, or where either has no birth date = 400 `possibleDuplicate` with the matches, `confirmDuplicate: true` adds anyway (warning `possibleDuplicateConfirmed`). Only provider persons are compared (not patients or logins without a provider record).
+- Username: optional; default `given.family` (ASCII, lower case), then `given.family2`, ...; retired usernames count (never reused). Clash with a sent username = 400 `usernameTaken` + `suggestion`.
+- Temporary password: 16 random characters (upper, lower, digits, no look-alikes), returned once in the 201 body with `Cache-Control: no-store`; a replay of the same client uuid returns the staff member with `temporaryPassword: null` (lost password = admin reset). `forcePassword=true` is set, but it is enforced only once the forced-change screen exists (SEC-1623).
+- Audit: credential history rows (kind provider): action `create` fields identifier / name / category / username / role, then `ordering` orderingPrivileges null -> not_credentialed + reason; user property `agenticmrs.account.approval` ("joiner: added in credentialing by <user> on <date> ..."), core creator columns. The account tool's hash-chained file log is a CLI file and is not written by the server.
+- Optional phone is stored in the stock "Telephone Number" person attribute, email in a person attribute type named "Email"; when the type is missing the value is dropped with warning `contactNotStored` (no new attribute type created).
+- Legacy core scheduler row (1.9.3): found that core 2.9.0-SNAPSHOT JobRunrSchedulerService.onStartup re-schedules every scheduler_task_config row that has no JobRunr job at each start, whatever start_on_startup says, and sets started = 1 as daemon (this is what re-armed it at 21:57Z; not config.xml or Liquibase). 1.9.3: the legacy task class is a no-op and the module unschedules the row at start and 2 / 10 min later (core shutdownTask, start_on_startup = 0; row kept). Permanent removal = deleting that core data row: destructive, needs owner approval; not done.
+
+## 2026-12-24 BUG-0388b dose unit prefill from strength (best guess, owner to confirm)
+- **Corrected 2026-12-24 (BUG-0397):** "500mg gives Milligram" does NOT hold for the live Amoxicillin 500mg. Its dosage form is Tablet, which is a dose unit, so it prefills **Tablet**. The strength unit is used only for a form the server doesn't list as a dose unit (e.g. Capsule).
+- Shared `drugPrefill` now fills the dose unit from a single-amount strength when the dosage form isn't a dose unit. This applies to both the admin template form and the clinician order form. The clinician sees the unit and can change it. Ratios and combinations fill nothing. BUG-0078's spec already says "dosage form and strength". ui-tester to recheck on the order form; owner/clinical sign-off to confirm (clinical logic).
+
+## 2026-12-24 BUG-0395 speech-to-text engine (setup, best guess; owner may change)
+- Engine for `/v1/transcribe` (assistant voice + note dictation) is now a dedicated local ASR, faster-whisper `small.en` (CPU int8) behind the OpenAI-compatible `/v1/audio/transcriptions`, not MedGemma audio. Reason: MedGemma invented a BP, a weight and two medicines on the BUG-0395 eval set. MedGemma stays the engine for text and vision. Selected in `docker/ai-gateway/config.yaml` (`features.transcribe.provider: asr`, `providers.asr.model`); whisper.cpp / speaches work at the same API.
+- `large-v3-turbo` has the same safety and better accuracy, but takes ~3 s per short clip on CPU. Switch `providers.asr.model` (and `server.device: cuda`) on a GPU host. The dev host's NVIDIA driver is mismatched (NVML), so CPU is used for now.
+- MedGemma audio stays off (`audio_llm_allowed: false`). If the owner re-enables it, every transcript with a number or placeholder is refused.
+- Phone: a refused transcript arrives as empty text, so the phone says "Didn't catch any words". The `check` / `checkReasons` / `refused` fields are new and the phone ignores them for now. Handoff to the frontend: show "Check the numbers" when `checkReasons` includes `numbers` / `low_confidence`, and use a specific line for `refused`. **Done (humanizer, 2026-12-24, jest only, not deployed):** refused = nothing in the box + "The words weren't clear enough to use. Nothing was added. …"; check = words in the box + "Check numbers and drug names, then tap Send." / "… before you save." (worded from `checkReasons`), assistant voice and note dictation. Specs: `docs/design/screens/assistant.md` Voice, `notes.md` Dictate; tests `src/bug-0395-voice-flags.test.tsx`.
+- The ASR model weights (MIT, public Hugging Face `Systran/faster-whisper-small.en`) are downloaded by `make asr-setup` into `docker/data/asr-models` (gitignored). After that the recogniser runs offline (`HF_HUB_OFFLINE=1`).
+
+## 2026-12-24 BUG-0397 dose notice "500 tablets per dose?" (DRAFT, NOT CLINICALLY APPROVED; owner / clinical sign-off needed)
+- **Exact rule** (`strengthTypedAsCount`, `resources/order-defaults.ts`). Show the notice when ALL hold: (1) the chosen dose unit is the medicine's own dosage form as a server dose unit (same concept uuid, else same name); (2) the strength is one amount and one unit ("500mg"); (3) the dose number equals the strength number; (4) the strength number is not 1; (5) the strength's unit is not itself that form. Nothing for ratios ("250mg/5ml"), combinations, missing or unreadable strengths, or "1,000 mg" (1000 or 1.000 is not guessed).
+- **What it does:** warning text and two one-tap corrections (1 of the form; the strength number in the strength's unit, if the server lists it). It never blocks Review, Sign, Send, Cosign or Save template, and changes nothing by itself. The unit prefill is unchanged (dosage form first).
+- **Quantity after a correction:** one worked out from the old dose is worked out again or cleared, never kept; any other typed quantity is kept.
+- **Known limits to judge:** it also shows for small strengths where the count can be right (2 tablets of 2 mg, half a 0.5 mg tablet). It does not catch near misses (250 or 1000 "Tablet" of a 500 mg tablet). Dispensing doesn't show it.
+- **Update 2026-12-24 (source only, live retest pending): still DRAFT, NOT CLINICALLY APPROVED; the rule itself is unchanged.** "Order for cosign" now shows the same notice, display only (no buttons, never blocks Cosign), for a waiting request. List rows have no Cosign button, so they carry none.
+- **Evidence for the decision (ui-tester VERIFY45, live 1.9.4).** Possible false alarms, where the count may be meant: Glyburide 3mg dose 3, Salbutamol 4mg dose 4, Lisinopril 2.5mg dose 2.5 (Tablet). Misses: Amoxicillin 500mg with dose 250 or 1000 "Tablet" gives no notice, so no notice does not mean the dose is safe. Options to judge: a minimum strength or count before it shows, and a limit on tablets per dose for the misses. Neither is built.
+- **Alternatives:** (a) prefill the strength unit (Milligram) instead of the form; (b) prefill no unit, the clinician always picks (+1 tap); (c) a hard stop or required reason; (d) a general maximum-dose / dose-range check (needs an approved dose source). None is built.
+
+
+## 2026-12-24 BUG-0400 supervisors in "Clinicians seen" and Visits (owner to decide)
+- The care plan's Clinicians seen counts every encounter provider, so a supervising doctor shows as having seen the patient. Visits rows list the supervisor among the providers without a label. Neither names a wrong author, so neither was changed.
+- Proposal, NOT built: leave the "Supervising provider" role out of Clinicians seen, and label it in Visits.
+
+## 2026-12-25 Scheduled handoff run overlapped an interactive session (owner to decide)
+- The 23:00 cron run started while an interactive session was building and testing. It stood down by choice, not because anything stopped it: `harness/cron/run-handoff.sh` only locks against another cron run.
+- Proposal, NOT applied: skip the scheduled run when an interactive session is active in this project, e.g. a lock file that sessions refresh, checked for age before starting.
+
+## 2026-12-25 BUG-0403 (schema): pending orders and consults after a patient merge (owner to decide)
+- Core's merge leaves them on the voided losing record. Built (1.9.5, BUG-0402): pending orders of a merged patient stay listed. Not built: refusing cosign on a voided patient, and moving the open rows to the winner (or refusing the merge while there are any). Clinical logic, so owner approval. Best guess: refuse the cosign first, then move the rows.

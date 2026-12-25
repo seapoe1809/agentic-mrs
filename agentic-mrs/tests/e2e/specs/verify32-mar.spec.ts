@@ -8,6 +8,7 @@
 /**
  * ui-tester VERIFY32 (TASK-0074 / TASK-0075 MAR "Medicines due", BUG-0330 Mark done), live episodes 1.7.4 (SEC-1563 token bound
  * to order + patient), roles v11, bundle 7ae0db5b897d (was 1.7.3 / c8a4cfb5fc7c). Fixtures: tests/e2e/tools/verify32_data.py setup <tag> (synthetic / Synthea only).
+ * VERIFY33 (2026-12-22, episodes 1.7.5, bundle 543bef9615be): medicinesFromSummary uses the new summary row; strip check follows BUG-0341.
  * Env: E2E_RUN (artifacts/<run>), V32_TAG (fixture tag), V32_VP (390x844), V32_THEME (light|dark), V32_ONLY (A,B,...).
  * Writes: rows to results/mar.jsonl (flow, check, pass, detail), taps to results/taps.jsonl, axe to results/axe.jsonl.
  * Every save is a real dose on the dev server (the fixture patient); cleanup voids them all.
@@ -144,16 +145,18 @@ async function goDue(page: Page, patient = P) {
     .catch(() => undefined);
   await page.waitForTimeout(800);
 }
-/** From the chart summary: the shortest real path into Medicines (direct link if any, else Menu → Medicines). Returns taps. */
+/** From the chart summary: the shortest real path into Medicines (BUG-0340 "Medicines due" row, else Menu → Medicines). Returns taps. */
 async function medicinesFromSummary(page: Page, patient = P): Promise<{ via: string; taps: number }> {
   await page.goto(`${SPA}/patient/${patient}/summary`);
   await page.waitForTimeout(2500);
-  const direct = page.getByRole('link', { name: /^(Medicines|View all \d+ medicines)$/ });
+  // VERIFY33: the summary's row is a button named "Medicines due <counts>"; the older link is kept for personas without the review strip
+  const direct = page.getByRole('button', { name: /^Medicines due/ }).or(page.getByRole('link', { name: /^(Medicines|View all \d+ medicines)$/ }));
+  await page.getByRole('button', { name: /^Medicines due/ }).waitFor({ timeout: 15_000 }).catch(() => undefined);
   if (await direct.first().isVisible().catch(() => false)) {
     await direct.first().click();
     await page.getByTestId('medicines-due').waitFor({ timeout: 20_000 });
     await page.waitForTimeout(800);
-    return { via: 'summary link', taps: 1 };
+    return { via: 'summary row Medicines due', taps: 1 };
   }
   await page.getByTestId('menu-button').click();
   await page.getByRole('link', { name: /^Medicines/ }).first().click();
@@ -473,7 +476,7 @@ test.describe(`VERIFY32 MAR ${CFG}`, () => {
     await A.page.waitForTimeout(2500);
     const giveBtn = A.page.getByRole('button', { name: 'Give: Paracetamol 500mg' });
     rec('B', 'PRN Give disabled after a dose (next allowed later)', await giveBtn.isDisabled().catch(() => false), '');
-    const prnRow = (await A.page.locator('li').filter({ hasText: /Paracetamol 500mg/ }).first().innerText()).replace(/\s+/g, ' ');
+    const prnRow = (await A.page.locator('li').filter({ hasText: /^Paracetamol 500mg/ }).first().innerText()).replace(/\s+/g, ' ');
     rec('B', 'PRN row: "Last given … · 1 in 24 h … next allowed from"', /Last given .*1 in 24 h.*next allowed from/.test(prnRow), prnRow);
     // doctor's stale sheet: too soon
     await (await saveBtn(D.page)).click();
@@ -648,7 +651,8 @@ test.describe(`VERIFY32 MAR ${CFG}`, () => {
     // 5. child without a recent weight, high-alert → refused
     await goDue(page, K);
     const ks = (await page.getByTestId('mar-safety-strip').innerText()).replace(/\s+/g, ' ');
-    rec('C', 'child: strip "No weight recorded. Weigh the child…"', /No weight recorded\. Weigh the child before weight-based doses\./.test(ks), ks);
+    // BUG-0341: no weight, or one that is too old, must be a warning in the strip
+    rec('C', 'child: strip warns (no weight, or weight N days old)', /(No weight recorded\.|Weight [\d.]+ kg · \d+ days old \(.+\)\.) Weigh the child before weight-based doses\./.test(ks), ks);
     await page.getByRole('button', { name: 'Given: Oxycodone', exact: true }).first().click();
     await sheet(page).waitFor();
     await timingIfAsked(page);

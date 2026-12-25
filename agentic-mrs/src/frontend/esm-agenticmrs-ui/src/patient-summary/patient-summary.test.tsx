@@ -79,6 +79,17 @@ describe('PatientSummary', () => {
     expect(screen.getByText('Drug A')).toBeInTheDocument();
   });
 
+  it('BUG-0340: a dose recorder has Medicines due right above Active medicines; not on a deceased patient', () => {
+    const { unmount } = renderInApp(<PatientSummary patientUuid={PATIENT_UUID} />, '/patient/' + PATIENT_UUID + '/summary');
+    const row = screen.getByRole('button', { name: /^Medicines due/ });
+    const meds = screen.getByRole('heading', { name: /Active medicines/ });
+    expect(row.compareDocumentPosition(meds) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    unmount();
+    mockUsePatient.mockReturnValue({ patient: { ...fakePatient, deceasedDateTime: '2026-12-01T10:00:00Z' }, isLoading: false, error: null, patientUuid: PATIENT_UUID });
+    renderInApp(<PatientSummary patientUuid={PATIENT_UUID} />, '/patient/' + PATIENT_UUID + '/summary');
+    expect(screen.queryByRole('button', { name: /^Medicines due/ })).not.toBeInTheDocument();
+  });
+
   it('patient bar replaces the old action bar: Summary current, Results / Orders one tap (TASK-0013, TASK-0022)', async () => {
     renderInApp(<PatientSummary patientUuid={PATIENT_UUID} />, '/patient/' + PATIENT_UUID + '/summary');
     expect(screen.queryByTestId('bottom-action-bar')).not.toBeInTheDocument();

@@ -8,12 +8,14 @@
 package org.openmrs.module.agenticmrsepisodes.api.db;
 
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
 
 import org.hibernate.LockOptions;
 import org.hibernate.Query;
 import org.hibernate.SQLQuery;
 import org.hibernate.type.StandardBasicTypes;
+import org.openmrs.Encounter;
 import org.openmrs.EncounterRole;
 import org.openmrs.Person;
 import org.openmrs.Provider;
@@ -128,6 +130,16 @@ public class PendingOrderDao {
 		        .setParameter("p", p).list();
 	}
 
+	/**
+	 * BUG-0402: rows of a voided patient are not listed or counted (nobody can act on them); the rows stay and come back
+	 * when the patient is unvoided. Exception: a patient voided by a core MERGE (a person_merge_log row names them as the
+	 * loser). Core's mergePatients moves encounters and orders to the winner but not this module's rows, so hiding them
+	 * would silently lose an order that was never placed. They stay listed until BUG-0403 moves them at merge time.
+	 */
+	static final String PATIENT_LISTED = "(pt.voided = false or exists (select ml.personMergeLogId from PersonMergeLog ml"
+	        + " where ml.loser.personId = pt.patientId))";
+
+	/** The patient is fetched with the row, so the list does not run one SELECT per patient. */
 	static String listHql(boolean count, Party party, boolean statuses) {
 		String who;
 		if (party == Party.COSIGNER) {
@@ -140,7 +152,9 @@ public class PendingOrderDao {
 		// the cosign inbox is a work queue (oldest first); the other lists show the newest first
 		String order = party == Party.COSIGNER ? " order by p.dateSubmitted asc, p.id asc"
 		        : " order by p.dateSubmitted desc, p.id desc";
-		return (count ? "select count(p) " : "select p ") + "from PendingOrder p where p.voided = false and " + who
+		return (count ? "select count(p) from PendingOrder p join p.patient pt"
+		        : "select p from PendingOrder p join fetch p.patient pt") + " where p.voided = false and " + PATIENT_LISTED
+		        + " and " + who
 		        + (statuses ? " and p.status in (:st)" : "") + (count ? "" : order);
 	}
 
@@ -243,5 +257,40 @@ public class PendingOrderDao {
 		        .createQuery("select ep.provider from EncounterProvider ep join ep.encounter e where e.visit = :v"
 		                + " and e.voided = false and ep.voided = false order by e.encounterDatetime desc, e.encounterId desc")
 		        .setParameter("v", visit).setMaxResults(50).list();
+	}
+	// ── TASK-0083: "Signed under my supervision" ──────────────────────────────────────────────────────────────
+
+	/**
+	 * Fixed HQL, values bound: non-voided encounters of non-voided patients, encounter date-time &gt;= :since, that carry
+	 * a non-voided encounter provider in role :role whose provider is one of :mine. Newest first (date-time, then id).
+	 * EXISTS keeps one row per encounter even when the caller is on it twice.
+	 */
+	static String supervisedHql(boolean count) {
+		return (count ? "select count(e) " : "select e ") + "from Encounter e where e.voided = false"
+		        + " and e.patient.voided = false and e.encounterDatetime >= :since"
+		        + " and exists (select ep.encounterProviderId from EncounterProvider ep where ep.encounter = e"
+		        + " and ep.voided = false and ep.encounterRole = :role and ep.provider in (:mine))"
+		        + (count ? "" : " order by e.encounterDatetime desc, e.encounterId desc");
+	}
+
+	private Query supervisedQuery(boolean count, Collection<Provider> mine, EncounterRole role, Date since) {
+		return sessionFactory.getCurrentSession().createQuery(supervisedHql(count)).setParameterList("mine", mine)
+		        .setParameter("role", role).setParameter("since", since);
+	}
+
+	/** @param mine non-empty */
+	@SuppressWarnings("unchecked")
+	public List<Encounter> listSupervisedEncounters(Collection<Provider> mine, EncounterRole role, Date since, int start,
+	        int limit) {
+		Query q = supervisedQuery(false, mine, role, since);
+		q.setFirstResult(Math.max(0, start));
+		q.setMaxResults(Math.max(1, limit));
+		return q.list();
+	}
+
+	/** @param mine non-empty */
+	public long countSupervisedEncounters(Collection<Provider> mine, EncounterRole role, Date since) {
+		Number n = (Number) supervisedQuery(true, mine, role, since).uniqueResult();
+		return n == null ? 0L : n.longValue();
 	}
 }

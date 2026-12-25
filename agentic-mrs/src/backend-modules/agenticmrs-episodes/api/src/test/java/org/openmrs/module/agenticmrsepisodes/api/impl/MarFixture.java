@@ -461,6 +461,19 @@ class MarFixture {
 			return out;
 		}
 
+		/** All of the patient's orders in {@code activeOrders} (stopped ones too); the service filters by time. */
+		@Override
+		public List<DrugOrder> getDrugOrdersSince(Patient p, Date since, Date at) {
+			return getActiveDrugOrders(p, at);
+		}
+
+		@Override
+		public DrugOrder previousDrugOrder(org.openmrs.Order child) {
+			calls.add("previous " + child.getUuid());
+			org.openmrs.Order p = child.getPreviousOrder();
+			return p instanceof DrugOrder ? (DrugOrder) p : null;
+		}
+
 		@Override
 		public Obs latestObs(Person person, String conceptUuid, Date at) {
 			return weights.get(person.getPersonId());

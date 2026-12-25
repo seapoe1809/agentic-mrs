@@ -7,9 +7,12 @@
  */
 package org.openmrs.module.agenticmrsepisodes.api;
 
+import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 
 import org.openmrs.Encounter;
+import org.openmrs.EncounterProvider;
 import org.openmrs.EncounterRole;
 import org.openmrs.Order;
 import org.openmrs.Provider;
@@ -98,6 +101,114 @@ public interface SupervisorService extends OpenmrsService {
 			return required;
 		}
 	}
+
+	/** TASK-0083: GET /supervisor/signed needs this privilege (the doctor reads encounters of their own supervision). */
+	String PRIV_SIGNED_LIST = "Get Encounters";
+
+	/** TASK-0083: default look-back of the "Signed under my supervision" list. */
+	int SIGNED_DEFAULT_DAYS = 7;
+
+	/** TASK-0083: oldest {@code since} honoured; an older value is clamped to this (the response echoes it). */
+	int SIGNED_MAX_DAYS = 90;
+
+	/** TASK-0083: page size (default) and its cap. */
+	int SIGNED_PAGE = 25;
+
+	int SIGNED_MAX_PAGE = 50;
+
+	/** TASK-0083: one encounter the caller supervised, with who signed it and whether it is a note. */
+	class SupervisedEncounter {
+
+		private final Encounter encounter;
+
+		private final List<EncounterProvider> signedBy;
+
+		private final boolean note;
+
+		public SupervisedEncounter(Encounter encounter, List<EncounterProvider> signedBy, boolean note) {
+			this.encounter = encounter;
+			this.signedBy = signedBy == null ? Collections.<EncounterProvider> emptyList() : signedBy;
+			this.note = note;
+		}
+
+		public Encounter getEncounter() {
+			return encounter;
+		}
+
+		/** The other (non-supervisor, non-voided) encounter providers: the mid-level who signed. */
+		public List<EncounterProvider> getSignedBy() {
+			return signedBy;
+		}
+
+		/** The encounter type is one of the note types (GP {@value SupervisorService#GP_NOTE_TYPES}). */
+		public boolean isNote() {
+			return note;
+		}
+	}
+
+	/** TASK-0083: one page of {@link #getSignedUnderMySupervision}. */
+	class SupervisedPage {
+
+		private final List<SupervisedEncounter> results;
+
+		private final long totalCount;
+
+		private final Date since;
+
+		private final int startIndex;
+
+		private final int limit;
+
+		private final boolean configured;
+
+		public SupervisedPage(List<SupervisedEncounter> results, long totalCount, Date since, int startIndex, int limit,
+		    boolean configured) {
+			this.results = results;
+			this.totalCount = totalCount;
+			this.since = since;
+			this.startIndex = startIndex;
+			this.limit = limit;
+			this.configured = configured;
+		}
+
+		public List<SupervisedEncounter> getResults() {
+			return results;
+		}
+
+		public long getTotalCount() {
+			return totalCount;
+		}
+
+		/** The effective lower bound (default / clamped). */
+		public Date getSince() {
+			return since;
+		}
+
+		public int getStartIndex() {
+			return startIndex;
+		}
+
+		public int getLimit() {
+			return limit;
+		}
+
+		/** False when the "Supervising provider" encounter role is not set up (the list is then empty). */
+		public boolean isConfigured() {
+			return configured;
+		}
+	}
+
+	/**
+	 * TASK-0083 "Signed under my supervision": non-voided encounters (of non-voided patients) on which one of the
+	 * signed-in user's own (non-retired) provider records is a non-voided encounter provider in the supervisor encounter
+	 * role, with encounter date-time at or after {@code since}; newest first. Only the caller's own supervision: there is
+	 * no supervisor parameter. {@code since} null = {@value #SIGNED_DEFAULT_DAYS} days ago; older than
+	 * {@value #SIGNED_MAX_DAYS} days is clamped. {@code limit} &lt;= 0 = {@value #SIGNED_PAGE}, capped at
+	 * {@value #SIGNED_MAX_PAGE}. Read-only (no flush, no write). 401 not signed in, 403 without {@value #PRIV_SIGNED_LIST}.
+	 */
+	@Transactional(readOnly = true)
+	@Authorized({ PRIV_SIGNED_LIST })
+	SupervisedPage getSignedUnderMySupervision(Date since, int startIndex, int limit);
 
 	/** Eligible supervisors by family name prefix, then given name prefix (min 2 letters), max 20, never yourself. */
 	@Transactional(readOnly = true)

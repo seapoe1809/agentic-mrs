@@ -67,7 +67,21 @@ Card, Alert, BottomActionBar, NoActiveVisit (purpose "order").
   dispensing unit = the product's dosage form when the server lists it as a unit (CIEL "Tablet" is both), route = the
   knowledgebase row form -> route (`knowledgebase/clinical/order-defaults.json`, draft; Tablet/Capsule -> Oral). A line says
   "Filled in from the medicine (Tablet): dose unit, route, dispensing unit. Check them." The dose field gets the focus.
-  No dose, frequency or duration is ever chosen for the clinician.
+  No dose, frequency or duration is ever chosen for the clinician. (BUG-0388: when the form is not a dose unit, the dose
+  unit comes from a single-amount strength, "500mg" -> Milligram. The live Amoxicillin 500mg is a Tablet, so it gives Tablet.)
+- **Dose notice** (BUG-0397; **draft rule, not clinically approved**, DEFERRED "BUG-0397"): under Unit and on the review
+  card, when the unit is the medicine's own dosage form, the strength is a single amount other than 1, and the dose number =
+  the strength number. Warning, `role="status"`: "500 tablets per dose?" / "This medicine is 500 mg per tablet. Check the dose
+  and unit." Buttons **Change to 1 Tablet** and, if the server lists the strength's unit, **Change to 500 Milligram** (1 tap
+  each; 0 extra taps to ignore it). It never blocks Add another, Review, Sign, Send or Cosign, and nothing changes without a
+  tap. Also after a template or "Common doses" chip. Display only on Order for cosign (`cosign.md`). Component `components/dose-check.component.tsx`, rule
+  `strengthTypedAsCount` (`resources/order-defaults.ts`).
+  - After a tap: "Dose changed to 1 Tablet. Check the quantity to dispense too." takes the focus. A quantity worked out from
+    the old dose is never kept: it is worked out again (7500 -> 15), or left empty when it cannot be (Milligram dose, Tablet
+    dispensed). From the review the empty case opens the form at Quantity, toast "Dose changed to 500 Milligram. Enter the
+    quantity to dispense." Any other typed quantity is kept.
+  - Renewed orders, requests to cosign and order-set medicines arrive without strength and form: one read
+    `GET /drug/{uuid}` each. If it fails there is no notice (nothing is said, nothing is blocked).
 - Unit, Route, How often, Unit (duration), Unit (dispensing): chips for the knowledgebase shortlist of the server's options
   (e.g. Once daily · Twice daily · Thrice daily · Every six hours) + "More…" with every option. "For how long": chips 3 / 5 / 7
   days + "Other" (number + unit). Knowledgebase order sentences (none until clinical sign-off) show as "Common doses (tap to
@@ -95,6 +109,51 @@ Card, Alert, BottomActionBar, NoActiveVisit (purpose "order").
 | Lab + tablet, one Sign (J6, budget 12): Orders, New order, focus search, test, Meds, product, how often, how long, Review, Sign | **10** (+ typing; was 25) |
 | Same with "Add another" instead of the tab switch | 11 |
 | Stop an order | 2 (Stop, Stop order) |
+
+#### Order templates on the New order form (TASK-0084, spec `order-templates.md`)
+- After the clinician picks a medicine, a test, or opens **Other**, the active admin-built templates for that item show as
+  chips under **"Templates (tap to fill in)"**, A-Z, **before** the knowledgebase "Common doses" chips. Nothing is
+  pre-selected, even when there is one template.
+- A tap fills the fields the template holds (filled and empty ones, same as a sentence chip): medicine = dose, unit, route,
+  how often, how long, quantity (else worked out as usual), as needed + reason, instructions; test = urgency, instructions;
+  Other = the order words, urgency. A line says "Filled in from the template "<name>": dose, unit, … Check them." The chip
+  shows as chosen (moss + tick) only while the form still holds its values; any field stays editable.
+- Never on Renew / Change dose lines (they start from the active order). Review -> Sign (or Send for cosign / Cosign) is
+  unchanged; allergy alert + override reason, already-active note and basket checks run exactly as without a template. The
+  order does not reference the template (a template retired meanwhile cannot block signing). No dose-range check exists
+  today and none is added.
+- Picks are fetched per item (`GET /ordertemplates/orderTemplate?drug=` or `?concept=`); a template retired in Settings is
+  gone from the next pick list. No templates / load error = no chips (the form works as before).
+
+| Step | Taps |
+|---|---|
+| Lab + tablet with a template (J6T): Orders, New order, focus search, test, Meds, product, template chip, Review, Sign | **9** (+ typing) |
+
+#### Ordering turned off by an administrator (TASK-0085, ADR 0022 draft; episodes >= 1.9.1)
+- On open, New order (Sign, Send for cosign, Edit and cosign) reads `GET /agenticmrs/ordering/status` (only when the
+  module answers >= 1.9.1; nothing on older servers). **0 taps** to see why:
+  - `canOrder: false`: a critical banner under the patient header, word "Ordering off", title "You can't sign new
+    orders" / "You can't send orders for cosign" / "You can't cosign orders now", then "An administrator marked you not
+    credentialed for ordering." or "An administrator deactivated your provider record.", "Reason: {reason}", "Stopping
+    an order still works." (send: "Request stop still works."), "Ask your medical staff office to turn ordering back on.
+    An expired licence doesn't do this." Sign / Send for cosign / Cosign are off; the action-bar note repeats the title
+    and why. Stop and Request stop on the order rows are unchanged (DISCONTINUE is never refused). Save referral (a
+    note) is unchanged.
+  - Licence / DEA notices (`licenceExpired`, `licenceExpiring`, `deaExpired`, `deaExpiring`): an info note "Your licence
+    expired on 30 Nov 2026. … This doesn't stop ordering. Renew it with your medical staff office." Never blocks.
+- The server stays the authority. Every guard code on Sign / Send for cosign / Cosign shows the server's own sentence
+  (it names the provider); without one, the phone's: `providerNotCredentialed` "Order not signed. An administrator
+  marked you not credentialed for ordering. …", `providerDeactivated` "… deactivated your provider record. …",
+  `supervisorNotPrivileged` "Order not signed. Your supervising doctor can't sign orders now (set by an administrator).
+  Choose another supervising doctor. …" (the supervisor is asked again), `submitterNotPrivileged` "Not sent. An
+  administrator turned off ordering for you. Request stop still works. …", `cosignerNotPrivileged` "Not sent. The
+  cosigner you chose can't cosign orders now …" (send) / "Not cosigned. … The order is still waiting for cosign; you can
+  return it." (cosign). Never "The server refused it". After a refusal the status is read again so the banner shows.
+- Cosign screen (`/cosign/:uuid`): the same banner for the signed-in cosigner when the request has new orders; Cosign and
+  Edit and cosign off, **Return still works**. A stop-only request can still be cosigned (stopping never adds risk). A
+  cosign 200 with `warnings` (`submitterNotPrivileged`) shows the success toast and the warning as a second toast, not
+  an error. Edit and cosign shows the warning the same way.
+- Components: `Alert` (critical / info), `BottomActionBar` note. Copy and codes: `resources/ordering-status.resource.ts`.
 
 ### Lab review (Results)
 - Section "By test · flagged first" with chips **All tests (n)** · **Flagged only (m)**. One row per test: name; "Normal 3.5–5.1 ·

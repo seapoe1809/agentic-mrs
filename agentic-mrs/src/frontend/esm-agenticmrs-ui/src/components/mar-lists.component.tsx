@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React from 'react';
+import dayjs from 'dayjs';
 import { useConfig } from '@openmrs/esm-framework';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from '../utils/i18n';
@@ -19,12 +20,40 @@ import { type MarRead, type MarWardDue, type MarWardRow, dueNowCount, useMarWard
 import { Alert, AlertBadge } from './alert.component';
 import { EmptyLine, SectionError } from './section.component';
 import { List, ListRow, Section, SkeletonList } from '../kit/collections.component';
-import { kitStyles } from '../kit/primitives.component';
+import { Button, kitStyles } from '../kit/primitives.component';
 
 // TASK-0074 §4.4: the ward Medicines chip and the Tasks "Medicines due" rows. Lists only: a row opens that patient's
 // chart Medicines › Due, where the patient header and safety strip are on screen. Nothing is ever recorded from a
 // list (proposal §4.4). Shown only to a persona with medicine.administer and Get Patients (the ward read), and only
 // when the module answers (404 on an older module = hidden).
+
+/**
+ * BUG-0342: the last refresh failed, so the dose list on screen is an old one (Due screen, ward Medicines, Tasks). The
+ * list stays and recording stays open (the server checks every dose); this says from when it is. Nothing while the list
+ * is current. Offline, the Due screen has its own line.
+ */
+export function MarStaleNotice({ read }: { read: Pick<MarRead<unknown>, 'data' | 'error' | 'savedAt' | 'retry'> }) {
+  const { t } = useTranslation();
+  if (!read.error || read.data === undefined) {
+    return null;
+  }
+  const at = read.savedAt ? dayjs(read.savedAt) : undefined;
+  const time = at ? at.format(at.isSame(dayjs(), 'day') ? 'HH:mm' : 'D MMM HH:mm') : '–';
+  return (
+    <Alert
+      level="warning"
+      role="status"
+      title={t('marStale', "Couldn't refresh. This is the last list from {{time}}.", { time })}
+      actions={
+        <Button variant="moss" onClick={read.retry}>
+          {t('tryAgain', 'Try again')}
+        </Button>
+      }
+    >
+      {t('marStaleBody', 'Doses may have been given or become due since then.')}
+    </Alert>
+  );
+}
 
 export interface MarListFeature {
   on: boolean;
@@ -111,13 +140,24 @@ export function WardMedicines({ feature, wardName }: { feature: MarListFeature; 
   }
   const rows = list.data.results.filter((r) => dueNowCount(r.counts) > 0 || (r.counts.due_soon ?? 0) > 0);
   if (!list.data.results.length) {
-    return <EmptyLine>{t('wardNoPatients', 'No patients on this ward.')}</EmptyLine>;
+    return (
+      <>
+        <MarStaleNotice read={list} />
+        <EmptyLine>{t('wardNoPatients', 'No patients on this ward.')}</EmptyLine>
+      </>
+    );
   }
   if (!rows.length) {
-    return <EmptyLine>{t('marWardNothing', 'No medicines due on {{ward}} in the next hour.', named)}</EmptyLine>;
+    return (
+      <>
+        <MarStaleNotice read={list} />
+        <EmptyLine>{t('marWardNothing', 'No medicines due on {{ward}} in the next hour.', named)}</EmptyLine>
+      </>
+    );
   }
   return (
     <>
+      <MarStaleNotice read={list} />
       <p className={kitStyles.small} style={{ margin: 0 }}>
         {t('marWardHint', 'Tap a patient to open their medicines due. Doses are recorded in the chart.')}
       </p>
@@ -138,6 +178,7 @@ export function MedicinesDueSection({ feature, locationName }: { feature: MarLis
   return (
     <div id="amrs-medicines">
       <Section title={t('marTasksTitle', 'Medicines due')} meta={list.data ? String(doses) : undefined}>
+        <MarStaleNotice read={list} />
         {list.error && !list.data ? (
           <SectionError message={t('marFailed', "Medicines due didn't load. Try again.")} onRetry={list.retry} error={list.error} />
         ) : !list.data ? (

@@ -48,7 +48,7 @@ import org.springframework.web.bind.annotation.ResponseBody;
 /**
  * Medicines due (TASK-0074, ADR 0018): {@code GET /ws/rest/v1/agenticmrs/mar?patient=<uuid>} (one patient's due list)
  * or {@code ?location=<uuid>} (the ward: counts per patient), with optional {@code from} / {@code to} (ISO 8601;
- * default now -12 h .. now +12 h; at most 72 h). Read only: doses are recorded with plain {@code POST /encounter}
+ * default now - max(12 h, knowledgebase late_entry_max_hours) .. now +12 h, BUG-0356; at most 72 h). Read only: doses are recorded with plain {@code POST /encounter}
  * (type Medication administration), checked by the module's save guard. Contract: harness/board/TASK-0074.md. 400 =
  * validation, 401 = not signed in, 403 = privilege, 404 = unknown patient / location.
  */
@@ -56,7 +56,7 @@ import org.springframework.web.bind.annotation.ResponseBody;
 @RequestMapping(value = "/rest/" + RestConstants.VERSION_1 + "/agenticmrs/mar")
 public class MarController extends BaseRestController {
 
-	static final long DEFAULT_HALF_SPAN = 12L * 3600000L;
+	static final long DEFAULT_AHEAD = MarService.DEFAULT_AHEAD_HOURS * 3600000L;
 
 	// SEC[P3|PHI-ACCESS|SEC-1532]: the ward list returns names, identifiers and medicines of every patient whose newest ADT encounter is at the location (and its children) to anyone with Get Orders + Get Observations + Get Patients; no ward / team scoping (same exposure as the stock order and obs REST, but aggregated per ward). Scope to the user's work locations before production (owner: schema + security)
 	@RequestMapping(method = RequestMethod.GET)
@@ -70,9 +70,12 @@ public class MarController extends BaseRestController {
 			throw new IllegalRequestException("give exactly one of patient=<uuid> or location=<uuid>");
 		}
 		Date now = now();
-		Date from = PendingOrderController.blank(fromText) ? new Date(now.getTime() - DEFAULT_HALF_SPAN)
+		// BUG-0356: without from, look back at least late_entry_max_hours, so a slot nobody recorded stays Overdue /
+		// Not recorded (proposal §5.3) on the patient list, the ward list and the Tasks counts alike
+		Date from = PendingOrderController.blank(fromText)
+		        ? new Date(now.getTime() - MarService.defaultLookbackMillis(service().getConfig()))
 		        : time(fromText, "from");
-		Date to = PendingOrderController.blank(toText) ? new Date(now.getTime() + DEFAULT_HALF_SPAN) : time(toText, "to");
+		Date to = PendingOrderController.blank(toText) ? new Date(now.getTime() + DEFAULT_AHEAD) : time(toText, "to");
 		if (!to.after(from)) {
 			throw new IllegalRequestException("to must be after from");
 		}
@@ -223,6 +226,16 @@ public class MarController extends BaseRestController {
 			so.add("status", s.status);
 			so.add("notRecorded", s.notRecorded);
 			so.add("record", recordRep(s.record));
+			// BUG-0360: the order the slot belongs to (an earlier order of the chain for a missed slot carried over)
+			so.add("order", s.orderUuid != null ? s.orderUuid : i.order.getUuid());
+			so.add("earlierOrder", s.earlierOrder);
+			// BUG-0361: the dose of the order the slot belongs to (the earlier order's for a carried slot): the phone
+			// shows and sends it; the save checks a carried slot against the earlier order's dose
+			DrugOrder so0 = s.sourceOrder != null ? s.sourceOrder : o;
+			so.add("orderNumber", s.orderNumber != null ? s.orderNumber : so0.getOrderNumber());
+			so.add("dose", so0.getDose());
+			so.add("doseUnits", ref(so0.getDoseUnits()));
+			so.add("route", ref(so0.getRoute()));
 			slots.add(so);
 		}
 		r.add("slots", slots);
@@ -244,6 +257,8 @@ public class MarController extends BaseRestController {
 		r.add("actual", iso(x.actual));
 		r.add("scheduled", iso(x.scheduled));
 		r.add("by", x.by);
+		r.add("order", x.orderUuid); // BUG-0352: the order it was saved on
+		r.add("earlierOrder", x.earlierOrder); // saved on an earlier order of this order's chain (Renew / Change dose)
 		return r;
 	}
 

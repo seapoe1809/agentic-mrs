@@ -25,11 +25,11 @@ export const GIFT_WRAP_KIND = 1059;
 export const WRAP_JITTER_S = 2 * 24 * 3600;
 export const MAX_TEXT = 2000;
 
+/** The secret is held once, as bytes, for signing and unwrapping (NIP-17/59); never as text, never logged. */
 export interface Identity {
   secretKey: Uint8Array;
   pubkey: string;
   npub: string;
-  nsec: string;
 }
 
 export interface DirectMessage {
@@ -55,7 +55,12 @@ const HEX64 = /^[0-9a-f]{64}$/;
 
 export function identityFromSecret(secretKey: Uint8Array): Identity {
   const pubkey = getPublicKey(secretKey);
-  return { secretKey, pubkey, npub: nip19.npubEncode(pubkey), nsec: nip19.nsecEncode(secretKey) };
+  return { secretKey, pubkey, npub: nip19.npubEncode(pubkey) };
+}
+
+/** nsec1… text of the secret: only for the one save of a new key (createMyIdentity); do not keep the result. */
+export function encodeNsec(id: Identity): string {
+  return nip19.nsecEncode(id.secretKey);
 }
 
 export function newIdentity(): Identity {

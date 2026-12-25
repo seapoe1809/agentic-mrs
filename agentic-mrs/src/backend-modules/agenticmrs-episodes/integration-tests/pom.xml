@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  This Source Code Form is subject to the terms of the Mozilla Public License,
+  v. 2.0. If a copy of the MPL was not distributed with this file, You can
+  obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+  under the terms of the Healthcare Disclaimer in the LICENSE file.
+  Copyright (C) AgenticMRS contributors.
+-->
+<!-- Tests only (SEC-1531): the module's guards against the REAL openmrs core, webservices.rest and fhir2 on an in-memory
+     H2 database. Nothing of this artifact goes into the omod (build.sh packs api + omod only).
+     The running distribution uses core 2.9.0-SNAPSHOT: before a deploy also run
+     mvn test -pl integration-tests -am -Dtest=MarBypassTest -Dsurefire.failIfNoSpecifiedTests=false
+         -DopenmrsPlatformVersion=2.9.0-SNAPSHOT -->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>org.agenticmrs.module</groupId>
+    <artifactId>agenticmrsepisodes</artifactId>
+    <version>1.9.5</version>
+  </parent>
+  <artifactId>agenticmrsepisodes-integration-tests</artifactId>
+  <packaging>jar</packaging>
+  <properties>
+    <!-- the versions of the running distribution -->
+    <fhir2Version>4.3.0</fhir2Version>
+  </properties>
+  <dependencies>
+    <!-- first: an older servlet api comes in transitively -->
+    <dependency>
+      <groupId>javax.servlet</groupId>
+      <artifactId>javax.servlet-api</artifactId>
+      <version>4.0.1</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.agenticmrs.module</groupId>
+      <artifactId>agenticmrsepisodes-api</artifactId>
+      <version>${project.parent.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.openmrs.api</groupId>
+      <artifactId>openmrs-api</artifactId>
+      <version>${openmrsPlatformVersion}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.openmrs.api</groupId>
+      <artifactId>openmrs-api</artifactId>
+      <version>${openmrsPlatformVersion}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.openmrs.web</groupId>
+      <artifactId>openmrs-web</artifactId>
+      <version>${openmrsPlatformVersion}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.openmrs.web</groupId>
+      <artifactId>openmrs-web</artifactId>
+      <version>${openmrsPlatformVersion}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.openmrs.test</groupId>
+      <artifactId>openmrs-test</artifactId>
+      <version>${openmrsPlatformVersion}</version>
+      <type>pom</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.openmrs.module</groupId>
+      <artifactId>webservices.rest-omod</artifactId>
+      <version>${webservicesRestVersion}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.openmrs.module</groupId>
+      <artifactId>webservices.rest-omod-common</artifactId>
+      <version>${webservicesRestVersion}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.openmrs.module</groupId>
+      <artifactId>webservices.rest-omod</artifactId>
+      <version>${webservicesRestVersion}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.openmrs.module</groupId>
+      <artifactId>fhir2-api</artifactId>
+      <version>${fhir2Version}</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

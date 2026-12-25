@@ -382,6 +382,25 @@ public class PendingOrderControllerTest {
 	}
 
 	/** Runs the controller's APIAuthenticationException handler and returns the HTTP status it set. */
+	/**
+	 * TASK-0078: a stop-request refusal keeps its agenticmrs.pendingOrder.* code (core REST: 400 with
+	 * error.globalErrors[0].code); every other refusal stays the plain 400 message, as before.
+	 */
+	@Test
+	public void task0078_stopRefusals_keepTheirCode_otherRefusalsStayPlain() {
+		ValidationException coded = org.openmrs.module.agenticmrsepisodes.api.impl.BasketJson
+		        .failure(org.openmrs.module.agenticmrsepisodes.api.impl.BasketJson.CODE_DUPLICATE_STOP, "already waiting");
+		assertSame(coded, PendingOrderController.badRequest(coded));
+		assertEquals("agenticmrs.pendingOrder.duplicateStopRequest", coded.getErrors().getGlobalError().getCode());
+		RuntimeException plain = PendingOrderController.badRequest(new ValidationException("basket is required"));
+		assertTrue(plain instanceof IllegalRequestException);
+		assertEquals("basket is required", plain.getMessage());
+		ValidationException supervisor = org.openmrs.module.agenticmrsepisodes.api.impl.SupervisorServiceImpl
+		        .failure("agenticmrs.supervisor.required", "Choose your supervising doctor first");
+		assertTrue("other coded refusals keep the 1.8.x envelope",
+		    PendingOrderController.badRequest(supervisor) instanceof IllegalRequestException);
+	}
+
 	private int statusFor(Exception ex) {
 		final int[] status = { 0 };
 		HttpServletResponse response = (HttpServletResponse) Proxy.newProxyInstance(getClass().getClassLoader(),

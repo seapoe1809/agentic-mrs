@@ -699,4 +699,373 @@
                              constraintName="agenticmrs_label_token_nonce_user_fk"
                              referencedTableName="users" referencedColumnNames="user_id"/>
   </changeSet>
+
+  <!-- TASK-0077 (1.8.0): staff credentialing, ADR 0019. Additive only (new tables; core tables referenced, never altered). -->
+  <changeSet id="agenticmrsepisodes-20261224-24-create-credential" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_credential"/></not>
+    </preConditions>
+    <comment>Staff credentials (TASK-0077, ADR 0019): licence / registration, DEA, state CSR, board certification, NPI, insurance, BLS / ACLS, privileges, other (type = knowledgebase credentialing/credential-types.json id). Classification PII (staff). Additive.</comment>
+    <createTable tableName="agenticmrs_credential">
+      <column name="credential_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="provider_id" type="int"><constraints nullable="false"/></column>
+      <column name="credential_type" type="varchar(50)"><constraints nullable="false"/></column>
+      <column name="number" type="varchar(64)"/>
+      <column name="issuing_authority" type="varchar(255)"/>
+      <column name="jurisdiction" type="varchar(100)"/>
+      <column name="issued_on" type="date"/>
+      <column name="expires_on" type="date"/>
+      <column name="status" type="varchar(20)"><constraints nullable="false"/></column>
+      <column name="verified_on" type="date"/>
+      <column name="verified_by" type="int"/>
+      <column name="verification_method" type="varchar(30)"/>
+      <column name="dea_schedules" type="varchar(64)"/>
+      <column name="notes" type="varchar(2048)"/>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_credential_uuid"/></column>
+      <column name="creator" type="int"><constraints nullable="false"/></column>
+      <column name="date_created" type="datetime"><constraints nullable="false"/></column>
+      <column name="changed_by" type="int"/>
+      <column name="date_changed" type="datetime"/>
+      <column name="voided" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <column name="voided_by" type="int"/>
+      <column name="date_voided" type="datetime"/>
+      <column name="void_reason" type="varchar(255)"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261224-25-credential-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_credential" indexName="agenticmrs_credential_provider_type_idx"/></not>
+    </preConditions>
+    <comment>Indexes and foreign keys of agenticmrs_credential (core tables referenced only).</comment>
+    <createIndex tableName="agenticmrs_credential" indexName="agenticmrs_credential_provider_type_idx">
+      <column name="provider_id"/>
+      <column name="credential_type"/>
+    </createIndex>
+    <createIndex tableName="agenticmrs_credential" indexName="agenticmrs_credential_expires_status_idx">
+      <column name="expires_on"/>
+      <column name="status"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential" baseColumnNames="provider_id" constraintName="agenticmrs_cred_provider_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential" baseColumnNames="verified_by" constraintName="agenticmrs_cred_verified_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential" baseColumnNames="creator" constraintName="agenticmrs_cred_creator_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential" baseColumnNames="changed_by" constraintName="agenticmrs_cred_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential" baseColumnNames="voided_by" constraintName="agenticmrs_cred_voided_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261224-26-create-credential-application" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_credential_application"/></not>
+    </preConditions>
+    <comment>Staff credentialing applications (TASK-0077): kind (hospital privileges, payer enrolment, initial credentialing, recredentialing), organisation, dates, status, next due date. Classification PII. Additive.</comment>
+    <createTable tableName="agenticmrs_credential_application">
+      <column name="credential_application_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="provider_id" type="int"><constraints nullable="false"/></column>
+      <column name="kind" type="varchar(50)"><constraints nullable="false"/></column>
+      <column name="organisation" type="varchar(255)"/>
+      <column name="submitted_on" type="date"/>
+      <column name="status" type="varchar(20)"><constraints nullable="false"/></column>
+      <column name="decision_on" type="date"/>
+      <column name="next_due_on" type="date"/>
+      <column name="notes" type="varchar(2048)"/>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_credential_application_uuid"/></column>
+      <column name="creator" type="int"><constraints nullable="false"/></column>
+      <column name="date_created" type="datetime"><constraints nullable="false"/></column>
+      <column name="changed_by" type="int"/>
+      <column name="date_changed" type="datetime"/>
+      <column name="voided" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <column name="voided_by" type="int"/>
+      <column name="date_voided" type="datetime"/>
+      <column name="void_reason" type="varchar(255)"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261224-27-credential-application-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_credential_application" indexName="agenticmrs_cred_app_provider_idx"/></not>
+    </preConditions>
+    <comment>Indexes and foreign keys of agenticmrs_credential_application (core tables referenced only).</comment>
+    <createIndex tableName="agenticmrs_credential_application" indexName="agenticmrs_cred_app_provider_idx">
+      <column name="provider_id"/>
+    </createIndex>
+    <createIndex tableName="agenticmrs_credential_application" indexName="agenticmrs_cred_app_next_due_idx">
+      <column name="next_due_on"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_application" baseColumnNames="provider_id" constraintName="agenticmrs_cred_app_provider_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_application" baseColumnNames="creator" constraintName="agenticmrs_cred_app_creator_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_application" baseColumnNames="changed_by" constraintName="agenticmrs_cred_app_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_application" baseColumnNames="voided_by" constraintName="agenticmrs_cred_app_voided_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261224-28-create-credential-reference" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_credential_reference"/></not>
+    </preConditions>
+    <comment>Professional references of staff (TASK-0077): referee name, role / organisation, email, phone, relationship, requested / received dates, status. The letters are rows of agenticmrs_credential_document (reference_id). Classification PII. Additive.</comment>
+    <createTable tableName="agenticmrs_credential_reference">
+      <column name="credential_reference_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="provider_id" type="int"><constraints nullable="false"/></column>
+      <column name="referee_name" type="varchar(255)"><constraints nullable="false"/></column>
+      <column name="referee_role" type="varchar(255)"/>
+      <column name="referee_email" type="varchar(255)"/>
+      <column name="referee_phone" type="varchar(50)"/>
+      <column name="relationship" type="varchar(255)"/>
+      <column name="requested_on" type="date"/>
+      <column name="received_on" type="date"/>
+      <column name="status" type="varchar(20)"><constraints nullable="false"/></column>
+      <column name="notes" type="varchar(2048)"/>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_credential_reference_uuid"/></column>
+      <column name="creator" type="int"><constraints nullable="false"/></column>
+      <column name="date_created" type="datetime"><constraints nullable="false"/></column>
+      <column name="changed_by" type="int"/>
+      <column name="date_changed" type="datetime"/>
+      <column name="voided" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <column name="voided_by" type="int"/>
+      <column name="date_voided" type="datetime"/>
+      <column name="void_reason" type="varchar(255)"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261224-29-credential-reference-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_credential_reference" indexName="agenticmrs_cred_ref_provider_idx"/></not>
+    </preConditions>
+    <comment>Indexes and foreign keys of agenticmrs_credential_reference (core tables referenced only).</comment>
+    <createIndex tableName="agenticmrs_credential_reference" indexName="agenticmrs_cred_ref_provider_idx">
+      <column name="provider_id"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_reference" baseColumnNames="provider_id" constraintName="agenticmrs_cred_ref_provider_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_reference" baseColumnNames="creator" constraintName="agenticmrs_cred_ref_creator_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_reference" baseColumnNames="changed_by" constraintName="agenticmrs_cred_ref_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_reference" baseColumnNames="voided_by" constraintName="agenticmrs_cred_ref_voided_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261224-30-create-credential-document" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_credential_document"/></not>
+    </preConditions>
+    <comment>Stored credential documents (TASK-0077): PDF / JPEG / PNG (magic bytes), size, sha256, path relative to the credential store (never the web root), optional accepted AI extraction JSON. Owner = provider, plus at most one of credential / application / reference. Classification PII. Additive.</comment>
+    <createTable tableName="agenticmrs_credential_document">
+      <column name="credential_document_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="provider_id" type="int"><constraints nullable="false"/></column>
+      <column name="credential_id" type="int"/>
+      <column name="application_id" type="int"/>
+      <column name="reference_id" type="int"/>
+      <column name="title" type="varchar(255)"/>
+      <column name="file_name" type="varchar(255)"><constraints nullable="false"/></column>
+      <column name="mime_type" type="varchar(50)"><constraints nullable="false"/></column>
+      <column name="size_bytes" type="bigint"><constraints nullable="false"/></column>
+      <column name="sha256" type="char(64)"><constraints nullable="false"/></column>
+      <column name="storage_path" type="varchar(512)"><constraints nullable="false"/></column>
+      <column name="extraction_json" type="text"/>
+      <column name="extraction_engine" type="varchar(100)"/>
+      <column name="extraction_model" type="varchar(100)"/>
+      <column name="extraction_accepted" type="boolean"/>
+      <column name="extraction_accepted_by" type="int"/>
+      <column name="extraction_date" type="datetime"/>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_credential_document_uuid"/></column>
+      <column name="creator" type="int"><constraints nullable="false"/></column>
+      <column name="date_created" type="datetime"><constraints nullable="false"/></column>
+      <column name="changed_by" type="int"/>
+      <column name="date_changed" type="datetime"/>
+      <column name="voided" type="boolean" defaultValueBoolean="false"><constraints nullable="false"/></column>
+      <column name="voided_by" type="int"/>
+      <column name="date_voided" type="datetime"/>
+      <column name="void_reason" type="varchar(255)"/>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261224-31-credential-document-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_credential_document" indexName="agenticmrs_cred_doc_provider_sha_idx"/></not>
+    </preConditions>
+    <comment>Indexes and foreign keys of agenticmrs_credential_document (core tables referenced only).</comment>
+    <createIndex tableName="agenticmrs_credential_document" indexName="agenticmrs_cred_doc_provider_sha_idx">
+      <column name="provider_id"/>
+      <column name="sha256"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_document" baseColumnNames="provider_id" constraintName="agenticmrs_cred_doc_provider_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_document" baseColumnNames="credential_id" constraintName="agenticmrs_cred_doc_credential_fk"
+                             referencedTableName="agenticmrs_credential" referencedColumnNames="credential_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_document" baseColumnNames="application_id" constraintName="agenticmrs_cred_doc_application_fk"
+                             referencedTableName="agenticmrs_credential_application" referencedColumnNames="credential_application_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_document" baseColumnNames="reference_id" constraintName="agenticmrs_cred_doc_reference_fk"
+                             referencedTableName="agenticmrs_credential_reference" referencedColumnNames="credential_reference_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_document" baseColumnNames="extraction_accepted_by" constraintName="agenticmrs_cred_doc_accepted_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_document" baseColumnNames="creator" constraintName="agenticmrs_cred_doc_creator_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_document" baseColumnNames="changed_by" constraintName="agenticmrs_cred_doc_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_document" baseColumnNames="voided_by" constraintName="agenticmrs_cred_doc_voided_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261224-32-credential-expiry-task" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <sqlCheck expectedResult="0">select count(*) from scheduler_task_config where uuid = '5c0a1f57-0077-4a10-9a03-000000000001'</sqlCheck>
+    </preConditions>
+    <comment>Registers the nightly credential expiry task (data row in the core scheduler table; its structure is not changed). Every 24 h from 01:30 server time: active / pending credentials past their expiry date become expired and the Provider summary attributes are re-synced. Disable in Admin, Scheduler.</comment>
+    <insert tableName="scheduler_task_config">
+      <column name="name" value="AgenticMRS credential expiry"/>
+      <column name="description" value="TASK-0077: marks past-expiry staff credentials expired and re-syncs the Provider licence attributes (agenticmrsepisodes)."/>
+      <column name="schedulable_class" value="org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialExpiryTask"/>
+      <column name="start_time" valueDate="2026-12-25T01:30:00"/>
+      <column name="start_time_pattern" value="MM/dd/yyyy HH:mm:ss"/>
+      <column name="repeat_interval" valueNumeric="86400"/>
+      <column name="start_on_startup" valueBoolean="true"/>
+      <column name="started" valueBoolean="false"/>
+      <column name="created_by" valueNumeric="1"/>
+      <column name="date_created" valueDate="2026-12-24T00:00:00"/>
+      <column name="uuid" value="5c0a1f57-0077-4a10-9a03-000000000001"/>
+    </insert>
+  </changeSet>
+
+  <!-- 1.8.2 (SEC-1780): append-only change history of the credentialing records. Additive (new table; core tables
+       referenced, never altered). -->
+  <changeSet id="agenticmrsepisodes-20261224-33-create-credential-history" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_credential_history"/></not>
+    </preConditions>
+    <comment>SEC-1780: one row per changed field of a credential / application / reference / document (record_kind + record_uuid): action (create, update, void, requested, received, extraction, expiry), field, old_value, new_value, changed_by, changed_at. Append only: the module inserts and never updates or deletes. Classification PII. Additive.</comment>
+    <createTable tableName="agenticmrs_credential_history">
+      <column name="credential_history_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="record_kind" type="varchar(20)"><constraints nullable="false"/></column>
+      <column name="record_uuid" type="char(38)"><constraints nullable="false"/></column>
+      <column name="provider_id" type="int"><constraints nullable="false"/></column>
+      <column name="action" type="varchar(20)"><constraints nullable="false"/></column>
+      <column name="field" type="varchar(50)"><constraints nullable="false"/></column>
+      <column name="old_value" type="varchar(4000)"/>
+      <column name="new_value" type="varchar(4000)"/>
+      <column name="changed_by" type="int"/>
+      <column name="changed_at" type="datetime"><constraints nullable="false"/></column>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_credential_history_uuid"/></column>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261224-34-credential-history-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_credential_history" indexName="agenticmrs_cred_hist_record_idx"/></not>
+    </preConditions>
+    <comment>Indexes and foreign keys of agenticmrs_credential_history (core tables referenced only).</comment>
+    <createIndex tableName="agenticmrs_credential_history" indexName="agenticmrs_cred_hist_record_idx">
+      <column name="record_kind"/>
+      <column name="record_uuid"/>
+    </createIndex>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_history" baseColumnNames="provider_id" constraintName="agenticmrs_cred_hist_provider_fk"
+                             referencedTableName="provider" referencedColumnNames="provider_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_credential_history" baseColumnNames="changed_by" constraintName="agenticmrs_cred_hist_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
+
+  <!-- 1.8.3: the daily expiry job is module-scheduled (CredentialExpiryRunner); the 1.8.0 scheduler row is retired, not
+       deleted (data row of a core table; its structure is not changed). Reversible: set start_on_startup back to 1. -->
+  <changeSet id="agenticmrsepisodes-20261224-35-retire-credential-expiry-task" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <sqlCheck expectedResult="1">select count(*) from scheduler_task_config where uuid = '5c0a1f57-0077-4a10-9a03-000000000001' and (start_on_startup = 1 or started = 1)</sqlCheck>
+    </preConditions>
+    <comment>Retires the 1.8.0 "AgenticMRS credential expiry" scheduler row: start_on_startup = 0, started = 0, description says retired. Core 2.9.0-SNAPSHOT (JobRunr) cannot run it (no Hibernate session on its worker); module 1.8.3 schedules the job itself (once a day, last run in GP agenticmrsepisodes.credentialing.expiryLastRun). The row and the task class stay (core may still hold queued jobs naming it; the class hands over to the module job). Additive data change, no delete.</comment>
+    <update tableName="scheduler_task_config">
+      <column name="start_on_startup" valueBoolean="false"/>
+      <column name="started" valueBoolean="false"/>
+      <column name="description" value="Retired in agenticmrsepisodes 1.8.3: the module schedules the credential expiry job itself (GP agenticmrsepisodes.credentialing.expiryLastRun). Do not start."/>
+      <where>uuid = '5c0a1f57-0077-4a10-9a03-000000000001'</where>
+    </update>
+  </changeSet>
+
+  <!-- 1.8.3 SEC-1790 / SEC-1798: per-user secrets move out of user_property (core) into a module table, so no core User
+       representation can carry them. 36 / 37 additive; 38 copies the existing keys; 39 then removes the copied
+       user_property rows (data rows only, guarded: only rows whose value is already in the new table; gated off until
+       approved, see below). -->
+  <changeSet id="agenticmrsepisodes-20261224-36-create-user-secret" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><tableExists tableName="agenticmrs_user_secret"/></not>
+    </preConditions>
+    <comment>SEC-1790 / SEC-1798: one secret per user and kind (kind nostr.nsec = the phone's Nostr secret key, formerly user property agenticmrs.nostr.nsec). Plaintext in dev (SEC-1790 open: encrypt or keep on device before production). Read only by GET /agenticmrs/me/messaging-key (own) and the module. Classification PII (credential secret). Additive.</comment>
+    <createTable tableName="agenticmrs_user_secret">
+      <column name="user_secret_id" type="int" autoIncrement="true">
+        <constraints primaryKey="true" nullable="false"/>
+      </column>
+      <column name="user_id" type="int"><constraints nullable="false"/></column>
+      <column name="kind" type="varchar(50)"><constraints nullable="false"/></column>
+      <column name="secret_value" type="varchar(1024)"><constraints nullable="false"/></column>
+      <column name="creator" type="int"><constraints nullable="false"/></column>
+      <column name="date_created" type="datetime"><constraints nullable="false"/></column>
+      <column name="changed_by" type="int"/>
+      <column name="date_changed" type="datetime"/>
+      <column name="uuid" type="char(38)"><constraints nullable="false" unique="true" uniqueConstraintName="agenticmrs_user_secret_uuid"/></column>
+    </createTable>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261224-37-user-secret-constraints" author="agenticmrs-schema">
+    <preConditions onFail="MARK_RAN">
+      <not><indexExists tableName="agenticmrs_user_secret" indexName="agenticmrs_user_secret_user_kind"/></not>
+    </preConditions>
+    <comment>One row per user and kind; foreign keys to users (core tables referenced only).</comment>
+    <addUniqueConstraint tableName="agenticmrs_user_secret" columnNames="user_id, kind" constraintName="agenticmrs_user_secret_user_kind"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_user_secret" baseColumnNames="user_id" constraintName="agenticmrs_user_secret_user_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_user_secret" baseColumnNames="creator" constraintName="agenticmrs_user_secret_creator_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+    <addForeignKeyConstraint baseTableName="agenticmrs_user_secret" baseColumnNames="changed_by" constraintName="agenticmrs_user_secret_changed_by_fk"
+                             referencedTableName="users" referencedColumnNames="user_id"/>
+  </changeSet>
+
+  <changeSet id="agenticmrsepisodes-20261224-38-copy-nostr-keys" author="agenticmrs-schema" dbms="mysql,mariadb">
+    <preConditions onFail="MARK_RAN">
+      <sqlCheck expectedResult="0">select count(*) from agenticmrs_user_secret where kind = 'nostr.nsec'</sqlCheck>
+    </preConditions>
+    <comment>One-time copy of every non-empty user property agenticmrs.nostr.nsec into agenticmrs_user_secret (kind nostr.nsec, creator = the owner, uuid generated). Idempotent: runs only while the table holds no nostr.nsec row.</comment>
+    <sql>insert into agenticmrs_user_secret (user_id, kind, secret_value, creator, date_created, uuid)
+      select up.user_id, 'nostr.nsec', trim(up.property_value), up.user_id, now(), uuid()
+      from user_property up
+      where up.property = 'agenticmrs.nostr.nsec' and up.property_value is not null and trim(up.property_value) &lt;&gt; ''</sql>
+  </changeSet>
+
+  <!-- 1.8.3 -39: DESTRUCTIVE (deletes data rows of the core table user_property). OFF BY DEFAULT: human approval
+       checkpoint (CLAUDE.md, destructive DB migration). Modules run Liquibase with empty contexts, so every context would
+       match; the gate is therefore a precondition on a global property with onFail="CONTINUE": while the property is not
+       "true" the changeset is SKIPPED and NOT recorded in liquibasechangelog, so it is evaluated again at every module
+       start. To run it after approval: set GP agenticmrsepisodes.secrets.removeUserPropertyCopies = true, restart the
+       backend (module start runs Liquibase), check it is EXECUTED. Rollback SQL and steps: harness/board/TASK-0077.md
+       ("1.8.4"). Until then the old copies stay; SecretUserPropertyGuard leaves them unchanged on core saves and
+       UserPropertyRedactionFilter keeps them out of every response. -->
+  <changeSet id="agenticmrsepisodes-20261224-39-remove-moved-nostr-keys" author="agenticmrs-schema" dbms="mysql,mariadb">
+    <preConditions onFail="CONTINUE" onFailMessage="agenticmrsepisodes -39 (delete moved user_property Nostr key copies) not approved: GP agenticmrsepisodes.secrets.removeUserPropertyCopies is not true; skipped, will be checked again at next start">
+      <and>
+        <tableExists tableName="agenticmrs_user_secret"/>
+        <sqlCheck expectedResult="1">select count(*) from global_property where property = 'agenticmrsepisodes.secrets.removeUserPropertyCopies' and lower(trim(property_value)) = 'true'</sqlCheck>
+      </and>
+    </preConditions>
+    <comment>Removes the user_property rows agenticmrs.nostr.nsec whose value is now in agenticmrs_user_secret (empty values too: nothing to keep). A row whose value differs from the module table is left in place (never lost). Data rows of a core table only, structure unchanged. Runs only after owner approval (GP agenticmrsepisodes.secrets.removeUserPropertyCopies = true); restore = the pre-deploy dump or re-insert from agenticmrs_user_secret (TASK-0077).</comment>
+    <sql>delete from user_property
+      where property = 'agenticmrs.nostr.nsec'
+        and (property_value is null or trim(property_value) = ''
+             or exists (select 1 from agenticmrs_user_secret s
+                        where s.user_id = user_property.user_id and s.kind = 'nostr.nsec' and s.secret_value = trim(user_property.property_value)))</sql>
+  </changeSet>
 </databaseChangeLog>

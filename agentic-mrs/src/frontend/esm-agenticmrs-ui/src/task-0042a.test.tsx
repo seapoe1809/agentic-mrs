@@ -591,3 +591,17 @@ describe('error and empty states', () => {
     expect(err.retry).toHaveBeenCalled();
   });
 });
+
+describe('BUG-0351 ward sheet: allergy words only for what has loaded', () => {
+  it.each([
+    [{ allergies: undefined, allergyStatus: 'none' as const, allergiesFailed: true }, "Allergies couldn't be checked. Ask the patient."],
+    [{ allergies: [], allergyStatus: undefined, allergiesFailed: true }, "Allergies couldn't be checked. Ask the patient."],
+    [{ allergies: [], allergyStatus: undefined }, 'Loading allergies…'],
+    [{ allergies: [], allergyStatus: 'unknown' as const }, 'Allergies not recorded'],
+    [{ allergies: [], allergyStatus: 'none' as const }, 'No known allergies'],
+  ])('%o', async (over, words) => {
+    setup({ roundFacts: () => ({ ...facts, ...over }) });
+    await userEvent.click(screen.getByRole('button', { name: 'Open Asha Example' }));
+    expect(within(screen.getByTestId('ward-round-facts')).getByText(words)).toBeInTheDocument();
+  });
+});

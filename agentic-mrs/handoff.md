@@ -13,21 +13,46 @@ The baton between runs. Every run (human session or the 3-day cron, `harness/cro
    - Set **Today** to what this run actually achieved.
    - Propose the next 3 items under **Next run**, all with sign-off `pending`.
    - Append a metrics line per item: `harness/metrics/log-run.sh <agent> <task> <provider> <first_pass true|false> <retries>`.
-7. **At most 7 agents run in parallel** (owner, 2026-12-15; was 5). Queue the rest; start the next when one finishes. Agents that touch the same files still take turns, and bundle rebuilds / container recreates / e2e runs still go through the flock lock (`frontend.lock`).
+7. **At most 5 agents run in parallel** (owner, 2026-12-24; was 7). Run independent work concurrently whenever possible. Queue the rest; start the next when one finishes. Agents that touch the same files still take turns, and bundle rebuilds / container recreates / e2e runs still go through the flock lock (`frontend.lock`).
 
 ---
 
 ## Status
-Phase 1, mobile clinical MVP; persona program cycles 1-7 live (TASK-0061). Last run: 2026-12-20 (interactive #13, orchestrator). **Live:** phone bundle `7ae0db5b897d`; episodes omod **1.7.4** (order-ack, cosign, supervisor, consults, order completion events, MAR + signed label check); roles **v11** (doctor 103, midlevel 103, nurse 90, pharmacist 78, lab_tech 75, clerk 88, super_admin 316); ai-gateway with `/v1/med-label` (MedGemma 2 vision; HMAC v2 tokens bound to order + patient; key `docker/data/secrets/med-label-hmac.key`, `make secrets`); REST stack traces off; gateway /attachment 6 MB, transcribe body in memory. Frontend deploys copy a dist snapshot. Backups: `docker/data/backups/` (a DB dump before every change, ui-dist + configs per deploy, old omods, rollback dirs per task).
+Phase 1, mobile clinical MVP; persona program cycles 1-7 live (TASK-0061). Last run: 2026-12-23/24 (interactive, orchestrator + agents): MAR safety bug rounds, deployed 1.7.6 → 1.7.7 → 1.7.8 → 1.7.9 → 1.7.10. **Live now: episodes omod 1.7.10 (sha256 9681c986…0c27), phone bundle `9d13b83a3c49` (BUG-0366), roles v11** (the older Live line below is history). **Live:** phone bundle `7ae0db5b897d`; episodes omod **1.7.4** (order-ack, cosign, supervisor, consults, order completion events, MAR + signed label check); roles **v11** (doctor 103, midlevel 103, nurse 90, pharmacist 78, lab_tech 75, clerk 88, super_admin 316); ai-gateway with `/v1/med-label` (MedGemma 2 vision; HMAC v2 tokens bound to order + patient; key `docker/data/secrets/med-label-hmac.key`, `make secrets`); REST stack traces off; gateway /attachment 6 MB, transcribe body in memory. Frontend deploys copy a dist snapshot. Backups: `docker/data/backups/` (a DB dump before every change, ui-dist + configs per deploy, old omods, rollback dirs per task).
 - **Roles tooling:** `docker/initializer/roles-tools/` gen_v4.py `--version v11`, dryrun_v4.py `--live`, drift_v4.py, smoke_v7…v12, probe_obsedit.py, write-path-privileges.json; runbook in TASK-0064. Guards must never flush/commit the caller's session (1.7.3 lesson: SUPPORTS/readOnly checks, stored state via a stateless session).
-- **Checks:** `make gates` 7/4/0. UI jest 1911/1911 (144 suites). Episodes mvn 394/394. ai-gateway 250. Label eval (MedGemma, Java decider): 0/102 false matches (95% upper 3.6%), injection 0/11. VERIFY32 live: MAR/Mark done/consults pass, 0 persona mismatches, axe 0.
+- **Checks:** `make gates` 7/4/0 (re-run 2026-12-21; includes ai-gateway 250). The other results on this line are from 2026-12-20 and were not re-run: UI jest 1911/1911 (144 suites). Episodes mvn 394/394. ai-gateway 250. Label eval (MedGemma, Java decider): 0/102 false matches (95% upper 3.6%), injection 0/11. VERIFY32 live: MAR/Mark done/consults pass, 0 persona mismatches, axe 0.
 
 - **Persona logins:** username = persona id, same password as persona-* (untracked `tests/e2e/.personas.local`); `tests/e2e/personas/verify_logins.py`.
 - **Stable e2e specs:** persona-matrix, writes, uploads, perf-cls, sheets-nav, load-order, cosign, order-ack, verify30-supervisor (`E2E_RUN=<name>`).
 - **Never run plain `make kb-sync` / `make gates` during a live ui-tester run:** they rewrite the bind-mounted frontend config; use `KB_SYNC_OUT=<scratch>`.
 - **Published:** public repo https://github.com/seapoe1809/agentic-mrs. All work since 2026-12-07 is unpublished until the owner says "push".
-- **Owner rules:** never wait on owner answers (research/best guess, log in DEFERRED); chart first, phone first; tag security only until prod; **max 7 agents in parallel** (rule 7).
+- **Owner rules:** never wait on owner answers (research/best guess, log in DEFERRED); chart first, phone first; tag security only until prod; **max 5 agents in parallel** (rule 7).
 - **Tooling:** node via `docker run ... node:20-bookworm-slim` (repo mounted at its own path, `--user 1000:1000 --env HOME=/tmp --env TZ=UTC`); Playwright via `mcr.microsoft.com/playwright:v1.49.1-jammy --network host`. **Each ui-tester lane uses its own `--output` dir and a reserved BUG-number range** (worked today: 0110-0119, 0120-0129, 0130-0139, 0140-0149, 0150-0159). **Subagents must run in the foreground** (background subagents can't get Bash approvals; the first deploy attempt and the first mvn run failed that way). Use one simple command per Bash call; host `curl` needs approval, so use `docker exec agenticmrs-gateway-1 curl ...`. Role assignment over REST must use role **uuids** (names return 200 but store nothing). Frontend deploy: `npm run build` in the node container, then `docker compose --project-directory docker -f src/distro/docker-compose.yml -f docker/compose.agenticmrs.yml up -d --force-recreate --no-deps frontend`.
+
+## Today: 2026-12-25 (achieved, interactive 2026-12-24/25)
+- Live in dev: episodes 1.9.5, phone bundle `6ba8057a85dc`, roles v13. Gates 7 pass, 4 skip, 0 fail. ui-tester VERIFY42-46: no S1 or S2 left open in what was tested; BUG-0403 (S2, found by reading and tests) is open.
+- Built and verified: credentialer persona, order templates, ordering block, Request stop, supervised list, acknowledged-by, assistant voice (local faster-whisper), Add staff member with login and forced first password.
+- Bugs closed: BUG-0384..0402 as recorded in each file.
+- README rewritten per module with 65 fresh screenshots.
+
+## Today: 2026-12-23 (achieved)
+- [x] Items 1 + 2 (approved 2026-12-22) were done on 2026-12-22: BUG-0340/0341/0342 closed, SEC-1531 flush-time guard (1.7.5), VERIFY33 filed BUG-0350..0356.
+- [x] BUG-0350/0351/0353/0354/0355 (phone) + BUG-0352 S1 (double dose across renewal) + BUG-0356 S2 (missed dose gone after 12 h): episodes 1.7.6 + bundle `72927b7818fc`; **VERIFY34 all 7 closed**; found BUG-0360.
+- [x] BUG-0360 S2 (renewal dropped missed doses): 1.7.7 + bundle `cca9011d0093`; **VERIFY35 closed**; found BUG-0361 (S2), 0362 (S4), 0363 (S3).
+- [x] BUG-0361/0362/0363: 1.7.8 + bundle `399877b39c3b`; **VERIFY36 closed all 3**; found BUG-0364 (S2, open-window slot refused at renewal).
+- [x] BUG-0364: 1.7.9 (server only); **VERIFY37 closed**, no new bugs; regression, persona matrix (0 mismatches) and axe (0 serious/critical) pass.
+- [x] SEC-REVIEW-2026-12-23: GO, no new P1/P2. SEC-1531 closed (P1 now 3: SEC-1484, SEC-0216, SEC-0219). New SEC-1592 (P4), SEC-1593 (P4), SEC-1594 (P3, untested fhir2 DELETE / merge / concurrent nested edits).
+- [x] BUG-0365 (SEC-1592: chain followed any previousOrder link) + SEC-1593 (label record names its order): 1.7.10 (server only), module tests 489/489, gates 7/4/0; **VERIFY38 closed BUG-0365**, regression/persona/axe pass; found BUG-0366 (S4, PRN reason chip shown twice, pre-existing).
+- [x] BUG-0366: phone fix (one chip per reason; nothing preselected), jest 2029/2029 (151 suites), gates 7/4/0; deployed as bundle `9d13b83a3c49` (smokes equal; one smoke_v7 lab_tech PNG upload got a one-off 415, clean on the second run); **VERIFY39 closed BUG-0366**, regression 414/414 phone rows, persona matrix 0 mismatches, axe 0; the 415 did not reproduce (10/10 uploads 201). Preselecting the order's own condition is parked in DEFERRED for the owner.
+- [x] smoke_v12 made time-of-day independent (was failing 1,080 of 1,440 start minutes).
+- [x] Owner question answered: `docs/ops/personas-and-accounts.md` (runbook, DRAFT) + TASK-0076 (production account tooling, open).
+- [x] Item 3 prep: sign-off packet `docs/clinical/signoff-2026-12-22-mar-consults.md` §5a adds R-1..R-15 (renewal / missed-dose rules, DRAFT, owner sign-off) + R-16 (VERIFY38 question: frequency change before an open dose time drops that dose; intended?).
+- Backups: DB dumps before each deploy (`openmrs-pre-task0074-1.7.{6,7,8,9,10}-*.sql.gz`), rollback dirs `task0074-deploy-1.7.{6,7,8,9,10}/` (1.7.10 dir holds 1.7.9).
+
+## Today: 2026-12-21 (achieved)
+- [x] `make gates`: 7 pass, 4 skip (e2e, a11y, visual, x12-validate: not implemented), 0 fail. 155 SEC tags open (P1 2, P2 92, P3 50, P4 11), same as 2026-12-20. The unit gate does not run UI jest.
+- [x] Live system answers: session endpoint 200 through the gateway.
+- No Next run item was started: all 3 were `pending` (rule 1). No subagents, code changes or deploys. The only file the gates changed is `docs/security/register.md` (date).
 
 ## Today: 2026-12-20 (achieved)
 - [x] Cycle 6 consults (module 1.6.x, roles v9) + fixes BUG-0320/0321; cycle 7a Mark done (roles v10) + BUG-0330 module endpoints with completion events.
@@ -57,17 +82,30 @@ Phase 1, mobile clinical MVP; persona program cycles 1-7 live (TASK-0061). Last 
 - [~] Cycle 3 TASK-0065 order-ack backend (module 1.3.0, mvn 115/115) + TASK-0066 phone side (jest green). Built, not deployed; hidden until 1.3.0 + cycle 2 roles.
 - [x] Distro screenshots refreshed (2026-12-18 + 4 persona shots); distro packaged, committed and pushed to seapoe1809/agentic-mrs this run (owner OK 2026-12-18).
 
-## Next run (proposed 2026-12-20)
-1. BUG-0340 + BUG-0341 (MAR entry + strip weight warning); BUG-0310 once the owner decides SEC-1480.
-2. SEC-1531 rollback-only test on a throw-away DB clone (fhir2 / POST /visit / nested-reference bypass of the dose guard); fix with a flush-time check if confirmed.
-3. Clinical sign-off workflow for `knowledgebase/clinical/medication-administration.json` + `consult-services.json` (status draft → approved); real-photo label eval.
+## Next run (proposed 2026-12-25)
+1. **BUG-0404, 0405, 0406** (humanizer, then ui-tester): raw admission entry in the visit summary, screen-reader fault in the account menu, missing name in the returned alert.
+2. **BUG-0403** (schema): refuse cosign on a voided patient; move open orders and consults to the surviving record on merge. Clinical logic: needs the owner's yes.
+3. **TASK-0087** (billing): plan the first slice of claims output (837P file + CMS-1500 PDF from a synthetic bill), draft only.
+
+To approve an item, change its line below to `approved`; the next run then starts it.
+
+- **TASK-0087 (to do, owner 2026-12-24):** claims output: 837P/837I generation, 835 import and posting, CMS-1500/UB-04 PDF printing, SFTP send to a clearinghouse when connected. Needs billing, licence and clearinghouse sign-off before go-live.
 
 ## Sign-off
-- Item 1: pending
-- Item 2: pending
-- Item 3: pending
+- Next run item 1: pending
+- Next run item 2: pending
+- Next run item 3: pending
+
+Earlier items (2026-12-24 numbering); **none of these is waiting to be started.** Status set from board evidence 2026-12-25; the owner's approvals (2026-12-24) are kept in brackets.
+- Item 1 (MAR taps): finished, tap journeys 22/22 in VERIFY43/44 [owner OK: "yes. keep going"]
+- Item 2 (SEC-1594 tests): finished, no bypass found; what remains is tag-only until production [owner OK, same]
+- Item 3 (TASK-0076 account tool): partial, tool built and tested in dev; the rest waits for owner decisions, so do not start it [owner OK, same]
+- Item 4 (TASK-0082), item 5 (TASK-0078), item 6 (TASK-0080), item 7 (TASK-0081), TASK-0079, TASK-0083: finished, live, checked in VERIFY43/44 [owner OK: keep building]
+- Item 8 (TASK-0084), item 9 (TASK-0085a), TASK-0085b: finished, live, checked in VERIFY43/44 [owner OK in session]
+- TASK-0088 (Add staff member): finished, live, checked in VERIFY45/46
 
 ## Blocked / questions for the human
+- **2026-12-24 owner:** clinical sign-off of R-1..R-16 in `docs/clinical/signoff-2026-12-22-mar-consults.md` §5a (plus the medication-administration and consult files); runbook decisions in TASK-0076 (password policy, MFA / K3 e-signature, lockout).
 - **2026-12-20 owner:** clinical sign-off of the MAR rules + consult services (both draft); SEC-1480 who may supervise; SEC-1484 stock REST nested-write test; e-signature at Sign/Cosign (K3).
 - **2026-12-19 owner decisions open:** SEC-1480/BUG-0310 who may supervise (clinical doctor role only? notify/attest?); SEC-1484 run the rollback-only test of stock REST nested-object writes?; K3 e-signature at Sign/Cosign (re-enter password; DEA EPCS needs 2FA for controlled substances); SEC-1449 read-for-all accepted for production?; gate changes (roles-verify in gates-prod, scan docker/).
 - **2026-12-18 cycle 2 roles (TASK-0064, SEC-REVIEW-2026-12-18):** owner go to apply v4 in dev (runbook in TASK-0064); accept for dev SEC-1354 (nurse/pharmacist keep Add Orders until cosign), SEC-1352/1353 (bed privileges on visit-ending roles); option: hide pharmacist medicine.add/order.new so Add Orders comes off now. Therapist persona has no file (F7).
@@ -120,6 +158,14 @@ Phase 1, mobile clinical MVP; persona program cycles 1-7 live (TASK-0061). Last 
 - Everything else decided by best guess and logged in `harness/board/DEFERRED.md`.
 
 ## Run log
+### 2026-12-24/25 (scheduled run)
+- Stood down: an interactive session was active. No agents, source edits, deploy or commit; gates not run.
+### 2026-12-23/24 (interactive)
+- 2026-12-23/24 · interactive · orchestrator + schema, humanizer, setup, ui-tester, security: 6 deploys (1.7.6 → 1.7.10, then phone bundle `9d13b83a3c49`), VERIFY34-39, SEC-REVIEW-2026-12-23; BUG-0350..0356 and 0360..0366 closed; no open bugs from this round. Every deploy kept: smokes equal, logins 19/19, privileges unchanged. Nothing committed or pushed.
+
+### 2026-12-21 (3-day cron)
+- 2026-12-21 · cron · orchestrator only: no approved items, so none started and no metrics lines owed; gates 7/4/0; live session 200.
+
 ### 2026-12-17 (interactive #12)
 - [x] **Deploy** of the pending build (BUG-0100/0101 + patient preload, BUG-0102 loader failure state): tsc clean, jest 1471/1471. `amrs-boot-phone` count is 5, not 4 (the "4" was a miscount; the boot block is inlined once).
 - [x] **Bug round, built + deployed + verified live:** BUG-0099, 0100, 0101, 0102, 0103 (401 mid-save: auth guard + "Sign in again" sheet), 0104, 0105 (:80 medicines 4.39 → 2.45 s), CritK medicines 4.1 → 2.35 s, copy (lost-reply toasts). Follow-ups from the 0103 fix were found, fixed and verified live in the same run: BUG-0120, 0121/0130 (S2: re-sign-in switched the work location), 0122. **BUG-0106 partly fixed** (h2 gap 0.33 → 0.12-0.17 s, reopened).
@@ -183,3 +229,5 @@ Phase 1, mobile clinical MVP; persona program cycles 1-7 live (TASK-0061). Last 
 - 2026-12-16 ~09:45Z round 8 launched (5 lanes): ui-tester VERIFY12 (0051, 0055, 0097/0098; artifacts/ut-verify12, Zzva), ui-tester VERIFY13 (0052 abort-after-response, 0095/0096; artifacts/ut-verify13, Zzvb), security SEC-REVIEW-2026-12-16b, humanizer TASK-0052 phase 2, humanizer TASK-0056 (h2 priority hints, bundle split, font subset). No deploy while testers run.
 - 2026-12-16 round 8 results: VERIFY13 (TASK-0052 phase 1 live: one record on every lost-reply path; BUG-0095/0096 closed; BUG-0099 filed+fixed); VERIFY12 (TASK-0051 parts 1-2 mostly pass, BUG-0097/0098 closed, TASK-0055 live: "Opening…" at 2.1 s, allergies 34.6 s :80 / 31.2 s :8443; new BUG-0100/0101/0102); SEC-REVIEW-2026-12-16b (SEC-1270/1271 P1 role breadth → owner); TASK-0054 part 2 (SEC-1273/1274 fixed, ai-reload); TASK-0052 phase 2 + 401/5xx read-back fix; TASK-0056 parts 1-2 (h2 priority hints, chart summary 239 → 152 KB br, fonts 249 → 82 KB). Deployed 10:56Z (tsc OK, jest 1455/1455).
 - 2026-12-16 ~11:00Z round 9 launched (4 lanes): ui-tester VERIFY14 (TASK-0052 phase 2 + BUG-0099; ut-verify14, Zzvc), ui-tester VERIFY15 (TASK-0056 speed both ports + CritK medicines delay; ut-verify15, Zzvd), humanizer BUG-0100/0101 + loader CLS + skeleton name, setup BUG-0102 loader failure state (staging only).
+
+- **Publish after cycle 8 + TASK-0088 are live-verified (owner 2026-12-24, "update the distro and push to git seapoe with updated readme"):** fresh phone screenshots grouped by module (AgenticMRS + harness, patient chart, documentation, login, site/locations, queue, credentialer/credentialing, personas, clinician, nursing/MAR, messenger, billing, ...), README with a per-module "what's new", `make package`, phi-scan + gitleaks, commit dev tree + distro, push to seapoe1809/agentic-mrs (no AI co-author lines).

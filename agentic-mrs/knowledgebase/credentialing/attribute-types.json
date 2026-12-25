@@ -10,9 +10,10 @@
     { "key": "qualification",     "name": "Qualification",             "datatype": "FreeText", "uuid": "a9e1c005-0000-4000-8000-000000000003", "min": 0, "max": 5, "description": "e.g. MBBS, MD, BSc Nursing, GNM" },
     { "key": "license_number",    "name": "Registration/Licence No.",  "datatype": "FreeText", "uuid": "a9e1c005-0000-4000-8000-000000000004", "min": 1, "max": 1, "description": "Council registration or state licence number" },
     { "key": "license_authority", "name": "Registration Authority",    "datatype": "FreeText", "uuid": "a9e1c005-0000-4000-8000-000000000005", "min": 1, "max": 1, "description": "e.g. National Medical Commission, State Nursing Council, US state board" },
-    { "key": "license_expiry",    "name": "Licence Expiry Date",       "datatype": "Date",     "uuid": "a9e1c005-0000-4000-8000-000000000006", "min": 1, "max": 1, "description": "Expired licence blocks ordering privileges (TASK later)" },
+    { "key": "license_expiry",    "name": "Licence Expiry Date",       "datatype": "Date",     "uuid": "a9e1c005-0000-4000-8000-000000000006", "min": 1, "max": 1, "description": "Expiry raises alerts only; it does not block ordering (owner decision 2026-12-24, TASK-0085)" },
     { "key": "npi",               "name": "NPI",                       "datatype": "FreeText", "uuid": "a9e1c005-0000-4000-8000-000000000007", "min": 0, "max": 1, "description": "US National Provider Identifier (US sites only)" },
     { "key": "credential_status", "name": "Credential Status",         "datatype": "FreeText", "uuid": "a9e1c005-0000-4000-8000-000000000008", "min": 1, "max": 1, "description": "verified | pending | expired | suspended" },
-    { "key": "verified_on",       "name": "Credential Verified On",    "datatype": "Date",     "uuid": "a9e1c005-0000-4000-8000-000000000009", "min": 0, "max": 1, "description": "Date primary-source verification was done" }
+    { "key": "verified_on",       "name": "Credential Verified On",    "datatype": "Date",     "uuid": "a9e1c005-0000-4000-8000-000000000009", "min": 0, "max": 1, "description": "Date primary-source verification was done" },
+    { "key": "ordering_privileges", "name": "Ordering Privileges",     "datatype": "FreeText", "uuid": "a9e1c005-0000-4000-8000-00000000000a", "min": 0, "max": 1, "description": "credentialed | not_credentialed. Set only by an administrator in Credentialing (history kept); not_credentialed blocks new orders (stop still allowed). Absent = credentialed. Owner decision 2026-12-24, TASK-0085" }
   ]
 }

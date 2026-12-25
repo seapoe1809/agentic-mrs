@@ -5,7 +5,7 @@
 # Copyright (C) AgenticMRS contributors.
 """TASK-0064 (cycle 2): native roles per persona, v4 DRAFT generator. Offline only: no HTTP, writes local files.
 
-usage: python3 -I gen_v4.py [--version v4|v5|v6|v7|v8|v9|v10|v11] [--without-pending]
+usage: python3 -I gen_v4.py [--version v4|v5|v6|v7|v8|v9|v10|v11|v12|v13] [--without-pending]
 --version v5 (TASK-0064 v5, 2026-12-19): v4 plus V5_ADD (write-path privileges the v4 apply smoke proved missing, read
 from the omods into write-path-privileges.json); every output name below then says v5 instead of v4.
 --version v6 (2026-12-19, after ui-tester VERIFY25): v5 plus V6_ADD minus V6_REMOVE (see the v6 block); also needs the
@@ -26,6 +26,14 @@ session minus the v9 model.
 --version v11 (2026-12-20, TASK-0074 MAR + BUG-0330, owner-approved): v10 plus V11_ADD (see the v11 block): Administer
 Medications to nurse / doctor / mid-level / admin, Correct Medication Administration + Undo Any Order Completion to
 admin only (episodes 1.7.2). Checks V11_RULES; approvedGrants = the v11 session minus the v10 model.
+--version v12 (2026-12-24, TASK-0077 credentialing, owner-approved 2026-12-24): v11 plus V12_ADD (see the v12 block):
+AgenticMRS: View Credentials + Manage Credentials to Organizational: System Administrator ONLY (episodes 1.8.0
+config.xml). No role description changes. Checks V12_RULES (every other login holds neither); approvedGrants = the v12
+session minus the v11 model.
+--version v13 (2026-12-24, TASK-0086 credentialer persona, owner-approved 2026-12-24): v12 plus ONE new CSV row,
+Organizational: Credentialer = Application: Uses Patient Summary (read set) + View / Manage Credentials. No other row
+changes (v12 rows byte-identical). Checks V13_RULES (credentialer: no write privilege but Manage Credentials) and allows
+the credentialing privileges on the admin chain + Credentialer only; approvedGrants = the v13 session minus the v12 model.
 Reads (next to this script): live-roles-pre-v4-20261218.json (admin GET /role?v=full dump = today's live roles),
 privs-pre-v4-20261218.json (live privilege catalog). Writes:
   ../roles/agenticmrs-roles.csv.v4-draft   (NOT loadable by Initializer on purpose: suffix .v4-draft)
@@ -55,11 +63,11 @@ catalog = {n['name'] for n in json.load(open(CATALOG))}
 high = {p['display'] for p in live['Privilege Level: High']['privileges']}
 WITHOUT_PENDING = '--without-pending' in sys.argv
 VERSION = sys.argv[sys.argv.index('--version') + 1] if '--version' in sys.argv else 'v4'
-assert VERSION in ('v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11'), VERSION
+assert VERSION in ('v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13'), VERSION
 # v6: privileges core checks by literal name but no liquibase changeset creates (not in the catalog, so nobody but a
 # superuser can pass the check). Created by docker/initializer/privileges/agenticmrs-privileges.csv (Initializer loads
 # privileges before roles). Treated as on the server for the catalog check, exempt from the "held via High" check.
-NEW_PRIVS = {'Get Patient Program Attribute Types': '5c0a1f57-0064-4a10-9a02-000000000001'} if VERSION in ('v6', 'v7', 'v8', 'v9', 'v10', 'v11') else {}
+NEW_PRIVS = {'Get Patient Program Attribute Types': '5c0a1f57-0064-4a10-9a02-000000000001'} if VERSION in ('v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13') else {}
 catalog |= set(NEW_PRIVS)
 
 # Privileges a module creates later. Listed in the CSV now, ignored by the catalog check; the apply runbook refuses
@@ -76,10 +84,10 @@ MODULE_PRIVS_V8 = {ACK: '5c0a1f57-0070-4a10-9a02-000000000001', SUBMIT: '5c0a1f5
 # v9 (TASK-0072): episodes 1.6.1 config.xml creates both consult privileges (descriptions under 250 characters).
 REQUEST, RESPOND = 'AgenticMRS: Request Consults', 'AgenticMRS: Respond To Consults'
 MODULE_PRIVS_V9 = {REQUEST: 'module config.xml', RESPOND: 'module config.xml'}
-if VERSION in ('v8', 'v9', 'v10', 'v11'):
+if VERSION in ('v8', 'v9', 'v10', 'v11', 'v12', 'v13'):
     PENDING, PENDING_NOTE = {}, ''
     NEW_PRIVS = dict(NEW_PRIVS, **MODULE_PRIVS_V8)
-    if VERSION in ('v9', 'v10', 'v11'):
+    if VERSION in ('v9', 'v10', 'v11', 'v12', 'v13'):
         NEW_PRIVS = dict(NEW_PRIVS, **MODULE_PRIVS_V9)
     catalog |= set(NEW_PRIVS)
 # v11 (TASK-0074 / BUG-0330): episodes 1.7.2. Administer / Correct Medication Administration come from
@@ -88,8 +96,14 @@ ADMINISTER, CORRECT, UNDO_ANY = ('AgenticMRS: Administer Medications', 'AgenticM
                                  'AgenticMRS: Undo Any Order Completion')
 MODULE_PRIVS_V11 = {ADMINISTER: '5c0a1f57-0074-4a10-9a02-000000000001', CORRECT: '5c0a1f57-0074-4a10-9a02-000000000002',
                     UNDO_ANY: 'module config.xml'}
-if VERSION == 'v11':
+if VERSION in ('v11', 'v12', 'v13'):
     NEW_PRIVS = dict(NEW_PRIVS, **MODULE_PRIVS_V11)
+    catalog |= set(NEW_PRIVS)
+# v12 (TASK-0077): episodes 1.8.0 config.xml creates both credentialing privileges (descriptions under 250 characters).
+VIEW_CRED, MANAGE_CRED = 'AgenticMRS: View Credentials', 'AgenticMRS: Manage Credentials'
+MODULE_PRIVS_V12 = {VIEW_CRED: 'module config.xml', MANAGE_CRED: 'module config.xml'}
+if VERSION in ('v12', 'v13'):
+    NEW_PRIVS = dict(NEW_PRIVS, **MODULE_PRIVS_V12)
     catalog |= set(NEW_PRIVS)
 
 # ---- privilege groups ----------------------------------------------------------------------------------------------
@@ -232,7 +246,7 @@ ROLES = STOCK_APP + ORG
 # NEW encounters, which the handler skips.
 # SEC[P3|PHI-ACCESS|SEC-1400]: (v5, applied in dev 2026-12-19) Get Beds is granted only because bedmanagement's visit validator / encounter save handler read bed assignments as the session user (requireAll Get Admission Locations + Get Beds), but it also lets front desk (Registers Patients), lab tech (Edits Existing Encounters) and any Writes Clinical Notes holder (persona-therapist) read every bed assignment over REST (GET /beds, /admissionLocation?v=full: the ward census, who lies in which bed), beyond any button they show (minimum necessary). Fix before production: the same server-side end-visit / result-save path as SEC-1352 (daemon or proxy-privilege inside a module service, not a session proxy, SEC-1306), or an upstream bedmanagement change that adds a proxy privilege in its handlers; then drop Get Beds from these three roles (owner: setup/schema; roles = human approval)
 V5_ADD = {U_REG: ["Get Beds"], U_NOTES: ["Get Beds"], U_EDITENC: ["Get Beds"]}
-if VERSION in ('v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11'):
+if VERSION in ('v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13'):
     ROLES = [(u, n, (d.replace('TASK-0064 v4', 'TASK-0064 v5') if d else d), inh, pr + [x for x in V5_ADD.get(n, []) if x not in pr])
              for u, n, d, inh, pr in ROLES]
 
@@ -260,7 +274,7 @@ V6_ADD = {"Organizational: Doctor": ["Get Patient Program Attribute Types", "Vie
           "Organizational: Nurse": ["Get Patient Program Attribute Types", "View Metadata Via Mapping"],
           "Organizational: Registration Clerk": ["Get Observations"]}
 V6_REMOVE = {"Organizational: Nurse": ["Add Orders"], "Organizational: Pharmacist": ["Add Orders"]}
-if VERSION in ('v6', 'v7', 'v8', 'v9', 'v10', 'v11'):
+if VERSION in ('v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13'):
     ROLES = [(u, n, (d.replace('TASK-0064 v5', 'TASK-0064 v6') if d else d), inh,
               [x for x in pr if x not in V6_REMOVE.get(n, [])] + [x for x in V6_ADD.get(n, []) if x not in pr])
              for u, n, d, inh, pr in ROLES]
@@ -310,7 +324,7 @@ V7_CLERK_NO_WRITE = ["Edit Observations", "Edit Encounters", "Add Allergies", "E
                      "Edit Conditions", "Delete Conditions", "Add Problems", "Edit Problems", "Remove Problems",
                      "Edit Diagnoses", "Delete Diagnoses", "Edit Medication Dispense",
                      "Task: stockmanagement.stockItems.dispense", "Add Patient Programs", "Edit Patient Programs"]
-if VERSION in ('v7', 'v8', 'v9', 'v10', 'v11'):
+if VERSION in ('v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13'):
     ROLES = [(u, n, (d.replace('TASK-0064 v6', 'TASK-0067 v7') if d else d), inh + [x for x in V7_INHERIT.get(n, []) if x not in inh],
               pr + [x for x in V7_ADD.get(n, []) if x not in pr])
              for u, n, d, inh, pr in ROLES]
@@ -339,7 +353,7 @@ V8_RULES = {"nurse": ([SUBMIT, "Get Orders", ACK], ["Add Orders", COSIGN, COSIGN
             "lab_tech": ([ACK], [SUBMIT, COSIGN, COSIGN_ANY, "Add Orders"]),
             "clerk": ([], [SUBMIT, COSIGN, COSIGN_ANY, ACK, "Add Orders"]),
             "super_admin": ([COSIGN, COSIGN_ANY, ACK, "Add Orders"], [])}
-if VERSION in ('v8', 'v9', 'v10', 'v11'):
+if VERSION in ('v8', 'v9', 'v10', 'v11', 'v12', 'v13'):
     ROLES = [(u, n, (d.replace('TASK-0067 v7', 'TASK-0070 v8') if d else d), inh, pr + [x for x in V8_ADD.get(n, []) if x not in pr])
              for u, n, d, inh, pr in ROLES]
 ROLES_V8 = list(ROLES)  # v9: the previous live version (v8 full), for the per-login approvedGrants (v9 - v8)
@@ -363,7 +377,7 @@ V9_RULES = {"doctor": ([REQUEST, RESPOND] + NOTE_SET, []),
             "lab_tech": ([], [REQUEST, RESPOND]),
             "clerk": ([], [REQUEST, RESPOND]),
             "super_admin": ([REQUEST, RESPOND], [])}
-if VERSION in ('v9', 'v10', 'v11'):
+if VERSION in ('v9', 'v10', 'v11', 'v12', 'v13'):
     ROLES = [(u, n, (d.replace('TASK-0070 v8', 'TASK-0072 v9') if d else d), inh, pr + [x for x in V9_ADD.get(n, []) if x not in pr])
              for u, n, d, inh, pr in ROLES]
 ROLES_V9 = list(ROLES)  # v10: the previous live version (v9 full), for the per-login approvedGrants (v10 - v9)
@@ -382,7 +396,7 @@ V10_RULES = {"nurse": (["Edit Orders", "Get Orders", SUBMIT, ACK], ["Add Orders"
              "doctor": (["Edit Orders", "Add Orders", COSIGN, REQUEST, RESPOND], [COSIGN_ANY, SUBMIT]),
              "midlevel": (["Edit Orders", "Add Orders", COSIGN, REQUEST, RESPOND], [COSIGN_ANY, SUBMIT]),
              "super_admin": (["Edit Orders"], [])}
-if VERSION in ('v10', 'v11'):
+if VERSION in ('v10', 'v11', 'v12', 'v13'):
     ROLES = [(u, n, (d.replace('TASK-0072 v9', 'TASK-0073 v10') if d else d), inh, pr + [x for x in V10_ADD.get(n, []) if x not in pr])
              for u, n, d, inh, pr in ROLES]
 ROLES_V10 = list(ROLES)  # v11: the previous live version (v10), for the per-login approvedGrants (v11 - v10)
@@ -409,9 +423,51 @@ V11_RULES = {"nurse": ([ADMINISTER] + VOID_SET, [CORRECT, UNDO_ANY]),
              "lab_tech": ([], [ADMINISTER, CORRECT, UNDO_ANY]),
              "clerk": ([], [ADMINISTER, CORRECT, UNDO_ANY]),
              "super_admin": ([ADMINISTER, CORRECT, UNDO_ANY], [])}
-if VERSION == 'v11':
+if VERSION in ('v11', 'v12', 'v13'):
     ROLES = [(u, n, (d.replace('TASK-0073 v10', 'TASK-0074 v11') if d else d), inh, pr + [x for x in V11_ADD.get(n, []) if x not in pr])
              for u, n, d, inh, pr in ROLES]
+ROLES_V11 = list(ROLES)  # v12: the previous live version (v11), for the per-login approvedGrants (v12 - v11)
+
+# ---- v12 (2026-12-24): staff credentialing, TASK-0077 (owner request + approval in session 2026-12-24: "only accessed
+# via admin for now via settings"; a credentialer / clerk persona later is a separate owner decision) ---------------------
+#  - View Credentials (every GET /agenticmrs/credentialing/...) and Manage Credentials (every write, upload, AI
+#    extraction accept, mailto) to Organizational: System Administrator only. Role descriptions are not changed, so
+#    every other CSV row stays byte-identical to v11.
+V12_ADD = {"Organizational: System Administrator": [VIEW_CRED, MANAGE_CRED]}
+V12_RULES = {login: ([], [VIEW_CRED, MANAGE_CRED]) for login in ("doctor", "nurse", "midlevel", "pharmacist", "lab_tech", "clerk")}
+V12_RULES["super_admin"] = ([VIEW_CRED, MANAGE_CRED], [])
+if VERSION in ('v12', 'v13'):
+    ROLES = [(u, n, d, inh, pr + [x for x in V12_ADD.get(n, []) if x not in pr]) for u, n, d, inh, pr in ROLES]
+ROLES_V12 = list(ROLES)  # v13: the previous live version (v12), for the per-login approvedGrants (v13 - v12)
+
+# ---- v13 (2026-12-24): credentialer persona, TASK-0086 (owner 2026-12-24: "build a credentialer access with only order
+# privileges in credential db otherwise read only on other areas", read as: writes only inside the credentialing records,
+# read-only everywhere else; DEFERRED "2026-12-24 Owner decisions") -----------------------------------------------------
+#  - ONE new role, appended (every v12 row stays byte-identical): Organizational: Credentialer inherits the stock
+#    Application: Uses Patient Summary (the TASK-0067 read set every persona has: chart + provider list + metadata reads)
+#    and holds View + Manage Credentials directly. The module needs nothing else: CredentialingServiceImpl checks only
+#    these two and lends Manage Providers / Get Providers for the Provider summary write (SEC-1775); the ai-gateway
+#    extract / upload authz asks for the same two (config.yaml features.credential_extract / credentialing_upload).
+# SEC[P3|AUTHZ|SEC-1811]: (v13, refs SEC-1775) a non-admin role now holds Manage Credentials, so the proxy Manage Providers in CredentialingServiceImpl.saveProvider (six summary attributes only) is reachable by the credentialer; check the module never widens what it sets there (owner: security/schema)
+# SEC[P2|PHI-ACCESS|SEC-1812]: (v13, refs SEC-1449) the credentialer gets the all-roles clinical read set (owner: "read only on other areas"), i.e. every chart over REST although the job needs only the staff records; same class as the clerk's read set. Fix before production with the per-persona read scopes of SEC-1449 (owner: setup/schema; PHI = human approval)
+CREDENTIALER = "Organizational: Credentialer"
+V13_ROLE = ("5c0a1f57-0086-4a10-9a01-000000000001", CREDENTIALER,
+            "Credentialer: staff credentialing records only (licences, DEA, applications, references, documents, AI extract); "
+            "reads the chart read-only (TASK-0086 v13)",
+            [U_SUMMARY], [VIEW_CRED, MANAGE_CRED])
+# credentialer: no write privilege at all except Manage Credentials (prefix rule) + the explicit list below
+WRITE_PREFIXES = ("Add ", "Edit ", "Delete ", "Remove ", "Manage ", "Purge ", "Create ", "Assign ", "Task: ", "Form Entry",
+                  "App: ", "Upload ", "Import ", "AgenticMRS: ")
+V13_ALLOWED_WRITES = {MANAGE_CRED, VIEW_CRED}
+V13_MUSTNOT = ["Add Orders", "Edit Orders", "Delete Orders", "Add Encounters", "Edit Encounters", "Add Observations",
+               "Edit Observations", "Add Allergies", "Edit Allergies", "Edit Conditions", "Add Patients", "Edit Patients",
+               "Add Visits", "Edit Visits", "Create Attachments", "Manage Queue Entries", "Manage Appointments",
+               "Add Users", "Edit Users", "Edit User Passwords", "Get Users", "Manage Roles", "Manage Privileges",
+               "Manage Providers", "Manage Global Properties", SUBMIT, COSIGN, COSIGN_ANY, ACK, REQUEST, RESPOND,
+               ADMINISTER, CORRECT, UNDO_ANY, "Edit Medication Dispense", "Task: stockmanagement.stockItems.dispense"]
+V13_RULES = {"credentialer": ([VIEW_CRED, MANAGE_CRED], V13_MUSTNOT)}
+if VERSION == 'v13':
+    ROLES = ROLES + [V13_ROLE]
 
 # who gets what after apply (by role name; the apply step assigns by role UUID, never by name: RESTWS name trap)
 LOGINS = {
@@ -423,6 +479,8 @@ LOGINS = {
     "clerk": ("clerk", ["Organizational: Registration Clerk"]),
     "super_admin": ("admin", ["System Developer", "Organizational: System Administrator"]),
 }
+if VERSION == 'v13':  # TASK-0086: dev login persona-credentialer (personaId credentialer)
+    LOGINS["persona-credentialer"] = ("credentialer", [CREDENTIALER])
 # new roles: the roles their login holds today (TASK-0063 mapping), for the "net narrowing" check
 TODAY_SOURCE = {"Organizational: Mid-level Provider": ["Organizational: Doctor"],
                 "Organizational: Pharmacist": ["Inventory Dispensing", U_SUMMARY]}
@@ -445,7 +503,7 @@ def build_overlay(roles):
     # non-admin CSV role inherits a privilege level)
     # v8: the same sync gives them the four episodes 1.4.0 privileges (seen live 2026-12-19: Cosign Orders / Cosign Any
     # Order on High + Full after the first 1.4.0 start)
-    if VERSION in ('v7', 'v8', 'v9', 'v10', 'v11'):
+    if VERSION in ('v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13'):
         for lvl in ('Privilege Level: High', 'Privilege Level: Full'):
             if lvl in ov:
                 ov[lvl]['own'] |= set(NEW_PRIVS)
@@ -500,7 +558,7 @@ def main():
         known = set().union(*[KNOWN_FORBID.get(i, set()) for i in all_inherited(ov, n)] or [set()])
         if fb - known:
             bad.append((n, sorted(fb - known), 'forbidden via inheritance'))
-    if VERSION in ('v7', 'v8', 'v9', 'v10', 'v11'):
+    if VERSION in ('v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13'):
         auth = effective(ov, 'Authenticated')
         for login, (_, rnames) in LOGINS.items():
             if 'System Developer' in rnames:
@@ -512,7 +570,7 @@ def main():
         clerk = effective(ov, 'Organizational: Registration Clerk')
         if clerk & set(V7_CLERK_NO_WRITE):
             bad.append(('clerk', sorted(clerk & set(V7_CLERK_NO_WRITE)), 'clinical write (TASK-0067: stays off)'))
-    if VERSION in ('v8', 'v9', 'v10', 'v11'):
+    if VERSION in ('v8', 'v9', 'v10', 'v11', 'v12', 'v13'):
         for login, (must, mustnot) in V8_RULES.items():
             s = set().union(*[effective(ov, r) for r in LOGINS[login][1]])
             if [x for x in must if x not in s]:
@@ -522,21 +580,46 @@ def main():
         holders = sorted(n for _, n, _, _, _ in roles if COSIGN_ANY in effective(ov, n) and n not in ADMIN_CHAIN)
         if holders:
             bad.append((holders, COSIGN_ANY, 'TASK-0070 v8: admin only'))
-    if VERSION in ('v9', 'v10', 'v11'):
+    if VERSION in ('v9', 'v10', 'v11', 'v12', 'v13'):
         for login, (must, mustnot) in V9_RULES.items():
             s = set().union(*[effective(ov, r) for r in LOGINS[login][1]])
             if [x for x in must if x not in s]:
                 bad.append((login, [x for x in must if x not in s], 'TASK-0072 v9: must hold'))
             if [x for x in mustnot if x in s]:
                 bad.append((login, [x for x in mustnot if x in s], 'TASK-0072 v9: must not hold'))
-    if VERSION in ('v10', 'v11'):
+    if VERSION in ('v10', 'v11', 'v12', 'v13'):
         for login, (must, mustnot) in V10_RULES.items():
             s = set().union(*[effective(ov, r) for r in LOGINS[login][1]])
             if [x for x in must if x not in s]:
                 bad.append((login, [x for x in must if x not in s], 'TASK-0073 v10: must hold'))
             if [x for x in mustnot if x in s]:
                 bad.append((login, [x for x in mustnot if x in s], 'TASK-0073 v10: must not hold'))
-    if VERSION == 'v11':
+    if VERSION in ('v12', 'v13'):
+        for login, (must, mustnot) in V12_RULES.items():
+            s = set().union(*[effective(ov, r) for r in LOGINS[login][1]])
+            if [x for x in must if x not in s]:
+                bad.append((login, [x for x in must if x not in s], 'TASK-0077 v12: must hold'))
+            if [x for x in mustnot if x in s]:
+                bad.append((login, [x for x in mustnot if x in s], 'TASK-0077 v12: must not hold'))
+        for p in (VIEW_CRED, MANAGE_CRED):
+            holders = sorted(n for _, n, _, _, _ in roles if p in effective(ov, n) and n not in ADMIN_CHAIN
+                             and not (VERSION == 'v13' and n == CREDENTIALER))
+            if holders:
+                bad.append((holders, p, 'TASK-0077 v12 / TASK-0086 v13: admin (+ v13 credentialer) only'))
+    if VERSION == 'v13':
+        for login, (must, mustnot) in V13_RULES.items():
+            s = set().union(*[effective(ov, r) for r in LOGINS['persona-credentialer'][1]])
+            if [x for x in must if x not in s]:
+                bad.append((login, [x for x in must if x not in s], 'TASK-0086 v13: must hold'))
+            if [x for x in mustnot if x in s]:
+                bad.append((login, [x for x in mustnot if x in s], 'TASK-0086 v13: must not hold'))
+            writes = sorted(x for x in s if x.startswith(WRITE_PREFIXES) and x not in V13_ALLOWED_WRITES)
+            if writes:
+                bad.append((login, writes, 'TASK-0086 v13: credentialer holds a write privilege outside credentialing'))
+        # every v12 row unchanged (the v13 change is one appended role)
+        if [r for r in roles if r[1] != CREDENTIALER] != [r for r in ROLES_V12]:
+            bad.append(('v13', 'a v12 row changed', 'TASK-0086 v13: only the Credentialer row may be added'))
+    if VERSION in ('v11', 'v12', 'v13'):
         for login, (must, mustnot) in V11_RULES.items():
             s = set().union(*[effective(ov, r) for r in LOGINS[login][1]])
             if [x for x in must if x not in s]:
@@ -573,8 +656,8 @@ def main():
     # Anonymous roles (calibrated: TASK-0057 v1 session Doctor 85 = effective-v1 85; pharmacist 9). The server still
     # grants Authenticated's 27 on every check (Get Locations, Get Relationships, ...).
     exp = {}
-    if VERSION in ('v7', 'v8', 'v9', 'v10', 'v11'):  # v7 - v6 / v8 - v7 / v9 - v8 / v10 - v9 per login (both from this generator's model, not from the live dump)
-        ov6 = build_overlay({'v7': ROLES_V6, 'v8': ROLES_V7, 'v9': ROLES_V8, 'v10': ROLES_V9, 'v11': ROLES_V10}[VERSION])
+    if VERSION in ('v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13'):  # v7 - v6 / v8 - v7 / v9 - v8 / v10 - v9 per login (both from this generator's model, not from the live dump)
+        ov6 = build_overlay({'v7': ROLES_V6, 'v8': ROLES_V7, 'v9': ROLES_V8, 'v10': ROLES_V9, 'v11': ROLES_V10, 'v12': ROLES_V11, 'v13': ROLES_V12}[VERSION])
         for login, (_, rnames) in LOGINS.items():
             APPROVED_GRANTS[login] = sorted(set().union(*[effective(ov, r) for r in rnames])
                                             - set().union(*[effective(ov6, r) for r in rnames]))

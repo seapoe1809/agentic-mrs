@@ -5,13 +5,13 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 import classNames from 'classnames';
 import { useConfig } from '@openmrs/esm-framework';
-import { usePatient } from '../utils/server-text';
+import { openmrsFetch, usePatient } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
@@ -49,6 +49,8 @@ import { matchMedicine } from '../chart/medicines.component';
 import { formatDisplayDate, isoDatesInWords } from '../utils/format';
 import styles from './assistant.scss';
 import { type ButtonId, useShowButton } from '../shell/buttons';
+import { type DictationState, canRecord, checkHint, insertAt, useDictation } from '../notes-ai/dictation.component';
+import { ChartingClientContext } from '../notes-ai/charting-client';
 import { type PersonaPolicy, orderTypeAllowed, usePersonaPolicy } from '../shell/persona-policy';
 
 const PATIENT_SCOPED = new Set([
@@ -528,6 +530,99 @@ export function changesAnswer(c: ChartChanges | undefined, patientUuid: string, 
  * review) open a prefilled form or sheet that a human checks and saves with its own button. Nothing here writes to the
  * chart, and dismissing a card (closing the sheet) writes nothing.
  */
+const voiceStatusId = 'amrs-assistant-voice-status';
+
+/** TASK-0081: recording limit, `assistant.maxVoiceSeconds` (default 30 s; keep below the gateway's transcribe max). */
+export function voiceMaxSeconds(config: AgenticConfig | undefined): number {
+  const n = Number((config?.assistant as { maxVoiceSeconds?: unknown } | undefined)?.maxVoiceSeconds);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 30;
+}
+
+const mmss = (n: number) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+
+/**
+ * TASK-0081: the composer's mic. One button: tap = record (timer, aria-pressed), tap again = stop and transcribe via
+ * ai-gateway /v1/transcribe (useDictation, the same path as note.dictate). The words go into the box at the caret;
+ * nothing is sent: the user checks them and taps Send, and the same patient lock applies as for typed text.
+ * Its status line is reported to the sheet (onStatus), which shows it under the input row (role=status).
+ */
+function AssistantVoice({
+  onText,
+  disabled,
+  maxSeconds,
+  statusId,
+  onStatus,
+}: {
+  onText: (text: string) => void;
+  disabled: boolean;
+  maxSeconds: number;
+  statusId: string;
+  onStatus: (line: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [inserted, setInserted] = useState(false);
+  const handle = useCallback(
+    (text: string) => {
+      setInserted(true);
+      onText(text);
+    },
+    [onText],
+  );
+  const { state, seconds, start, stop, checkReasons } = useDictation(handle, maxSeconds);
+  const recording = state === 'recording';
+  const working = state === 'starting' || state === 'transcribing';
+  const messages: Partial<Record<DictationState, string>> = {
+    starting: t('voiceStarting', 'Starting the microphone…'),
+    recording: t('voiceRecording', 'Recording {{time}} of {{max}}. Speak, then tap Stop.', {
+      time: mmss(seconds),
+      max: mmss(maxSeconds),
+    }),
+    transcribing: t('voiceTranscribing', 'Turning speech into text…'),
+    denied: t('dictationDenied', 'Microphone is blocked. Allow it in the browser settings, or type.'),
+    empty: t('dictationEmpty', "Didn't catch any words. Try again closer to the phone."),
+    // BUG-0395: the gateway refused the words (it could not trust them): nothing goes in the box
+    refused: t('voiceRefused', "The words weren't clear enough to use. Nothing was added. Tap the mic to try again, or type."),
+    failed: t('voiceFailed', "Voice didn't work this time. Tap the mic to try again, or type."),
+  };
+  const line =
+    messages[state] ??
+    (state === 'idle' && inserted
+      ? checkReasons
+        ? checkHint(t as Parameters<typeof checkHint>[0], checkReasons, 'send')
+        : t('voiceCheck', 'Check the words, then tap Send.')
+      : '');
+  // the status line sits under the input row (full width), so the row keeps its three controls
+  useEffect(() => onStatus(line), [line, onStatus]);
+  useEffect(() => () => onStatus(''), [onStatus]);
+  return (
+    <Button
+      variant={recording ? 'danger' : 'glass'}
+      iconOnly
+      type="button"
+      disabled={disabled || working}
+      aria-pressed={recording}
+      aria-busy={state === 'transcribing' || undefined}
+      aria-describedby={statusId}
+      aria-label={
+        recording
+          ? t('voiceStop', 'Stop recording ({{time}})', { time: mmss(seconds) })
+          : t('voiceStart', 'Speak instead of typing')
+      }
+      className={recording ? styles.micRecording : undefined}
+      onClick={() => {
+        if (recording) {
+          stop();
+        } else {
+          setInserted(false);
+          start();
+        }
+      }}
+    >
+      {recording ? <span className={styles.recStop} aria-hidden="true" /> : <MicIcon />}
+    </Button>
+  );
+}
+
 export default function AssistantSheet() {
   const { t } = useTranslation();
   const showButton = useShowButton();
@@ -597,7 +692,47 @@ export default function AssistantSheet() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const suggestions = useSuggestions(context, chart);
   const slow = useSlowFlag(busy, 5000);
-  const voiceId = useId();
+  // TASK-0081: voice fills the box; it never sends. Shown when the gateway has transcribe on and this browser can record.
+  const voiceBase = (config?.assistant?.baseUrl || '/agenticmrs-ai/v1').replace(/\/+$/, '');
+  const injectedCharting = useContext(ChartingClientContext);
+  const voiceWanted = assistantOpen && showButton('assistant.voice') && canRecord();
+  const transcribeFlag = useSWR(
+    voiceWanted && deps.client?.kind === 'gateway' ? ['agenticmrs:assistant-transcribe', voiceBase] : null,
+    () =>
+      openmrsFetch<{ features?: { transcribe?: unknown } }>(`${voiceBase}/status`).then(
+        (r) => r?.data?.features?.transcribe === true,
+      ),
+    { shouldRetryOnError: false, revalidateOnFocus: false },
+  );
+  // the dev mock has no gateway status: voice only with an injected charting client (tests, design gallery)
+  const voiceOn = voiceWanted && (deps.client?.kind === 'mock' ? Boolean(injectedCharting) : transcribeFlag.data === true);
+  // closing the sheet unmounts the voice control; a route change or the app going to the background remounts it.
+  // Either way the recorder is stopped, the mic released and any transcription in flight dropped (nothing inserted).
+  const [voiceEpoch, setVoiceEpoch] = useState(0);
+  const [voiceLine, setVoiceLine] = useState('');
+  useEffect(() => {
+    if (!voiceOn) {
+      return undefined;
+    }
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') {
+        setVoiceEpoch((n) => n + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [voiceOn]);
+  const insertVoice = useCallback((text: string) => {
+    const el = inputRef.current;
+    setInput((v) => {
+      const at = insertAt(v, text, el?.selectionStart, el?.selectionEnd);
+      window.setTimeout(() => {
+        el?.focus();
+        el?.setSelectionRange(at.caret, at.caret);
+      }, 0);
+      return at.value.slice(0, 2000);
+    });
+  }, []);
 
   const status = useSWR(
     assistantOpen && deps.client ? ['agenticmrs:assistant-status', deps.client.kind] : null,
@@ -852,16 +987,15 @@ export default function AssistantSheet() {
             ))}
           </div>
           <div className={styles.inputRow}>
-            {showButton('assistant.voice') ? (
-              <Button
-                variant="glass"
-                iconOnly
-                disabled
-                aria-label={t('voice', 'Voice input')}
-                aria-describedby={voiceId}
-              >
-                <MicIcon />
-              </Button>
+            {voiceOn ? (
+              <AssistantVoice
+                key={`${pathname}#${voiceEpoch}`}
+                onText={insertVoice}
+                disabled={!canType}
+                maxSeconds={voiceMaxSeconds(config)}
+                statusId={voiceStatusId}
+                onStatus={setVoiceLine}
+              />
             ) : null}
             <label className={kitStyles.srOnly} htmlFor="amrs-assistant-input">
               {t('askAssistant', 'Ask the assistant')}
@@ -895,8 +1029,12 @@ export default function AssistantSheet() {
               <SendIcon />
             </Button>
           </div>
-          <p id={voiceId} className={styles.voiceNote}>
-            {t('voiceSoon', 'Voice coming soon.')}{' '}
+          {voiceOn ? (
+            <p id={voiceStatusId} role="status" aria-live="polite" className={styles.voiceStatus}>
+              {voiceLine}
+            </p>
+          ) : null}
+          <p className={styles.voiceNote}>
             {t('assistFootnote', 'The assistant suggests; you confirm. It never saves to the chart.')}
           </p>
         </form>

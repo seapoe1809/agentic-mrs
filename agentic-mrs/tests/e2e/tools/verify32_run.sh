@@ -25,14 +25,18 @@ pw() { # <step> <env...> -- <playwright args>
   [ "${NOLOCK:-0}" = 1 ] && lock=()  # a second lane of the same run while lane 1 holds the lock
   "${lock[@]}" docker run --rm --name "ut-verify32-$step" --network host --user 1000:1000 -e HOME=/tmp -e TZ=UTC \
     -e E2E_RUN="$RUN" -e V27_COSIGN_LIVE=1 -e V30_ONLY="${V30_ONLY:-}" -e V31_ONLY="${V31_ONLY:-}" -e V32_ONLY="${V32_ONLY:-}" -e V32_P="${V32_P:-}" -e V25_LOGINS="${V25_LOGINS:-}" "${envs[@]}" -v "$R:$R" -w "$R/tests/e2e" "$IMG" \
-    npx playwright test "$@" --output "artifacts/$RUN/pw-$step" --reporter=line > "$OUT/$step.log" 2>&1
+    npx playwright test ${V33_GREP:+--grep "$V33_GREP"} "$@" --output "artifacts/$RUN/pw-$step" --reporter=line > "$OUT/$step.log" 2>&1
   echo "   exit $? $(grep -E '^\s+[0-9]+ (passed|failed|skipped|flaky)' "$OUT/$step.log" | tr -s ' ' | tr '\n' ' ')" | tee -a "$OUT/steps.log"
 }
 
 for s in "$@"; do
   case $s in
-    mar390) pw $s V32_TAG=c390 -- specs/verify32-mar.spec.ts --project=phone-390x844-light ;;
-    mar360) pw $s V32_TAG=c360 V32_VP=360x800 V32_THEME=dark -- specs/verify32-mar.spec.ts --project=phone-360x800-dark ;;
+    probes*|taps*|states*|paeds*|stale*|orders*) # VERIFY33: <spec><390|360>
+      f=${s%390}; f=${f%360}
+      if [ "$f" = "${s%360}" ] && [ "$f" != "$s" ]; then pw $s V33_X="${V33_X:-extra}" V33_TAG="${V33_T360:-c360}" V33_WHERE=both V33_O="${V33_O360:-c360}" V33_J="${V33_J360:-c360}" V33_VP=360x800 V33_THEME=dark -- specs/verify33-$f.spec.ts --project=phone-360x800-dark
+      else pw $s V33_X="${V33_X:-extra}" V33_TAG="${V33_T390:-c390}" V33_WHERE=both V33_O="${V33_O390:-c390}" V33_J="${V33_J390:-c390}" -- specs/verify33-$f.spec.ts --project=phone-390x844-light; fi ;;
+    mar390) pw $s V32_TAG="${V32_TAG390:-c390}" -- specs/verify32-mar.spec.ts --project=phone-390x844-light ;;
+    mar360) pw $s V32_TAG="${V32_TAG360:-c360}" V32_VP=360x800 V32_THEME=dark -- specs/verify32-mar.spec.ts --project=phone-360x800-dark ;;
     matrixre) pw $s V24_TAG=reprobe V24_ONLY_IDS=medicine.review,order.again,medicine.changeDose,medicine.stop,medicine.add,medicine.administer -- specs/persona-matrix.spec.ts --project=phone-390x844-light --grep @matrix ;;
     writesadd) pw $s V25_LOGINS=login-doctor,login-nurse V25_ONLY=medicine.add -- specs/writes.spec.ts --project=phone-390x844-light --grep @writes ;;
     writes3n) pw $s V25_LOGINS=login-doctor,login-nurse,login-pharmacist -- specs/writes.spec.ts --project=phone-390x844-light --grep @writes ;;

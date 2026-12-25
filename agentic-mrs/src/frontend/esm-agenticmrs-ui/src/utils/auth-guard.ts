@@ -5,7 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { requestSignIn } from './reauth';
+import { SESSION_REVOKED_CODE, requestSignIn } from './reauth';
 
 // BUG-0103: when the sign-in ends, the O3 framework's openmrsFetch answers a 401 by navigating to the login page
 // (redirectAuthFailure) and returning a promise that never settles. In the phone app that threw away the open form (its
@@ -75,6 +75,26 @@ export function guardsRequest(url: string, pathname: string = window.location.pa
   return API_PATH.test(path) && !SESSION_PATH.test(`${path}${u.search}`);
 }
 
+/**
+ * Is this 401 the module's "session revoked" answer (`{error: {code: "agenticmrs.session.revoked"}}`)? Reads a clone
+ * of the body, so the caller's response is untouched; anything unreadable = a plain 401.
+ */
+export async function isRevokedResponse(res: Response): Promise<boolean> {
+  try {
+    if (typeof res?.clone !== 'function') {
+      return false;
+    }
+    const text = await res.clone().text();
+    if (!text || text.length > 4096 || !text.trimStart().startsWith('{')) {
+      return false;
+    }
+    const body = JSON.parse(text) as { error?: { code?: unknown } } | null;
+    return body?.error?.code === SESSION_REVOKED_CODE;
+  } catch {
+    return false;
+  }
+}
+
 const GUARD = Symbol.for('agenticmrs.authGuard');
 type Guarded = typeof fetch & { [GUARD]?: true };
 
@@ -92,12 +112,13 @@ export function installAuthGuard(win: Window & typeof globalThis = window): bool
   }
   const original = current;
   const guarded = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
-    return original.call(win, input, init).then((res: Response) => {
+    return original.call(win, input, init).then(async (res: Response) => {
       if (res && res.status === 401) {
         const url = urlOf(input);
         if (guardsRequest(url)) {
-          // the screen stays; the user signs in over it (one sheet, however many reads failed)
-          requestSignIn('session');
+          // the screen stays; the user signs in over it (one sheet, however many reads failed). A revoked session
+          // (episodes 1.8.2) is the same sheet with its own words.
+          requestSignIn((await isRevokedResponse(res)) ? 'revoked' : 'session');
           throw new SessionEndedError(url);
         }
       }

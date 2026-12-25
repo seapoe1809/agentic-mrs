@@ -17,15 +17,34 @@ import org.openmrs.module.agenticmrsepisodes.api.db.PendingOrderDao.Party;
 /** TASK-0070: fixed HQL fragments (bound values only) for the inbox lists and the cosigner search. */
 public class PendingOrderDaoHqlTest {
 
+	/** BUG-0402: not a voided patient, unless the patient was voided by a merge (core leaves our rows on the loser). */
+	static final String LISTED = " and (pt.voided = false or exists (select ml.personMergeLogId from PersonMergeLog ml"
+	        + " where ml.loser.personId = pt.patientId))";
+
+	@Test
+	public void everyListAndCount_leavesOutVoidedPatients_butNotMergedOnes() {
+		for (Party party : Party.values()) {
+			for (boolean count : new boolean[] { true, false }) {
+				for (boolean statuses : new boolean[] { true, false }) {
+					String hql = PendingOrderDao.listHql(count, party, statuses);
+					assertTrue(hql, hql.contains(" where p.voided = false" + LISTED + " and "));
+				}
+			}
+		}
+	}
+
+	/** Whole expected query; #LISTED stands for the fixed patient filter above. */
+	private static String expected(String hql) {
+		return hql.replace("#LISTED", LISTED);
+	}
+
 	@Test
 	public void lists() {
-		assertEquals("select p from PendingOrder p where p.voided = false and p.cosigner in (:who) and p.status in (:st)"
-		        + " order by p.dateSubmitted asc, p.id asc",
+		assertEquals(expected("select p from PendingOrder p join fetch p.patient pt where p.voided = false#LISTED and p.cosigner in (:who) and p.status in (:st) order by p.dateSubmitted asc, p.id asc"),
 		    PendingOrderDao.listHql(false, Party.COSIGNER, true));
-		assertEquals("select p from PendingOrder p where p.voided = false and p.submittedBy = :who"
-		        + " order by p.dateSubmitted desc, p.id desc",
+		assertEquals(expected("select p from PendingOrder p join fetch p.patient pt where p.voided = false#LISTED and p.submittedBy = :who order by p.dateSubmitted desc, p.id desc"),
 		    PendingOrderDao.listHql(false, Party.SUBMITTER, false));
-		assertEquals("select count(p) from PendingOrder p where p.voided = false and p.patient = :who and p.status in (:st)",
+		assertEquals(expected("select count(p) from PendingOrder p join p.patient pt where p.voided = false#LISTED and p.patient = :who and p.status in (:st)"),
 		    PendingOrderDao.listHql(true, Party.PATIENT, true));
 	}
 

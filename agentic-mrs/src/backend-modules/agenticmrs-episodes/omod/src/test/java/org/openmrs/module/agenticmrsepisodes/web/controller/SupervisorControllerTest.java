@@ -66,6 +66,8 @@ public class SupervisorControllerTest {
 
 	private RuntimeException failNext;
 
+	private SupervisorService.SupervisedPage signedPage;
+
 	{
 		role.setUuid(SupervisorService.DEFAULT_ENCOUNTER_ROLE_UUID);
 		role.setName(SupervisorService.ROLE_NAME);
@@ -100,6 +102,9 @@ public class SupervisorControllerTest {
 		    }
 		    if ("getSupervisorEncounterRole".equals(m)) {
 			    return role;
+		    }
+		    if ("getSignedUnderMySupervision".equals(m)) {
+			    return signedPage;
 		    }
 		    if ("getMySupervisor".equals(m)) {
 			    return mine;
@@ -351,5 +356,106 @@ public class SupervisorControllerTest {
 		}
 		assertEquals(1, saved.size());
 		assertTrue(saved.get(0) == withSupervisor);
+	}
+
+	// ── TASK-0083: GET /supervisor/signed ─────────────────────────────────────────────────────────────────────
+
+	private SupervisorService.SupervisedPage page() {
+		org.openmrs.Patient patient = new org.openmrs.Patient(7);
+		patient.setUuid("pat-7");
+		patient.addName(new PersonName("Zara", null, "Synthetic"));
+		org.openmrs.PatientIdentifier id = new org.openmrs.PatientIdentifier();
+		id.setIdentifier("100-7");
+		id.setPreferred(true);
+		patient.addIdentifier(id);
+		Encounter e = new Encounter();
+		e.setUuid("enc-1");
+		e.setPatient(patient);
+		e.setEncounterDatetime(new java.util.Date(1_800_000_000_000L));
+		org.openmrs.EncounterType t = new org.openmrs.EncounterType("Visit Note", "x");
+		t.setUuid("d7151f82-c1f3-4152-a605-2f9ea7414a79");
+		e.setEncounterType(t);
+		org.openmrs.Visit v = new org.openmrs.Visit();
+		v.setUuid("visit-1");
+		e.setVisit(v);
+		org.openmrs.DrugOrder o = new org.openmrs.DrugOrder();
+		o.setUuid("ord-1");
+		org.openmrs.Drug drug = new org.openmrs.Drug();
+		drug.setName("Amoxicillin 500 mg");
+		o.setDrug(drug);
+		o.setAction(Order.Action.NEW);
+		e.addOrder(o);
+		org.openmrs.DrugOrder voided = new org.openmrs.DrugOrder();
+		voided.setUuid("ord-voided");
+		voided.setVoided(true);
+		e.addOrder(voided);
+		org.openmrs.Obs text = new org.openmrs.Obs();
+		text.setValueText("synthetic note text");
+		e.addObs(text);
+		Provider mid = provider("prov-mid", "Mia", "Okoro", "MID-1");
+		EncounterRole clinician = new EncounterRole();
+		clinician.setUuid("clin");
+		clinician.setName("Clinician");
+		EncounterProvider ep = new EncounterProvider();
+		ep.setProvider(mid);
+		ep.setEncounterRole(clinician);
+		return new SupervisorService.SupervisedPage(
+		        Collections.singletonList(new SupervisorService.SupervisedEncounter(e, Collections.singletonList(ep), true)),
+		        1L, new java.util.Date(1_799_000_000_000L), 0, 25, true);
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	public void task0083_signed_shape_noStore_noNoteText() {
+		signedPage = page();
+		org.springframework.mock.web.MockHttpServletResponse res = new org.springframework.mock.web.MockHttpServletResponse();
+		SimpleObject r = controller.signed(null, null, null, new org.springframework.mock.web.MockHttpServletRequest(),
+		    res);
+		assertEquals("no-store", res.getHeader("Cache-Control"));
+		assertEquals("getSignedUnderMySupervision[null, 0, 0]", calls.get(0));
+		assertEquals(Arrays.asList("results", "totalCount", "startIndex", "limit", "since", "configured"),
+		    new ArrayList<String>(r.keySet()));
+		assertEquals(Long.valueOf(1L), r.get("totalCount"));
+		assertEquals("2027-01-03T18:13:20Z", r.get("since"));
+		Map<String, Object> row = ((List<Map<String, Object>>) r.get("results")).get(0);
+		assertEquals(Arrays.asList("uuid", "encounterDatetime", "encounterType", "kind", "patient", "visit", "location",
+		    "signedBy", "orders", "obsCount"), new ArrayList<String>(row.keySet()));
+		assertEquals("enc-1", row.get("uuid"));
+		assertEquals("orderAndNote", row.get("kind"));
+		Map<String, Object> patient = (Map<String, Object>) row.get("patient");
+		assertEquals("pat-7", patient.get("uuid"));
+		assertEquals("100-7", patient.get("identifier"));
+		assertEquals("visit-1", ((Map<String, Object>) row.get("visit")).get("uuid"));
+		List<Map<String, Object>> orders = (List<Map<String, Object>>) row.get("orders");
+		assertEquals("voided order left out", 1, orders.size());
+		assertEquals("Amoxicillin 500 mg", orders.get(0).get("display"));
+		assertEquals("NEW", orders.get(0).get("action"));
+		Map<String, Object> by = ((List<Map<String, Object>>) row.get("signedBy")).get(0);
+		assertEquals("prov-mid", by.get("uuid"));
+		assertEquals("Mia Okoro", by.get("display"));
+		assertEquals("clin", ((Map<String, Object>) by.get("encounterRole")).get("uuid"));
+		assertEquals(Integer.valueOf(1), row.get("obsCount"));
+		assertFalse("no obs value / note text in the list", r.toString().contains("synthetic note text"));
+	}
+
+	@Test
+	public void task0083_signed_params_since_400s_and403() {
+		signedPage = page();
+		controller.signed("2026-12-20T00:00:00Z", 25, 10, new org.springframework.mock.web.MockHttpServletRequest(),
+		    new org.springframework.mock.web.MockHttpServletResponse());
+		assertTrue(calls.get(calls.size() - 1).startsWith("getSignedUnderMySupervision["));
+		assertTrue(calls.get(calls.size() - 1).endsWith(", 25, 10]"));
+		expect400(() -> controller.signed("yesterday", null, null, null, null));
+		org.springframework.mock.web.MockHttpServletRequest other = new org.springframework.mock.web.MockHttpServletRequest();
+		other.addParameter("supervisor", "prov-doc");
+		expect400(() -> controller.signed(null, null, null, other, null)); // only my own supervision
+		failNext = new APIAuthenticationException("Privilege required: Get Encounters");
+		try {
+			controller.signed(null, null, null, null, new org.springframework.mock.web.MockHttpServletResponse());
+			fail("expected 403");
+		}
+		catch (APIAuthenticationException expected) {
+			// 403 / 401 by the REST handler
+		}
 	}
 }

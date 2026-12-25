@@ -17,7 +17,7 @@ import BottomActionBar from '../components/bottom-action-bar.component';
 import { EmptyLine, SectionError } from '../components/section.component';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
 import { Button, Card, kitStyles } from '../kit/primitives.component';
-import { List, Section, SkeletonList, TextAreaField } from '../kit/collections.component';
+import { List, ListRow, Section, SkeletonList, TextAreaField } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
 import AppShell from '../shell/app-shell.component';
 import PatientHeader from './patient-header.component';
@@ -25,6 +25,9 @@ import { useOnline } from '../hooks/useOnline';
 import { goUpTo } from '../hooks/useLeaveGuard';
 import { formatClinicalDateTime } from '../utils/format';
 import { httpStatus, isSupervisorRefusal } from '../utils/errors';
+import { DoseCheckNotice } from '../components/dose-check.component';
+import { strengthTypedAsCount } from '../resources/order-defaults';
+import { type CodedOption, type DrugItem, useDrugFacts, useOrderEntryConfig } from '../resources/orders.resource';
 import { type SupervisorFeature, useSupervisorFeature } from '../components/supervisor.component';
 import { SupervisorGate, useSupervisorBlockedText } from '../components/supervisor-picker.component';
 import { rememberPatient } from '../resources/patients.resource';
@@ -33,21 +36,26 @@ import { type AllergyItem, useAllergies } from '../resources/patient-summary.res
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { type AllergyClass, allergyHits, normaliseAllergyClasses } from '../utils/allergy-match';
 import { type CosignFeature, PendingOrderLines, canDecide, isMySubmission, useCosignFeature, useStatusWord } from '../components/cosign.component';
-import { ListBody, PendingRow, cosignPath, editAndCosignPath, editAndResendPath } from './cosign-lists.component';
+import { ListBody, PendingRow, cosignPath, editAndCosignPath, editAndResendPath, useStopLineName } from './cosign-lists.component';
 import {
   PENDING_LIST_LIMIT,
   PENDING_LIST_MAX,
   type PendingList,
   type PendingOrderItem,
   REASON_MAX,
+  STOP_ACTION,
   cosignPendingOrder,
+  isStopNotActive,
+  isStopRequest,
   inboxUrl,
+  pendingDoses,
   pendingErrorText,
   returnPendingOrder,
   usePendingList,
   usePendingOrder,
   withdrawPendingOrder,
 } from '../resources/pending-order.resource';
+import { type OrderingFeature, orderingBlockedText, orderingNoticeTail, orderingNoticeText, orderingRefusal, orderingRefusalText, useOrderingStatus } from '../resources/ordering-status.resource';
 
 // TASK-0070: Awaiting cosign (the cosigner's inbox, /cosign), one pending order (/cosign/:pendingUuid: Cosign, Edit and
 // cosign, Return; the submitter's Withdraw and Edit and resend), the Tasks sections (Awaiting your cosign, Sent for
@@ -149,10 +157,19 @@ function CosignNotAvailable({ title }: { title?: string }) {
 
 // ---------------- one pending order (/cosign/:pendingUuid) ----------------
 
-type ActionError = { kind: 'refused' | 'forbidden' | 'gone' | 'failed'; detail?: string };
+type ActionError = { kind: 'refused' | 'forbidden' | 'gone' | 'failed' | 'stopNotActive' | 'ordering'; detail?: string };
 
-function errorOf(e: unknown): ActionError {
+function errorOf(e: unknown, t: (k: string, d: string, o?: Record<string, unknown>) => string): ActionError {
+  // TASK-0085: an administrator turned ordering off (this cosigner, or a mid-level's supervising doctor): plain words
+  const ord = orderingRefusal(e);
+  if (ord) {
+    return { kind: 'ordering', detail: orderingRefusalText(ord, 'cosign', t) };
+  }
   const s = httpStatus(e);
+  // TASK-0079 (1.9.0): the order to stop ended meanwhile; the request stays PENDING (the cosigner returns it)
+  if (isStopNotActive(e)) {
+    return { kind: 'stopNotActive', detail: pendingErrorText(e) };
+  }
   if (s === 400) {
     return { kind: 'refused', detail: pendingErrorText(e) };
   }
@@ -177,8 +194,8 @@ export interface PendingOrderViewProps {
   allergies?: TrackedResult<Array<AllergyItem>>;
   allergyClasses?: Array<AllergyClass>;
   now?: Date;
-  /** The Cosign tap (as sent). Resolves with alreadyCosigned. */
-  onCosign: (row: PendingOrderItem) => Promise<{ alreadyCosigned: boolean; count: number }>;
+  /** The Cosign tap (as sent). Resolves with alreadyCosigned (and, 1.9.1, non-blocking warnings: shown as a toast). */
+  onCosign: (row: PendingOrderItem) => Promise<{ alreadyCosigned: boolean; count: number; warnings?: Array<{ code?: string; message?: string }> }>;
   onReturn: (row: PendingOrderItem, reason: string) => Promise<void>;
   onWithdraw: (row: PendingOrderItem, reason: string) => Promise<void>;
   onEditAndCosign: (row: PendingOrderItem) => void;
@@ -190,6 +207,17 @@ export interface PendingOrderViewProps {
    * Edit and cosign stay off while it blocks, with the picker one tap away. Return is not affected.
    */
   supervisor?: SupervisorFeature;
+  /**
+   * TASK-0085 (episodes >= 1.9.1): the signed-in cosigner's own ordering status. Blocked by an administrator = Cosign and
+   * Edit and cosign off with the reason (not for a stop-only request); Return always works. Absent = as before.
+   */
+  ordering?: OrderingFeature;
+  /**
+   * BUG-0397: strength and form of the request's medicines + the server's dose units, for the dose notice. Absent (still
+   * loading, or the read failed) = no notice. Never gates an action.
+   */
+  drugFacts?: Record<string, DrugItem>;
+  doseUnits?: Array<CodedOption>;
 }
 
 export function PendingOrderView({
@@ -210,6 +238,9 @@ export function PendingOrderView({
   onEditAndResend,
   onDone,
   supervisor,
+  ordering,
+  drugFacts,
+  doseUnits,
 }: PendingOrderViewProps) {
   const { t } = useTranslation();
   const statusWord = useStatusWord();
@@ -246,8 +277,18 @@ export function PendingOrderView({
   const mine = isMySubmission(feature, row);
   const status = statusWord(row.status);
   const allergyList = allergies?.data ?? [];
-  // safety first: a medicine on the list that matches a recorded allergy is said before the order lines
-  const hits = row.lines.filter((l) => l.kind === 'drug').map((l) => ({ line: l, hits: allergyHits([l.name], allergyList, allergyClasses) })).filter((x) => x.hits.length);
+  // TASK-0079: a stop request (any DISCONTINUE line) is cosigned as sent or returned, never edited (the server refuses it)
+  const stopRequest = isStopRequest(row);
+  const stopLines = row.lines.filter((l) => l.action === STOP_ACTION);
+  const orderLines = row.lines.filter((l) => l.action !== STOP_ACTION);
+  // safety first: a medicine on the list that matches a recorded allergy is said before the order lines (not a medicine
+  // being stopped: stopping it is no allergy risk)
+  const hits = orderLines.filter((l) => l.kind === 'drug').map((l) => ({ line: l, hits: allergyHits([l.name], allergyList, allergyClasses) })).filter((x) => x.hits.length);
+  // BUG-0397 (draft rule, not clinically approved): display only here; the corrections are in Edit and cosign
+  const doseChecks = pendingDoses(row).flatMap((d) => {
+    const check = strengthTypedAsCount(drugFacts?.[d.drugUuid], d.dose, d.unitUuid, doseUnits);
+    return check ? [{ ...d, check }] : [];
+  });
   const sent = formatClinicalDateTime(row.submitted, t, now);
   const decided = formatClinicalDateTime(row.decided, t, now);
   // BUG-0280 (right patient): the cosigner decides only once the banner shows who this is (name + ID from the Patient read)
@@ -262,7 +303,11 @@ export function PendingOrderView({
         : t('cosignPatientLoadingNote', "Loading the patient's name and ID…");
   // TASK-0071: checked before the tap (the server would answer "Choose your supervising doctor first…")
   const supervisorNote = decide && row.status === 'PENDING' && supervisor ? supervisorText(supervisor) : undefined;
-  const noteLevel = !online || patientFailed || supervisorNote ? 'warning' : 'info';
+  // TASK-0085: blocked by an administrator: no new orders under this name (a stop-only request is still allowed)
+  const orderingBlock = decide && row.status === 'PENDING' && orderLines.length ? orderingBlockedText(ordering?.status, 'cosign', t) : undefined;
+  const orderingNote = orderingBlock ? `${orderingBlock.title}. ${orderingBlock.lines[0]}` : undefined;
+  const orderingNotices = decide && row.status === 'PENDING' ? (ordering?.status?.notices ?? []) : [];
+  const noteLevel = !online || patientFailed || supervisorNote || orderingNote ? 'warning' : 'info';
   const blocked = Boolean(busy) || !online || !identityShown;
 
   const run = async (kind: 'cosign' | 'return' | 'withdraw', fn: () => Promise<void>) => {
@@ -276,7 +321,10 @@ export function PendingOrderView({
       await fn();
       finished.current = true;
     } catch (e) {
-      setError(errorOf(e));
+      setError(errorOf(e, t));
+      if (orderingRefusal(e)) {
+        ordering?.retry(); // TASK-0085: the banner shows from now on
+      }
       if (isSupervisorRefusal(e)) {
         supervisor?.retry(); // TASK-0071: the saved doctor may no longer be eligible
       }
@@ -291,9 +339,13 @@ export function PendingOrderView({
       showToast(
         res.alreadyCosigned
           ? t('cosignAlready', 'Already cosigned. Nothing new was placed.')
-          : t('cosignDoneN', '{{count}} orders cosigned. They are active now, under your name.', { defaultValue_one: '{{count}} order cosigned. It is active now, under your name.', count: res.count }),
+          : stopRequest && !orderLines.length
+            ? t('cosignStopDoneN', 'Cosigned. The orders are stopped now, under your name.', { defaultValue_one: 'Cosigned. The order is stopped now, under your name.', count: stopLines.length })
+            : t('cosignDoneN', '{{count}} orders cosigned. They are active now, under your name.', { defaultValue_one: '{{count}} order cosigned. It is active now, under your name.', count: res.count }),
         res.alreadyCosigned ? 'info' : 'success',
       );
+      // TASK-0085: e.g. the sender can't order now; the cosign was saved (you are the orderer): a note, not an error
+      (res.warnings ?? []).forEach((w) => (w.message ? showToast(w.message, 'warning', 8000) : undefined));
       onDone();
     });
   const submitSheet = () => {
@@ -320,7 +372,11 @@ export function PendingOrderView({
       level="critical"
       role="alert"
       title={
-        error.kind === 'refused'
+        error.kind === 'ordering' && error.detail
+          ? error.detail
+          : error.kind === 'stopNotActive'
+          ? t('cosignStopNotActive', 'Not done. The order is no longer active, so there is nothing to stop. Return the request to close it.')
+          : error.kind === 'refused'
           ? error.detail
             ? t('cosignRefusedDetail', 'Not done. The server said: {{detail}}', { detail: error.detail, interpolation: { escapeValue: false } })
             : t('cosignRefused', 'Not done. The server refused it. Reload the order and check it.')
@@ -335,11 +391,13 @@ export function PendingOrderView({
 
   const actionBar =
     row.status === 'PENDING' && decide ? (
-      <BottomActionBar note={offline ?? supervisorNote} noteLevel={noteLevel}>
-        <Button variant="secondary" onClick={() => onEditAndCosign(row)} disabled={blocked || Boolean(supervisorNote)}>
-          {t('cosignEdit', 'Edit and cosign')}
-        </Button>
-        <Button variant="primary" onClick={() => void cosign()} disabled={blocked || !row.lines.length || Boolean(supervisorNote)}>
+      <BottomActionBar note={offline ?? supervisorNote ?? orderingNote} noteLevel={noteLevel}>
+        {stopRequest ? null : (
+          <Button variant="secondary" onClick={() => onEditAndCosign(row)} disabled={blocked || Boolean(supervisorNote) || Boolean(orderingNote)}>
+            {t('cosignEdit', 'Edit and cosign')}
+          </Button>
+        )}
+        <Button variant="primary" onClick={() => void cosign()} disabled={blocked || !row.lines.length || Boolean(supervisorNote) || Boolean(orderingNote)}>
           {busy === 'cosign' ? t('cosigning', 'Cosigning…') : t('cosignAction', 'Cosign')}
         </Button>
       </BottomActionBar>
@@ -357,7 +415,7 @@ export function PendingOrderView({
           {t('cosignWithdraw', 'Withdraw')}
         </Button>
       </BottomActionBar>
-    ) : row.status === 'RETURNED' && mine && feature.canSubmit ? (
+    ) : row.status === 'RETURNED' && mine && feature.canSubmit && !stopRequest ? (
       <BottomActionBar>
         <Button variant="primary" onClick={() => onEditAndResend(row)}>
           {t('cosignEditResend', 'Edit and resend')}
@@ -382,6 +440,20 @@ export function PendingOrderView({
           ) : null}
         </PatientHeader>
       ) : null}
+      {orderingBlock ? (
+        <Alert level="critical" role="status" word={t('orderingOff', 'Ordering off')} title={orderingBlock.title} data-testid="ordering-blocked">
+          {orderingBlock.lines.map((l, i) => (
+            <p key={i} style={{ margin: i ? '4px 0 0' : 0 }}>
+              {l}
+            </p>
+          ))}
+        </Alert>
+      ) : null}
+      {orderingNotices.length ? (
+        <Alert level="info" role="status" title={orderingNotices.map((x) => orderingNoticeText(x, t)).join(' ')} data-testid="ordering-notices">
+          {orderingNoticeTail(t)}
+        </Alert>
+      ) : null}
       {hits.map(({ line, hits: h }) => (
         <Alert
           key={line.name}
@@ -396,6 +468,9 @@ export function PendingOrderView({
         >
           {t('cosignAllergyCheck', 'Check the reason the sender gave (in the order instructions) before you cosign, or edit or return it.')}
         </Alert>
+      ))}
+      {doseChecks.map((d, i) => (
+        <DoseCheckNotice key={i} check={d.check} dose={d.dose} unitUuid={d.unitUuid} hasQuantity={false} drugName={d.name} />
       ))}
       <Card className={kitStyles.stack}>
         <span>
@@ -429,7 +504,13 @@ export function PendingOrderView({
           title={t('cosignReturnedBy', 'Returned by {{name}}', named(row.decidedByName ?? row.cosignerName)) + (decided ? ` · ${decided}` : '')}
         >
           {row.returnReason ? t('cosignReasonLine', 'Reason: {{reason}}', { reason: row.returnReason, interpolation: { escapeValue: false } }) : null}
-          {mine ? <p style={{ margin: '6px 0 0' }}>{t('cosignReturnedNext', 'Nothing was ordered. Tap Edit and resend to change it and send it again.')}</p> : null}
+          {mine ? (
+            <p style={{ margin: '6px 0 0' }}>
+              {stopRequest
+                ? t('cosignStopReturnedNext', 'Nothing was stopped. To ask again, tap Request stop on the order.')
+                : t('cosignReturnedNext', 'Nothing was ordered. Tap Edit and resend to change it and send it again.')}
+            </p>
+          ) : null}
         </Alert>
       ) : row.status === 'COSIGNED' ? (
         <Alert
@@ -441,12 +522,19 @@ export function PendingOrderView({
         </Alert>
       ) : row.status === 'WITHDRAWN' ? (
         <Alert level="neutral" role="status" title={t('cosignWithdrawnBy', 'Withdrawn by the sender') + (decided ? ` · ${decided}` : '')} />
+      ) : stopRequest ? (
+        <p className={kitStyles.small} style={{ margin: 0 }}>
+          {decide
+            ? t('cosignStopPending', 'Stop request. The order stays active until you cosign. Cosign stops it now, under your name.')
+            : t('cosignStopPendingOther', 'Stop request. The order stays active until a doctor cosigns.')}
+        </p>
       ) : (
         <p className={kitStyles.small} style={{ margin: 0 }}>
           {t('cosignNotActive', 'Not active yet. Nothing goes to the lab or pharmacy until it is cosigned.')}
         </p>
       )}
-      <PendingOrderLines lines={row.lines} />
+      {stopLines.length ? <StopRequestLines lines={stopLines} /> : null}
+      {orderLines.length || !stopLines.length ? <PendingOrderLines lines={orderLines} /> : null}
       {supervisor && decide && row.status === 'PENDING' ? <SupervisorGate feature={supervisor} online={online} /> : null}
       {decide && row.status === 'PENDING' ? (
         <span>
@@ -482,7 +570,15 @@ export function PendingOrderView({
       <Sheet
         open={sheet !== null}
         onClose={() => (busy ? undefined : setSheet(null))}
-        title={sheet === 'return' ? t('cosignReturnTitle', 'Return this order?') : t('cosignWithdrawTitle', 'Withdraw this order?')}
+        title={
+          sheet === 'return'
+            ? stopRequest
+              ? t('cosignReturnStopTitle', 'Return this stop request?')
+              : t('cosignReturnTitle', 'Return this order?')
+            : stopRequest
+              ? t('cosignWithdrawStopTitle', 'Withdraw this stop request?')
+              : t('cosignWithdrawTitle', 'Withdraw this order?')
+        }
         kicker={row.patientName}
         footer={
           <>
@@ -496,9 +592,13 @@ export function PendingOrderView({
         }
       >
         <p className={kitStyles.small} style={{ margin: 0 }}>
-          {sheet === 'return'
-            ? t('cosignReturnHint', 'Nothing is ordered. {{name}} sees your reason and can change the order and send it again.', named(row.submitterName || t('cosignSender', 'the sender')))
-            : t('cosignWithdrawHint', 'Nothing is ordered, and it leaves {{name}}’s list.', named(row.cosignerName ?? t('cosignTheCosigner', 'the cosigner')))}
+          {sheet === 'return' && stopRequest
+            ? t('cosignReturnStopHint', 'The order stays active. {{name}} sees your reason.', named(row.submitterName || t('cosignSender', 'the sender')))
+            : sheet !== 'return' && stopRequest
+              ? t('cosignWithdrawStopHint', 'The order stays active, and the request leaves {{name}}’s list.', named(row.cosignerName ?? t('cosignTheCosigner', 'the cosigner')))
+              : sheet === 'return'
+                ? t('cosignReturnHint', 'Nothing is ordered. {{name}} sees your reason and can change the order and send it again.', named(row.submitterName || t('cosignSender', 'the sender')))
+                : t('cosignWithdrawHint', 'Nothing is ordered, and it leaves {{name}}’s list.', named(row.cosignerName ?? t('cosignTheCosigner', 'the cosigner')))}
         </p>
         <TextAreaField
           label={sheet === 'return' ? t('cosignReturnReason', 'Reason (required)') : t('stopReason', 'Reason (optional)')}
@@ -516,6 +616,38 @@ export function PendingOrderView({
         {errorAlert}
       </Sheet>
     </AppShell>
+  );
+}
+
+/**
+ * TASK-0079: the stop lines of a request: "Stop {order}", the reason, and the order it stops as the server describes
+ * it ("Stops Paracetamol 500 mg tablet ORD-12 (1 Tablet · Oral …)"). Names from the server, never the client's text.
+ */
+function StopRequestLines({ lines }: { lines: Array<PendingOrderItem['lines'][number]> }) {
+  const { t } = useTranslation();
+  const stopName = useStopLineName();
+  return (
+    <List label={t('cosignStopTheOrders', 'Orders to stop')}>
+      {lines.map((l, i) => (
+        <ListRow
+          key={i}
+          title={stopName(l)}
+          subtitle={
+            <>
+              {l.reason ? <span style={{ display: 'block' }}>{t('cosignReasonLine', 'Reason: {{reason}}', { reason: l.reason, interpolation: { escapeValue: false } })}</span> : null}
+              {l.stops ? <span style={{ display: 'block' }}>{t('cosignStopsWhat', 'Stops {{what}}', { what: l.stops, interpolation: { escapeValue: false } })}</span> : null}
+              {!l.reason && !l.stops && l.detail ? <span style={{ display: 'block' }}>{l.detail}</span> : null}
+            </>
+          }
+          extra={
+            <>
+              <AlertBadge level="warning">{t('cosignStopBadge', 'Stop')}</AlertBadge>
+              <AlertBadge level="neutral">{l.kind === 'drug' ? t('medicine', 'Medicine') : t('cosignTest', 'Test')}</AlertBadge>
+            </>
+          }
+        />
+      ))}
+    </List>
   );
 }
 
@@ -548,8 +680,14 @@ export function PendingOrderScreen() {
   // TASK-0071: a mid-level cosigner's supervising doctor
   const supervisor = useSupervisorFeature();
   const on = feature.canCosign || feature.canSubmit;
+  // TASK-0085: the cosigner's own ordering status (episodes >= 1.9.1); not asked for a sender-only view
+  const ordering = useOrderingStatus(feature.canCosign);
   const item = usePendingOrder(feature.path, on ? pendingUuid : undefined);
   const patientUuid = item.data?.patientUuid ?? '';
+  // BUG-0397: at most one read per distinct medicine of this one request, and the dose units (both cached by SWR)
+  const doses = pendingDoses(item.data);
+  const drugFacts = useDrugFacts(doses.map((d) => d.drugUuid));
+  const doseUnits = useOrderEntryConfig(doses.length > 0).data?.doseUnits;
   const allergyClasses = useMemo(() => normaliseAllergyClasses(config.allergyClasses), [config.allergyClasses]);
   const revalidate = useRevalidate();
   const revalidatePatient = useRevalidatePatient();
@@ -574,11 +712,15 @@ export function PendingOrderScreen() {
     online,
     allergyClasses,
     supervisor,
+    ordering,
+    drugFacts,
+    doseUnits,
     onCosign: async (row) => {
       // ONE POST from the Cosign tap; repeating it is safe (the server answers alreadyCosigned)
       const res = await cosignPendingOrder(feature.path, row.uuid);
       await refresh(row.patientUuid);
-      return { alreadyCosigned: Boolean(res?.alreadyCosigned), count: res?.orders?.length || row.lines.length };
+      const warnings = (res as { warnings?: Array<{ code?: string; message?: string }> } | undefined)?.warnings;
+      return { alreadyCosigned: Boolean(res?.alreadyCosigned), count: res?.orders?.length || row.lines.length, warnings: Array.isArray(warnings) ? warnings : [] };
     },
     onReturn: async (row, reason) => {
       await returnPendingOrder(feature.path, row.uuid, reason);

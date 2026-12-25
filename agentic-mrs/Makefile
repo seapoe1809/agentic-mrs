@@ -1,5 +1,5 @@
 # Lean harness entry points. All gates run locally and in CI.
-.PHONY: gates gates-prod register phi license up down artifacts package repin-images status logs db-shell seed seed-patients seed-long-history seed-workflow seed-scenarios seed-refresh seed-nostr seed-personas kb-check kb-sync kb-reload kb-watch kb-verify ui-build ui-test ui-reload ai-test ai-eval ai-eval-chart ai-eval-med-label ai-eval-chart-agent ai-reload ai-up ai-down ai-status h2-cert h2-up secrets
+.PHONY: gates gates-prod register phi license up down artifacts package repin-images status logs db-shell seed seed-patients seed-long-history seed-workflow seed-scenarios seed-refresh seed-nostr seed-personas kb-check kb-sync kb-reload kb-watch kb-verify ui-build ui-test ui-reload ai-test ai-eval ai-eval-chart ai-eval-med-label ai-eval-chart-agent ai-reload ai-up ai-down ai-status asr-setup ai-eval-transcribe h2-cert h2-up secrets rotate-dev-key accounts accounts-test
 
 gates:          ## run every gate (unimplemented gates report SKIP)
 	@harness/gates/run-all.sh
@@ -27,7 +27,20 @@ PORT ?= 80
 # 1.1.1 (TASK-0040): file name bump so `make artifacts` rebuilds stale 1.1.0 builds (no schema change)
 # 1.7.3 (TASK-0074 MAR + TASK-0075 label token + BUG-0330 order complete; guard transaction fix for SEC-1580 / SEC-1581)
 # 1.7.4 (SEC-1563): label token v2 bound to order + patient; needs the v2 ai-gateway (no schema change)
-EPISODES_OMOD = docker/modules/agenticmrsepisodes-1.7.4.omod
+# 1.7.5 (SEC-1531): flush-time guard on dose records (no schema or privilege change)
+# 1.7.6 (BUG-0352 / BUG-0356 etc.): revision-chain doses count for duplicate / interval / 24 h checks + due list (no schema or privilege change)
+# 1.7.7 (BUG-0360): unrecorded past slots of earlier orders of a revision chain stay on the due list and are recorded on the earlier order (no schema or privilege change)
+# 1.7.8 (BUG-0361 / BUG-0362): carried slots carry the earlier order's dose / units / route; no late entry for an earlier schedule after a change to as needed (no schema or privilege change)
+# 1.7.9 (BUG-0364): a slot whose window is still open at a renewal / dose change belongs to the active order (no schema or privilege change)
+# 1.7.10 (BUG-0365): the revision chain follows previousOrder only from a REVISE / RENEW order, not from NEW (no schema or privilege change)
+# 1.8.0 (TASK-0077): credentialing tables (Liquibase 20261224-24..32), REST /agenticmrs/credentialing, nightly expiry task; privileges View / Manage Credentials (roles v12)
+# 1.8.1 (TASK-0077): credentialing upload fix (privilege check before the multipart body; XSS wrapper safe; 400 not 500); a reference letter marks the reference received (no schema or privilege change)
+# 1.8.2 (TASK-0077 / SEC-REVIEW-2026-12-24): session revoke filter + revoke-sessions, credential history table (Liquibase 20261224-33..34), secret user properties stripped from /session and /user (me/messaging-key, me/userproperty), storage-dir guard, fhir2 refusal interceptor, BUG-0380 / BUG-0383
+# 1.8.4 (TASK-0077) = 1.8.3 (never deployed: module-owned daily credential expiry runner + REST expiry/run-now, Liquibase -35 retires the core scheduler row; table agenticmrs_user_secret -36..-38, the Nostr key moves out of user_property) + -39 gated off (GP agenticmrsepisodes.secrets.removeUserPropertyCopies, owner approval) + role-definition session revoke (SEC-1624) + GET accounts/{uuid}/open-work (SEC-1622) + signed extraction receipts (SEC-1784, no key set yet)
+# 1.9.2 (cycle 8) = 1.8.4 + 1.9.0 (TASK-0078: Request stop = DISCONTINUE line in the pending-order basket) + 1.9.1 (TASK-0085a: ordering blocked only by admin Deactivated / Not credentialed; attribute type Ordering Privileges via kb-sync) + TASK-0083 (GET supervisor/signed); no schema or privilege change
+# 1.9.4 (cycle 10) = 1.9.3 + TASK-0088 credentialer add staff on core 2.9 (writes in a daemon block) + forcePassword visible and cleared by the user's own change; no schema or privilege change
+# 1.9.5 (cycle 11) = 1.9.4 + BUG-0402: pending orders of a voided (not merged) patient are left out of lists, counts and open work (read filter only; no schema or privilege change)
+EPISODES_OMOD = docker/modules/agenticmrsepisodes-1.9.5.omod
 
 # make secrets (docker/secrets.sh): local dev secrets in docker/data/secrets/ (gitignored). The backend and the
 # ai-gateway container get the owner's group to read them (compose group_add); see docker/secrets.sh for why not 600.
@@ -35,10 +48,14 @@ export AGENTICMRS_SECRETS_GID ?= $(shell id -g)
 secrets:        ## create missing dev secrets (docker/data/secrets/med-label-hmac.key: 32 random bytes, label-check token key)
 	@docker/secrets.sh
 
+rotate-dev-key: ## DEV ONLY: new OpenMRS runtime encryption key + vector (SEC-1787; values never shown). ARGS="--check" | "--yes [--restart]"; runbook docs/ops/secrets-rotation.md
+	@docker/rotate-dev-key.sh $(ARGS)
+
 up: kb-sync artifacts secrets  ## start backend, frontend, gateway, MariaDB (first start 10-20 min) + ai-gateway host process
 	@test -f $(DISTRO_DIR)/docker-compose.yml || { echo "No upstream distro at $(DISTRO_DIR) (set DISTRO_DIR)"; exit 1; }
 	@$(if $(filter 1 true yes,$(AGENTICMRS_H2)),test -f $(H2_CERT) || docker/gateway/h2-cert.sh,true)
 	@$(COMPOSE) up -d
+	@test -x docker/data/asr-venv/bin/python || docker/ai-gateway/host.sh asr-setup || echo "speech recogniser not set up: voice / dictation off (make asr-setup)"
 	@docker/ai-gateway/host.sh start || echo "ai-gateway not started: the in-app assistant is unavailable (make ai-up)"
 	@echo "Starting. Open http://localhost:$(PORT)/openmrs/spa (admin / Admin123). Follow: make logs"
 	@$(if $(filter 1 true yes,$(AGENTICMRS_H2)),echo "HTTP/2: https://localhost:$(H2_PORT)/openmrs/spa (dev CA: docker/data/certs/h2/ca.pem)",true)
@@ -88,6 +105,12 @@ seed-personas:  ## dev-only synthetic persona test users on EXISTING O3 roles (T
 seed-nostr:     ## Nostr identity (npub provider attribute, dev-custody secret key) + synthetic email for every provider (TASK-0021); idempotent
 	@python3 -I docker/seed/seed_nostr.py
 
+# ── Accounts (production account tool, TASK-0076; runbook docs/ops/personas-and-accounts.md) ──
+accounts:       ## audited account tool: ARGS="add|move|retire|open-work|list|review ..." (service account creds: AMRS_ACCOUNTS_CREDENTIALS_FILE; --dry-run first)
+	@python3 -I src/ops/accounts/amrs_accounts.py $(ARGS)
+accounts-test:  ## unit tests for the account tool (mocked REST, offline)
+	@python3 -I -m unittest discover -s src/ops/accounts -p 'test_*.py'
+
 # ── Knowledgebase ────────────────────────────────────────────────────────
 kb-check:       ## validate knowledgebase JSON (+ validator unit tests, offline)
 	@python3 -I knowledgebase/sync/kb_sync.py --check
@@ -133,6 +156,10 @@ ai-down:        ## stop the ai-gateway host process
 	@docker/ai-gateway/host.sh stop
 ai-status:
 	@docker/ai-gateway/host.sh status
-ai-reload: secrets  ## restart ai-gateway after code/config/prompt changes
+asr-setup:      ## BUG-0395: local speech recogniser for voice / dictation (venv docker/data/asr-venv + faster-whisper + model weights, once; then offline)
+	@docker/ai-gateway/host.sh asr-setup
+ai-eval-transcribe:  ## BUG-0395: synthetic speech clips (espeak-ng) -> /v1/transcribe engine: WER + "no added words / numbers"; ENGINES=asr,local
+	@cd docker/ai-gateway && AI_TRANSCRIBE_EVAL=1 python3 -m tests.test_transcribe_eval --report $(or $(ENGINES),asr)
+ai-reload: secrets  ## restart ai-gateway (and the local speech recogniser) after code/config/prompt changes
 	@docker/ai-gateway/host.sh stop
 	@docker/ai-gateway/host.sh start

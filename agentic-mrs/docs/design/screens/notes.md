@@ -16,6 +16,7 @@ Clinician or nurse at the bedside.
 | | Source |
 |---|---|
 | List | `GET /encounter?patient&encounterType=<visitNote.encounterTypeUuid>&order=desc&limit=<visitNote.listLimit>`; note text = obs of `visitNote.noteConceptUuid` |
+| Who (BUG-0400) | By **encounter role**, never by array order (core returns providers sorted by `provider_id`). **Author** = the one provider in `visitNote.encounterRoleUuid` (Clinician). None, or several = no author is named; instead "Recorded by {who saved it}" (`auditInfo.creator`; the login name when the reader may not look up staff, as BUG-0065), else nothing. **Supervising doctor** = the provider in `visitNote.supervisorRoleUuid` (ADR 0016) |
 | Save | `POST /encounter` `{patient, encounterType, visit (active), location (session), encounterProviders:[{provider (session currentProvider), encounterRole (visitNote.encounterRoleUuid)}], obs:[{concept: noteConceptUuid, value}]}` (+ `form` if `visitNote.formUuid` is set) |
 
 Config defaults are copied from the notes app schema:
@@ -28,7 +29,7 @@ The O3 default Visit Note form uuid is absent on this server, so `form` is optio
 ## Layout
 - **List:**
   - Patient header with allergy badge.
-  - "Recent notes" section; each note card shows date · author · visit type, then the text at 15 px with line breaks kept.
+  - "Recent notes" section; each note card shows date · author (or "Recorded by …") · visit type; under it, only when recorded, "Supervising doctor: {name}" (the summary's note reader too; never in the author's place); then the text at 15 px with line breaks kept.
   - FAB "Write note".
 - **Compose:**
   - Patient header with allergy badge.
@@ -105,11 +106,18 @@ Persona: physician or nurse writing at the bedside. The AI drafts; the clinician
   - Info alert "AI draft (MedGemma): check every line before saving", plus how many sentences the gateway's grounding
     check left out.
 - **Dictate** (every section, the quick note, and the few-words box):
+  - Label row: label left, button right; status and hints take their own full-width line under them (BUG-0399), so the label is never squeezed.
   - Mic → "Stop 0:12" (red, pulsing dot; stops by itself at `notesAi.maxDictationSeconds`) → "Transcribing…" → text inserted
     at the caret.
   - Failures: failed, microphone blocked, no words heard. Typing always works.
+  - Refused by the gateway (BUG-0395 follow-up, `refused: true`): nothing is inserted; the status under the button says
+    "The words weren't clear enough to use. Nothing was added. Try again, or type."
+  - Flagged (`check: true`): the words are inserted and the status says "Check numbers and drug names before you save."
+    (`low_confidence`: "Some words were unclear. Check numbers and drug names before you save."; `unverified`: "Speech-to-text
+    could not be checked. Read every word, number and drug name before you save."). The hint stays until the next dictation
+    in that box. Nothing is saved by itself: Save note is always the clinician's tap.
   - The button is hidden when the browser can't record (http on a LAN IP: the mic needs https or localhost).
-  - Speech-to-text runs on this computer (MedGemma 2), never in a cloud.
+  - Speech-to-text runs on this computer (a dedicated local recogniser, faster-whisper, since BUG-0395), never in a cloud.
 - **Suggested diagnoses**, after Plan. Card "Suggested diagnoses" with the "AI draft" badge and up to 3 checkbox rows (44 px):
   - Each row shows the name · "Saved as: <concept>", or "No matching diagnosis concept: saved as free text", or
     "Already on the problem list" (disabled).

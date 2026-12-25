@@ -56,7 +56,10 @@ import { useKeyedClientUuids, useLookBeforeResend, useSaveOutcomeCopy } from '..
 import { saveOnceAndRenew } from '../utils/client-uuid';
 import { ownedBy, verifyEncounter } from '../resources/verify.resource';
 import { useRevalidatePatient } from '../resources/revalidate';
-import { useStopOrder } from './use-stop-order';
+import { type RequestStopFeature, useRequestStopFeature, useStopOrder } from './use-stop-order';
+import { RequestStopSheet } from './request-stop-sheet.component';
+// TASK-0079: the feature shape lives with its hook; re-exported for the screens and tests that import OrdersView
+export type { RequestStopFeature } from './use-stop-order';
 import { type OrderCompleteFeature, OrderCompleteControl, useOrderCompleteFeature } from '../components/order-complete.component';
 import { completeEligible } from '../resources/order-complete.resource';
 import { formatClinicalDateTime, formatDisplayDate } from '../utils/format';
@@ -76,7 +79,7 @@ import { useShowButton } from '../shell/buttons';
 import { orderListKindAllowed, usePersonaPolicy } from '../shell/persona-policy';
 import { attachmentUploadAllowed } from '../shell/button-privileges';
 import type { SessionUserLike } from '../assistant/privileges';
-import { type OrderAckFeature, OrderAckControl, useOrderAckFeature } from '../components/order-ack.component';
+import { type OrderAckFeature, OrderAckControl, OrderAckLines, useOrderAckFeature } from '../components/order-ack.component';
 import { useCosignFeature } from '../components/cosign.component';
 import { PatientPendingOrders } from '../screens/cosign-lists.component';
 import { scopeForOrder } from '../resources/order-ack.resource';
@@ -233,6 +236,11 @@ export interface OrdersViewProps extends CommonProps {
   canComplete?: (o: OrderItem, kind: OrderKind) => boolean;
   /** BUG-0330: the episodes 1.7.1 Mark done endpoint (absent / off = no Mark done and no Done-by line). */
   complete?: OrderCompleteFeature;
+  /**
+   * TASK-0079: Request stop (a cosign persona: the nurse) on active rows this user may act on, and the quiet "Stop
+   * requested · waiting for {name}" line while one is pending. Ignored when `onStop` is set (nobody sees both).
+   */
+  requestStop?: RequestStopFeature;
 }
 
 /**
@@ -342,6 +350,7 @@ export function OrdersView({
   canActOn = () => true,
   canComplete,
   complete,
+  requestStop: requestStopProp,
   ...c
 }: OrdersViewProps) {
   const { t } = useTranslation();
@@ -361,6 +370,11 @@ export function OrdersView({
   // BUG-0001: orders stopped here stay visible (as "Stopped", no Stop button) until the list reloads without them,
   // so a second tap can never send a second DISCONTINUE.
   const [stoppedIds, setStoppedIds] = useState<Array<string>>([]);
+  // TASK-0079: Request stop (never next to a direct Stop); requests sent from here show as waiting at once (no second
+  // request while the server list reloads)
+  const requestStop = onStop ? undefined : requestStopProp;
+  const [asking, setAsking] = useState<OrderItem | null>(null);
+  const [requested, setRequested] = useState<Record<string, string | undefined>>({});
   // TASK-0034: Episode filter (explicit link wins, else the order's date); "All" by default
   const [episodeKey, setEpisodeKey] = useState<EpisodeFilterKey>('all');
   const episodes = c.episodes ?? [];
@@ -485,6 +499,9 @@ export function OrdersView({
                 // BUG-0260: Stop sits on the row for every order this persona may act on (pharmacist: drug rows only,
                 // doctor: all), so the ⋮ sheet on a drug row holds only Change dose (2 taps to stop, not 3)
                 const stopHere = mayAct && Boolean(onStop) && !stoppedHere;
+                // TASK-0079: a stop already asked for (server list, or sent from here) = the quiet line, no second request
+                const stopAsked = requestStop && !stoppedHere ? (requestStop.pending[o.uuid] ?? (o.uuid in requested ? { cosignerName: requested[o.uuid] } : undefined)) : undefined;
+                const requestHere = Boolean(requestStop) && mayAct && !stoppedHere && !stopAsked;
                 const menu = mayAct && med && onChangeDose;
                 const actions = (
                   <>
@@ -508,6 +525,17 @@ export function OrdersView({
                         {t('stop', 'Stop')}
                       </Button>
                     ) : null}
+                    {requestHere ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setAsking(o)}
+                        aria-haspopup="dialog"
+                        aria-label={t('requestStopNamed', 'Request stop for {{name}}', named)}
+                      >
+                        {t('requestStop', 'Request stop')}
+                      </Button>
+                    ) : null}
                     {menu ? (
                       <Button
                         variant="ghost"
@@ -527,6 +555,11 @@ export function OrdersView({
                   ack && ackScope ? (
                     <OrderAckControl feature={ack} orderUuid={o.uuid} name={titleOf(o)} scope={ackScope} online={online} mode="lines" />
                   ) : null;
+                // TASK-0080: every other active row (doctor, mid-level, a row outside the user's scope, a row stopped
+                // here) shows the same lines read only, under "Ordered by …": no button, no Undo, never both on one row.
+                // In the subtitle, not the actions area, so a row nobody acknowledged keeps its height (renders nothing)
+                const ackLines =
+                  ack && !ackScope && (ack.read ?? ack.on) ? <OrderAckLines feature={ack} orderUuid={o.uuid} /> : null;
                 // TASK-0073 + BUG-0330: Mark done (1 tap, Undo in the toast) + "Done by {name} · {time}" from the
                 // server's event once it is done (episodes 1.7.1; nothing at all while the endpoint is missing)
                 const completeOn = Boolean(complete?.on) && kind !== 'meds';
@@ -543,25 +576,36 @@ export function OrdersView({
                       online={online}
                     />
                   ) : null;
-                const hasActions = Boolean((mayAct && med && (onRenew || menu)) || stopHere || ackControl || completeControl);
+                const hasActions = Boolean((mayAct && med && (onRenew || menu)) || stopHere || requestHere || ackControl || completeControl);
+                const stopAskedLine = stopAsked ? (
+                  <span className={kitStyles.small} style={{ display: 'block', overflowWrap: 'anywhere' }} data-testid="stop-requested">
+                    {stopAsked.cosignerName
+                      ? t('stopRequestedWaitingFor', 'Stop requested · waiting for {{name}}', { name: stopAsked.cosignerName, interpolation: { escapeValue: false } })
+                      : t('stopRequestedWaiting', 'Stop requested · waiting for cosign')}
+                  </span>
+                ) : null;
                 return (
                   <ListRow
                     key={o.uuid}
                     title={titleOf(o)}
                     subtitle={
-                      <OrderText
-                        {...text}
-                        status={
-                          <>
-                            <AlertBadge level={s.level}>{s.word}</AlertBadge>
-                            {o.urgency && o.urgency !== 'ROUTINE' ? (
-                              <AlertBadge level="warning">
-                                {o.urgency === 'STAT' ? t('stat', 'STAT') : o.urgency}
-                              </AlertBadge>
-                            ) : null}
-                          </>
-                        }
-                      />
+                      <>
+                        <OrderText
+                          {...text}
+                          status={
+                            <>
+                              <AlertBadge level={s.level}>{s.word}</AlertBadge>
+                              {o.urgency && o.urgency !== 'ROUTINE' ? (
+                                <AlertBadge level="warning">
+                                  {o.urgency === 'STAT' ? t('stat', 'STAT') : o.urgency}
+                                </AlertBadge>
+                              ) : null}
+                            </>
+                          }
+                        />
+                        {ackLines}
+                        {stopAskedLine}
+                      </>
                     }
                     end={o.activated ? dayjs(o.activated).format('D MMM') : undefined}
                     endSub={
@@ -585,6 +629,11 @@ export function OrdersView({
                       s.word,
                       o.activated
                         ? t('startedOn', 'started {{date}}', { date: dayjs(o.activated).format('D MMM YYYY') })
+                        : '',
+                      stopAsked
+                        ? stopAsked.cosignerName
+                          ? t('stopRequestedWaitingFor', 'Stop requested · waiting for {{name}}', { name: stopAsked.cosignerName, interpolation: { escapeValue: false } })
+                          : t('stopRequestedWaiting', 'Stop requested · waiting for cosign')
                         : '',
                     ]
                       .filter(Boolean)
@@ -761,6 +810,27 @@ export function OrdersView({
           {t('ordersPhoneScopeShort', 'To change a dose, stop the order and place a new one.')}
         </p>
       ) : null}
+      {requestStop ? (
+        <RequestStopSheet
+          open={Boolean(asking)}
+          title={asking ? titleOf(asking) : undefined}
+          line={asking ? textOf(asking).line : undefined}
+          online={online}
+          blocked={requestStop.blocked}
+          path={requestStop.path}
+          visitUuid={requestStop.visitUuid}
+          onClose={() => setAsking(null)}
+          onStale={requestStop.onStale}
+          onSend={async (reason, cosigner) => {
+            const o = asking;
+            if (!o) {
+              return;
+            }
+            await requestStop.onSend(o, reason, cosigner);
+            setRequested((r) => ({ ...r, [o.uuid]: cosigner.name }));
+          }}
+        />
+      ) : null}
       <Sheet
         open={Boolean(stopping)}
         onClose={closeStop}
@@ -853,7 +923,7 @@ export function OrdersScreen({ patientUuid }: { patientUuid: string }) {
   );
   const canOrder = showButton('order.new');
   const policy = usePersonaPolicy();
-  const ack = useOrderAckFeature();
+  const ack = useOrderAckFeature({ read: true });
   const cosign = useCosignFeature();
   const canMarkDone = showButton('order.complete');
   const activeOrders = useActiveOrders(patientUuid, config.orders?.careSettingUuid, config.paging?.listMaxPages);
@@ -867,10 +937,13 @@ export function OrdersScreen({ patientUuid }: { patientUuid: string }) {
     ? (o: OrderItem, k: OrderKind) => completeEligible(k, o.fulfillerStatus, orderListKindAllowed(policy, k))
     : undefined;
   const complete = useOrderCompleteFeature(completeProbeOrder(activeOrders.data, kinds, canComplete));
+  // TASK-0079: Request stop (nurse; episodes module >= 1.9.0). visit: undefined = still loading, null = none
+  const requestStop = useRequestStopFeature(patientUuid, visit.data === undefined ? undefined : (visit.data?.uuid ?? null));
   return (
     <OrdersView
       complete={complete}
-      ack={ack.on ? ack : undefined}
+      requestStop={requestStop}
+      ack={ack.on || ack.read ? ack : undefined}
       pending={<PatientPendingOrders patientUuid={patientUuid} feature={cosign} />}
       meds={meds}
       past={past}

@@ -24,6 +24,8 @@ export interface MedicineRow extends OrderItem {
   drugUuid?: string;
   /** Replaced by a later order (changed dose / renewed): previousOrder of another row. */
   replaced?: boolean;
+  /** BUG-0353: ordered in the inpatient care setting. Listed only: this phone writes outpatient orders. */
+  inpatient?: boolean;
 }
 
 interface RestDrugOrder extends RawDosing {
@@ -57,13 +59,21 @@ export function splitMedicines(rows: Array<RestDrugOrder>, now = new Date()): Ar
         ...(replacedIds.has(o.uuid) ? { replaced: true } : {}),
       };
     })
-    .sort((a, b) =>
-      a.past !== b.past
-        ? Number(a.past) - Number(b.past)
-        : a.past
-          ? (b.ended ?? '').localeCompare(a.ended ?? '')
-          : (b.activated ?? '').localeCompare(a.activated ?? ''),
-    );
+    .sort(byActiveThenNewest);
+}
+
+/** Active first (newest start), then past (newest end). */
+function byActiveThenNewest(a: MedicineRow, b: MedicineRow): number {
+  return a.past !== b.past
+    ? Number(a.past) - Number(b.past)
+    : a.past
+      ? (b.ended ?? '').localeCompare(a.ended ?? '')
+      : (b.activated ?? '').localeCompare(a.activated ?? '');
+}
+
+/** BUG-0353: the phone's own (outpatient) orders and the inpatient ones in one list; the latter marked. */
+export function withInpatient(rows: Array<MedicineRow>, inpatient: Array<MedicineRow> | undefined): Array<MedicineRow> {
+  return inpatient?.length ? [...rows, ...inpatient.map((m) => ({ ...m, inpatient: true }))].sort(byActiveThenNewest) : rows;
 }
 
 export function useMedicineHistory(
@@ -87,7 +97,7 @@ export function collapseRepeats(rows: Array<MedicineRow>, line: (m: MedicineRow)
   const out: Array<MedicineRow & { times: number }> = [];
   const at = new Map<string, number>();
   for (const m of rows) {
-    const key = [m.drugUuid ?? m.name, line(m), m.dosing?.instructions ?? m.instructions ?? ''].join('|');
+    const key = [m.inpatient ? 'in' : 'out', m.drugUuid ?? m.name, line(m), m.dosing?.instructions ?? m.instructions ?? ''].join('|');
     const i = at.get(key);
     if (i === undefined) {
       at.set(key, out.length);

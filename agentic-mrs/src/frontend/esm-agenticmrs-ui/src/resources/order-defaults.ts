@@ -132,12 +132,71 @@ export interface DrugPrefill {
 }
 
 /**
+ * A single-amount strength ("500mg", "500 mg", "2.5 ml", "1 g") as its number and unit word, or undefined. Ratios
+ * ("250mg/5ml") and combinations ("500 mg + 125 mg") are not read. The one strength parser of the order forms. "1,000 mg"
+ * (1000, or 1.000 with a decimal comma?) keeps its unit word but has no number: never guessed.
+ */
+export function parseStrength(strength: string | undefined | null): { value?: number; unit: string } | undefined {
+  const m = (strength ?? '').trim().match(/^(\d+(?:[.,]\d+)?)\s*([a-zµ]+)$/i);
+  if (!m) {
+    return undefined;
+  }
+  const value = /^[1-9]\d*,\d{3}$/.test(m[1]) ? undefined : num(Number(m[1].replace(',', '.')));
+  return { ...(value !== undefined ? { value } : {}), unit: m[2] };
+}
+
+/**
+ * BUG-0388: the unit of a single-amount strength ("500mg", "500 mg", "1 g") as one of the server's units, or undefined.
+ * Ratios ("250mg/5ml") and combinations ("500 mg + 125 mg") are left to the clinician: a word match only, no arithmetic.
+ */
+export function strengthAsUnit(strength: string | undefined | null, list: Array<CodedOption>): CodedOption | undefined {
+  return matchOption(parseStrength(strength)?.unit, list);
+}
+
+export interface DoseCheck {
+  /** The typed dose number = the strength number (500). */
+  dose: number;
+  /** The product's dosage form as the server's unit ("Tablet"): the unit chosen now. */
+  form: CodedOption;
+  /** The strength for reading ("500 mg"). */
+  strength: string;
+  /** The strength's unit as one of the server's units ("Milligram"), when it lists it. */
+  strengthUnit?: CodedOption;
+}
+
+/**
+ * BUG-0397: the dose number is the product's strength number while the unit is the product's own form ("500 Tablet" of a
+ * 500 mg tablet). DRAFT clinical logic, awaiting owner sign-off (harness/board/DEFERRED.md, BUG-0397). A notice only: it
+ * never blocks and changes nothing. Undefined for any other unit or number, strength 1 ("1 mg" -> 1 Tablet is right), and
+ * a ratio, combination or unreadable strength. Not a dose-range check.
+ */
+export function strengthTypedAsCount(
+  drug: DrugItem | null | undefined,
+  dose: number | undefined,
+  unitUuid: string | undefined,
+  doseUnits: Array<CodedOption> | undefined,
+): DoseCheck | undefined {
+  const s = parseStrength(drug?.strength);
+  if (!drug || !s?.value || s.value === 1 || dose !== s.value || !unitUuid || !doseUnits) {
+    return undefined;
+  }
+  const form = formAsUnit(drug, doseUnits);
+  const strengthUnit = matchOption(s.unit, doseUnits);
+  if (!form || form.uuid !== unitUuid || strengthUnit?.uuid === form.uuid) {
+    return undefined;
+  }
+  return { dose, form, strength: `${s.value} ${s.unit}`, ...(strengthUnit ? { strengthUnit } : {}) };
+}
+
+/**
  * BUG-0078: what the picked medicine itself says. Dose unit and dispensing unit = its dosage form when the server lists
- * that form as a unit ("Tablet"); route = the knowledgebase's form -> route row ("Tablet" -> Oral). Nothing else.
+ * that form as a unit ("Tablet"); else (BUG-0388) the dose unit = the unit of its strength ("500mg" -> Milligram);
+ * route = the knowledgebase's form -> route row ("Tablet" -> Oral). Nothing else. Shared by the order form and the
+ * Settings › Order templates form.
  */
 export function drugPrefill(drug: DrugItem, cfg: OrderEntryConfig, defaults: OrderDefaults | undefined): DrugPrefill {
   const out: DrugPrefill = {};
-  const asDose = formAsUnit(drug, cfg.doseUnits);
+  const asDose = formAsUnit(drug, cfg.doseUnits) ?? strengthAsUnit(drug.strength, cfg.doseUnits);
   if (asDose) {
     out.doseUnits = asDose;
   }
@@ -251,6 +310,23 @@ export function workedOutQuantity(a: {
   }
   const q = a.dose * a.perDay * days;
   return Number.isFinite(q) && q > 0 ? Math.ceil(q - 1e-9) : undefined;
+}
+
+/**
+ * BUG-0397: the quantity to dispense after a tap on a dose correction. A quantity that was worked out from the old dose
+ * is worked out again, a quantity that cannot be told apart from one is cleared (undefined = the clinician types it), and
+ * any other typed quantity is kept.
+ */
+export function quantityAfterCorrection(
+  quantity: number | undefined,
+  was: Parameters<typeof workedOutQuantity>[0],
+  now: { dose: number; doseUnits: string },
+): number | undefined {
+  const old = workedOutQuantity(was);
+  if (was.doseUnits !== was.quantityUnits || (old !== undefined && quantity !== old)) {
+    return quantity;
+  }
+  return old === undefined ? undefined : workedOutQuantity({ ...was, ...now });
 }
 
 /** Times a day per order frequency (GET /orderfrequency, frequencyPerDay): the orderentryconfig list leaves it out. */

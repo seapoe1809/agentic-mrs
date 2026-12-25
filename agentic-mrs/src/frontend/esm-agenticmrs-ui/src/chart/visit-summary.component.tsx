@@ -22,6 +22,7 @@ import { Button, Card, kitStyles } from '../kit/primitives.component';
 import { SkeletonList } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
 import { useTrackedSWR } from '../resources/use-tracked-swr';
+import { type RawEncounterProvider, onePersonInRole } from '../resources/encounter-people';
 import { parseNoteText } from '../resources/clinical-note.resource';
 import { usePatientAppointments } from '../resources/appointments.resource';
 import { startOfTomorrow } from '../resources/clinical-note.resource';
@@ -75,7 +76,10 @@ export interface VisitSummaryDoc {
   stopped: Array<string>;
   tests: Array<string>;
   plan?: string;
-  /** The clinician of the visit: the note's provider, else the orderer, else any encounter provider. */
+  /**
+   * The clinician of the visit: the note's author, else the one orderer, else the one provider in the Clinician role.
+   * BUG-0400: by encounter role, never the first of a list; several candidates = nobody is named on the paper.
+   */
   clinician?: { uuid?: string; name: string };
   /**
    * TASK-0044 #5: medicine name as ordered -> its generic (the order's concept), when they differ. The patient part says
@@ -95,7 +99,7 @@ interface RawEnc {
   uuid: string;
   voided?: boolean;
   encounterType?: { uuid?: string; display?: string };
-  encounterProviders?: Array<{ provider?: { uuid?: string; display?: string } | null }>;
+  encounterProviders?: Array<RawEncounterProvider>;
   diagnoses?: Array<{ display?: string; voided?: boolean; rank?: number; certainty?: string }>;
   orders?: Array<{ uuid: string; display?: string; voided?: boolean; action?: string; orderType?: { display?: string }; concept?: { display?: string }; orderer?: { uuid?: string; display?: string }; instructions?: string | null }>;
   obs?: Array<RawObs>;
@@ -109,7 +113,7 @@ export interface RawSummaryVisit {
 }
 
 export const VISIT_SUMMARY_REP =
-  'custom:(uuid,startDatetime,stopDatetime,location:(display),encounters:(uuid,voided,encounterType:(uuid,display),encounterProviders:(provider:(uuid,display)),diagnoses:(display,voided,rank,certainty),orders:(uuid,display,voided,action,orderType:(display),concept:(display),orderer:(uuid,display),instructions),obs:(voided,display,concept:(uuid,display,units),value,interpretation)))';
+  'custom:(uuid,startDatetime,stopDatetime,location:(display),encounters:(uuid,voided,encounterType:(uuid,display),encounterProviders:(voided,encounterRole:(uuid),provider:(uuid,display)),diagnoses:(display,voided,rank,certainty),orders:(uuid,display,voided,action,orderType:(display),concept:(display),orderer:(uuid,display),instructions),obs:(voided,display,concept:(uuid,display,units),value,interpretation)))';
 
 /** Worst flag first (BUG-0056: one blood pressure line carries the worse of systolic / diastolic). */
 const FLAG_RANK: Array<Flag> = ['critical-high', 'critical-low', 'high', 'low', 'abnormal', 'normal'];
@@ -177,6 +181,8 @@ export function mapVisitSummary(
   cfg: {
     noteEncounterTypeUuid?: string;
     noteConceptUuid?: string;
+    /** Encounter roles of an author / ordering clinician ("Clinician"). */
+    clinicianRoleUuids?: Array<string | undefined>;
     sectionConceptUuids?: Array<string>;
     /** TASK-0044 #5: the BMI concept: its value is a category, never "critical / urgent" (TASK-0039 #14 rule). */
     bmiConceptUuid?: string;
@@ -222,9 +228,15 @@ export function mapVisitSummary(
   const noteEnc = encs.find(isNote);
   const noteObs = noteEnc?.obs?.find((o) => !o.voided && typeof o.value === 'string' && (!cfg.noteConceptUuid || o.concept?.uuid === cfg.noteConceptUuid));
   const plan = typeof noteObs?.value === 'string' ? parseNoteText(noteObs.value).sections.plan : undefined;
-  const firstProvider = (e?: RawEnc) => e?.encounterProviders?.find((p) => p.provider?.display)?.provider ?? undefined;
-  const orderer = orders.find((o) => o.orderer?.display)?.orderer;
-  const who = firstProvider(noteEnc) ?? orderer ?? encs.map(firstProvider).find(Boolean);
+  const roles = cfg.clinicianRoleUuids ?? [];
+  const orderers = new Map(orders.filter((o) => o.orderer?.display).map((o) => [o.orderer!.uuid ?? o.orderer!.display!, o.orderer!]));
+  const orderer = orderers.size === 1 ? [...orderers.values()][0] : undefined;
+  // a note that names people but no single author: no name (an orderer would then stand under somebody else's plan)
+  const who = noteEnc?.encounterProviders?.some((p) => p.provider && !p.voided)
+    ? onePersonInRole(noteEnc.encounterProviders, roles)
+    : orderers.size
+      ? orderer && { uuid: orderer.uuid, name: provider(orderer.display) }
+      : onePersonInRole(encs.flatMap((e) => e.encounterProviders ?? []), roles);
   return {
     visitUuid: v.uuid,
     start: v.startDatetime,
@@ -243,7 +255,7 @@ export function mapVisitSummary(
     stopped: names(orders.filter((o) => drug(o) && o.action === 'DISCONTINUE')),
     tests: names(orders.filter((o) => !drug(o) && o.action !== 'DISCONTINUE')),
     ...(plan ? { plan } : {}),
-    ...(who?.display ? { clinician: { ...(who.uuid ? { uuid: who.uuid } : {}), name: provider(who.display) } } : {}),
+    ...(who?.name ? { clinician: { ...(who.uuid ? { uuid: who.uuid } : {}), name: who.name } } : {}),
     ...(Object.keys(generic).length ? { generic } : {}),
   };
 }
@@ -261,6 +273,7 @@ export function useVisitSummaryDoc(visitUuid: string | undefined) {
     bloodPressure: { systolic: config?.vitals?.systolicBloodPressure, diastolic: config?.vitals?.diastolicBloodPressure, name: t('vsBloodPressure', 'Blood pressure') },
     noteEncounterTypeUuid: config?.visitNote?.encounterTypeUuid,
     noteConceptUuid: config?.visitNote?.noteConceptUuid,
+    clinicianRoleUuids: [config?.visitNote?.encounterRoleUuid, config?.orders?.encounterRoleUuid],
     bmiConceptUuid: config?.vitals?.bmi,
     sectionConceptUuids: Object.values((config?.visitNote as { sectionConcepts?: Record<string, string> } | undefined)?.sectionConcepts ?? {}).filter(Boolean),
   };

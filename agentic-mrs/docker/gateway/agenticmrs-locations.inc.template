@@ -109,6 +109,7 @@
   # ── AgenticMRS ai-gateway (TASK-0012, ADR 0006) — same-origin, prefix stripped ──────────────
   # ai-gateway runs with network_mode: host bound to the docker bridge IP; host.docker.internal = host-gateway.
   # Static proxy_pass on purpose: resolved from /etc/hosts at start (the docker DNS resolver doesn't know host-gateway).
+  # SEC[P4|INPUT|SEC-1793]: /openmrs/agenticmrs-ai/v1/authz/* (meant only for nginx auth_request) is reachable from outside through this prefix: a privilege oracle and an uncached, unlimited backend round trip. Production: 404 the public authz route (owner: setup)
   location /openmrs/agenticmrs-ai/ {
     proxy_pass http://host.docker.internal:${AI_GATEWAY_PORT}/;
     proxy_read_timeout 30s;
@@ -138,6 +139,69 @@
     client_max_body_size 1400k;
     client_body_buffer_size 1400k;
   }
+  # TASK-0077 credential document extraction: one PDF / JPEG / PNG, raw body (ai-gateway features.credential_extract
+  # .max_bytes 10 MB). client_body_buffer_size = the max body, so nginx keeps the document (staff PII) in memory and
+  # never spools it to client_body_temp on disk (retention none, SEC-1600). Read timeout covers cloud 90 s + local 120 s.
+  # SEC-1776: a case-insensitive regex instead of an exact match, so every spelling nginx or a backend would treat as
+  # this path (trailing / duplicate slashes, ;params on any segment, an .ext suffix, %-encoded letters, ./.. segments;
+  # nginx decodes and merges before matching) lands HERE, in the same limit zones, and is passed on as the canonical
+  # /v1/credential-extract. Regex locations win over the `/openmrs/agenticmrs-ai/` prefix; `=` locations still win first.
+  # SEC-1781 / SEC-1776: auth_request asks the ai-gateway (fresh session + privilege) BEFORE nginx reads the body, so an
+  # unauthenticated / unprivileged 10 MB body is refused (401 / 403 JSON) without being buffered. limit_req / limit_conn
+  # run before auth (preaccess phase), so refusals count too. Tested by docker/gateway/test-doc-limits.sh.
+  location ~* "^/+openmrs(?:;[^/]*)?/+agenticmrs-ai(?:;[^/]*)?/+v1(?:;[^/]*)?/+credential-extract(?:[.;][^/]*)?/*$" {
+    limit_req zone=amrs_doc_session burst=10 nodelay;
+    limit_req zone=amrs_doc_addr burst=30 nodelay;
+    limit_conn amrs_doc_conn 4;
+    limit_req_status 429;
+    limit_conn_status 429;
+    auth_request /_amrs_authz/credential-extract;
+    error_page 401 = @amrs_authz_401;
+    error_page 403 = @amrs_authz_403;
+    error_page 500 = @amrs_authz_down;
+    rewrite ^ /v1/credential-extract break;
+    proxy_pass http://host.docker.internal:${AI_GATEWAY_PORT};
+    proxy_read_timeout 220s;
+    client_max_body_size 10m;
+    client_body_buffer_size 10m;
+  }
+  # SEC-1781: nginx auth_request targets (internal only: a client asking for /_amrs_authz/... gets 404). GET, no body,
+  # the caller's Cookie only; the ai-gateway answers 204 / 401 / 403 from a fresh OpenMRS session check
+  # (GET /v1/authz/<name>, docker/ai-gateway/app/server.py). ai-gateway down = 503 authz_unavailable (fail closed).
+  location = /_amrs_authz/credential-extract {
+    internal;
+    proxy_pass http://host.docker.internal:${AI_GATEWAY_PORT}/v1/authz/credential-extract;
+    proxy_method GET;
+    proxy_pass_request_body off;
+    client_max_body_size 11m;   # checked against the MAIN request's Content-Length (default 1m = 413 = authz error)
+    proxy_set_header Content-Length "";
+    proxy_set_header Content-Type "";
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 10s;
+  }
+  location = /_amrs_authz/credentialing-upload {
+    internal;
+    proxy_pass http://host.docker.internal:${AI_GATEWAY_PORT}/v1/authz/credentialing-upload;
+    proxy_method GET;
+    proxy_pass_request_body off;
+    client_max_body_size 11m;   # checked against the MAIN request's Content-Length (default 1m = 413 = authz error)
+    proxy_set_header Content-Length "";
+    proxy_set_header Content-Type "";
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 10s;
+  }
+  location @amrs_authz_401 {
+    default_type application/json;
+    return 401 '{"error":"unauthenticated"}';
+  }
+  location @amrs_authz_403 {
+    default_type application/json;
+    return 403 '{"error":"forbidden"}';
+  }
+  location @amrs_authz_down {
+    default_type application/json;
+    return 503 '{"error":"authz_unavailable"}';
+  }
   # Dev Nostr relay (TASK-0021): websocket (and NIP-11 info document) at /relay -> relay:8080/.
   # Resolved per request through the docker resolver, so the gateway still starts when the relay is down (502).
   # SEC[P3|PHI-IN-TRANSIT|SEC-0212]: ws:// over plain HTTP like the rest of the gateway (SEC-0003) — wss:// via the TLS gateway before production
@@ -159,6 +223,34 @@
   # SEC[P3|INPUT|SEC-1410]: 6 MB request bodies accepted (and buffered to disk by nginx) from any client, before authentication, with no rate or connection limit — production: limit_req / limit_conn on this location and a WAF/upload quota per user
   location = /openmrs/ws/rest/v1/attachment {
     client_max_body_size 6m;
+    set $backend http://backend:8080;
+    proxy_read_timeout 300s;
+    proxy_pass $backend;
+  }
+  # TASK-0077 credentialing document upload (multipart: one PDF / JPEG / PNG; module documents.maxBytes 10 MB). 11m = the
+  # 10 MB file + multipart overhead, so the module refuses oversize files itself (400 fileTooLarge), not nginx (413).
+  # client_body_buffer_size = the max body, so nginx keeps the staff document (PII) in memory and never spools it to
+  # client_body_temp on disk (SEC-1545 pattern). Rate limits (both document locations): zones amrs_doc_session /
+  # amrs_doc_addr / amrs_doc_conn in agenticmrs-default.conf.template.
+  # SEC-1776: regex, case-insensitive: the canonical path and every spelling Tomcat / Spring would route to the same
+  # handler (trailing / duplicate slashes, ;params on any segment, .json-style suffix, %-encoded letters, ./..) share
+  # these limits; /document/{uuid}... (downloads, void) stays on `location /openmrs`. Tested by test-doc-limits.sh.
+  # SEC-1781: auth_request (fresh session + View / Manage Credentials, ai-gateway /v1/authz/credentialing-upload) runs
+  # BEFORE nginx reads the body, so an anonymous / unprivileged multipart never reaches nginx memory or Tomcat's
+  # MultipartFilter through the gateway. The module still checks again (401 / 403).
+  # SEC[P3|INPUT|SEC-1776]: narrowed 2026-12-24 (setup), live and rechecked by security 2026-12-24: path variants share the limit zones and bodies are refused before they are read unless the caller is signed in with the right privileges (auth_request; ;x=1/ variant anonymous = 401 before the body). Left: the per-session key is the client-chosen JSESSIONID (a signed-in user can open several sessions; the per-address ceiling still applies), behind docker's userland proxy every client can share one address (one shared bucket for all users, e.g. a test run), and no per-user quota. Production: per-user quota, real client addresses (TLS gateway / proxy protocol) (owner: setup)
+  location ~* "^/+openmrs(?:;[^/]*)?/+ws(?:;[^/]*)?/+rest(?:;[^/]*)?/+v1(?:;[^/]*)?/+agenticmrs(?:;[^/]*)?/+credentialing(?:;[^/]*)?/+document(?:[.;][^/]*)?/*$" {
+    client_max_body_size 11m;
+    client_body_buffer_size 11m;
+    limit_req zone=amrs_doc_session burst=10 nodelay;
+    limit_req zone=amrs_doc_addr burst=30 nodelay;
+    limit_conn amrs_doc_conn 4;
+    limit_req_status 429;
+    limit_conn_status 429;
+    auth_request /_amrs_authz/credentialing-upload;
+    error_page 401 = @amrs_authz_401;
+    error_page 403 = @amrs_authz_403;
+    error_page 500 = @amrs_authz_down;
     set $backend http://backend:8080;
     proxy_read_timeout 300s;
     proxy_pass $backend;

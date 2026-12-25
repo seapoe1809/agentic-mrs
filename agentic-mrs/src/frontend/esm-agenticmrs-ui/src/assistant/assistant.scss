@@ -256,3 +256,34 @@
   font: 400 12px / 1.35 var(--font-sans);
   color: var(--ink-3);
 }
+// TASK-0081: voice status under the input row (announced, role=status); empty = no height
+.voiceStatus {
+  margin: 0;
+  font: 500 13px / 1.35 var(--font-sans);
+  color: var(--ink-2);
+
+  &:empty {
+    display: none;
+  }
+}
+// recording: the mic becomes Stop (filled square, not colour alone: label + aria-pressed + status line with timer)
+.recStop {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: currentColor;
+  animation: recPulse 1.1s var(--ease) infinite;
+}
+@keyframes recPulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .recStop {
+    animation: none;
+  }
+}
+.micRecording {
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}

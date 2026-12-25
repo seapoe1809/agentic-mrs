@@ -127,6 +127,8 @@ const PRN = item({
 });
 
 const PATIENT_URL = `/ws/rest/v1/agenticmrs/mar?patient=${PATIENT_UUID}`;
+// BUG-0356: the due list is read with `from` = now - late_entry_max_hours (the dose history also sends `to`)
+const isDueUrl = (u: string) => u.startsWith(`${PATIENT_URL}&from=`) && !u.includes('&to=');
 
 type Call = { url: string; method: string; body?: unknown; headers?: Record<string, string> };
 function serve(routes: (url: string, init?: { method?: string; body?: unknown }) => unknown) {
@@ -191,7 +193,8 @@ describe('TASK-0074 config: medicine.administer is a switch (nurse, doctor, midl
     for (const src of sw.sources) {
       expect([src, fs.existsSync(path.join(__dirname, src))]).toEqual([src, true]);
     }
-    expect(readJson('proposed-buttons.json').buttons).toEqual([]);
+    // TASK-0082 added other proposed buttons; this test only checks medicine.administer left the list.
+    expect(readJson('proposed-buttons.json').buttons.map((b: { id: string }) => b.id)).not.toContain('medicine.administer');
     const wp = writePaths as unknown as { buttons: Record<string, Array<string>>; paths: Record<string, { requires: Array<Array<string>> }> };
     expect(wp.buttons['medicine.administer']).toEqual(['MAR_ADMINISTER']);
     expect(wp.paths.MAR_ADMINISTER.requires).toEqual(expect.arrayContaining([['AgenticMRS: Administer Medications']]));
@@ -203,7 +206,7 @@ describe('TASK-0074 config: medicine.administer is a switch (nurse, doctor, midl
       doctor: 1, nurse: 1, midlevel: 1, pharmacist: 0, lab_tech: 0, clerk: 0, admin: 1,
     });
     for (const p of files) {
-      expect([p.id, p.proposed_show]).toEqual([p.id, {}]);
+      expect([p.id, 'medicine.administer' in (p.proposed_show ?? {})]).toEqual([p.id, false]);
     }
     expect(files.find((p) => p.id === 'nurse').privileges.for_shown_buttons).toContain('AgenticMRS: Administer Medications');
   });
@@ -393,7 +396,7 @@ describe('TASK-0074 chart Medicines › Due', () => {
   it('groups with counts, safety strip first; Given → sheet in rights order → Save posts one dose with a client uuid; Undo voids it', async () => {
     let posted: { uuid: string } | undefined;
     const calls = serve((url, init) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([PARA, LATE, PRN], { warnings: ['ALLERGIES_NOT_RECORDED'] });
       }
       if (url.startsWith('/ws/rest/v1/encounter?') && init?.method === 'POST') {
@@ -439,7 +442,7 @@ describe('TASK-0074 chart Medicines › Due', () => {
   it('late dose: the reason is required before Save (chips), and goes in the timing reason field', async () => {
     let posted: ReturnType<typeof buildDoseBody> | undefined;
     serve((url, init) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([LATE], { secondCheckMode: 'off' });
       }
       if (url.startsWith('/ws/rest/v1/encounter?') && init?.method === 'POST') {
@@ -464,7 +467,7 @@ describe('TASK-0074 chart Medicines › Due', () => {
   it('allergy soft stop: one of three chips; Other needs text; the choice is saved (114 / 115)', async () => {
     let posted: ReturnType<typeof buildDoseBody> | undefined;
     serve((url, init) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([{ ...PARA, allergyMatch: true }], { secondCheckMode: 'off' });
       }
       if (url.includes('AllergyIntolerance')) {
@@ -500,7 +503,7 @@ describe('TASK-0074 chart Medicines › Due', () => {
     const posts: Array<{ uuid: string }> = [];
     let answer: 'timing' | 'ok' = 'timing';
     serve((url, init) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([PARA], { secondCheckMode: 'off' });
       }
       if (url.startsWith('/ws/rest/v1/encounter?') && init?.method === 'POST') {
@@ -531,7 +534,7 @@ describe('TASK-0074 chart Medicines › Due', () => {
   it('Not given: a reason is required; Other needs the note; no dose in the body', async () => {
     let posted: ReturnType<typeof buildDoseBody> | undefined;
     serve((url, init) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([PARA], { secondCheckMode: 'off' });
       }
       if (url.startsWith('/ws/rest/v1/encounter?') && init?.method === 'POST') {
@@ -557,7 +560,7 @@ describe('TASK-0074 chart Medicines › Due', () => {
   it('as needed: Give → what it is for (required) → no scheduled time', async () => {
     let posted: ReturnType<typeof buildDoseBody> | undefined;
     serve((url, init) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([PRN], { secondCheckMode: 'off' });
       }
       if (url.startsWith('/ws/rest/v1/encounter?') && init?.method === 'POST') {
@@ -570,7 +573,11 @@ describe('TASK-0074 chart Medicines › Due', () => {
     expect(await screen.findByText('Not given yet')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Give: Ondansetron 4 mg' }));
     await screen.findByTestId('dose-sheet');
-    await userEvent.click(screen.getByRole('button', { name: 'nausea' }));
+    // BUG-0366: the order's own condition ("nausea") is the fixed "Nausea" chip, not preselected; no second chip
+    expect(screen.queryByRole('button', { name: 'nausea' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Nausea' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: /^Save: Ondansetron/ })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Nausea' }));
     await userEvent.click(screen.getByRole('button', { name: /^Save: Ondansetron/ }));
     await waitFor(() => expect(posted).toBeDefined());
     const m = Object.fromEntries(posted!.obs[0].groupMembers.map((x) => [x.concept, x.value]));
@@ -581,7 +588,7 @@ describe('TASK-0074 chart Medicines › Due', () => {
   it('high-alert (ai_label): the label photo is required; the raw JPEG goes to the gateway; the fields are shown; Save sends the token only', async () => {
     let posted: ReturnType<typeof buildDoseBody> | undefined;
     const calls = serve((url, init) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([INSULIN]);
       }
       if (url.endsWith('/agenticmrs-ai/v1/status')) {
@@ -647,7 +654,7 @@ describe('TASK-0074 chart Medicines › Due', () => {
 
   it('combination label: the printed strength text is shown in the read rows as printed', async () => {
     serve((url) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([INSULIN]);
       }
       if (url.endsWith('/agenticmrs-ai/v1/status')) {
@@ -672,10 +679,10 @@ describe('TASK-0074 chart Medicines › Due', () => {
     expect(within(read).getByText('500 mg / 125 mg')).toBeInTheDocument();
   });
 
-  it('label mismatch from the server: Retake / I checked + reason / Don\'t give; the override goes with the same token', async () => {
+  it('label mismatch from the server: Retake / reason + "I checked, it\'s correct: save" / Don\'t give; the override goes with the same token', async () => {
     const posts: Array<ReturnType<typeof buildDoseBody>> = [];
     serve((url, init) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([INSULIN]);
       }
       if (url.endsWith('/status')) {
@@ -705,9 +712,13 @@ describe('TASK-0074 chart Medicines › Due', () => {
     expect(screen.getByRole('button', { name: 'Retake photo' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: "Don't give" })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Save: Insulin/ })).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: "I checked, it's correct" }));
-    await userEvent.type(screen.getByLabelText('Say why (required)'), 'Pharmacy relabelled, checked vial');
-    await userEvent.click(screen.getByRole('button', { name: /^Save: Insulin/ }));
+    // tap budget 2026-12-24: the reason field is open at once; "I checked, it's correct: save" is the choice + the save
+    const checkedSave = screen.getByTestId('mar-label-checked-save');
+    expect(checkedSave).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("If you checked and it's correct, say why (required to give it)"), 'Pharmacy relabelled, checked vial');
+    expect(screen.getByRole('button', { name: /^Save: Insulin/ })).toBeDisabled(); // typing alone is not the choice
+    expect(posts).toHaveLength(1);
+    await userEvent.click(checkedSave);
     await waitFor(() => expect(posts).toHaveLength(2));
     const m = Object.fromEntries(posts[1].obs[0].groupMembers.map((x) => [x.concept, x.value]));
     expect(m[MAR.labelOverride]).toBe('3a7d0174-0000-4000-8000-000000000071');
@@ -719,7 +730,7 @@ describe('TASK-0074 chart Medicines › Due', () => {
   it('a token older than 5 minutes is never sent: retake prompt; closing the sheet drops it (one photo = one dose)', async () => {
     const posts: Array<ReturnType<typeof buildDoseBody>> = [];
     serve((url, init) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([INSULIN, { ...PARA, slots: [{ scheduled: iso(-1), windowStart: iso(-60), windowEnd: iso(60), status: 'due_now' }] }]);
       }
       if (url.endsWith('/status')) {
@@ -762,7 +773,7 @@ describe('TASK-0074 chart Medicines › Due', () => {
   it('400 labelCheckRequired (token not verified, AI down): the reason chips open; the resend has obs 121 + the same token + uuid', async () => {
     const posts: Array<ReturnType<typeof buildDoseBody>> = [];
     serve((url, init) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([INSULIN]);
       }
       if (url.endsWith('/status')) {
@@ -807,7 +818,7 @@ describe('TASK-0074 chart Medicines › Due', () => {
   it('400 labelCheckRequired when the phone offered no label step (label off): the chips open under the label-off line', async () => {
     const posts: Array<ReturnType<typeof buildDoseBody>> = [];
     serve((url, init) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([{ ...INSULIN, highAlert: false, highAlertClasses: [] }]);
       }
       if (url.endsWith('/status')) {
@@ -836,7 +847,7 @@ describe('TASK-0074 chart Medicines › Due', () => {
   it('features.medLabel false: no camera step for an ordinary dose; a high-alert one asks why the label was not checked (not_done)', async () => {
     let posted: ReturnType<typeof buildDoseBody> | undefined;
     serve((url, init) => {
-      if (url === PATIENT_URL) {
+      if (isDueUrl(url)) {
         return due([INSULIN, PARA]);
       }
       if (url.endsWith('/status')) {
@@ -864,14 +875,14 @@ describe('TASK-0074 chart Medicines › Due', () => {
   });
 
   it('offline: the list stays, no Given buttons, the offline line says what to do', async () => {
-    serve((url) => (url === PATIENT_URL ? due([PARA], { secondCheckMode: 'off' }) : undefined));
+    serve((url) => (isDueUrl(url) ? due([PARA], { secondCheckMode: 'off' }) : undefined));
     view({ online: false });
     expect(await screen.findByText(/^Offline\. You can see the last list from/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Given: Paracetamol 500 mg' })).not.toBeInTheDocument();
   });
 
   it('no active visit: says so (no Given buttons); configured:false: no recording', async () => {
-    serve((url) => (url === PATIENT_URL ? due([PARA], { configured: false }) : undefined));
+    serve((url) => (isDueUrl(url) ? due([PARA], { configured: false }) : undefined));
     view({ visit: null });
     expect(await screen.findByText('Recording doses is not set up on this server yet. Ask your admin.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Given: Paracetamol 500 mg' })).not.toBeInTheDocument();
@@ -887,7 +898,7 @@ describe('TASK-0074 ward / Tasks lists: open the patient\'s Due list, never reco
   }
   it('rows sorted overdue first; a tap opens /patient/:uuid/medicines?view=due; no Given buttons', async () => {
     serve((url) =>
-      url === '/ws/rest/v1/agenticmrs/mar?location=loc-ward'
+      url.startsWith('/ws/rest/v1/agenticmrs/mar?location=loc-ward&from=')
         ? {
             location: 'loc-ward',
             configured: true,

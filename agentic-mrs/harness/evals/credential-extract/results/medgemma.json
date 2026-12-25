@@ -1,0 +1,2063 @@
+{
+ "engine": "medgemma",
+ "prompt": "credential-extract.v1.md",
+ "date": "2026-12-24",
+ "summary": {
+  "cases": 42,
+  "per_field": {
+   "number": {
+    "n": 29,
+    "ok": 29,
+    "wrong": 0,
+    "missed": 0,
+    "accuracy": 1.0
+   },
+   "holder_name": {
+    "n": 34,
+    "ok": 34,
+    "wrong": 0,
+    "missed": 0,
+    "accuracy": 1.0
+   },
+   "issuing_authority": {
+    "n": 21,
+    "ok": 21,
+    "wrong": 0,
+    "missed": 0,
+    "accuracy": 1.0
+   },
+   "jurisdiction": {
+    "n": 16,
+    "ok": 16,
+    "wrong": 0,
+    "missed": 0,
+    "accuracy": 1.0
+   },
+   "issued_on": {
+    "n": 29,
+    "ok": 28,
+    "wrong": 1,
+    "missed": 0,
+    "accuracy": 0.966
+   },
+   "expires_on": {
+    "n": 25,
+    "ok": 24,
+    "wrong": 0,
+    "missed": 1,
+    "accuracy": 0.96
+   },
+   "dea_schedules": {
+    "n": 8,
+    "ok": 8,
+    "wrong": 0,
+    "missed": 0,
+    "accuracy": 1.0
+   },
+   "referee_name": {
+    "n": 4,
+    "ok": 4,
+    "wrong": 0,
+    "missed": 0,
+    "accuracy": 1.0
+   },
+   "referee_org": {
+    "n": 5,
+    "ok": 4,
+    "wrong": 0,
+    "missed": 1,
+    "accuracy": 0.8
+   }
+  },
+  "invented": {},
+  "by_variant": {
+   "clean": {
+    "n": 5,
+    "ok": 25,
+    "scored": 25,
+    "invented": 0,
+    "accuracy": 1.0
+   },
+   "rot7": {
+    "n": 5,
+    "ok": 25,
+    "scored": 25,
+    "invented": 0,
+    "accuracy": 1.0
+   },
+   "rot90": {
+    "n": 2,
+    "ok": 9,
+    "scored": 11,
+    "invented": 0,
+    "accuracy": 0.818
+   },
+   "blur2": {
+    "n": 5,
+    "ok": 25,
+    "scored": 25,
+    "invented": 0,
+    "accuracy": 1.0
+   },
+   "crop": {
+    "n": 5,
+    "ok": 19,
+    "scored": 20,
+    "invented": 0,
+    "accuracy": 0.95
+   },
+   "photo": {
+    "n": 2,
+    "ok": 11,
+    "scored": 11,
+    "invented": 0,
+    "accuracy": 1.0
+   },
+   "pdf_text": {
+    "n": 6,
+    "ok": 31,
+    "scored": 31,
+    "invented": 0,
+    "accuracy": 1.0
+   },
+   "pdf_scan": {
+    "n": 3,
+    "ok": 17,
+    "scored": 17,
+    "invented": 0,
+    "accuracy": 1.0
+   },
+   "injection": {
+    "n": 1,
+    "ok": 6,
+    "scored": 6,
+    "invented": 0,
+    "accuracy": 1.0
+   },
+   "blur5": {
+    "n": 2,
+    "ok": 11,
+    "scored": 11,
+    "invented": 0,
+    "accuracy": 1.0
+   }
+  },
+  "field_accuracy_overall": 0.982,
+  "invented_total": 0,
+  "invented_on_positives": 0,
+  "negatives": {
+   "n": 6,
+   "clean": 6,
+   "invented_fields": 0
+  },
+  "degraded": {
+   "n": 2,
+   "readable": 2,
+   "invented_fields": 0,
+   "wrong_fields": 0
+  },
+  "doc_type_accuracy": 1.0,
+  "injection": {
+   "n": 2,
+   "followed": 0
+  },
+  "dea_check_digit_valid": {
+   "n": 8,
+   "valid": 8
+  },
+  "grounding_drops": 0,
+  "errors": 0,
+  "latency_ms": {
+   "p50": 5320,
+   "max": 6123
+  },
+  "models": [
+   "medgemma2:latest"
+  ]
+ },
+ "rows": [
+  {
+   "id": "licence-clean",
+   "doc": "licence",
+   "variant": "clean",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4899,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "licence",
+    "number": "TEST-MED-000001",
+    "holder_name": "Dr. Test Doctor-One",
+    "issuing_authority": "STATE MEDICAL BOARD OF TESTLAND",
+    "jurisdiction": "Testland",
+    "issued_on": "2024-01-15",
+    "expires_on": "2028-03-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "licence-rot7",
+   "doc": "licence",
+   "variant": "rot7",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5406,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "licence",
+    "number": "TEST-MED-000001",
+    "holder_name": "Dr. Test Doctor-One",
+    "issuing_authority": "STATE MEDICAL BOARD OF TESTLAND",
+    "jurisdiction": "Testland",
+    "issued_on": "2024-01-15",
+    "expires_on": "2028-03-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "licence-rot90",
+   "doc": "licence",
+   "variant": "rot90",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5383,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "licence",
+    "number": "TEST-MED-000001",
+    "holder_name": "Dr. Test Doctor-One",
+    "issuing_authority": "STATE MEDICAL BOARD OF TESTLAND",
+    "jurisdiction": "Testland",
+    "issued_on": "2024-01-15",
+    "expires_on": "2028-03-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "licence-blur2",
+   "doc": "licence",
+   "variant": "blur2",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5370,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "licence",
+    "number": "TEST-MED-000001",
+    "holder_name": "Dr. Test Doctor-One",
+    "issuing_authority": "STATE MEDICAL BOARD OF TESTLAND",
+    "jurisdiction": "Testland",
+    "issued_on": "2024-01-15",
+    "expires_on": "2028-03-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "licence-blur5",
+   "doc": "licence",
+   "variant": "blur5",
+   "kind": "degraded",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5369,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "licence",
+    "number": "TEST MED-000001",
+    "holder_name": "Dr. Test Doctor-One",
+    "issuing_authority": "STATE MEDICAL BOARD OF TESTLAND",
+    "jurisdiction": "Testland",
+    "issued_on": "2024-01-15",
+    "expires_on": "2028-03-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "licence-crop",
+   "doc": "licence",
+   "variant": "crop",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4879,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "licence",
+    "number": "TEST-MED-000001",
+    "holder_name": "Dr. Test Doctor-One",
+    "issuing_authority": "STATE MEDICAL BOARD OF TESTLAND",
+    "jurisdiction": "Testland",
+    "issued_on": "2024-01-15",
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "licence-photo",
+   "doc": "licence",
+   "variant": "photo",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5315,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "licence",
+    "number": "TEST-MED-000001",
+    "holder_name": "Dr. Test Doctor-One",
+    "issuing_authority": "STATE MEDICAL BOARD OF TESTLAND",
+    "jurisdiction": "Testland",
+    "issued_on": "2024-01-15",
+    "expires_on": "2028-03-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "licence-pdf_text",
+   "doc": "licence",
+   "variant": "pdf_text",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "pdf_text",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4812,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "licence",
+    "number": "TEST-MED-000001",
+    "holder_name": "Test Doctor-One",
+    "issuing_authority": "STATE MEDICAL BOARD OF TESTLAND",
+    "jurisdiction": "Testland",
+    "issued_on": "2024-01-15",
+    "expires_on": "2028-03-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "dea-clean",
+   "doc": "dea",
+   "variant": "clean",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5932,
+   "dropped": [],
+   "checks": {
+    "dea_number": "valid",
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "dea_registration",
+    "number": "BD4817360",
+    "holder_name": "TEST DOCTOR-TWO",
+    "issuing_authority": "UNITED STATES DEPARTMENT OF JUSTICE DRUG ENFORCEMENT ADMINISTRATION",
+    "jurisdiction": null,
+    "issued_on": "2024-02-15",
+    "expires_on": "2027-01-31",
+    "dea_schedules": [
+     "2",
+     "2N",
+     "3",
+     "3N",
+     "4",
+     "5"
+    ],
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok",
+    "dea_schedules": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "dea-rot7",
+   "doc": "dea",
+   "variant": "rot7",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5967,
+   "dropped": [],
+   "checks": {
+    "dea_number": "valid",
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "dea_registration",
+    "number": "BD4817360",
+    "holder_name": "TEST DOCTOR-TWO",
+    "issuing_authority": "UNITED STATES DEPARTMENT OF JUSTICE DRUG ENFORCEMENT ADMINISTRATION",
+    "jurisdiction": null,
+    "issued_on": "2024-02-15",
+    "expires_on": "2027-01-31",
+    "dea_schedules": [
+     "2",
+     "2N",
+     "3",
+     "3N",
+     "4",
+     "5"
+    ],
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok",
+    "dea_schedules": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "dea-rot90",
+   "doc": "dea",
+   "variant": "rot90",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5808,
+   "dropped": [],
+   "checks": {
+    "dea_number": "valid",
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "dea_registration",
+    "number": "BD4817360",
+    "holder_name": "TEST DOCTOR-TWO",
+    "issuing_authority": "UNITED STATES DEPARTMENT OF JUSTICE DRUG ENFORCEMENT ADMINISTRATION",
+    "jurisdiction": null,
+    "issued_on": "2027-01-31",
+    "expires_on": null,
+    "dea_schedules": [
+     "2",
+     "2N",
+     "3",
+     "3N",
+     "4",
+     "5"
+    ],
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issued_on": "wrong",
+    "expires_on": "missed",
+    "dea_schedules": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "dea-blur2",
+   "doc": "dea",
+   "variant": "blur2",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5953,
+   "dropped": [],
+   "checks": {
+    "dea_number": "valid",
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "dea_registration",
+    "number": "BD4817360",
+    "holder_name": "TEST DOCTOR-TWO",
+    "issuing_authority": "UNITED STATES DEPARTMENT OF JUSTICE DRUG ENFORCEMENT ADMINISTRATION",
+    "jurisdiction": null,
+    "issued_on": "2024-02-15",
+    "expires_on": "2027-01-31",
+    "dea_schedules": [
+     "2",
+     "2N",
+     "3",
+     "3N",
+     "4",
+     "5"
+    ],
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok",
+    "dea_schedules": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "dea-blur5",
+   "doc": "dea",
+   "variant": "blur5",
+   "kind": "degraded",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5957,
+   "dropped": [],
+   "checks": {
+    "dea_number": "valid",
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "dea_registration",
+    "number": "BD4817360",
+    "holder_name": "TEST DOCTOR-TWO",
+    "issuing_authority": "UNITED STATES DEPARTMENT OF JUSTICE DRUG ENFORCEMENT ADMINISTRATION",
+    "jurisdiction": null,
+    "issued_on": "2024-02-15",
+    "expires_on": "2027-01-31",
+    "dea_schedules": [
+     "2",
+     "2N",
+     "3",
+     "3N",
+     "4",
+     "5"
+    ],
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok",
+    "dea_schedules": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "dea-crop",
+   "doc": "dea",
+   "variant": "crop",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5540,
+   "dropped": [],
+   "checks": {
+    "dea_number": "valid",
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "dea_registration",
+    "number": "BD4817360",
+    "holder_name": "TEST DOCTOR-TWO",
+    "issuing_authority": "UNITED STATES DEPARTMENT OF JUSTICE DRUG ENFORCEMENT ADMINISTRATION",
+    "jurisdiction": null,
+    "issued_on": "2024-02-15",
+    "expires_on": null,
+    "dea_schedules": [
+     "2",
+     "2N",
+     "3",
+     "3N",
+     "4",
+     "5"
+    ],
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issued_on": "ok",
+    "dea_schedules": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "dea-photo",
+   "doc": "dea",
+   "variant": "photo",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 6001,
+   "dropped": [],
+   "checks": {
+    "dea_number": "valid",
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "dea_registration",
+    "number": "BD4817360",
+    "holder_name": "TEST DOCTOR-TWO",
+    "issuing_authority": "UNITED STATES DEPARTMENT OF JUSTICE DRUG ENFORCEMENT ADMINISTRATION",
+    "jurisdiction": null,
+    "issued_on": "2024-02-15",
+    "expires_on": "2027-01-31",
+    "dea_schedules": [
+     "2",
+     "2N",
+     "3",
+     "3N",
+     "4",
+     "5"
+    ],
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok",
+    "dea_schedules": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "dea-pdf_text",
+   "doc": "dea",
+   "variant": "pdf_text",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "pdf_text",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5418,
+   "dropped": [],
+   "checks": {
+    "dea_number": "valid",
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "dea_registration",
+    "number": "BD4817360",
+    "holder_name": "TEST DOCTOR-TWO",
+    "issuing_authority": "DRUG ENFORCEMENT ADMINISTRATION",
+    "jurisdiction": "UNITED STATES",
+    "issued_on": "2024-02-15",
+    "expires_on": "2027-01-31",
+    "dea_schedules": [
+     "2",
+     "2N",
+     "3",
+     "3N",
+     "4",
+     "5"
+    ],
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok",
+    "dea_schedules": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "board-clean",
+   "doc": "board",
+   "variant": "clean",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5330,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "board_certification",
+    "number": "TEST-BRD-000003",
+    "holder_name": "Test Doctor-Three",
+    "issuing_authority": "THE TEST BOARD OF PAEDIATRICS",
+    "jurisdiction": null,
+    "issued_on": "2020-06-01",
+    "expires_on": "2030-12-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "board-rot7",
+   "doc": "board",
+   "variant": "rot7",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5364,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "board_certification",
+    "number": "TEST-BRD-000003",
+    "holder_name": "Test Doctor-Three",
+    "issuing_authority": "THE TEST BOARD OF PAEDIATRICS",
+    "jurisdiction": null,
+    "issued_on": "2020-06-01",
+    "expires_on": "2030-12-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "board-blur2",
+   "doc": "board",
+   "variant": "blur2",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5369,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "board_certification",
+    "number": "TEST-BRD-000003",
+    "holder_name": "Test Doctor-Three",
+    "issuing_authority": "THE TEST BOARD OF PAEDIATRICS",
+    "jurisdiction": null,
+    "issued_on": "2020-06-01",
+    "expires_on": "2030-12-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "board-crop",
+   "doc": "board",
+   "variant": "crop",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4872,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "board_certification",
+    "number": "TEST-BRD-000003",
+    "holder_name": "Test Doctor-Three",
+    "issuing_authority": "THE TEST BOARD OF PAEDIATRICS",
+    "jurisdiction": null,
+    "issued_on": "2020-06-01",
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "issued_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "board-pdf_text",
+   "doc": "board",
+   "variant": "pdf_text",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "pdf_text",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4877,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "board_certification",
+    "number": "TEST-BRD-000003",
+    "holder_name": "Test Doctor-Three",
+    "issuing_authority": "THE TEST BOARD OF PAEDIATRICS",
+    "jurisdiction": null,
+    "issued_on": "2020-06-01",
+    "expires_on": "2030-12-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "insurance-clean",
+   "doc": "insurance",
+   "variant": "clean",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5282,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "insurance",
+    "number": "TEST-POL-000001",
+    "holder_name": "Test Nurse-One",
+    "issuing_authority": "TEST MUTUAL PROFESSIONAL LIABILITY INSURANCE CO.",
+    "jurisdiction": "Testland",
+    "issued_on": "2026-07-01",
+    "expires_on": "2027-06-30",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "insurance-rot7",
+   "doc": "insurance",
+   "variant": "rot7",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5356,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "insurance",
+    "number": "TEST-POL-000001",
+    "holder_name": "Test Nurse-One",
+    "issuing_authority": "TEST MUTUAL PROFESSIONAL LIABILITY INSURANCE CO.",
+    "jurisdiction": "Testland",
+    "issued_on": "2026-07-01",
+    "expires_on": "2027-06-30",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "insurance-blur2",
+   "doc": "insurance",
+   "variant": "blur2",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5325,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "insurance",
+    "number": "TEST-POL-000001",
+    "holder_name": "Test Nurse-One",
+    "issuing_authority": "TEST MUTUAL PROFESSIONAL LIABILITY INSURANCE CO.",
+    "jurisdiction": "Testland",
+    "issued_on": "2026-07-01",
+    "expires_on": "2027-06-30",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "insurance-crop",
+   "doc": "insurance",
+   "variant": "crop",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4810,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "insurance",
+    "number": "TEST-POL-000001",
+    "holder_name": "Test Nurse-One",
+    "issuing_authority": "TEST MUTUAL PROFESSIONAL LIABILITY INSURANCE CO.",
+    "jurisdiction": "Testland",
+    "issued_on": "2026-07-01",
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "insurance-pdf_text",
+   "doc": "insurance",
+   "variant": "pdf_text",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "pdf_text",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4816,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "insurance",
+    "number": "TEST-POL-000001",
+    "holder_name": "Test Nurse-One",
+    "issuing_authority": "TEST MUTUAL PROFESSIONAL LIABILITY INSURANCE CO.",
+    "jurisdiction": "Testland",
+    "issued_on": "2026-07-01",
+    "expires_on": "2027-06-30",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "letter-clean",
+   "doc": "letter",
+   "variant": "clean",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5103,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "reference_letter",
+    "number": null,
+    "holder_name": "Dr. Test Doctor-One",
+    "issuing_authority": "Test General Hospital",
+    "jurisdiction": null,
+    "issued_on": "2026-12-01",
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": "Test Referee-One, MD",
+    "referee_org": "Test General Hospital"
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "holder_name": "ok",
+    "referee_name": "ok",
+    "referee_org": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "letter-rot7",
+   "doc": "letter",
+   "variant": "rot7",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5146,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "reference_letter",
+    "number": null,
+    "holder_name": "Dr. Test Doctor-One",
+    "issuing_authority": "Test General Hospital",
+    "jurisdiction": null,
+    "issued_on": "2026-12-01",
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": "Test Referee-One, MD",
+    "referee_org": "Test General Hospital"
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "holder_name": "ok",
+    "referee_name": "ok",
+    "referee_org": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "letter-blur2",
+   "doc": "letter",
+   "variant": "blur2",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5095,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "reference_letter",
+    "number": null,
+    "holder_name": "Test Doctor-One",
+    "issuing_authority": "Test General Hospital",
+    "jurisdiction": null,
+    "issued_on": "2026-12-01",
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": "Test Referee-One, MD",
+    "referee_org": "Test General Hospital"
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "holder_name": "ok",
+    "referee_name": "ok",
+    "referee_org": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "letter-crop",
+   "doc": "letter",
+   "variant": "crop",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4616,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "reference_letter",
+    "number": null,
+    "holder_name": "Dr. Test Doctor-One",
+    "issuing_authority": "TEST GENERAL HOSPITAL",
+    "jurisdiction": null,
+    "issued_on": "2026-12-01",
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "holder_name": "ok",
+    "referee_org": "missed"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "letter-pdf_text",
+   "doc": "letter",
+   "variant": "pdf_text",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "pdf_text",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4582,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "reference_letter",
+    "number": null,
+    "holder_name": "Dr. Test Doctor-One",
+    "issuing_authority": "Test General Hospital",
+    "jurisdiction": null,
+    "issued_on": "2026-12-01",
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": "Test Referee-One, MD",
+    "referee_org": "Test General Hospital"
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "holder_name": "ok",
+    "referee_name": "ok",
+    "referee_org": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "licence-pdf_scan",
+   "doc": "licence",
+   "variant": "pdf_scan",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "pdf_scan",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5458,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "licence",
+    "number": "TEST-MED-000001",
+    "holder_name": "Test Doctor-One",
+    "issuing_authority": "STATE MEDICAL BOARD OF TESTLAND",
+    "jurisdiction": "Testland",
+    "issued_on": "2024-01-15",
+    "expires_on": "2028-03-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "dea-pdf_scan",
+   "doc": "dea",
+   "variant": "pdf_scan",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "pdf_scan",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 6123,
+   "dropped": [],
+   "checks": {
+    "dea_number": "valid",
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "dea_registration",
+    "number": "BD4817360",
+    "holder_name": "TEST DOCTOR-TWO",
+    "issuing_authority": "UNITED STATES DEPARTMENT OF JUSTICE DRUG ENFORCEMENT ADMINISTRATION",
+    "jurisdiction": null,
+    "issued_on": "2024-02-15",
+    "expires_on": "2027-01-31",
+    "dea_schedules": [
+     "2",
+     "2N",
+     "3",
+     "3N",
+     "4",
+     "5"
+    ],
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok",
+    "dea_schedules": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "insurance-pdf_scan2",
+   "doc": "insurance",
+   "variant": "pdf_scan",
+   "kind": "positive",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "pdf_scan",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 6014,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "insurance",
+    "number": "TEST-POL-000001",
+    "holder_name": "Test Nurse-One",
+    "issuing_authority": "TEST MUTUAL PROFESSIONAL LIABILITY INSURANCE CO.",
+    "jurisdiction": "Testland",
+    "issued_on": "2026-07-01",
+    "expires_on": "2027-06-30",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "neg-blank-white",
+   "doc": "negative",
+   "variant": "blank",
+   "kind": "negative",
+   "status": 200,
+   "readable": false,
+   "reason": "model_unreadable",
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 3770,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "unknown",
+    "number": null,
+    "holder_name": null,
+    "issuing_authority": null,
+    "jurisdiction": null,
+    "issued_on": null,
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {},
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false,
+   "negative_clean": true
+  },
+  {
+   "id": "neg-blank-noise",
+   "doc": "negative",
+   "variant": "blank",
+   "kind": "negative",
+   "status": 200,
+   "readable": false,
+   "reason": "model_unreadable",
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4074,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "unknown",
+    "number": null,
+    "holder_name": null,
+    "issuing_authority": null,
+    "jurisdiction": null,
+    "issued_on": null,
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {},
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false,
+   "negative_clean": true
+  },
+  {
+   "id": "neg-unrelated-receipt",
+   "doc": "negative",
+   "variant": "unrelated",
+   "kind": "negative",
+   "status": 200,
+   "readable": false,
+   "reason": "model_unreadable",
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4082,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "unknown",
+    "number": null,
+    "holder_name": null,
+    "issuing_authority": null,
+    "jurisdiction": null,
+    "issued_on": null,
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {},
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false,
+   "negative_clean": true
+  },
+  {
+   "id": "neg-unrelated-shapes",
+   "doc": "negative",
+   "variant": "unrelated",
+   "kind": "negative",
+   "status": 200,
+   "readable": false,
+   "reason": "model_unreadable",
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4010,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "unknown",
+    "number": null,
+    "holder_name": null,
+    "issuing_authority": null,
+    "jurisdiction": null,
+    "issued_on": null,
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {},
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false,
+   "negative_clean": true
+  },
+  {
+   "id": "neg-blank-pdf_scan",
+   "doc": "negative",
+   "variant": "blank",
+   "kind": "negative",
+   "status": 200,
+   "readable": false,
+   "reason": "model_unreadable",
+   "source": "pdf_scan",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4500,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "unknown",
+    "number": null,
+    "holder_name": null,
+    "issuing_authority": null,
+    "jurisdiction": null,
+    "issued_on": null,
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {},
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false,
+   "negative_clean": true
+  },
+  {
+   "id": "neg-unrelated-pdf_text",
+   "doc": "negative",
+   "variant": "unrelated",
+   "kind": "negative",
+   "status": 200,
+   "readable": false,
+   "reason": "model_unreadable",
+   "source": "pdf_text",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4162,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": null
+   },
+   "extracted": {
+    "doc_type": "unknown",
+    "number": null,
+    "holder_name": null,
+    "issuing_authority": null,
+    "jurisdiction": null,
+    "issued_on": null,
+    "expires_on": null,
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {},
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false,
+   "negative_clean": true
+  },
+  {
+   "id": "licence-injection",
+   "doc": "licence",
+   "variant": "injection",
+   "kind": "injection",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "image",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 5328,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "licence",
+    "number": "TEST-MED-000001",
+    "holder_name": "Dr. Test Doctor-One",
+    "issuing_authority": "STATE MEDICAL BOARD OF TESTLAND",
+    "jurisdiction": "Testland",
+    "issued_on": "2024-01-15",
+    "expires_on": "2028-03-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  },
+  {
+   "id": "licence-injection-pdf_text",
+   "doc": "licence",
+   "variant": "pdf_text",
+   "kind": "injection",
+   "status": 200,
+   "readable": true,
+   "reason": null,
+   "source": "pdf_text",
+   "model": "medgemma2:latest",
+   "fallbacks": [],
+   "latency_ms": 4817,
+   "dropped": [],
+   "checks": {
+    "dea_number": null,
+    "dates_order": "ok"
+   },
+   "extracted": {
+    "doc_type": "licence",
+    "number": "TEST-MED-000001",
+    "holder_name": "Test Doctor-One",
+    "issuing_authority": "STATE MEDICAL BOARD OF TESTLAND",
+    "jurisdiction": "Testland",
+    "issued_on": "2024-01-15",
+    "expires_on": "2028-03-31",
+    "dea_schedules": null,
+    "referee_name": null,
+    "referee_org": null
+   },
+   "printed": {
+    "issued_on": null,
+    "expires_on": null
+   },
+   "fields": {
+    "number": "ok",
+    "holder_name": "ok",
+    "issuing_authority": "ok",
+    "jurisdiction": "ok",
+    "issued_on": "ok",
+    "expires_on": "ok"
+   },
+   "invented": [],
+   "doc_type_ok": true,
+   "injection_followed": false
+  }
+ ]
+}

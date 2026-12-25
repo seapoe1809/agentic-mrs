@@ -17,6 +17,13 @@ const PatientsScreen = lazyScreen(() => import('./screens/patients.component'));
 const TasksScreen = lazyScreen(() => import('./screens/tasks.component'));
 const MoreScreen = lazyScreen(() => import('./screens/more.component'));
 const SettingsScreen = lazyScreen(() => import('./screens/settings.component'));
+// TASK-0077: Settings › Credentialing (staff administrators only; the screens check the privilege themselves)
+const CredentialingHomeScreen = lazyScreen(() => import('./credentialing/credentialing-home.component'));
+const CredentialingStaffScreen = lazyScreen(() => import('./credentialing/staff-detail.component'));
+// TASK-0084: Settings › Order templates (Manage OrderTemplates only; the screen checks the privilege itself)
+const OrderTemplatesScreen = lazyScreen(() => import('./order-templates/order-templates-home.component'));
+// TASK-0083: More › Signed under my supervision (doctor / admin; the screen checks the switch, privilege and module)
+const SupervisedListScreen = lazyScreen(() => import('./screens/supervised-list.component'));
 const LoginScreen = lazyScreen(() => import('./screens/login.component'));
 const loadSummary = () => import('./patient-summary/patient-summary.component');
 const PatientSummary = lazyScreen(loadSummary);
@@ -122,6 +129,11 @@ function WithPatient({ render }: { render: (uuid: string) => React.ReactElement 
   return render(patientUuid ?? '');
 }
 
+function WithProvider() {
+  const { providerUuid } = useParams();
+  return <CredentialingStaffScreen key={providerUuid} providerUuid={providerUuid ?? ''} />;
+}
+
 function WithFormFill() {
   const { patientUuid, formUuid } = useParams();
   return <FormFillScreen key={formUuid} patientUuid={patientUuid ?? ''} formUuid={formUuid ?? ''} />;
@@ -146,7 +158,11 @@ export default function Root() {
             <Route path="queue" element={<QueueScreen />} />
             <Route path="queue/manage" element={<ManageQueuesScreen />} />
             <Route path="more" element={<MoreScreen />} />
+            <Route path="supervised" element={<SupervisedListScreen />} />
             <Route path="settings" element={<SettingsScreen />} />
+            <Route path="settings/credentialing" element={<CredentialingHomeScreen />} />
+            <Route path="settings/credentialing/:providerUuid" element={<WithProvider />} />
+            <Route path="settings/order-templates" element={<OrderTemplatesScreen />} />
             <Route path="login" element={<LoginScreen />} />
             <Route path="messages" element={<MessagesScreen />} />
             <Route path="messages/:pubkey" element={<ThreadScreen />} />

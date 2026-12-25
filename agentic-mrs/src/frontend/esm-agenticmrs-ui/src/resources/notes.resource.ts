@@ -10,6 +10,8 @@ import { openmrsFetch } from '../utils/server-text';
 import { httpStatus, isSupervisorRefusal } from '../utils/errors';
 import { withSupervisor } from './supervisor-session';
 import { type TrackedResult, useTrackedSWR } from './use-tracked-swr';
+import { type RawEncounterProvider, onePersonInRole, peopleInRole } from './encounter-people';
+import { useUserPersonNames, usernameFallback } from './user-names.resource';
 
 // Visit notes (docs/design/screens/notes.md). Same conventions as @openmrs/esm-patient-notes-app: a "Visit
 // Note" encounter in the active visit, the free text as one obs of the note concept, the signed-in provider
@@ -18,7 +20,10 @@ import { type TrackedResult, useTrackedSWR } from './use-tracked-swr';
 export interface VisitNoteConfig {
   encounterTypeUuid: string;
   noteConceptUuid: string;
+  /** The author's encounter role ("Clinician"): written on save, and how the author is found when a note is read. */
   encounterRoleUuid: string;
+  /** BUG-0400: the "Supervising provider" role (ADR 0016); read only, to label the supervising doctor. */
+  supervisorRoleUuid?: string;
   formUuid: string;
   listLimit: number;
 }
@@ -27,7 +32,13 @@ export interface VisitNoteRow {
   uuid: string;
   datetime: string;
   text: string;
+  /** BUG-0400: the one provider in the author role; unset when the record names none or several. */
   author?: string;
+  /** Set only when there is no author: who saved the encounter (its creator). */
+  recordedBy?: string;
+  recordedByUuid?: string;
+  /** The provider(s) in the "Supervising provider" role. Never the author. */
+  supervisor?: string;
   visitType?: string;
   /** TASK-0027 item 8: saved from an AI draft (the AIAST marker on the note obs). */
   aiAssisted?: boolean;
@@ -58,20 +69,33 @@ interface RestNoteEncounter {
   uuid: string;
   encounterDatetime: string;
   visit?: { uuid: string; visitType?: { display?: string } } | null;
-  encounterProviders?: Array<{ provider?: { person?: { display?: string } } }>;
+  encounterProviders?: Array<RawEncounterProvider>;
+  auditInfo?: { creator?: { uuid?: string; display?: string } | null } | null;
   obs?: Array<{ uuid: string; concept?: { uuid?: string }; value?: unknown; obsDatetime?: string; comment?: string | null }>;
 }
 
-export function mapVisitNotes(raw: { results?: Array<RestNoteEncounter> } | undefined, noteConceptUuid: string): Array<VisitNoteRow> {
+export function mapVisitNotes(
+  raw: { results?: Array<RestNoteEncounter> } | undefined,
+  cfg: Pick<VisitNoteConfig, 'noteConceptUuid' | 'encounterRoleUuid' | 'supervisorRoleUuid'>,
+): Array<VisitNoteRow> {
   return (raw?.results ?? [])
     .map((e) => {
-      const ob = e.obs?.find((o) => o.concept?.uuid === noteConceptUuid);
+      const ob = e.obs?.find((o) => o.concept?.uuid === cfg.noteConceptUuid);
       const text = typeof ob?.value === 'string' ? ob.value : '';
+      const author = onePersonInRole(e.encounterProviders, [cfg.encounterRoleUuid])?.name;
+      const creator = e.auditInfo?.creator;
+      const recordedBy = author ? undefined : usernameFallback(creator?.display);
+      const supervisor = peopleInRole(e.encounterProviders, [cfg.supervisorRoleUuid])
+        .map((p) => p.name)
+        .filter(Boolean)
+        .join(', ');
       return {
         uuid: e.uuid,
         datetime: e.encounterDatetime,
         text,
-        author: e.encounterProviders?.[0]?.provider?.person?.display,
+        author,
+        ...(recordedBy ? { recordedBy, ...(creator?.uuid ? { recordedByUuid: creator.uuid } : {}) } : {}),
+        ...(supervisor ? { supervisor } : {}),
         visitType: e.visit?.visitType?.display,
         ...(isAiMarker(ob?.comment) ? { aiAssisted: true } : {}),
       };
@@ -81,7 +105,7 @@ export function mapVisitNotes(raw: { results?: Array<RestNoteEncounter> } | unde
 }
 
 const NOTE_REP =
-  'custom:(uuid,encounterDatetime,visit:(uuid,visitType:(display)),encounterProviders:(provider:(person:(display))),obs:(uuid,concept:(uuid),value,obsDatetime,comment))';
+  'custom:(uuid,encounterDatetime,visit:(uuid,visitType:(display)),encounterProviders:(voided,encounterRole:(uuid),provider:(uuid,person:(display))),auditInfo:(creator:(uuid,display),dateCreated),obs:(uuid,concept:(uuid),value,obsDatetime,comment))';
 
 export const notesUrl = (patientUuid: string, encounterTypeUuid: string, limit: number) =>
   `${restBaseUrl}/encounter?patient=${patientUuid}&encounterType=${encounterTypeUuid}&order=desc&limit=${limit || 20}&v=${NOTE_REP}`;
@@ -108,17 +132,20 @@ export function useVisitNotes(patientUuid: string, cfg: VisitNoteConfig, limit?:
   const handoverType = config?.handover?.encounterTypeUuid;
   const notes = useTrackedSWR<{ results: Array<RestNoteEncounter> }, Array<VisitNoteRow>>(
     patientUuid && cfg.encounterTypeUuid ? notesUrl(patientUuid, cfg.encounterTypeUuid, max) : null,
-    (raw) => mapVisitNotes(raw, cfg.noteConceptUuid),
+    (raw) => mapVisitNotes(raw, cfg),
   );
   const withHandovers = Boolean(patientUuid && handoverType && handoverType !== cfg.encounterTypeUuid);
   const handovers = useTrackedSWR<{ results: Array<RestNoteEncounter> }, Array<VisitNoteRow>>(
     withHandovers ? notesUrl(patientUuid, handoverType!, max) : null,
-    (raw) => mapVisitNotes(raw, cfg.noteConceptUuid),
+    (raw) => mapVisitNotes(raw, cfg),
   );
   const waiting = withHandovers && !handovers.data && !handovers.error;
   // (useTrackedSWR maps on every render, so these arrays are new per render either way)
-  const data =
+  const rows =
     notes.data && !waiting ? (withHandovers ? mergeNoteRows(notes.data, handovers.data ?? [], max) : notes.data) : undefined;
+  // BUG-0400: only for a note without an author: the recorder's name (else the login name, as in BUG-0065)
+  const names = useUserPersonNames((rows ?? []).map((n) => n.recordedByUuid));
+  const data = rows?.map((n) => (n.recordedByUuid && names[n.recordedByUuid] ? { ...n, recordedBy: names[n.recordedByUuid] } : n));
   return {
     data,
     error: notes.error,

@@ -56,6 +56,7 @@ import {
   withLabDisplayName,
   newBasketId,
   signOrder,
+  useDrugFacts,
   useDrugSearch,
   useVisibleLabOrderables,
   useLabTestsByAnyName,
@@ -72,7 +73,7 @@ import {
   useAllergies,
 } from '../resources/patient-summary.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { httpStatus, isSupervisorRefusal } from '../utils/errors';
+import { httpStatus, isSupervisorRefusal, isAlreadyActiveOrder } from '../utils/errors';
 import { isSaveConflict, saveOnce } from '../utils/client-uuid';
 import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { ownedBy, verifyEncounter } from '../resources/verify.resource';
@@ -123,18 +124,38 @@ import { goUpTo } from '../hooks/useLeaveGuard';
 import { exitForm, useLeaveGuard } from '../hooks/useLeaveGuard';
 import { PaediatricWeightLine } from './paediatric-dose.component';
 import { ChipButton, ChipChoices, ChipPick } from '../components/chip-pick.component';
+import { DoseCheckNotice, type DoseFix } from '../components/dose-check.component';
+import {
+  type OrderingFeature,
+  orderingBlockedText,
+  orderingNoticeTail,
+  orderingNoticeText,
+  orderingRefusal,
+  orderingRefusalText,
+  useOrderingStatus,
+} from '../resources/ordering-status.resource';
 import {
   KB_ORDER_DEFAULTS,
   type OrderDefaults,
   type ResolvedSentence,
   drugPrefill,
   durationDays,
+  quantityAfterCorrection,
   resolveOption,
   resolveOptions,
   sentencesFor,
+  strengthTypedAsCount,
   useFrequencyPerDay,
   workedOutQuantity,
 } from '../resources/order-defaults';
+import {
+  type OrderTemplate,
+  type TemplatePick,
+  type TemplatePickKey,
+  numberText,
+  templatePicks,
+  useTemplatePicks,
+} from '../resources/order-templates.resource';
 
 // New order (TASK-0020, docs/design/screens/orders-results.md "New order"): lab test or medicine -> review card ->
 // "Sign order" (ONE explicit tap, ONE POST). Options come only from the server; no dose or frequency is ever suggested.
@@ -162,6 +183,8 @@ interface DrugFields {
   quantity: string;
   quantityUnits: string;
   asNeeded: boolean;
+  /** BUG-0354: what the order being renewed / changed says it is needed for. Copied, never typed here. */
+  asNeededFor: string;
 }
 
 const EMPTY_FIELDS: DrugFields = {
@@ -174,6 +197,7 @@ const EMPTY_FIELDS: DrugFields = {
   quantity: '',
   quantityUnits: '',
   asNeeded: false,
+  asNeededFor: '',
 };
 
 /** TASK-0039 #1: the override choices as shown (the stored words are OVERRIDE_REASON_TEXT, utils/allergy-match.ts). */
@@ -191,10 +215,13 @@ const tidyLine = (detail: string, name: string) =>
 
 /** TASK-0070: what went wrong on Send for cosign (`sending`) or on Edit and cosign (copy guide 3.1: what, then what next). */
 function cosignErrorText(
-  e: { kind: 'failed' | 'forbidden' | 'refused' | 'duplicate' | 'conflict'; detail?: string },
+  e: { kind: 'failed' | 'forbidden' | 'refused' | 'duplicate' | 'conflict' | 'ordering'; detail?: string },
   sending: boolean,
   t: (k: string, d: string, o?: Record<string, unknown>) => string,
 ): string {
+  if (e.kind === 'ordering' && e.detail) {
+    return e.detail; // TASK-0085: already the plain words for this code
+  }
   const detail = { detail: e.detail ?? '', interpolation: { escapeValue: false } };
   if (sending) {
     switch (e.kind) {
@@ -316,7 +343,26 @@ export interface NewOrderViewProps {
    * "Choose your supervising doctor first" and a button that opens the picker over the form. Not for Send for cosign.
    */
   supervisor?: SupervisorFeature;
+  /**
+   * TASK-0084: the admin-built order templates of the picked medicine / test / Other (stock ordertemplates REST, fetched
+   * per orderable). Absent = no template chips. Templates only prefill: never pre-selected, Review + Sign unchanged.
+   */
+  /** BUG-0397: strength and form of medicines that came without them (hook; none = no dose notice for those). */
+  useDrugFacts?: (uuids: Array<string>) => Record<string, DrugItem>;
+  useOrderTemplatePicks?: (key: TemplatePickKey | null) => Pick<TrackedResult<Array<OrderTemplate>>, 'data' | 'error'>;
+  /**
+   * TASK-0085 (episodes >= 1.9.1): the signed-in user's own ordering status (GET /ordering/status, read on open). When an
+   * administrator turned ordering off, a banner says why and Sign / Send for cosign / Cosign are off; licence / DEA
+   * notices are a note only. Absent / no status = as before (the server still refuses on Sign).
+   */
+  ordering?: OrderingFeature;
 }
+
+const NO_TEMPLATE_PICKS: Pick<TrackedResult<Array<OrderTemplate>>, 'data' | 'error'> = { data: undefined, error: undefined };
+const noTemplatePicks = () => NO_TEMPLATE_PICKS;
+const NO_DRUG_FACTS: Record<string, DrugItem> = {};
+const noDrugFacts = () => NO_DRUG_FACTS;
+type TplField = 'dose' | 'doseUnits' | 'route' | 'frequency' | 'duration' | 'quantity' | 'asNeeded' | 'instructions' | 'urgency' | 'text';
 
 /** TASK-0042 #9: what the order-set rows need from the patient's results. */
 export interface LastResults {
@@ -414,6 +460,9 @@ export function NewOrderView({
   seedBasket,
   seedNote,
   supervisor,
+  useOrderTemplatePicks = noTemplatePicks,
+  useDrugFacts = noDrugFacts,
+  ordering,
 }: NewOrderViewProps) {
   const showButton = useShowButton();
   const sending = reviewMode === 'send';
@@ -464,7 +513,11 @@ export function NewOrderView({
   const [refState, setRefState] = useState<'edit' | 'saving' | 'saved' | 'failed'>('edit');
   const { header: rxHead } = useRxHeader(patientUuid, patient, kind === 'referral');
   // the screen's own allergy list (already loaded and shown on this screen) is the one the letter names
-  const letterHead = { ...rxHead, allergies: (allergies.data ?? []).map((a) => a.allergen) };
+  const letterHead: typeof rxHead = {
+    ...rxHead,
+    allergies: (allergies.data ?? []).map((a) => a.allergen),
+    allergyStatus: allergies.data?.length ? 'list' : allergies.data && rxHead.allergyStatus === 'none' ? 'none' : 'unknown',
+  };
   const [basket, setBasket] = useState<Array<BasketItem>>([]);
   /** Basket line being completed (an order-set medicine without its dose yet). */
   const [completing, setCompleting] = useState<string | null>(null);
@@ -478,7 +531,7 @@ export function NewOrderView({
   const [showErrors, setShowErrors] = useState(false);
   const [signing, setSigning] = useState(false);
   const [signError, setSignError] = useState<{
-    kind: 'failed' | 'forbidden' | 'refused' | 'duplicate' | 'conflict';
+    kind: 'failed' | 'forbidden' | 'refused' | 'duplicate' | 'conflict' | 'ordering';
     detail?: string;
   } | null>(null);
   // TASK-0070: Send for cosign
@@ -495,6 +548,8 @@ export function NewOrderView({
   const [prefillNote, setPrefillNote] = useState<'ended' | 'incomplete' | 'notForRole' | null>(null);
   const doseRef = useRef<HTMLInputElement>(null);
   const [focusDose, setFocusDose] = useState(false);
+  const qtyRef = useRef<HTMLInputElement>(null);
+  const [focusQty, setFocusQty] = useState(false);
   // BUG-0078: after a tab tap / "Add another" the search box has the focus (no extra tap to reach it)
   const searchRef = useRef<HTMLInputElement>(null);
   const [focusSearch, setFocusSearch] = useState(false);
@@ -502,6 +557,10 @@ export function NewOrderView({
     if (focusDose && doseRef.current) {
       doseRef.current.focus();
       setFocusDose(false);
+    }
+    if (focusQty && qtyRef.current) {
+      qtyRef.current.focus();
+      setFocusQty(false);
     }
     if (focusSearch) {
       // set in the same render as the tab / basket change: the box is there now or not at all (a picked item)
@@ -551,6 +610,7 @@ export function NewOrderView({
       quantity: String(d.quantity),
       quantityUnits: d.quantityUnits.uuid,
       asNeeded: d.asNeeded,
+      asNeededFor: d.asNeededCondition ?? '',
     });
     setQtyTouched(true);
     setInstructions(d.instructions ?? '');
@@ -596,6 +656,7 @@ export function NewOrderView({
           quantity: ds?.quantity !== undefined ? String(ds.quantity) : '',
           quantityUnits: ds?.quantityUnits?.uuid ?? '',
           asNeeded: Boolean(ds?.asNeeded),
+          asNeededFor: ds?.asNeededCondition ?? '',
         });
         setQtyTouched(ds?.quantity !== undefined);
         setInstructions(ds?.instructions ?? '');
@@ -801,6 +862,130 @@ export function NewOrderView({
     (!s.duration || (pos(f.duration) === s.duration && f.durationUnits === s.durationUnits?.uuid)) &&
     f.asNeeded === s.asNeeded;
 
+  // TASK-0084: admin-built order templates for the picked orderable, as chips BEFORE the knowledgebase sentences. Never
+  // pre-selected (even with one); a tap fills the filled and the empty fields (as applySentence) and says which; every
+  // field stays editable; never on Renew / Change lines. The order does not reference the template.
+  const tplKey: TemplatePickKey | null =
+    kind === 'drug' && drug && !replaces
+      ? { drug: drug.uuid }
+      : kind === 'lab' && test
+        ? { concept: test.uuid, kind: 'lab' }
+        : kind === 'other' && otherConceptUuid
+          ? { concept: otherConceptUuid, kind: 'other' }
+          : null;
+  const tplRows = useOrderTemplatePicks(tplKey);
+  const picks: Array<TemplatePick> = templatePicks(tplRows.data, tplKey, cfg);
+  const [tplApplied, setTplApplied] = useState<{ key: string; label: string; fields: Array<TplField>; snap: string } | null>(null);
+  const tplSnap = (x: { f: DrugFields; urgency: Urgency; instructions: string; otherText: string }) =>
+    kind === 'drug'
+      ? JSON.stringify([x.f.dose, x.f.doseUnits, x.f.route, x.f.frequency, x.f.duration, x.f.durationUnits, x.f.asNeeded, x.f.asNeededFor])
+      : kind === 'lab'
+        ? JSON.stringify([x.urgency, x.instructions])
+        : JSON.stringify([x.urgency, x.otherText]);
+  const tplOn =
+    tplApplied && picks.some((p) => p.key === tplApplied.key) && tplApplied.snap === tplSnap({ f, urgency, instructions, otherText })
+      ? tplApplied.key
+      : undefined;
+  const applyTemplate = (p: TemplatePick) => {
+    const fields: Array<TplField> = [];
+    let nf = f;
+    let nu = urgency;
+    let ni = instructions;
+    let no = otherText;
+    if (kind === 'drug') {
+      nf = { ...f };
+      if (p.dose !== undefined) {
+        nf.dose = numberText(p.dose);
+        fields.push('dose');
+      }
+      if (p.doseUnits) {
+        nf.doseUnits = p.doseUnits.uuid;
+        fields.push('doseUnits');
+      }
+      if (p.route) {
+        nf.route = p.route.uuid;
+        fields.push('route');
+      }
+      if (p.frequency) {
+        nf.frequency = p.frequency.uuid;
+        fields.push('frequency');
+      }
+      if (p.duration !== undefined && p.durationUnits) {
+        nf.duration = numberText(p.duration);
+        nf.durationUnits = p.durationUnits.uuid;
+        fields.push('duration');
+      }
+      if (p.quantity !== undefined && p.quantityUnits) {
+        nf.quantity = numberText(p.quantity);
+        nf.quantityUnits = p.quantityUnits.uuid;
+        fields.push('quantity');
+        setQtyTouched(true);
+      } else if (!nf.quantityUnits && p.doseUnits && cfg?.dispensingUnits.some((u) => u.uuid === p.doseUnits!.uuid)) {
+        nf.quantityUnits = p.doseUnits.uuid;
+      }
+      nf.asNeeded = Boolean(p.asNeeded);
+      nf.asNeededFor = p.asNeeded ? (p.asNeededFor ?? '') : '';
+      if (p.asNeeded) {
+        fields.push('asNeeded');
+      }
+      setF(nf);
+    } else {
+      if (p.urgency) {
+        nu = p.urgency;
+        setUrgency(p.urgency);
+        fields.push('urgency');
+      }
+      if (kind === 'other' && p.text) {
+        no = p.text;
+        setOtherText(p.text);
+        fields.push('text');
+      }
+    }
+    if (kind !== 'other' && p.instructions) {
+      ni = p.instructions;
+      setInstructions(p.instructions);
+      fields.push('instructions');
+    }
+    setTplApplied({ key: p.key, label: p.label, fields, snap: tplSnap({ f: nf, urgency: nu, instructions: ni, otherText: no }) });
+  };
+  const tplFieldWord = (k: TplField) =>
+    ({
+      dose: t('doseWord', 'dose'),
+      doseUnits: t('unitWord', 'unit'),
+      route: t('routeWord', 'route'),
+      frequency: t('howOftenWord', 'how often'),
+      duration: t('forHowLongWord', 'for how long'),
+      quantity: t('quantityWord', 'quantity'),
+      asNeeded: t('asNeededShort', 'as needed'),
+      instructions: t('instructionsWord', 'instructions'),
+      urgency: t('urgencyWord', 'urgency'),
+      text: t('orderWordsWord', 'order words'),
+    })[k];
+  const templateBlock = picks.length ? (
+    <>
+      <ChipChoices<string>
+        label={t('otPicksLabel', 'Templates (tap to fill in)')}
+        value={tplOn}
+        onChange={(k) => {
+          const p = picks.find((x) => x.key === k);
+          if (p) {
+            applyTemplate(p);
+          }
+        }}
+        options={picks.map((p) => ({ key: p.key, label: p.label }))}
+      />
+      {tplApplied && picks.some((p) => p.key === tplApplied.key) && tplApplied.fields.length ? (
+        <p className={kitStyles.small} style={{ margin: 0 }} role="status">
+          {t('otFilledFrom', 'Filled in from the template "{{name}}": {{list}}. Check them.', {
+            name: tplApplied.label,
+            list: tplApplied.fields.map(tplFieldWord).join(', '),
+            interpolation: { escapeValue: false },
+          })}
+        </p>
+      ) : null}
+    </>
+  ) : null;
+
   // BUG-0078: quantity = dose × times a day × days, worked out while the clinician has not typed one (arithmetic only)
   const perDay = frequencyPerDay?.[f.frequency];
   const durDays = durationDays(pos(f.duration) ?? 0, find(cfg?.durationUnits, f.durationUnits));
@@ -866,6 +1051,7 @@ export function NewOrderView({
             quantity: pos(f.quantity)!,
             quantityUnits: find(cfg?.dispensingUnits, f.quantityUnits)!,
             asNeeded: f.asNeeded,
+            ...(f.asNeeded && f.asNeededFor ? { asNeededCondition: f.asNeededFor } : {}),
             instructions,
           };
 
@@ -874,13 +1060,17 @@ export function NewOrderView({
   const supervisorText = useSupervisorBlockedText();
   const supervisorGated = Boolean(supervisor && !sending);
   const supervisorNote = supervisorGated ? supervisorText(supervisor!) : undefined;
+  // TASK-0085: an administrator turned ordering off for this user (never an expired licence: that is a note only)
+  const orderingMode = sending ? 'send' : cosigning ? 'cosign' : 'sign';
+  const orderingBlock = orderingBlockedText(ordering?.status, orderingMode, t);
+  const orderingNotices = ordering?.status?.notices ?? [];
   const reason = !online
     ? sending
       ? t('offlineSendCosign', 'Offline. Connect to send for cosign.')
       : cosigning
         ? t('cosignOffline', 'Offline. Connect to cosign or return.')
         : t('offlineOrder', 'Offline. Connect to sign the order.')
-    : (blocked ?? supervisorNote);
+    : (blocked ?? supervisorNote ?? (orderingBlock ? `${orderingBlock.title}. ${orderingBlock.lines[0]}` : undefined));
   const ready = basket.filter((b) => b.draft).map((b) => b.draft!);
   const incomplete = basket.filter((b) => !b.draft);
   const n = basket.length;
@@ -903,6 +1093,9 @@ export function NewOrderView({
   };
   /** BUG-0078: a medicine picked by the clinician: its own values are filled in once the order options are there. */
   const pickDrug = (d: DrugItem | null) => {
+    if (d?.uuid !== drug?.uuid) {
+      setF((p) => (p.asNeededFor ? { ...p, asNeededFor: '' } : p)); // the reason belongs to the old medicine
+    }
     setDrug(d);
     prefillDrug.current = d?.uuid ?? null;
   };
@@ -944,6 +1137,68 @@ export function NewOrderView({
     loadIntoForm(item.draft);
     setStep('edit');
   };
+
+  // BUG-0397 (draft rule, not clinically approved): the dose number is the strength number while the unit is the
+  // medicine's own form. A notice with one-tap corrections on the form and on the review; Review and Sign never wait for it.
+  const drugFacts = useDrugFacts(
+    [drug, ...basket.map((b) => (b.draft?.kind === 'drug' ? b.draft.drug : undefined))]
+      .filter((d): d is DrugItem => Boolean(d) && !d!.form && !d!.formUuid)
+      .map((d) => d.uuid),
+  );
+  const doseCheckOf = (d: DrugItem | null, dose: number | undefined, unitUuid: string) =>
+    strengthTypedAsCount(d && drugFacts[d.uuid] ? drugFacts[d.uuid] : d, dose, unitUuid, cfg?.doseUnits);
+  const fixFormDose = (fix: DoseFix) => {
+    const q = pos(f.quantity);
+    const next = quantityAfterCorrection(
+      q,
+      {
+        dose: pos(f.dose),
+        doseUnits: f.doseUnits,
+        quantityUnits: f.quantityUnits,
+        perDay,
+        duration: pos(f.duration),
+        durationUnits: find(cfg?.durationUnits, f.durationUnits),
+      },
+      { dose: fix.dose, doseUnits: fix.unit.uuid },
+    );
+    setF((p) => ({ ...p, dose: numberText(fix.dose), doseUnits: fix.unit.uuid, quantity: numberText(next) }));
+    if (next !== q) {
+      setQtyTouched(false); // the old quantity belonged to the old dose: worked out again, or left for the clinician
+    }
+  };
+  const fixReviewDose = (item: BasketItem, fix: DoseFix) => {
+    const d = item.draft;
+    if (d?.kind !== 'drug') {
+      return;
+    }
+    const quantity = quantityAfterCorrection(
+      d.quantity,
+      {
+        dose: d.dose,
+        doseUnits: d.doseUnits.uuid,
+        quantityUnits: d.quantityUnits.uuid,
+        perDay: frequencyPerDay?.[d.frequency.uuid],
+        duration: d.duration,
+        durationUnits: d.durationUnits,
+      },
+      { dose: fix.dose, doseUnits: fix.unit.uuid },
+    );
+    const next = { ...d, dose: fix.dose, doseUnits: fix.unit };
+    if (quantity !== undefined) {
+      setBasket((b) => b.map((x) => (x.id === item.id ? { ...x, draft: { ...next, quantity } } : x)));
+      return;
+    }
+    // the old quantity was for the old dose and cannot be worked out for this one: never kept, the clinician types it
+    edit({ ...item, draft: next });
+    setF((p) => ({ ...p, quantity: '' }));
+    setQtyTouched(false);
+    setShowErrors(true);
+    setFocusQty(true);
+    showToast(
+      t('doseCheckNeedsQuantity', 'Dose changed to {{dose}} {{unit}}. Enter the quantity to dispense.', { dose: fix.dose, unit: fix.unit.display }),
+      'info',
+    );
+  };
   const complete = (item: BasketItem) => {
     resetForm();
     setStep('edit');
@@ -974,6 +1229,19 @@ export function NewOrderView({
       const lines = basket.filter((b) => b.draft).map(withOverride);
       await (sending ? onSign(lines, { cosigner: cosigner ?? undefined, note: cosignNote }) : onSign(lines));
     } catch (e) {
+      // TASK-0085: refused because an administrator turned ordering off (for this user, the supervising doctor or the
+      // chosen cosigner): plain words for that code, and the status is read again so the banner shows
+      const ordRefusal = orderingRefusal(e);
+      if (ordRefusal) {
+        if (ordRefusal.code === 'supervisorNotPrivileged') {
+          supervisor?.retry();
+        } else {
+          ordering?.retry();
+        }
+        setSignError({ kind: 'ordering', detail: orderingRefusalText(ordRefusal, orderingMode, t) });
+        setSigning(false);
+        return;
+      }
       const status = httpStatus(e);
       // TASK-0071: refused for the supervising doctor: the server's own words (globalErrors[0].message on /encounter,
       // error.message on /cosign), and the gate is asked again (the saved doctor may no longer be eligible)
@@ -991,7 +1259,7 @@ export function NewOrderView({
           ? { kind: 'forbidden' }
           : isSaveConflict(e) // TASK-0052: never resent; the next Sign tap is a new save
             ? { kind: 'conflict' }
-          : status === 400 && /cannot\.have\.more\.than\.one/i.test(detail ?? '')
+          : isAlreadyActiveOrder(e) // BUG-0355: 400 or 500; trying again cannot help
             ? { kind: 'duplicate' }
             : status === 400
               ? { kind: 'refused', detail }
@@ -1082,15 +1350,17 @@ export function NewOrderView({
   const err = (k: keyof typeof errors) => (showErrors ? errors[k] : undefined);
 
   // TASK-0036 #11: same medicine (concept of the picked drug) or same test already active -> a note, never a block
+  const activeOrderOf = (d: DrugItem) =>
+    (activeOrders ?? []).find(
+      (x) =>
+        (drugOrderTypeUuid ? x.orderTypeUuid === drugOrderTypeUuid : true) &&
+        Boolean(d.conceptUuid) &&
+        x.conceptUuid === d.conceptUuid,
+    );
   const alreadyActive: { kind: 'drug' | 'lab'; order: OrderItem } | null = (() => {
     const list = activeOrders ?? [];
     if (kind === 'drug' && drug && !replaces) {
-      const o = list.find(
-        (x) =>
-          (drugOrderTypeUuid ? x.orderTypeUuid === drugOrderTypeUuid : true) &&
-          Boolean(drug.conceptUuid) &&
-          x.conceptUuid === drug.conceptUuid,
-      );
+      const o = activeOrderOf(drug);
       return o ? { kind: 'drug', order: o } : null;
     }
     if (kind === 'lab' && test) {
@@ -1100,6 +1370,22 @@ export function NewOrderView({
       return o ? { kind: 'lab', order: o } : null;
     }
     return null;
+  })();
+
+  // BUG-0355: which medicine the server refused, as far as this screen can tell (it does not name it)
+  const refusedDrug = (() => {
+    if (signError?.kind !== 'duplicate') {
+      return undefined;
+    }
+    const drafts = ready.filter((d): d is Extract<BasketDraft, { kind: 'drug' }> => d.kind === 'drug');
+    for (const d of drafts) {
+      const order = d.replaces ? undefined : activeOrderOf(d.drug);
+      if (order) {
+        return { name: d.drug.display, order };
+      }
+    }
+    const twice = drafts.find((d, i) => d.drug.conceptUuid && drafts.some((x, j) => j < i && x.drug.conceptUuid === d.drug.conceptUuid));
+    return twice ? { name: twice.drug.display } : undefined;
   })();
 
   const count = n + (started && !completing ? 1 : 0);
@@ -1127,7 +1413,8 @@ export function NewOrderView({
         summary: t('referralSummary', 'Clinical summary'),
         medicines: t('referralMedicines', 'Current medicines'),
         allergies: t('rxAllergies', 'Allergies'),
-        noAllergies: t('rxNoAllergies', 'No allergies recorded'),
+        noAllergies: t('rxNoKnownAllergies', 'No known allergies'),
+        allergiesUnknown: t('referralAllergiesUnknown', 'Allergies: not recorded or not confirmed. Ask the patient.'),
         signature: t('rxSignature', 'Doctor’s signature and stamp'),
         regNo: t('rxRegNo', 'Reg. No.'),
         date: t('rxDate', 'Date'),
@@ -1443,6 +1730,7 @@ export function NewOrderView({
   } else if (kind === 'other') {
     picker = (
       <>
+        {templateBlock}
         <Field
           label={t('otherOrderText', 'Describe the order')}
           value={otherText}
@@ -1618,6 +1906,7 @@ export function NewOrderView({
               })}
             </p>
           ) : null}
+          {templateBlock}
           {sentences.length ? (
             <ChipChoices<string>
               label={t('commonDoses', 'Common doses (tap to fill in)')}
@@ -1641,6 +1930,14 @@ export function NewOrderView({
             common={common(chips?.doseUnits, cfg.doseUnits)}
             onChange={setField('doseUnits')}
             error={err('doseUnits')}
+          />
+          <DoseCheckNotice
+            key={drug.uuid}
+            check={doseCheckOf(drug, pos(f.dose), f.doseUnits)}
+            dose={pos(f.dose)}
+            unitUuid={f.doseUnits}
+            hasQuantity={f.quantity.trim() !== ''}
+            onFix={fixFormDose}
           />
           {/* TASK-0044 #8: children: latest weight, its age, dose per kg (arithmetic only, no limits) */}
           <PaediatricWeightLine
@@ -1706,6 +2003,7 @@ export function NewOrderView({
             />
           )}
           <Field
+            ref={qtyRef}
             label={t('quantity', 'Quantity to dispense')}
             inputMode="decimal"
             value={f.quantity}
@@ -1737,6 +2035,9 @@ export function NewOrderView({
             checked={f.asNeeded}
             onChange={(v) => setF((p) => ({ ...p, asNeeded: v }))}
           />
+          {f.asNeeded && f.asNeededFor ? (
+            <p className={kitStyles.small}>{t('asNeededForLine', 'As needed for: {{reason}}', { reason: f.asNeededFor })}</p>
+          ) : null}
         </>
       )
     ) : null;
@@ -1764,6 +2065,9 @@ export function NewOrderView({
               [t('duration', 'For'), `${d.duration} ${d.durationUnits.display}`],
               [t('quantity', 'Quantity to dispense'), `${formatAmount(d.quantity)} ${unitWord(d.quantityUnits)}`],
             ];
+    if (d.kind === 'drug' && d.asNeeded && d.asNeededCondition) {
+      rows.push([t('asNeededForLabel', 'As needed for'), d.asNeededCondition]);
+    }
     if (d.kind !== 'other' && d.instructions?.trim()) {
       rows.push([t('instructions', 'Instructions'), d.instructions.trim()]);
     }
@@ -1845,6 +2149,21 @@ export function NewOrderView({
       <PatientHeader patientUuid={patientUuid} patient={patient} isLoading={patientLoading} visit={visit.data}>
         {allergyBadge}
       </PatientHeader>
+
+      {orderingBlock ? (
+        <Alert level="critical" role="status" word={t('orderingOff', 'Ordering off')} title={orderingBlock.title} data-testid="ordering-blocked">
+          {orderingBlock.lines.map((l, i) => (
+            <p key={i} style={{ margin: i ? '4px 0 0' : 0 }}>
+              {l}
+            </p>
+          ))}
+        </Alert>
+      ) : null}
+      {orderingNotices.length ? (
+        <Alert level="info" role="status" title={orderingNotices.map((x) => orderingNoticeText(x, t)).join(' ')} data-testid="ordering-notices">
+          {orderingNoticeTail(t)}
+        </Alert>
+      ) : null}
 
       {drafts?.length ? (
         <Alert
@@ -2068,6 +2387,7 @@ export function NewOrderView({
                 ) : null}
               </div>
             ) : null}
+            {kind === 'lab' && test ? templateBlock : null}
             {kind === 'lab' && test ? (
               <Segmented<Urgency>
                 label={t('urgency', 'Urgency')}
@@ -2215,6 +2535,16 @@ export function NewOrderView({
                     </div>,
                   )
                 : null}
+              {b.draft?.kind === 'drug' ? (
+                <DoseCheckNotice
+                  check={doseCheckOf(b.draft.drug, b.draft.dose, b.draft.doseUnits.uuid)}
+                  dose={b.draft.dose}
+                  unitUuid={b.draft.doseUnits.uuid}
+                  hasQuantity
+                  disabled={signing}
+                  onFix={(fix) => fixReviewDose(b, fix)}
+                />
+              ) : null}
               {b.draft ? (
                 <dl className={styles.review}>
                   {rowsOf(b.draft).map(([k, v]) => (
@@ -2277,7 +2607,9 @@ export function NewOrderView({
               level="critical"
               role="alert"
               title={
-                sending || cosigning
+                signError.kind === 'ordering' && signError.detail
+                  ? signError.detail
+                  : sending || cosigning
                   ? cosignErrorText(signError, sending, t)
                   : signError.kind === 'forbidden'
                   ? t('noOrderAccess', "You don't have access to place orders. Ask your clinic admin if you need it.")
@@ -2287,7 +2619,11 @@ export function NewOrderView({
                         'Order not signed. The server could not confirm it, so it was not sent again. Check Orders, then tap Sign to try once more.',
                       )
                   : signError.kind === 'duplicate'
-                    ? t(
+                    ? refusedDrug?.order
+                      ? t('orderDuplicateNamed', 'Order not signed. {{name}} is already an active order for this patient, so it can\'t be ordered again. Renew it or change its dose instead.', { name: refusedDrug.name })
+                      : refusedDrug
+                      ? t('orderTwiceInBasket', 'Order not signed. {{name}} is in this basket more than once. Keep one and remove the other.', { name: refusedDrug.name })
+                      : t(
                         'orderDuplicate',
                         'Order not signed. The patient already has an active order for this. Renew or change the active order instead, or stop it first.',
                       )
@@ -2299,6 +2635,19 @@ export function NewOrderView({
                           'orderNotSigned',
                           'Order not signed. The server did not respond. Your entries are kept. Try again.',
                         )
+              }
+              actions={
+                // only when nothing else in the basket would be lost by leaving for the active order
+                !sending && !cosigning && refusedDrug?.order && onOpenExisting && n === 1 ? (
+                  <>
+                    <Button variant="moss" size="sm" onClick={() => onOpenExisting('renew', refusedDrug.order!.uuid)}>
+                      {t('renew', 'Renew')}
+                    </Button>
+                    <Button variant="moss" size="sm" onClick={() => onOpenExisting('change', refusedDrug.order!.uuid)}>
+                      {t('changeDose', 'Change dose')}
+                    </Button>
+                  </>
+                ) : undefined
               }
             />
           ) : null}
@@ -2363,6 +2712,8 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
   const [params] = useSearchParams();
   // TASK-0071: a mid-level's supervising doctor (nothing for anyone else, or on a server without module 1.5.0)
   const supervisor = useSupervisorFeature();
+  // TASK-0085: the own ordering status (episodes >= 1.9.1; nothing asked on older servers)
+  const ordering = useOrderingStatus(true);
   const types = {
     testOrderTypeUuid: config.orders?.testOrderTypeUuid,
     drugOrderTypeUuid: config.orders?.drugOrderTypeUuid,
@@ -2505,6 +2856,7 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
       seedBasket={seed?.items}
       seedNote={seedNote}
       supervisor={supervisor}
+      ordering={ordering}
       medChange={medChange && typeof medChange === 'object' && mode !== 'again' ? medChange : undefined}
       prefill={mode && fromUuid ? { mode, order: existing } : undefined}
       activeOrders={active.data}
@@ -2528,7 +2880,10 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
       // BUG-0078: knowledgebase order defaults (bundled) + the server's times-a-day per frequency
       orderDefaults={KB_ORDER_DEFAULTS}
       frequencyPerDay={frequencyPerDay.data}
+      // TASK-0084: admin-built order templates of the picked orderable (fetched per orderable, never pre-selected)
+      useOrderTemplatePicks={(k) => useTemplatePicks(k, config.orders?.otherConceptUuid)}
       useDrugs={useDrugSearch}
+      useDrugFacts={useDrugFacts}
       orderSets={orderSets}
       draft={draft && typeof draft === 'object' ? draft : undefined}
       initialKind={params.get('kind') === 'drug' ? 'drug' : params.get('kind') === 'referral' ? 'referral' : undefined}
@@ -2581,6 +2936,8 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
                 }),
             res?.alreadyCosigned ? 'info' : 'success',
           );
+          // TASK-0085 (1.9.1): e.g. the sender can't order now; the cosign was saved: a note, not an error
+          ((res as { warnings?: Array<{ message?: string }> } | undefined)?.warnings ?? []).forEach((w) => (w?.message ? showToast(w.message, 'warning', 8000) : undefined));
           goUpTo(navigate, cosign.inboxOn ? '/cosign' : ordersPath);
           return;
         }

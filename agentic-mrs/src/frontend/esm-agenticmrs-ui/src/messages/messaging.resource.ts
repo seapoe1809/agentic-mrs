@@ -5,21 +5,22 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { useMemo } from 'react';
-import { refetchCurrentUser, restBaseUrl, useConfig } from '@openmrs/esm-framework';
+import { useCallback, useEffect, useState } from 'react';
+import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import { openmrsFetch, useSession } from '../utils/server-text';
 import { postMine, setMyUserProperty } from '../resources/session.resource';
 import type { AgenticConfig } from '../config-schema';
 import { type TrackedResult, useTrackedSWR } from '../resources/use-tracked-swr';
-import { type Identity, identityFromNsec, newIdentity, pubkeyFromNpub } from './nostr';
+import { type Identity, encodeNsec, identityFromNsec, newIdentity, pubkeyFromNpub } from './nostr';
+import { fetchMessagingKey, hasMessagingKey } from './messaging-key';
 
 /**
  * Who can be messaged and with which key (TASK-0021). Colleagues = OpenMRS providers; their Nostr public key is the
  * provider attribute "Nostr public key" (npub) and their email the person attribute "email" (make seed-nostr).
  */
 
-// SEC[P2|SECRETS|SEC-0401]: P1 -> P2 by security 2026-12-19 (SEC-REVIEW-2026-12-19): the nsec user property is returned by GET /ws/rest/v1/user?v=default (userProperties) to anyone with Get Users. Since TASK-0064 v6 (verified live 2026-12-19) only the admin logins hold Get Users (System Administrator chain / System Developer); the pharmacist no longer inherits Inventory Dispensing (session has no Get Users, VERIFY26 + security closure check). An admin can still read every colleague's secret key, decrypt their DMs and send as them, and every DB dump carries the keys in clear (SEC-0219). Production: never store the key server-side (device keystore / NIP-46) (owner: humanizer/setup)
-/** User property holding the signed-in user's Nostr secret key (dev custody, see SEC-0213 in docker/seed/seed_nostr.py). */
+// SEC[P2|SECRETS|SEC-0401]: P1 -> P2 by security 2026-12-19 (SEC-REVIEW-2026-12-19): the nsec user property is returned by GET /ws/rest/v1/user?v=default (userProperties) to anyone with Get Users. Since TASK-0064 v6 (verified live 2026-12-19) only the admin logins hold Get Users (System Administrator chain / System Developer); the pharmacist no longer inherits Inventory Dispensing (session has no Get Users, VERIFY26 + security closure check). An admin can still read every colleague's secret key, decrypt their DMs and send as them (episodes 1.8.2 UserPropertyRedactionFilter strips it from /user and /session once deployed: re-check live, TASK-0077 deploy check (b), then narrow), and every DB dump carries the keys in clear (SEC-0219). Production: never store the key server-side (device keystore / NIP-46) (owner: humanizer/setup)
+/** User property holding the signed-in user's Nostr secret key (dev custody, see SEC-0213 in docker/seed/seed_nostr.py; SEC-1790 server-side store). Written only by createMyIdentity (own-property POST); read only via /me/messaging-key. */
 export const NSEC_USER_PROPERTY = 'agenticmrs.nostr.nsec';
 const STAFF_CATEGORY_ATTR = 'a9e1c005-0000-4000-8000-000000000001';
 const EMAIL_TYPE_RE = /^e-?mail( address)?$/i;
@@ -84,12 +85,56 @@ export function useColleagues(): TrackedResult<Array<Colleague>> {
   return useTrackedSWR<{ results?: Array<RawProvider> }, Array<Colleague>>(DIRECTORY_URL, (raw) => mapColleagues(raw, attr));
 }
 
-/** The signed-in user's messaging identity, from the session's user properties. */
-export function useMyIdentity(): { identity: Identity | null; userUuid?: string; providerUuid?: string } {
+export interface MyIdentity {
+  identity: Identity | null;
+  /** the key read has finished (with or without a key); false while loading or after a failed read */
+  loaded: boolean;
+  /** the key could not be read (network / server): do NOT create a new key, offer "Try again" */
+  failed: boolean;
+  /** read the key again (after a failure) */
+  reload: () => void;
+  userUuid?: string;
+  providerUuid?: string;
+}
+
+/**
+ * The signed-in user's messaging identity. Episodes >= 1.8.2 strips the key from /session and /user (SEC-1786), so it
+ * is read from GET /agenticmrs/me/messaging-key (own user, no-store), once per user and only where messaging runs
+ * (Messages screens; the relay connector has its own one read). Kept as bytes only (no text copy, no SWR cache).
+ */
+export function useMyIdentity(): MyIdentity {
   const session = useSession();
-  const nsec = (session?.user?.userProperties as Record<string, string> | undefined)?.[NSEC_USER_PROPERTY];
-  const identity = useMemo(() => identityFromNsec(nsec), [nsec]);
-  return { identity, userUuid: session?.user?.uuid, providerUuid: session?.currentProvider?.uuid };
+  const userUuid = session?.user?.uuid;
+  const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<{ user?: string; attempt: number; identity: Identity | null; failed: boolean } | null>(null);
+  useEffect(() => {
+    if (!userUuid) {
+      return;
+    }
+    const ac = new AbortController();
+    fetchMessagingKey(ac.signal)
+      .then((reply) => {
+        if (!ac.signal.aborted) {
+          setRead({ user: userUuid, attempt, identity: hasMessagingKey(reply) ? identityFromNsec(reply.nsec) : null, failed: false });
+        }
+      })
+      .catch(() => {
+        if (!ac.signal.aborted) {
+          setRead({ user: userUuid, attempt, identity: null, failed: true });
+        }
+      });
+    return () => ac.abort();
+  }, [userUuid, attempt]);
+  const current = read && read.user === userUuid && read.attempt === attempt ? read : null;
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  return {
+    identity: current?.identity ?? null,
+    loaded: !!current && !current.failed,
+    failed: !!current?.failed,
+    reload,
+    userUuid,
+    providerUuid: session?.currentProvider?.uuid,
+  };
 }
 
 export type CreateResult = { identity: Identity; listed: boolean };
@@ -99,13 +144,12 @@ export type CreateResult = { identity: Identity; listed: boolean };
  * on the user's own provider record(s) via the module's own-settings endpoints (TASK-0058). When publishing fails the
  * key still works for reading, and `make seed-nostr` copies it to the provider record (it trusts the user property).
  */
-// SEC[P1|SECRETS|SEC-0219]: the phone-generated secret key is sent to and stored by the server as a plaintext user property (same dev custody as SEC-0213) and comes back in every session response — device keystore / NIP-46 remote signer before production
+// SEC[P1|SECRETS|SEC-0219]: the phone-generated secret key is sent to and stored by the server as a plaintext user property (same dev custody as SEC-0213; since episodes 1.8.2 it is not in /session but comes back from GET /agenticmrs/me/messaging-key, SEC-1786 / SEC-1790) — device keystore / NIP-46 remote signer before production
 export async function createMyIdentity(providerUuid: string | undefined, nostrAttrUuid: string): Promise<CreateResult> {
   const identity = newIdentity();
   // Own-property endpoint (TASK-0058): one key, no Edit Users. Any error throws (key not kept; Messages shows "try again").
-  await setMyUserProperty(NSEC_USER_PROPERTY, identity.nsec);
-  // the session carries userProperties: reload it so the next open finds this key (setUserProperties does the same)
-  await Promise.resolve(refetchCurrentUser()).catch(() => undefined);
+  await setMyUserProperty(NSEC_USER_PROPERTY, encodeNsec(identity));
+  // no session reload: since episodes 1.8.2 the session never carries the key; the next open reads /me/messaging-key
   let listed = false;
   if (providerUuid) {
     try {

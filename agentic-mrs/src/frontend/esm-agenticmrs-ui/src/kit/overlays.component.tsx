@@ -524,7 +524,7 @@ export function Drawer({ open, onClose, label, header, children, footer }: Drawe
 
 // ======================= glass popover menu =======================
 
-/** Glass popover (Smoother .menu) anchored to a trigger. Arrow keys move, Escape closes and returns focus. */
+/** Popover menu (Smoother .menu, solid surface: BUG-0401) anchored to a trigger. Arrow keys move, Escape closes and returns focus. */
 export function GlassMenu({
   trigger,
   label,
@@ -576,7 +576,7 @@ export function GlassMenu({
     <div ref={wrap} style={{ position: 'relative' }} onKeyDown={onKeyDown}>
       {trigger({ onClick: () => setOpen((o) => !o), 'aria-expanded': open, 'aria-haspopup': 'menu', 'aria-controls': id })}
       {open ? (
-        <div id={id} role="menu" aria-label={label} className={classNames(styles.menu, styles.glassStrong)}>
+        <div id={id} role="menu" aria-label={label} className={styles.menu}>
           {children(close)}
         </div>
       ) : null}

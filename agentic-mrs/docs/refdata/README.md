@@ -17,6 +17,7 @@ Licensed sets are loaded from `refdata-local/` (git-ignored) — never committed
 | NCCI / MUE | | CMS | public | | | quarterly |
 | Synthea | v3.3.0 (`synthea-with-dependencies.jar`; 200 pts, `-s 42 -cs 42 -r 20260101 -e 20261203`, MA, 5 y history) | MITRE (GitHub release) | Apache-2.0 | `make seed-patients` (`docker/seed/`) | sha256 `8ba04f7d73abadd5a377e41edf24c5c83935a1cb07c6d982cd5db731ef1cf445` | on demand |
 | Synthea long history (TASK-0047) | same jar + sha; 7 pts in 4 cohorts, seeds 4701-4704, `-r 20261215 -e 20261214`, `-a` age band, `-k docker/seed/synthea-keep/*.json`, MA, 20 y history | same | Apache-2.0 | `make seed-long-history` | same sha256 | on demand |
+| Whisper speech model (BUG-0395, not reference data: ASR weights for `/v1/transcribe`) | faster-whisper `small.en` (CTranslate2 int8 at load), HF `Systran/faster-whisper-small.en` revision `d1d751a5f8271d482d14ca55d9e2deeebbae577f`; runtime faster-whisper 1.2.1 / ctranslate2 4.9.5 | Hugging Face (public) | MIT | `make asr-setup` (`docker/ai-gateway/host.sh asr-setup` -> `docker/data/asr-models`, then offline) | `model.bin` sha256 `62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a` | on model change (`make ai-eval-transcribe` first) |
 
 ## Synthea seed notes
 - Generated on demand into `docker/data/synthea/` (git-ignored); nothing generated is committed.

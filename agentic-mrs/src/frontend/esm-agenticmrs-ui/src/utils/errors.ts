@@ -118,3 +118,15 @@ export function isPermissionDenied(error: unknown): boolean {
  * way: "Not available for your role.", never "didn't load". One shared instance (stable for React / SWR).
  */
 export const NOT_FOR_ROLE: Error = Object.assign(new Error('Privileges required (not sent: this role may not read it)'), { status: 403 });
+
+/**
+ * BUG-0355: core refuses a second active order of the same medicine (Order.cannot.have.more.than.one,
+ * AmbiguousOrderException) with a 400 or, on /encounter, a 500 whose words may be only in `code` or `detail`. The server
+ * did answer, and the same request can never succeed. The text is only matched here, never shown.
+ */
+export function isAlreadyActiveOrder(error: unknown): boolean {
+  const e = restBody(error)?.error as { message?: unknown; detail?: unknown } | undefined;
+  return [...serverErrorCodes(error), serverMessage(error, { raw: true }), e?.message, e?.detail].some(
+    (x) => typeof x === 'string' && /cannot\.have\.more\.than\.one|AmbiguousOrderException/i.test(x),
+  );
+}

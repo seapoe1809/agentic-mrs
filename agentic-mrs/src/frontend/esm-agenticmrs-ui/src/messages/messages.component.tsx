@@ -394,7 +394,8 @@ export function ThreadView({ peer, colleague, messages, status, online, myName, 
 function useIdentityState() {
   const session = useSession();
   const config = useConfig<AgenticConfig>();
-  const { identity, providerUuid } = useMyIdentity();
+  const my = useMyIdentity();
+  const { identity, providerUuid, loaded, failed } = my;
   const [state, setState] = useState<IdentityState>(identity ? 'ready' : providerUuid ? 'creating' : 'no-provider');
   const [listed, setListed] = useState(true);
   const [attempt, setAttempt] = useState(0);
@@ -409,6 +410,16 @@ function useIdentityState() {
       setState('no-provider');
       return;
     }
+    // SEC-1786 / 1.8.2: the key is read from /me/messaging-key. Never make a new key before that read has answered
+    // "no key" (it would replace the stored one and lose every earlier message), nor after a failed read.
+    if (failed) {
+      setState('failed');
+      return;
+    }
+    if (!loaded) {
+      setState('creating');
+      return;
+    }
     if (started.current === attempt) {
       return;
     }
@@ -421,8 +432,10 @@ function useIdentityState() {
         setState('ready');
       })
       .catch(() => setState('failed'));
-  }, [identity, providerUuid, session?.user, attempt, config?.messaging?.relayUrl, config?.messaging?.nostrAttributeTypeUuid]);
-  return { state, listed, retry: () => setAttempt((n) => n + 1) };
+  }, [identity, providerUuid, session?.user, loaded, failed, attempt, config?.messaging?.relayUrl, config?.messaging?.nostrAttributeTypeUuid]);
+  // "Try again": a failed read reads the key again; a failed create creates again
+  const retry = () => (failed ? my.reload() : setAttempt((n) => n + 1));
+  return { state, listed, retry };
 }
 
 /** Assistant draft ({to, text}) or "about this patient" -> the picker, then the thread with the draft. */

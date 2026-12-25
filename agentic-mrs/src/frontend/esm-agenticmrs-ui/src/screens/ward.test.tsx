@@ -57,7 +57,7 @@ const requests = mapRequests({
       dispositionLocation: { uuid: 'w1', display: 'Ward 1' },
       patient: { uuid: 'p3', display: 'TEST-3 - Cara Example' },
       visit: { uuid: 'v3' },
-      dispositionEncounter: { uuid: 'e3', encounterDatetime: '2026-12-05T10:00:00.000+0000', location: { display: 'Outpatient Clinic' }, encounterProviders: [{ provider: { display: 'P-1 - Dr Test' } }] },
+      dispositionEncounter: { uuid: 'e3', encounterDatetime: '2026-12-05T10:00:00.000+0000', location: { display: 'Outpatient Clinic' }, encounterProviders: [{ encounterRole: { uuid: 'role' }, provider: { display: 'P-1 - Dr Test' } }] },
     },
     {
       dispositionType: 'TRANSFER',
@@ -67,7 +67,7 @@ const requests = mapRequests({
       dispositionEncounter: { uuid: 'e2', encounterDatetime: '2026-12-05T11:00:00.000+0000', location: { display: 'Ward 1' } },
     },
   ],
-});
+}, ['role']);
 const beds = mapBeds({
   bedLayouts: [
     { bedId: 12, bedUuid: 'b10', bedNumber: '10', status: 'AVAILABLE', patients: [] },

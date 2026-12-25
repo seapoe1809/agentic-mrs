@@ -57,6 +57,12 @@ spec allows (PERSONAS.md §6: "after Choose a location").
 - Cosign by a mid-level: the server adds the supervisor itself (third provider); the phone only pre-checks.
 - Vitals are not sent with a supervisor (`vitals.resource.ts` is untouched).
 
+## How it is read back (BUG-0400)
+
+Visit notes name the Clinician-role provider as the author and add "Supervising doctor: {name}" on its own line
+(`notes.md`, Who). Any screen that names one person from an encounter picks by role (`resources/encounter-people.ts`):
+visit / discharge summary and ward "Requested by". The supervisor is never shown as author, prescriber or requester.
+
 ## States
 
 | State | What the user sees |
@@ -88,4 +94,30 @@ picker's undo) is offered.
   name enumeration).
 - A user holding both a doctor and a mid-level role: the persona merge says "no supervisor needed" (doctor signs directly),
   so the phone does not ask, while the server (role closure) still requires one. The server's refusal words are shown.
-- "Signed under my supervision" (doctor's read-only list) is not built: the contract has no endpoint for it yet.
+- SEC-1829 (P3 PHI-ACCESS, phone side of SEC-1828): the "Signed under my supervision" list shows patient names,
+  identifiers and order names gated by Get Encounters only, no read audit.
+
+## Signed under my supervision (TASK-0083, cycle 8c; built, not deployed)
+
+- **Purpose / persona:** a doctor sees what mid-levels signed with them as supervising provider, to keep an eye on it.
+  Read only: no approve step (this is a record, not a cosign, ADR 0015). Switch `supervisor.signedList`: doctor 1, admin 1
+  (owner rule), others 0, default 0. Read privilege Get Encounters (`READ_PRIVILEGES['supervisor.signed']`).
+- **Hidden until deploy:** the More row and the screen need episodes **>= 1.9.2**, started (`GET /module/agenticmrsepisodes`,
+  the same SWR key as Request stop's check, asked only for a user with the switch and the privilege). Older module, 404 /
+  403 = no row; opened directly: "This list isn't on this server yet. Ask your clinic admin."
+- **Data:** `GET /agenticmrs/supervisor/signed?startIndex=&limit=25` (TASK-0083 contract; 7 days = no `since`, 30 / 90
+  days = `since` = start of that day). Never `supervisor=`: only your own supervision. Rows grouped by day (Today,
+  Yesterday, "Tue 22 Dec"), newest first; each row: avatar, patient name, the orders (first two, "Stop / Change / Renew"
+  words, "+n more") or the note type, "Signed by {mid-level}", time, identifier. No obs values or note text.
+- **Actions / taps:** Today → More → Signed under my supervision = **2**; a row = **1** more (order → chart Orders, note →
+  chart Visit notes, other → Summary). Period chips 7 / 30 / 90 days; Show more ({shown} of {total}) per 25.
+- **States:** loading skeleton "Loading orders and notes you supervised"; empty (says the period, offers the next longer
+  one); `configured: false` = the not-set-up line (not an error); error + Try again; 403 "Not available for your role.";
+  offline without rows = "Offline. Connect to see …", with rows = kept + a status line; not for this role (direct open)
+  = "Not available for your role.". Copy: copy guide §3.9.
+- **Components:** `screens/supervised-list.component.tsx` (`SupervisedListView`, `SupervisedListScreen`,
+  `SupervisedMoreRow` in More › More tools), `resources/supervised.resource.ts`; kit Section / List / ListRow / ChipFilter /
+  SkeletonList, EmptyLine, SectionError, AppShell (Back to More). 48 px rows; the row's label reads patient, id, what, who,
+  day, time and where it opens; day headings are h2.
+- **Not yet:** the chart opens on the right tab, not scrolled to that order / note (Orders and Visit notes take no focus
+  parameter yet; handoff in TASK-0083).

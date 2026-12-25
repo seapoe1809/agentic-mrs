@@ -1,0 +1,17 @@
+{
+  "version": "0.1.0",
+  "status": "draft",
+  "description": "TASK-0077, ADR 0019: when the credentialing alerts list (GET /agenticmrs/credentialing/alerts, Settings badge, admin home banner) shows a record, and the reference-request mail template. thresholds_days: whole days before expiry (or an application's next due date), largest first; an item's level is the smallest threshold it is within, or 'expired'. expired_lookback_days: how long an expired record stays on the list. Statuses alerted: active, pending and expired (suspended / revoked are not renewals). reference_request: the subject and body of the mailto: link the phone opens in the user's own mail app (the server sends nothing); placeholders {provider} (staff member's name), {referee} (referee's name), {organisation} (referee's role / organisation), {reply_to} (the signed-in user's email), {sender} (the signed-in user's name). No PHI belongs in these templates. Synced by kb-sync together with credential-types.json into agenticmrsepisodes.credentialing.config. Needs owner sign-off before production.",
+  "sources": [
+    "NCQA CR standards: credentials must be current at the credentialing decision; expirations are tracked between cycles (ongoing monitoring). https://www.ncqa.org/programs/health-plans/credentialing/",
+    "Common practice of US medical staff offices and CVOs: 90 / 60 / 30-day renewal reminders before licence, DEA and certification expiry (e.g. CAQH ProView expiration notifications)",
+    "RFC 6068, The 'mailto' URI Scheme (subject / body header fields, percent-encoding, CRLF line breaks). https://www.rfc-editor.org/rfc/rfc6068"
+  ],
+  "thresholds_days": [90, 60, 30],
+  "include_expired": true,
+  "expired_lookback_days": 365,
+  "reference_request": {
+    "subject": "Professional reference request for {provider}",
+    "body": "Dear {referee},\n\n{provider} has named you as a professional reference as part of our credentialing process.\n\nCould you please send a short letter of reference describing your working relationship, clinical competence and professionalism? A signed letter as a PDF or a photo is fine. Please reply to {reply_to}.\n\nThank you for your time.\n\nKind regards,\n{sender}"
+  }
+}

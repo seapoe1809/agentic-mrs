@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -93,6 +94,13 @@ public class SupervisorServiceImplTest {
 	private final List<String> calls = new ArrayList<String>();
 
 	private Set<String> privileges;
+
+	/** TASK-0083: the encounters the fake DAO's supervised-list query searches, and the calls it got. */
+	private final List<Encounter> stored = new ArrayList<Encounter>();
+
+	private final List<String> listCalls = new ArrayList<String>();
+
+	private Date clock;
 
 	private User current;
 
@@ -204,6 +212,11 @@ public class SupervisorServiceImplTest {
 			}
 
 			@Override
+			protected Date now() {
+				return clock != null ? clock : super.now();
+			}
+
+			@Override
 			protected boolean hasPrivilege(String privilege) {
 				return privileges.contains(privilege);
 			}
@@ -280,6 +293,50 @@ public class SupervisorServiceImplTest {
 			@Override
 			public List<Role> getAllRoles() {
 				return roles;
+			}
+
+			@Override
+			public List<Provider> getProvidersOf(Person person) {
+				List<Provider> out = new ArrayList<Provider>();
+				for (Provider p : providers) {
+					if (p.getPerson() == person && !Boolean.TRUE.equals(p.getRetired())) {
+						out.add(p);
+					}
+				}
+				return out;
+			}
+
+			/** In memory, the same rule as PendingOrderDao.supervisedHql (the HQL itself runs in the H2 IT). */
+			List<Encounter> supervised(Collection<Provider> mine, EncounterRole role, Date since) {
+				List<Encounter> out = new ArrayList<Encounter>();
+				for (Encounter e : stored) {
+					if (Boolean.TRUE.equals(e.getVoided()) || e.getEncounterDatetime().before(since)) {
+						continue;
+					}
+					for (EncounterProvider ep : e.getEncounterProviders()) {
+						if (!Boolean.TRUE.equals(ep.getVoided()) && ep.getEncounterRole() == role
+						        && mine.contains(ep.getProvider())) {
+							out.add(e);
+							break;
+						}
+					}
+				}
+				Collections.sort(out, (a, b) -> b.getEncounterDatetime().compareTo(a.getEncounterDatetime()));
+				return out;
+			}
+
+			@Override
+			public List<Encounter> listSupervisedEncounters(Collection<Provider> mine, EncounterRole role, Date since,
+			        int start, int limit) {
+				listCalls.add("list " + mine.size() + " " + since.getTime() + " " + start + " " + limit);
+				List<Encounter> all = supervised(mine, role, since);
+				return all.subList(Math.min(start, all.size()), Math.min(start + limit, all.size()));
+			}
+
+			@Override
+			public long countSupervisedEncounters(Collection<Provider> mine, EncounterRole role, Date since) {
+				listCalls.add("count " + mine.size() + " " + since.getTime());
+				return supervised(mine, role, since).size();
 			}
 
 			@Override
@@ -473,6 +530,24 @@ public class SupervisorServiceImplTest {
 		roles.clear();
 		as(midlevel, COSIGN);
 		assertTrue(service.searchCandidates("ok", 0).isEmpty());
+	}
+
+	/** TASK-0085: a doctor an admin marked not credentialed / deactivated is not offered as supervising doctor. */
+	@Test
+	public void task0085_candidates_leaveOutBlockedProviders_expiredLicenceStillListed() {
+		org.openmrs.ProviderAttributeType t = new org.openmrs.ProviderAttributeType();
+		t.setUuid(org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialChecks.ORDERING_ATTRIBUTE_UUID);
+		org.openmrs.ProviderAttribute a = new org.openmrs.ProviderAttribute();
+		a.setAttributeType(t);
+		a.setValueReferenceInternal("not_credentialed");
+		doctorP.addAttribute(a);
+		org.openmrs.ProviderAttributeType status = new org.openmrs.ProviderAttributeType();
+		status.setUuid("a9e1c005-0000-4000-8000-000000000008");
+		org.openmrs.ProviderAttribute expired = new org.openmrs.ProviderAttribute();
+		expired.setAttributeType(status);
+		expired.setValueReferenceInternal("expired");
+		doctor2P.addAttribute(expired); // Credential Status expired: alerts only, still a candidate
+		assertEquals(Arrays.asList(doctor2P, adminP), service.searchCandidates("ok", 0));
 	}
 
 	@Test
@@ -781,5 +856,111 @@ public class SupervisorServiceImplTest {
 		midlevel.setUserProperty(KEY, "prov-11");
 		assertEquals(SupervisorService.CODE_REQUIRED,
 		    code(expect400(() -> encounterService().saveEncounter(orderEncounter()))));
+	}
+	// ── TASK-0083: GET /supervisor/signed ("Signed under my supervision") ────────────────────────────────────
+
+	static final long HOUR = 60L * 60 * 1000;
+
+	static final Set<String> READ = Collections.singleton("Get Encounters");
+
+	private Encounter signed(Encounter e, Provider supervisor, long hoursAgo) {
+		e.setUuid("enc-" + stored.size());
+		e.setEncounterDatetime(new Date(clock.getTime() - hoursAgo * HOUR));
+		addProvider(e, supervisor, supervisorRole);
+		stored.add(e);
+		return e;
+	}
+
+	private void world() {
+		clock = new Date(1_800_000_000_000L);
+		signed(noteEncounter(), doctorP, 5); // enc-0: note by midlevel under doctor
+		signed(orderEncounter(), doctorP, 1); // enc-1: newest, order under doctor
+		signed(orderEncounter(), doctor2P, 2); // enc-2: doctor 2's
+		signed(orderEncounter(), doctorP, 24 * 8); // enc-3: 8 days ago (outside the default 7 days)
+	}
+
+	@Test
+	public void task0083_signed_onlyMyOwnSupervision_newestFirst_signerAndNoteFlag() {
+		world();
+		as(doctor, READ);
+		SupervisorService.SupervisedPage page = service.getSignedUnderMySupervision(null, 0, 0);
+		assertTrue(page.isConfigured());
+		assertEquals(2, page.getTotalCount());
+		assertEquals(2, page.getResults().size());
+		assertEquals("enc-1", page.getResults().get(0).getEncounter().getUuid());
+		assertEquals("enc-0", page.getResults().get(1).getEncounter().getUuid());
+		assertFalse(page.getResults().get(0).isNote());
+		assertTrue(page.getResults().get(1).isNote());
+		for (SupervisorService.SupervisedEncounter row : page.getResults()) {
+			assertEquals(1, row.getSignedBy().size()); // the mid-level, not the supervisor entry
+			assertSame(midlevelP, row.getSignedBy().get(0).getProvider());
+		}
+		as(doctor2, READ);
+		page = service.getSignedUnderMySupervision(null, 0, 0);
+		assertEquals(1, page.getTotalCount());
+		assertEquals("enc-2", page.getResults().get(0).getEncounter().getUuid());
+		as(nurse, READ); // never a supervisor: empty, not an error
+		assertEquals(0, service.getSignedUnderMySupervision(null, 0, 0).getTotalCount());
+	}
+
+	@Test
+	public void task0083_signed_window_default7_clamp90_paging() {
+		world();
+		as(doctor, READ);
+		SupervisorService.SupervisedPage page = service.getSignedUnderMySupervision(null, -3, 0);
+		assertEquals(clock.getTime() - 7 * 24 * HOUR, page.getSince().getTime());
+		assertEquals(0, page.getStartIndex());
+		assertEquals(SupervisorService.SIGNED_PAGE, page.getLimit());
+		page = service.getSignedUnderMySupervision(new Date(clock.getTime() - 200 * 24 * HOUR), 0, 500);
+		assertEquals("clamped to 90 days", clock.getTime() - 90 * 24 * HOUR, page.getSince().getTime());
+		assertEquals(SupervisorService.SIGNED_MAX_PAGE, page.getLimit());
+		assertEquals(3, page.getTotalCount()); // + the 8-day-old one
+		page = service.getSignedUnderMySupervision(new Date(clock.getTime() - 30 * 24 * HOUR), 1, 1);
+		assertEquals(3, page.getTotalCount());
+		assertEquals(1, page.getResults().size());
+		assertEquals("enc-0", page.getResults().get(0).getEncounter().getUuid());
+		listCalls.clear();
+		page = service.getSignedUnderMySupervision(new Date(clock.getTime() - 30 * 24 * HOUR), 3, 25);
+		assertEquals(3, page.getTotalCount());
+		assertTrue(page.getResults().isEmpty());
+		assertEquals("past the end: count only, no list query", 1, listCalls.size());
+	}
+
+	@Test
+	public void task0083_signed_privilegeAndSignIn() {
+		world();
+		as(doctor, COSIGN); // a doctor without Get Encounters
+		try {
+			service.getSignedUnderMySupervision(null, 0, 0);
+			fail("expected 403");
+		}
+		catch (APIAuthenticationException expected) {
+			assertTrue(expected.getMessage().contains("Get Encounters"));
+		}
+		current = null;
+		try {
+			service.getSignedUnderMySupervision(null, 0, 0);
+			fail("expected 401");
+		}
+		catch (APIAuthenticationException expected) {
+			// not logged in
+		}
+		assertTrue("nothing queried", listCalls.isEmpty());
+	}
+
+	@Test
+	public void task0083_signed_roleNotSetUp_orNoProvider_isEmpty_noQuery() {
+		world();
+		as(doctor, READ);
+		supervisorRole.setRetired(true);
+		SupervisorService.SupervisedPage page = service.getSignedUnderMySupervision(null, 0, 0);
+		assertFalse(page.isConfigured());
+		assertEquals(0, page.getTotalCount());
+		supervisorRole.setRetired(false);
+		doctorP.setRetired(true); // the doctor's only provider record is retired
+		page = service.getSignedUnderMySupervision(null, 0, 0);
+		assertTrue(page.isConfigured());
+		assertEquals(0, page.getTotalCount());
+		assertTrue(listCalls.isEmpty());
 	}
 }

@@ -8,6 +8,7 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
+import { useNotePeople } from '../components/note-people.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { ChoiceList } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
@@ -39,6 +40,7 @@ export function MoveNoteSheet({
   onMove: (note: VisitNoteRow, target: string | null) => Promise<void>;
 }) {
   const { t } = useTranslation();
+  const notePeople = useNotePeople();
   const [target, setTarget] = useState<string | undefined>(undefined);
   const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden'>('idle');
   useEffect(() => {
@@ -78,7 +80,7 @@ export function MoveNoteSheet({
     <Sheet
       open={Boolean(note)}
       onClose={onClose}
-      kicker={note ? [formatClinicalDateTime(note.datetime, t), note.author].filter(Boolean).join(' · ') : undefined}
+      kicker={note ? [formatClinicalDateTime(note.datetime, t), notePeople(note).by].filter(Boolean).join(' · ') : undefined}
       title={t('moveNoteTitle', 'Move note to another episode')}
       footer={
         <>

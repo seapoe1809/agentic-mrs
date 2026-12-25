@@ -7,6 +7,9 @@
 FROM python:3.12-slim@sha256:a39549e211a16149edf74e5fdc9ef03a6767e46cd987c5048b6659b6c9904c94
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /srv
+# TASK-0077 /v1/credential-extract: poppler CLIs (pdfinfo, pdftotext, pdftoppm) read untrusted PDFs in a limited child
+# process (SEC-1595). Separate executables (GPL), not linked into the gateway.
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app

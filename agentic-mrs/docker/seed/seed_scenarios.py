@@ -236,16 +236,7 @@ def ensure_encounter(pt, visit, etype, at, obs, providers=None, location=None):
 
 
 def close_stale(pt, midnight):
-    for v in api("GET", "/visit" + q(patient=pt["uuid"], includeInactive="false", v="custom:(uuid,startDatetime)"))["results"]:
-        start = parse(v["startDatetime"])
-        if start < midnight:
-            api("POST", f"/visit/{v['uuid']}", {"stopDatetime": iso(min(start + timedelta(hours=4), midnight - timedelta(seconds=1)))})
-            stats["visits_closed"] += 1
-    for e in api("GET", "/queue-entry" + q(patient=pt["uuid"], isEnded="false", v="custom:(uuid,startedAt)"))["results"]:
-        start = parse(e["startedAt"])
-        if start < midnight:
-            api("POST", f"/queue-entry/{e['uuid']}", {"endedAt": iso(min(start + timedelta(hours=4), midnight - timedelta(seconds=1)))})
-            stats["queue_entries_ended"] += 1
+    sw.close_stale(pt, midnight, stats)
 
 
 def day_at(d, hour, minute=0):

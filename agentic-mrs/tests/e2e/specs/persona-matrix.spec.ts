@@ -32,8 +32,9 @@ import { GIGI, LOGINS, SHAMIKA, append, axe, controls, go, newCtx, personaFile, 
 const RAMON = '0ceb91f9-6246-44d9-a80c-503588e65f9d'; // Synthea: allergy, family link, active visit
 const DMHTN = 'cac64717-ad19-4485-a50d-519f95e886c2'; // generated scenario patient: 2 programs, records
 // VERIFY32: M = the MAR fixture patient (tests/e2e/tools/verify32_data.py: drug orders due now + Other orders), else Shamika
-const PT: Record<string, string> = { S: SHAMIKA, G: GIGI, R: RAMON, D: DMHTN, M: process.env.V32_P || SHAMIKA };
-const route = (r: string) => r.replace(/^([SGRDM]):/, (_, k) => `/patient/${PT[k]}/`);
+// VERIFY43: Q = a patient with active drug orders (verify43_data.py setup fixture) for the cycle-8 Request stop probe, else Shamika
+const PT: Record<string, string> = { S: SHAMIKA, G: GIGI, R: RAMON, D: DMHTN, M: process.env.V32_P || SHAMIKA, Q: process.env.V43_P || SHAMIKA };
+const route = (r: string) => r.replace(/^([SGRDMQ]):/, (_, k) => `/patient/${PT[k]}/`);
 
 const ONLY = (process.env.V21_LOGINS ?? '').split(',').filter(Boolean);
 const RUN_LOGINS = ONLY.length ? LOGINS.filter((l) => ONLY.includes(l.key)) : LOGINS;
@@ -113,6 +114,11 @@ const PROBES: Record<string, Array<Probe>> = {
     { route: 'S:summary', find: /^Add order$/ },
   ],
   'order.sign': [{ route: 'S:orders', steps: [/^Renew Atenolol/, { optional: /^Review (order|\d+ orders?)$/ }], find: /^Sign (order|\d+ orders?)$/ }],
+  // VERIFY43 (cycle 8, episodes 1.9.2, bundle a05eec76249b): Request stop (TASK-0079), Signed under my supervision (TASK-0083),
+  // Settings > Order templates (TASK-0084)
+  'order.requestStop': [{ route: 'Q:orders', find: /^Request stop for / }],
+  'supervisor.signedList': [{ route: '/more', find: /^Signed under my supervision/ }],
+  'settings.orderTemplates': [{ route: '/settings', find: /^Order templates/ }],
   // VERIFY28 (BUG-0260 fix): Stop sits on every row the persona may act on (drug rows too)
   'order.stop': [
     { route: 'S:orders', find: /^Stop (Basic metabolic panel|Other|Atenolol|Amlodipine|Lasix)/ },
@@ -147,7 +153,8 @@ const PROBES: Record<string, Array<Probe>> = {
     { route: '/today', find: /^Ask the assistant$/ },
     { route: '/today', steps: ['menu'], find: /^Assistant$/ },
   ],
-  'assistant.voice': [{ route: '/today', steps: [/^Ask the assistant$/], find: /^Voice input$/ }],
+  // VERIFY43 (TASK-0081): the mic is live now ("Speak instead of typing", shown when the gateway reports transcribe)
+  'assistant.voice': [{ route: '/today', steps: [/^Ask the assistant$/], find: /^(Voice input|Speak instead of typing)$/ }],
   'program.enrol': [{ route: 'D:programs', find: /^Enrol in a program$/ }],
   'program.complete': [{ route: 'D:programs', find: /^Complete, / }],
   'program.changeState': [{ route: 'D:programs', find: /^Change status, / }],
@@ -162,10 +169,10 @@ const PROBES: Record<string, Array<Probe>> = {
   'condition.edit': [{ route: 'S:problems', steps: [/^Open Hyperglycaemia$/], find: /^(Edit Hyperglycaemia|Mark resolved…)$/ }],
   'condition.delete': [{ route: 'S:problems', steps: [/^Open Hyperglycaemia$/], find: /^Delete…$/ }],
   'form.fill': [{ route: 'S:forms', find: /^Fill / }],
-  'dispense.dispense': [{ route: '/dispensing', steps: [/^Open Acetaminophen 325 mg for Nick779/], find: /^Dispense$/ }],
-  'dispense.pause': [{ route: '/dispensing', steps: [/^Open Acetaminophen 325 mg for Nick779/], find: /^Pause$/ }],
-  'dispense.close': [{ route: '/dispensing', steps: [/^Open Acetaminophen 325 mg for Nick779/], find: /^Close prescription$/ }],
-  'dispense.substitute': [{ route: '/dispensing', steps: [/^Open Acetaminophen 325 mg for Nick779/, /^Dispense$/], find: /^Give a different formulation/ }],
+  'dispense.dispense': [{ route: '/dispensing', steps: [/^Open Acetaminophen 325 mg for (Nick779|Dennis979)/], find: /^Dispense$/ }],
+  'dispense.pause': [{ route: '/dispensing', steps: [/^Open Acetaminophen 325 mg for (Nick779|Dennis979)/], find: /^Pause$/ }],
+  'dispense.close': [{ route: '/dispensing', steps: [/^Open Acetaminophen 325 mg for (Nick779|Dennis979)/], find: /^Close prescription$/ }],
+  'dispense.substitute': [{ route: '/dispensing', steps: [/^Open Acetaminophen 325 mg for (Nick779|Dennis979)/, /^Dispense$/], find: /^Give a different formulation/ }],
   'ward.admit': [
     { route: 'S:summary', steps: ['menu'], find: /^Admit to ward…/ },
     { route: '/ward', steps: [/^Open Ward 1/, /^Requests \d/, /^Open /], find: /^Admit to / },
@@ -329,7 +336,7 @@ const ACK_SCREENS: Array<{ screen: string; route: string; steps?: Array<RegExp> 
   { screen: 'Laboratory', route: '/lab' },
   { screen: 'Laboratory request sheet', route: '/lab', steps: [/^Open (Serum potassium|Basic metabolic panel) for /] },
   { screen: 'Dispensing', route: '/dispensing' },
-  { screen: 'Dispensing sheet', route: '/dispensing', steps: [/^Open Acetaminophen 325 mg for Nick779/] },
+  { screen: 'Dispensing sheet', route: '/dispensing', steps: [/^Open Acetaminophen 325 mg for (Nick779|Dennis979)/] },
   { screen: 'Tasks', route: '/tasks' },
 ];
 
@@ -451,6 +458,8 @@ for (const login of RUN_LOGINS) {
       if (v === 1 && cosign && LIVE && DIRECT_ORDER_WRITE_IDS.includes(id)) return { v: 0, why: 'cosign persona: direct order writes hidden (DIRECT_ORDER_WRITE_IDS)' };
       // VERIFY28 (BUG-0260 fixed): the VERIFY27 rule "order_types drug only: Orders Stop is on test rows" is flipped:
       // Stop is on the drug rows for a drug-only persona, so the file value counts
+      // VERIFY43 (TASK-0079): Request stop is a cosign-path control (COSIGN_ONLY_IDS): a direct signer keeps Stop and never sees it
+      if (v === 1 && id === 'order.requestStop' && !cosign) return { v: 0, why: 'direct signer: Stop instead (COSIGN_ONLY_IDS, TASK-0079)' };
       const types: Array<string> | undefined = pf.order_policy?.order_types;
       if (v === 1 && id === 'referral.save' && types && !types.includes('referral')) return { v: 0, why: 'order_types: no referral' };
       return { v };

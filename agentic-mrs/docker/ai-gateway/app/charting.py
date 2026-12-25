@@ -5,8 +5,10 @@
 # Copyright (C) AgenticMRS contributors.
 """AI-assisted charting (TASK-0023, ADR 0006 amendment "Charting"): /v1/transcribe and /v1/chart-assist.
 
-transcribe: WAV audio -> text with the LOCAL audio-capable model (MedGemma 2 via Ollama). Speech never leaves the host:
-only a providers.* entry with api: ollama is accepted, whatever the engine switch says.
+transcribe: WAV audio -> text with a LOCAL dedicated speech recogniser (BUG-0395: providers.asr, OpenAI-compatible
+/v1/audio/transcriptions, faster-whisper sidecar docker/ai-gateway/asr/). The audio-LLM path (MedGemma via Ollama) only
+with features.transcribe.audio_llm_allowed: true. Speech never leaves the host: only an on-host endpoint is accepted,
+whatever the engine switch says. A deterministic guard refuses / flags transcripts (guard_asr, guard_audio_llm).
 chart-assist: the clinician's few words + chart facts the PHONE fetched -> draft note sections + suggested diagnoses.
 Runs on the engine switch (medgemma | claude-code | auto) like /v1/assist; both engines get the same prompt and JSON
 schema and the same deterministic ground(). The output is a draft only: the clinician edits and taps Save.
@@ -59,13 +61,24 @@ def load_prompts(cfg):
             out[name] = load_prompt_file(cfg, rel)
         except (OSError, IndexError):
             out[name] = None
+    # BUG-0395: spelling hint for a dedicated ASR (plain preceding text, not an instruction); optional
+    hint_rel = ((cfg.get("providers") or {}).get(feature(cfg, "transcribe").get("provider") or "asr") or {}).get("hint")
+    if out.get("transcribe") is not None and hint_rel:
+        try:
+            out["transcribe"]["asr_hint"] = load_prompt_file(cfg, hint_rel)["system"] or None
+        except (OSError, IndexError):
+            out["transcribe"]["asr_hint"] = None
     return out
 
 
 def flags(cfg):
     """Feature flags for GET /v1/status (the phone hides/greys the mic and "Draft with AI" when off)."""
     on = cfg.get("mode") != "off"
-    return {"transcribe": on and bool(feature(cfg, "transcribe").get("enabled")),
+    try:
+        routable = bool(transcribe_provider(cfg))  # BUG-0395: no allowed local engine -> the phone hides the mic
+    except assistant.ProviderError:
+        routable = False
+    return {"transcribe": on and bool(feature(cfg, "transcribe").get("enabled")) and routable,
             "chartAssist": on and bool(feature(cfg, "chart_assist").get("enabled"))}
 
 
@@ -84,6 +97,12 @@ def chart_route(cfg, engine=None):
 
 
 # ── transcribe ───────────────────────────────────────────────────────────────
+# BUG-0395: an audio LLM (MedGemma) CONTINUES or ANSWERS speech instead of writing it down ("What is the latest blood
+# pressure" -> "... is 120 over 80."). The default engine is therefore a dedicated speech recogniser (providers.asr,
+# api openai-transcriptions: faster-whisper sidecar docker/ai-gateway/asr/, or whisper.cpp / speaches at the same API).
+# The audio-LLM path stays available only with features.transcribe.audio_llm_allowed: true, and every transcript passes
+# a deterministic guard: refused (empty text, refused: true) when it cannot be trusted, flagged (check: true) when the
+# clinician must look closely. The phone shows the text only in an editable box and never sends / saves by itself.
 
 def check_wav(data, max_seconds):
     """Validate a PCM WAV upload (the phone converts MediaRecorder audio to 16 kHz mono 16-bit). Returns seconds."""
@@ -121,22 +140,135 @@ def _post_ollama(p, body, timeout):
         raise assistant.ProviderError("invalid_json")
 
 
-def call_transcribe(cfg, prompt, wav_bytes):
-    """Local speech-to-text: audio -> Ollama (audio-capable model; Ollama loads it on first use = lazy)."""
-    feat = feature(cfg, "transcribe")
-    name = feat.get("provider") or "local"
-    p = assistant._provider(cfg, name)
-    if p.get("api") != "ollama":  # speech stays on this computer: a cloud runner is never used for audio
-        raise assistant.ProviderError("disabled")
+ASR_APIS = ("openai-transcriptions",)
+_WORD = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
+_NUM_WORDS = {
+    "zero": 0, "oh": None, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+    "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+    "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100, "thousand": 1000,
+    "half": None, "once": None, "twice": None, "thrice": None}
+_NUM_WORDS.pop("oh")
+_SPOKEN_NUMBER = set(_NUM_WORDS) | {"point", "percent"}
+
+
+def words(text):
+    """Lower-case word tokens ("500mg" -> "500", "mg"; "x-ray" -> "x", "ray"; "38.2" -> "38", "2")."""
+    t = re.sub(r"(\d)([a-z%])", r"\1 \2", str(text or "").lower())
+    return _WORD.findall(t.replace("%", " percent "))
+
+
+def number_tokens(text):
+    """Tokens that carry a quantity: digits, number words (one..thousand, once/twice/half), "point", "percent"."""
+    return [w for w in words(text) if w[0].isdigit() or w in _SPOKEN_NUMBER]
+
+
+def _tf(cfg):
+    return feature(cfg, "transcribe")
+
+
+def _guard_cfg(cfg):
+    g = dict(_tf(cfg).get("guard") or {})
+    g.setdefault("max_words_per_second", 6.0)
+    g.setdefault("no_speech_prob", 0.6)
+    g.setdefault("drop_logprob", -1.0)
+    g.setdefault("compression_ratio", 2.4)
+    g.setdefault("low_confidence_logprob", -0.7)
+    g.setdefault("drop_phrases", [])
+    g.setdefault("hint_echo_ngram", 3)
+    return g
+
+
+def endpoint_is_local(cfg, url):
+    """Speech never leaves this computer: loopback / localhost / features.transcribe.local_endpoint_hosts only
+    (names never resolved; same rule as SEC-1598)."""
+    from . import credextract  # lazy: credextract imports this module
+    hosts = _tf(cfg).get("local_endpoint_hosts") or []
+    return credextract.endpoint_on_host({"features": {"credential_extract": {"local_endpoint_hosts": hosts}}}, url)
+
+
+def transcribe_provider(cfg):
+    """(kind, name, provider) for features.transcribe.provider. kind = asr | audio-llm. ProviderError("disabled") for a
+    cloud runner, an unknown api, an off-host endpoint, or an audio LLM that is not explicitly allowed (BUG-0395)."""
+    feat = _tf(cfg)
+    name = feat.get("provider") or "asr"
+    p = (cfg.get("providers") or {}).get(name) or {}
+    if not p.get("endpoint") or not endpoint_is_local(cfg, p.get("endpoint")):
+        raise assistant.ProviderError("disabled")  # also: the cloud runner (no endpoint) is never used for audio
+    if p.get("api") in ASR_APIS:
+        return "asr", name, p
+    if p.get("api") == "ollama" and p.get("model"):
+        if feat.get("audio_llm_allowed") is not True:
+            raise assistant.ProviderError("audio_llm_not_allowed")
+        return "audio-llm", name, p
+    raise assistant.ProviderError("disabled")
+
+
+def _multipart(fields, file_bytes):
+    boundary = "agenticmrs" + base64.b16encode(os.urandom(12)).decode().lower()
+    out = io.BytesIO()
+    for k, v in fields.items():
+        if v is None:
+            continue
+        out.write(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+    out.write(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\n'
+              f'Content-Type: audio/wav\r\n\r\n'.encode())
+    out.write(file_bytes)
+    out.write(f"\r\n--{boundary}--\r\n".encode())
+    return out.getvalue(), f"multipart/form-data; boundary={boundary}"
+
+
+def call_asr(cfg, p, hint, wav_bytes):
+    """Dedicated ASR at an OpenAI-compatible /v1/audio/transcriptions (verbose_json for the per-segment guard).
+    Returns (text, model label, segments or None)."""
+    fields = {"model": p.get("model"), "language": p.get("language"), "temperature": "0",
+              "response_format": "verbose_json", "prompt": hint or None}
+    body, ctype = _multipart(fields, wav_bytes)
+    url = p["endpoint"].rstrip("/") + (p.get("path") or "/v1/audio/transcriptions")
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": ctype}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=float(p.get("timeout_s", _tf(cfg).get("timeout_s", 60)))) as r:
+            data = json.loads(r.read())
+    except (socket.timeout, TimeoutError):
+        raise assistant.ProviderError("timeout")
+    except urllib.error.HTTPError:
+        raise assistant.ProviderError("asr_error")
+    except urllib.error.URLError as e:
+        raise assistant.ProviderError("timeout" if isinstance(getattr(e, "reason", None), (socket.timeout, TimeoutError))
+                                      else "unavailable")
+    except (OSError, ValueError):
+        raise assistant.ProviderError("unavailable")
+    if not isinstance(data, dict) or not isinstance(data.get("text"), str):
+        raise assistant.ProviderError("invalid_json")
+    segs = data.get("segments") if isinstance(data.get("segments"), list) else None
+    return data["text"], f"{p.get('engine_label') or 'asr'}:{p.get('model')}", segs
+
+
+def audio_llm_budget(cfg, audio_s):
+    """Decoding limit tied to the audio length: speech is ~2.5 words/s (~3.5 tokens/s); tokens_per_second (default 6)
+    leaves room for medical words but not for an invented history (BUG-0395)."""
+    feat = _tf(cfg)
+    tps = float(feat.get("tokens_per_second", 6))
+    return max(16, min(int(feat.get("num_predict", 600)), int(audio_s * tps) + 16))
+
+
+def call_transcribe(cfg, prompt, wav_bytes, audio_s=None):
+    """Local speech-to-text on the configured engine. Returns (text, model, kind, segments)."""
+    kind, _name, p = transcribe_provider(cfg)
+    if kind == "asr":
+        text, model, segs = call_asr(cfg, p, (prompt or {}).get("asr_hint"), wav_bytes)
+        return clean_transcript(text), model, kind, segs
+    feat = _tf(cfg)
     model = feat.get("model") or p["model"]
+    secs = audio_s if audio_s is not None else check_wav(wav_bytes, float(feat.get("max_seconds", 120)))
     body = {"model": model, "stream": False, "keep_alive": p.get("keep_alive", "30m"),
-            "options": {"temperature": 0, "num_predict": int(feat.get("num_predict", 600))},
+            "options": {"temperature": 0, "top_k": 1, "num_predict": audio_llm_budget(cfg, secs)},
             "messages": [{"role": "user", "content": prompt["system"],
                           "images": [base64.b64encode(wav_bytes).decode("ascii")]}]}
     if p.get("think") is not None:
         body["think"] = False
     text = _post_ollama(p, body, float(feat.get("timeout_s", 60)))
-    return clean_transcript(text), model
+    return clean_transcript(text), model, kind, None
 
 
 def clean_transcript(text):
@@ -157,29 +289,101 @@ def strip_placeholders(text):
     return re.sub(r"[ \t]{2,}", " ", out).strip()
 
 
+def hint_echo(toks, hint, n=3):
+    """True when n hint ENTRIES in a row (the hint is a comma list: "metformin, glimepiride, insulin") appear in the
+    transcript in hint order: Whisper replaying its preceding text, not speech. One multi-word entry ("hemoglobin
+    A1C") or two in a row never counts."""
+    items = [words(x) for x in re.split(r"[,.;:]", hint or "") if words(x)]
+    hay = " " + " ".join(toks) + " "
+    return any(" " + " ".join(w for it in items[i:i + n] for w in it) + " " in hay for i in range(len(items) - n + 1))
+
+
+def guard_asr(cfg, text, segments, audio_s, hint=None):
+    """Deterministic checks on a dedicated-ASR transcript. Returns (text, refused_reason | None, check_reasons).
+    Segments (verbose_json) the recogniser itself marks as non-speech / looping are dropped (Whisper's own
+    no_speech_prob + avg_logprob and compression_ratio rules); configured stock hallucination phrases are dropped."""
+    g = _guard_cfg(cfg)
+    check = []
+    if segments:
+        kept = []
+        for s in segments:
+            if not isinstance(s, dict):
+                continue
+            nsp, lp, cr = (float(s.get(k) or 0) for k in ("no_speech_prob", "avg_logprob", "compression_ratio"))
+            if (nsp > g["no_speech_prob"] and lp < g["drop_logprob"]) or cr > g["compression_ratio"]:
+                continue
+            if lp < g["low_confidence_logprob"] and "low_confidence" not in check:
+                check.append("low_confidence")
+            kept.append(str(s.get("text") or "").strip())
+        text = clean_transcript(" ".join(kept))
+    low = " ".join(words(text))
+    for phrase in g["drop_phrases"]:
+        ph = " ".join(words(phrase))
+        if ph and ph in low:
+            text = re.sub(r"\s+".join(map(re.escape, phrase.split())), " ", text, flags=re.I)
+            text = clean_transcript(re.sub(r"\s{2,}", " ", text))
+    toks = words(text)
+    if hint and toks and hint_echo(toks, hint, int(g["hint_echo_ngram"])):
+        return "", "hint_echo", check  # the spelling hint came back as "speech": never show it
+    if audio_s and len(toks) > g["max_words_per_second"] * max(audio_s, 1.0):
+        return "", "too_many_words", check
+    if number_tokens(text):
+        check.append("numbers")  # informational: spoken numbers, re-read them (a plain ASR writes what it hears)
+    return text, None, check
+
+
+def guard_audio_llm(cfg, text, audio_s):
+    """BUG-0395 guard for the audio-LLM path: such a model can invent values, so any number / value word, any
+    placeholder, or more words than the audio could hold = refused (it cannot be checked against the audio here)."""
+    g = _guard_cfg(cfg)
+    if _PLACEHOLDER.search(text or "") or re.search(r"\bpatient ?name\b", text or "", flags=re.I):
+        return "", "placeholder", ["unverified"]
+    if number_tokens(text):
+        return "", "numbers_unverified", ["unverified"]
+    if audio_s and len(words(text)) > g["max_words_per_second"] * max(audio_s, 1.0):
+        return "", "too_many_words", ["unverified"]
+    return text, None, ["unverified"]
+
+
 def transcribe(cfg, prompt, wav_bytes, caller=None):
-    """POST /v1/transcribe pipeline. Returns (status, body, meta). meta has no text (redacted logs)."""
+    """POST /v1/transcribe pipeline. Returns (status, body, meta). meta has no text (redacted logs).
+    caller(cfg, prompt, wav) may return (text, model) [audio LLM] or (text, model, kind, segments)."""
     t0 = time.monotonic()
-    feat = feature(cfg, "transcribe")
-    meta = {"feature": "transcribe", "provider": None, "model": None, "audio_s": None, "chars": 0, "reason": None}
+    feat = _tf(cfg)
+    meta = {"feature": "transcribe", "provider": None, "model": None, "engine": None, "audio_s": None, "chars": 0,
+            "reason": None}
     if cfg.get("mode") == "off" or not feat.get("enabled") or prompt is None:
         meta["reason"] = "disabled"
         return 503, {"error": "transcribe_off"}, meta
     try:
-        meta["audio_s"] = round(check_wav(wav_bytes, float(feat.get("max_seconds", 120))), 1)
+        audio_s = check_wav(wav_bytes, float(feat.get("max_seconds", 120)))
+        meta["audio_s"] = round(audio_s, 1)
     except Invalid as e:
         meta["reason"] = str(e)
         return (413 if str(e) == "too_long" else 400), {"error": str(e)}, meta
     try:
-        text, model = (caller or call_transcribe)(cfg, prompt, wav_bytes)
-        text = strip_placeholders(text)  # BUG-0007
+        if caller is None:
+            out = call_transcribe(cfg, prompt, wav_bytes, audio_s)
+        else:
+            out = caller(cfg, prompt, wav_bytes)
+        text, model = out[0], out[1]
+        kind = out[2] if len(out) > 2 else transcribe_provider(cfg)[0]
+        segs = out[3] if len(out) > 3 else None
     except assistant.ProviderError as e:
         meta["reason"] = e.reason
         return 503, {"error": "transcribe_unavailable", "reason": e.reason}, meta
-    meta.update(provider=feat.get("provider") or "local", model=model, chars=len(text),
-                latency_ms=int((time.monotonic() - t0) * 1000))
-    return 200, {"text": text, "model": model, "local": True, "audioSeconds": meta["audio_s"],
-                 "latencyMs": meta["latency_ms"]}, meta
+    if kind == "asr":
+        text, refused, check = guard_asr(cfg, text, segs, audio_s, (prompt or {}).get("asr_hint"))
+    else:
+        text, refused, check = guard_audio_llm(cfg, text, audio_s)
+    meta.update(provider=feat.get("provider") or "asr", model=model, engine=kind, chars=len(text),
+                reason=refused, check=check, latency_ms=int((time.monotonic() - t0) * 1000))
+    body = {"text": text, "model": model, "engine": kind, "local": True, "audioSeconds": meta["audio_s"],
+            "latencyMs": meta["latency_ms"], "check": bool(check or refused), "checkReasons": check}
+    if refused:
+        # Never show text that may hold invented content: empty text (the phone says it did not catch the words).
+        body.update(refused=True, reason=refused)
+    return 200, body, meta
 
 
 # ── chart-assist: request ────────────────────────────────────────────────────

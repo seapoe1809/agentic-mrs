@@ -5,7 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useLayoutEffect } from 'react';
+import React, { useLayoutEffect, useReducer } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useSession } from '../utils/server-text';
@@ -16,6 +16,8 @@ import { BrandMark } from '../screens/login.component';
 import { signOut } from './sign-out.component';
 import { applyTheme } from './theme';
 import styles from '../screens/screens.scss';
+import { needsPasswordChange } from '../resources/password.resource';
+import SetPasswordScreen from '../screens/set-password.component';
 
 /** L-12 (test-plan §1): signed in, but without the access the app needs. Sign out is the only action. */
 export function NoAccessView({ name, onSignOut }: { name?: string; onSignOut: () => void }) {
@@ -83,7 +85,21 @@ function LimitedRoutes({ entryPath, allowed, children }: { entryPath: string; al
 export default function AccessGate({ children }: { children: React.ReactNode }) {
   const session = useSession();
   const access = useAppAccess();
-  const user = session?.user as { display?: string } | undefined;
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const user = session?.user as { uuid?: string; display?: string; username?: string; person?: { display?: string } } | undefined;
+  // TASK-0088: a temporary password (core user property forcePassword = "true") is changed before anything else
+  // SEC[P2|AUTHN|SEC-1890]: the first-sign-in password change is a phone display gate only; the server does not refuse REST calls while forcePassword is "true" (legacyui ForcePasswordChangeFilter skips /ws, deploy cycle 9), so any REST client with the temporary password keeps its role's full access until a server-side check exists
+  if (needsPasswordChange(session as Parameters<typeof needsPasswordChange>[0])) {
+    return (
+      <SetPasswordScreen
+        userUuid={user?.uuid}
+        name={user?.person?.display ?? user?.display}
+        username={user?.username}
+        onSignOut={signOut}
+        onDone={rerender}
+      />
+    );
+  }
   if (access.mode === 'none') {
     return <NoAccessView name={user?.display} onSignOut={signOut} />;
   }

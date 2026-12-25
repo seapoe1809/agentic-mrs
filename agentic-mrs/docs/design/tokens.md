@@ -38,7 +38,7 @@ Removed from the source: the Google Fonts `<link>` (fonts are self-hosted), `--r
 | Labels / placeholders | `--ink-3` | #6e5c4c | #a89783 | Uppercase labels, units in tiles, placeholders |
 | Decorative only | `--ink-4` | #a8998a | #6d5f52 | **Never text** (sheet handle, disabled icons) |
 | Wash | `--tint`, `--tint-2` | ink 5% / 9% | cream 5% / 9% | Zebra rows, hover, press |
-| Glass | `--glass-bg`, `--glass-bg-strong` | surface 62% / 82% | surface 58% / 82% | Header, patient banner, bottom action bar, tab bar; 18 px blur, falls back to strong when `backdrop-filter` is unsupported |
+| Glass | `--glass-bg`, `--glass-bg-strong` | surface 62% / 82% | surface 58% / 82% | Header, patient banner, bottom action bar, tab bar; 18 px blur, falls back to strong when `backdrop-filter` is unsupported. Not inside another glass element: use `--surface` there (BUG-0401) |
 | Input edge | `--field-edge` | ink-3 85% | ink-3 85% | 1 px inset ring on fields |
 
 ### 1.2 Brand and action

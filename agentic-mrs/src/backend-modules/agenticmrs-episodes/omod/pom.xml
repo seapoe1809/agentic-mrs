@@ -12,7 +12,7 @@
   <parent>
     <groupId>org.agenticmrs.module</groupId>
     <artifactId>agenticmrsepisodes</artifactId>
-    <version>1.7.4</version>
+    <version>1.9.5</version>
   </parent>
   <artifactId>agenticmrsepisodes-omod</artifactId>
   <packaging>jar</packaging>
@@ -42,6 +42,21 @@
       <artifactId>javax.servlet-api</artifactId>
       <version>3.1.0</version>
       <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <!-- 1.8.2 SEC-1594: FhirRefusalInterceptor (fhir2's @FhirInterceptor hook + HAPI exceptions); fhir2 supplies
+           both at runtime (config.xml aware_of_modules), nothing is packed into the omod -->
+      <groupId>org.openmrs.module</groupId>
+      <artifactId>fhir2-api</artifactId>
+      <version>4.3.0</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <!-- 1.8.1: MockHttpServletRequest / MockMultipartFile for the multipart upload test (XSSFilter wrapper) -->
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-test</artifactId>
+      <version>5.3.30</version>
+      <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>junit</groupId>

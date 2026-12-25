@@ -60,6 +60,8 @@ export interface AlertProps {
   onDismiss?: () => void;
   className?: string;
   id?: string;
+  /** -1: focus can be moved to it from code (BUG-0363: a refusal in a sheet takes focus), never a Tab stop. */
+  tabIndex?: number;
   'aria-labelledby'?: string;
   as?: 'div' | 'section';
   /**

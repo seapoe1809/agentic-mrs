@@ -8,22 +8,59 @@
 import { useEffect } from 'react';
 import { useConfig } from '@openmrs/esm-framework';
 import type { AgenticConfig } from '../config-schema';
-import { messagesStore } from './messages-store';
-import { useMyIdentity } from './messaging.resource';
-import { relayWsUrl } from './nostr';
+import { useSession } from '../utils/server-text';
+import { fetchMessagingKey, hasMessagingKey } from './messaging-key';
 
 /**
- * Mounted (lazily) by the app shell when the user has a messaging key: keeps the relay connection and the unread badge
- * live on every screen. Renders nothing.
+ * The key read waits this long after sign-in / screen load, then for idle time: the chart's safety reads go first on
+ * a slow line (BUG-0076); the unread badge can wait a few seconds.
+ */
+export const MESSAGING_KEY_DELAY_MS = 3000;
+
+/**
+ * Mounted (lazily) by the app shell for a signed-in user when messaging is on: reads the user's own key once
+ * (GET /agenticmrs/me/messaging-key, SEC-1786) and, only when there is one, loads the crypto part and starts the relay
+ * connection + unread badge on every screen. Renders nothing. A failed read leaves the relay off (Messages retries).
  */
 export default function MessagingConnector() {
   const config = useConfig<AgenticConfig>();
-  const { identity } = useMyIdentity();
+  const session = useSession();
+  const userUuid = session?.user?.uuid;
   const relayUrl = config?.messaging?.relayUrl ?? '/relay';
   useEffect(() => {
-    if (identity) {
-      messagesStore.start(identity, relayWsUrl(relayUrl));
+    if (!userUuid) {
+      return;
     }
-  }, [identity, relayUrl]);
+    const ac = new AbortController();
+    const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
+    let idle: number | undefined;
+    const run = () => {
+      fetchMessagingKey(ac.signal)
+        .then(async (reply) => {
+          if (ac.signal.aborted || !hasMessagingKey(reply)) {
+            return;
+          }
+          const { startRelayFromKey } = await import('./relay-start');
+          if (!ac.signal.aborted) {
+            startRelayFromKey(reply.nsec, relayUrl);
+          }
+        })
+        .catch(() => undefined);
+    };
+    const timer = setTimeout(() => {
+      if (typeof w.requestIdleCallback === 'function') {
+        idle = w.requestIdleCallback(run, { timeout: 4000 });
+      } else {
+        run();
+      }
+    }, MESSAGING_KEY_DELAY_MS);
+    return () => {
+      ac.abort();
+      clearTimeout(timer);
+      if (idle !== undefined && typeof w.cancelIdleCallback === 'function') {
+        w.cancelIdleCallback(idle);
+      }
+    };
+  }, [userUuid, relayUrl]);
   return null;
 }

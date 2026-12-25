@@ -1889,6 +1889,62 @@
         "screens/tasks.component.tsx"
       ],
       "default": 0
+    },
+    {
+      "id": "order.requestStop",
+      "label": "Request stop (nurse)",
+      "where": "Orders \u2192 active order or medicine row \u2192 Request stop \u2192 reason \u2192 Send for cosign",
+      "screen": "Patient chart \u203a Orders",
+      "route": "/patient/:uuid/orders",
+      "location": "Active order or medicine row \u2192 Request stop \u2192 sheet: reason chips (Patient refused, Side effect, No longer needed, Ordered twice, Other + words), Cosigning doctor (pre-filled as on Send for cosign) \u2192 Send for cosign. The row then reads 'Stop requested \u00b7 waiting for {name}' and offers no second request. Only for personas whose order_policy.sign is 'cosign'; a direct signer keeps Stop (nobody sees both).",
+      "function": "Asks a doctor to stop an active order. Nothing stops until the doctor cosigns (Awaiting cosign shows 'Stop {order}' with the reason); on Return the order stays active and the nurse sees the reason.",
+      "writes": "Pending order (DISCONTINUE line: previousOrder + reason); on cosign the server writes the DISCONTINUE order under the cosigning doctor",
+      "endpoint": "POST /agenticmrs/pendingorder {uuid, cosigner, patient, basket with one DISCONTINUE line}; GET /agenticmrs/pendingorder?patient= (the pending line); GET /module/agenticmrsepisodes (version >= 1.9.0, else hidden)",
+      "privileges": [
+        [
+          "AgenticMRS: Submit Orders For Cosign"
+        ]
+      ],
+      "gated": true,
+      "also_on": [
+        "Awaiting cosign (doctor, mid-level, admin): 'Stop {order}' lines, Cosign stops it, Return keeps it active; no Edit and cosign"
+      ],
+      "sources": [
+        "chart/chart-lists.component.tsx",
+        "chart/request-stop-sheet.component.tsx",
+        "chart/use-stop-order.ts",
+        "resources/pending-order.resource.ts",
+        "screens/cosign.component.tsx",
+        "screens/cosign-lists.component.tsx",
+        "shell/buttons.ts",
+        "shell/persona-policy.ts"
+      ],
+      "default": 0
+    },
+    {
+      "id": "supervisor.signedList",
+      "label": "Signed under my supervision",
+      "where": "More \u2192 Signed under my supervision \u2192 row opens the patient chart",
+      "screen": "More",
+      "route": "/supervised",
+      "location": "More \u2192 More tools \u2192 Signed under my supervision: read-only list by day, newest first (7 / 30 / 90 days, 25 a page, Show more). Row: patient, identifier, the orders (Stop / Change / Renew words) or the note type, 'Signed by {mid-level}', time. Tap a row: chart Orders (order) or Visit notes (note). No approve step.",
+      "function": "Read-only list for a doctor of the orders and notes mid-levels signed with them as supervising provider (encounter role 'Supervising provider'). Only the caller's own supervision.",
+      "writes": "Nothing (read only)",
+      "endpoint": "GET /agenticmrs/supervisor/signed?since=&startIndex=&limit=25; GET /module/agenticmrsepisodes (version >= 1.9.2 and started, else hidden)",
+      "privileges": [
+        [
+          "Get Encounters"
+        ]
+      ],
+      "gated": true,
+      "sources": [
+        "resources/supervised.resource.ts",
+        "screens/supervised-list.component.tsx",
+        "screens/more.component.tsx",
+        "shell/button-privileges.ts",
+        "shell/buttons.ts"
+      ],
+      "default": 0
     }
   ],
   "catalogue": [
@@ -2750,6 +2806,30 @@
       "sources": [
         "screens/settings.component.tsx",
         "assistant/settings-client.ts"
+      ]
+    },
+    {
+      "id": "settings.orderTemplates",
+      "label": "Order templates (admin)",
+      "where": "Settings \u2192 Ordering \u2192 Order templates \u2192 New / Edit / Retire / History",
+      "screen": "Settings \u203a Order templates",
+      "route": "/settings/order-templates",
+      "location": "Ordering \u2192 Order templates",
+      "function": "Admins build standard order templates (medicine dose / route / how often / how long; test or Other urgency and instructions). Clinicians see them as one-tap chips on New order; never pre-selected, Review + Sign unchanged (TASK-0084, ADR 0021). Edit = new version + retire the old one; Retire needs a reason.",
+      "writes": "Order template (stock ordertemplates module, order_template)",
+      "endpoint": "POST /ordertemplates/orderTemplate, DELETE /ordertemplates/orderTemplate/{uuid}?reason=",
+      "privileges": [
+        [
+          "Manage OrderTemplates"
+        ]
+      ],
+      "gated": false,
+      "sources": [
+        "order-templates/settings-entry.component.tsx",
+        "order-templates/order-templates-home.component.tsx",
+        "order-templates/template-form-sheet.component.tsx",
+        "order-templates/template-sheets.component.tsx",
+        "resources/order-templates.resource.ts"
       ]
     },
     {

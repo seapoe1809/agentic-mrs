@@ -71,7 +71,7 @@ class _Ollama(BaseHTTPRequestHandler):
     def do_POST(self):
         _Ollama.last = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         msg = _Ollama.last["messages"][-1]
-        content = "Transcript: cough for three days, on lisinopril." if msg.get("images") else json.dumps(RAW)
+        content = "Transcript: cough at night, on lisinopril." if msg.get("images") else json.dumps(RAW)
         data = json.dumps({"message": {"content": content}}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(data)))
@@ -206,10 +206,13 @@ class Transcribe(unittest.TestCase):
         self.srv.server_close()
 
     def test_local_model_gets_audio_and_prompt(self):
-        c = cfg(providers__local__endpoint=self.url)
+        # BUG-0395: the audio-LLM path runs only when explicitly allowed (default engine: providers.asr)
+        c = cfg(providers__local__endpoint=self.url, features__transcribe__provider="local",
+                features__transcribe__audio_llm_allowed=True)
         code, body, meta = charting.transcribe(c, CP["transcribe"], wav(2.0))
         self.assertEqual(code, 200)
-        self.assertEqual(body["text"], "cough for three days, on lisinopril.")  # "Transcript:" prefix stripped
+        self.assertEqual(body["text"], "cough at night, on lisinopril.")  # "Transcript:" prefix stripped
+        self.assertEqual(_Ollama.last["options"]["num_predict"], 28)  # BUG-0395: 2 s x 6 tokens/s + 16
         self.assertTrue(body["local"])
         msg = _Ollama.last["messages"][0]
         self.assertEqual((msg["content"], len(msg["images"])), (CP["transcribe"]["system"], 1))
@@ -231,7 +234,8 @@ class Transcribe(unittest.TestCase):
         self.assertEqual(charting.transcribe(cfg(features__transcribe__enabled=False), CP["transcribe"], wav())[0], 503)
 
     def test_ollama_down(self):
-        c = cfg(providers__local__endpoint="http://127.0.0.1:9")
+        c = cfg(providers__local__endpoint="http://127.0.0.1:9", features__transcribe__provider="local",
+                features__transcribe__audio_llm_allowed=True)
         code, body, _ = charting.transcribe(c, CP["transcribe"], wav())
         self.assertEqual((code, body["error"]), (503, "transcribe_unavailable"))
 

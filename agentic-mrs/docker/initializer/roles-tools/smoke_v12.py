@@ -16,8 +16,9 @@ Setup (admin, generated data only): an adult Synthea patient P without an active
 (2-16 y, no weight in 30 days, no active visit); a visit each started 15 h ago, an Admission encounter for P at the visit
 location (ward list), a Drug allergy to Amoxicillin for P, ONE order encounter for P (orderer = the doctor's provider,
 dateActivated 14 h ago) with: ACET1 Acetaminophen 325 mg OD (label match + duplicate), ACET2..5 (Paracetamol 100 / 300 mg,
-Ibuprofen Co, Metformin Co: one active order per drug) OD for the replay / other-user / tamper / mismatch rows, MET Metformin 1000 mg BD
-(late dose, dose / route refusals, a doctor's dose for the void rules), PRN Paracetamol 500 mg q4h as needed, STAT
+Ibuprofen Co, Metformin Co: one active order per drug) every hour for the replay / other-user / tamper / mismatch rows (ACET2 also
+carries the doctor's dose for the void rules: its q1h slot is always open, see the MAR rules section), MET Metformin 1000 mg BD
+(late dose, dose / route refusals), PRN Paracetamol 500 mg q4h as needed, STAT
 Ondansetron urgency STAT, AMOX Amoxicillin 500 mg OD (allergy), OXY Oxycodone OD (high-alert), OTHER_A / OTHER_B
 (testorder on CIEL 5622 for Mark done); for C: OXYC Oxycodone OD (child high-alert).
 Label photos: harness/evals/med-label/gen.py renders synthetic labels (no patient fields) in memory; posted as JSON
@@ -318,12 +319,13 @@ def due(login, patient, frm, to):
     return call('GET', q, auth=A(login))
 
 
-def slot(due_body, order, mode):
-    """mode 'now' = the slot whose window holds now; 'late' = an unrecorded slot that ended more than 2 h ago."""
+def slot(due_body, order, mode, t=None):
+    """mode 'now' = the slot whose window holds t (default now); 'late' = an unrecorded slot that ended more than 2 h ago.
+    t is only passed by the offline check of the slot choice (tests/e2e/artifacts/setup-smoke-v12-fix/check_slot_choice.py)."""
     r = next((x for x in (due_body or {}).get('results') or [] if x.get('order') == order), None)
     if not r:
         return None
-    t = now()
+    t = t or now()
     for s in r.get('slots') or []:
         if s.get('record'):
             continue
@@ -573,15 +575,14 @@ try:
             f"join person p on p.person_id = e.patient_id where p.uuid = '{PAT}' and e.voided = 0 and e.creator in "
             f"(select user_id from users where uuid in ('{USER['clerk']}','{USER['pharmacist']}','{USER['lab_tech']}'))")
     rec('admin', 'MAR', 'nothing stored by clerk / pharmacist / lab_tech', 200, 200, None, (n and n[0][0] == '0', f'rows {n}'))
-    # MET is BD (window +-60 min): between the two windows no slot is open now, so the doctor then records the latest
-    # past unrecorded slot (not the nurse's late one) as a late dose with a reason (setup 2026-12-20: was time-of-day flaky)
-    s_met_doc, doc_extra = s_met_now, []
-    if not s_met_doc:
-        past = [s['scheduled'] for r in (D or {}).get('results') or [] if r.get('order') == O['met'] for s in r.get('slots') or []
-                if not s.get('record') and s['scheduled'] != s_met_late and iso(s['windowEnd']) < now()]
-        s_met_doc, doc_extra = (past[-1] if past else None), [m('108', 'Doctor recorded after the round (smoke)')]
-    c, d, E11 = dose('doctor', PAT, VIS, O['met'], now(), given(s_met_doc, extra=doc_extra))
-    rec('doctor', 'MAR', f"doctor Given MET {'today slot' if s_met_now else 'latest past slot, late with a reason'} = 201 (doctors may record doses)", c, 201, d)
+    # The doctor's dose (for the void rules below) goes on ACET2, an every-hour order: its q1h slot (:30Z +-30 min) is always
+    # open, and the start-of-run wait keeps it open for the whole run. Setup 2026-12-23: it was on MET (BD, 02:30Z / 14:30Z
+    # +-60 min, order 14 h old), which has no slot the doctor can record outside the BD windows except the nurse's late one
+    # (r1 of the 1.7.6 deploy at 13:28Z: 400 "Choose which dose time", 3 void rows after it failed as a knock-on).
+    s_doc = slot(D, O['acet2'], 'now')
+    c, d, E11 = dose('doctor', PAT, VIS, O['acet2'], now(), given(s_doc))
+    rec('doctor', 'MAR', 'doctor Given ACET2 (every hour, open slot) = 201 (doctors may record doses)', c, 201, d,
+        (bool(s_doc), 'no open ACET2 slot'))
     c, d = call('DELETE', f'encounter/{E8}?reason=Entered%20in%20error%20(smoke)', auth=A('nurse'))
     rec('nurse', 'MAR', 'nurse voids her own PRN dose (< 24 h) = 204', c, (200, 204), d)
     c, d = call('DELETE', f'encounter/{E11}?reason=Entered%20in%20error%20(smoke)', auth=A('nurse'))

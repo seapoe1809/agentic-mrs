@@ -35,3 +35,7 @@ knowledgebase/sync/generated/
 
 # Upstream distro clone (its own git repo; packaged by make package, pushed separately)
 src/distro/
+
+# README staging copies; the published ones are README.md and docs/screenshots/
+docs/readme-draft/screenshots/
+docs/readme-draft/README.md

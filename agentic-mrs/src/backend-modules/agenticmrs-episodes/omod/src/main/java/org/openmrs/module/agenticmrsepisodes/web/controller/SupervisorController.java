@@ -8,12 +8,21 @@
 package org.openmrs.module.agenticmrsepisodes.web.controller;
 
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import org.openmrs.DrugOrder;
+import org.openmrs.Encounter;
+import org.openmrs.EncounterProvider;
 import org.openmrs.EncounterRole;
+import org.openmrs.Location;
+import org.openmrs.Obs;
+import org.openmrs.Order;
+import org.openmrs.Patient;
+import org.openmrs.PatientIdentifier;
 import org.openmrs.Person;
 import org.openmrs.PersonName;
 import org.openmrs.Provider;
@@ -24,6 +33,8 @@ import org.openmrs.api.context.Context;
 import org.openmrs.module.agenticmrsepisodes.api.PendingOrderService;
 import org.openmrs.module.agenticmrsepisodes.api.SupervisorService;
 import org.openmrs.module.agenticmrsepisodes.api.SupervisorService.MySupervisor;
+import org.openmrs.module.agenticmrsepisodes.api.SupervisorService.SupervisedEncounter;
+import org.openmrs.module.agenticmrsepisodes.api.SupervisorService.SupervisedPage;
 import org.openmrs.module.webservices.rest.SimpleObject;
 import org.openmrs.module.webservices.rest.web.RestConstants;
 import org.openmrs.module.webservices.rest.web.response.ConversionException;
@@ -44,6 +55,9 @@ import org.springframework.web.bind.annotation.ResponseBody;
  * <li>{@code GET /ws/rest/v1/agenticmrs/supervisor/candidates?q=&limit=}: eligible supervising doctors (picker)</li>
  * <li>{@code GET /ws/rest/v1/agenticmrs/me/supervisor}: the signed-in user's current supervisor</li>
  * <li>{@code POST /ws/rest/v1/agenticmrs/me/supervisor} {@code {"supervisor":"<provider uuid>" | null}}: set / clear</li>
+ * <li>{@code GET /ws/rest/v1/agenticmrs/supervisor/signed?since=&startIndex=&limit=}: TASK-0083 "Signed under my
+ * supervision", the signed-in doctor's own supervised encounters (orders, notes), newest first, read only,
+ * {@code Cache-Control: no-store}; contract: harness/board/TASK-0083.md</li>
  * </ul>
  * "me" only: there is no user uuid in any request. Contract: harness/board/TASK-0071.md. Literal paths win over the
  * {resource}/{uuid} patterns of {@link AgenticmrsRestController}. 400 = validation, 401 = not signed in, 403 = no
@@ -98,6 +112,129 @@ public class SupervisorController extends BaseRestController {
 		}
 		catch (APIException e) {
 			throw new IllegalRequestException(e.getMessage());
+		}
+	}
+
+	// ── TASK-0083: signed under my supervision ────────────────────────────────────────────────────────────────
+
+	@RequestMapping(value = "/supervisor/signed", method = RequestMethod.GET)
+	@ResponseBody
+	public SimpleObject signed(@RequestParam(value = "since", required = false) String since,
+	        @RequestParam(value = "startIndex", required = false) Integer startIndex,
+	        @RequestParam(value = "limit", required = false) Integer limit, HttpServletRequest request,
+	        HttpServletResponse response) {
+		if (request != null) {
+			for (String p : request.getParameterMap().keySet()) {
+				if (!"since".equals(p) && !"startIndex".equals(p) && !"limit".equals(p) && !"v".equals(p)) {
+					// only the caller's own supervision: no supervisor= / provider= / patient= filter exists
+					throw new IllegalRequestException("unknown parameter " + p + " (allowed: since, startIndex, limit)");
+				}
+			}
+		}
+		Date from = PendingOrderController.blank(since) ? null : MarController.time(since, "since");
+		SupervisedPage page;
+		try {
+			page = service().getSignedUnderMySupervision(from, startIndex == null ? 0 : startIndex,
+			    limit == null ? 0 : limit);
+		}
+		catch (APIAuthenticationException e) {
+			throw e;
+		}
+		catch (APIException e) {
+			throw new IllegalRequestException(e.getMessage());
+		}
+		if (response != null) {
+			response.setHeader("Cache-Control", "no-store");
+			response.setHeader("Pragma", "no-cache");
+		}
+		List<Object> out = new ArrayList<Object>();
+		for (SupervisedEncounter s : page.getResults()) {
+			out.add(signedRow(s));
+		}
+		SimpleObject r = new SimpleObject();
+		r.add("results", out);
+		r.add("totalCount", page.getTotalCount());
+		r.add("startIndex", page.getStartIndex());
+		r.add("limit", page.getLimit());
+		r.add("since", MarController.iso(page.getSince()));
+		r.add("configured", page.isConfigured());
+		return r;
+	}
+
+	/** One supervised encounter; no obs values or note text (the phone opens the chart for the content). */
+	static SimpleObject signedRow(SupervisedEncounter s) {
+		Encounter e = s.getEncounter();
+		List<Object> orders = new ArrayList<Object>();
+		if (e.getOrders() != null) {
+			for (Order o : e.getOrders()) {
+				if (o == null || Boolean.TRUE.equals(o.getVoided())) {
+					continue;
+				}
+				SimpleObject or = new SimpleObject();
+				or.add("uuid", o.getUuid());
+				or.add("display", orderDisplay(o));
+				or.add("orderNumber", o.getOrderNumber());
+				or.add("action", o.getAction() == null ? null : o.getAction().name());
+				or.add("orderType", o.getOrderType() == null ? null
+				        : PendingOrderController.ref(o.getOrderType().getUuid(), o.getOrderType().getName()));
+				or.add("dateActivated", MarController.iso(o.getDateActivated()));
+				orders.add(or);
+			}
+		}
+		int obs = 0;
+		for (Obs o : e.getObsAtTopLevel(false)) {
+			if (o != null) {
+				obs++;
+			}
+		}
+		List<Object> signedBy = new ArrayList<Object>();
+		for (EncounterProvider ep : s.getSignedBy()) {
+			SimpleObject p = PendingOrderController.providerRef(ep.getProvider());
+			EncounterRole er = ep.getEncounterRole();
+			p.add("encounterRole", er == null ? null : PendingOrderController.ref(er.getUuid(), er.getName()));
+			signedBy.add(p);
+		}
+		String kind = !orders.isEmpty() && s.isNote() ? "orderAndNote"
+		        : !orders.isEmpty() ? "order" : s.isNote() ? "note" : "other";
+		SimpleObject r = new SimpleObject();
+		r.add("uuid", e.getUuid());
+		r.add("encounterDatetime", MarController.iso(e.getEncounterDatetime()));
+		r.add("encounterType", e.getEncounterType() == null ? null
+		        : PendingOrderController.ref(e.getEncounterType().getUuid(), e.getEncounterType().getName()));
+		r.add("kind", kind);
+		r.add("patient", patientRef(e.getPatient()));
+		r.add("visit", e.getVisit() == null ? null : PendingOrderController.ref(e.getVisit().getUuid(), null));
+		Location l = e.getLocation();
+		r.add("location", l == null ? null : PendingOrderController.ref(l.getUuid(), l.getName()));
+		r.add("signedBy", signedBy);
+		r.add("orders", orders);
+		r.add("obsCount", obs);
+		return r;
+	}
+
+	static SimpleObject patientRef(Patient p) {
+		if (p == null) {
+			return null;
+		}
+		SimpleObject r = PendingOrderController.ref(p.getUuid(), PendingOrderController.personName(p));
+		PatientIdentifier id = p.getPatientIdentifier();
+		r.add("identifier", id == null ? null : id.getIdentifier());
+		return r;
+	}
+
+	/** Drug name for drug orders, else the concept's name; null when neither is readable. */
+	static String orderDisplay(Order o) {
+		if (o instanceof DrugOrder && ((DrugOrder) o).getDrug() != null && ((DrugOrder) o).getDrug().getName() != null) {
+			return ((DrugOrder) o).getDrug().getName();
+		}
+		if (o instanceof DrugOrder && ((DrugOrder) o).getDrugNonCoded() != null) {
+			return ((DrugOrder) o).getDrugNonCoded();
+		}
+		try {
+			return o.getConcept() == null || o.getConcept().getName() == null ? null : o.getConcept().getName().getName();
+		}
+		catch (RuntimeException e) {
+			return null; // no locale context (unit tests) or a concept without names
 		}
 	}
 

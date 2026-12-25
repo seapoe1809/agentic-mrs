@@ -1,0 +1,11 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License,
+# v. 2.0. If a copy of the MPL was not distributed with this file, You can
+# obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+# under the terms of the Healthcare Disclaimer in the LICENSE file.
+# Copyright (C) AgenticMRS contributors.
+# BUG-0395: local speech recogniser (docker/ai-gateway/asr/server.py). Installed into its own venv by `make asr-setup`
+# (docker/data/asr-venv, gitignored), never into the gateway's python. faster-whisper: MIT; CTranslate2: MIT;
+# Whisper weights (Systran/faster-whisper-*): MIT. Checked on Python 3.10 linux x86_64, 2026-12-24.
+faster-whisper==1.2.1
+ctranslate2==4.9.5
+PyYAML==6.0.2

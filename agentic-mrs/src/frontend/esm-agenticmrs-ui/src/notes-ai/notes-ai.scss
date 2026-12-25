@@ -7,14 +7,13 @@
  */
 // TASK-0023 AI-assisted charting: layout only, colours and type from the Smoother tokens (ADR 0004).
 
+// BUG-0399: the button and its status are items of the label row itself (.aiHead, screens.scss .noteLabel; both wrap), so
+// the status takes a full line under the label and the button and never squeezes the label.
 .dictate {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  display: contents;
 }
 .dictateStatus {
+  flex: 1 0 100%;
   font: 400 var(--fs-sm) / 1.3 var(--font-sans);
   color: var(--ink-2);
   &:empty {
@@ -48,7 +47,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   font: 600 var(--fs-sm) / 1.3 var(--font-sans);
   color: var(--ink-2);
 }

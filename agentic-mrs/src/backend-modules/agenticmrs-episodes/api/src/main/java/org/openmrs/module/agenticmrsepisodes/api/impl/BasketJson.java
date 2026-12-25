@@ -40,8 +40,32 @@ public final class BasketJson {
 	static final Set<String> ORDER_TYPES = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList("drugorder",
 	    "testorder")));
 
-	/** NEW and REVISE (renew / change dose). Stopping orders does not go through cosign (PERSONAS.md §5). */
-	static final Set<String> ACTIONS = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList("NEW", "REVISE")));
+	/** A stop request (TASK-0078): the line names only the order to stop and why. */
+	public static final String DISCONTINUE = "DISCONTINUE";
+
+	/**
+	 * NEW and REVISE (renew / change dose), and DISCONTINUE (TASK-0078, PERSONAS.md §5 "Request stop": a nurse asks to
+	 * stop an active order; it stays active until a doctor cosigns).
+	 */
+	static final Set<String> ACTIONS = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList("NEW", "REVISE",
+	    DISCONTINUE)));
+
+	/**
+	 * TASK-0078: the only keys of a DISCONTINUE line. No dose and no orderable: at cosign the server copies the drug /
+	 * concept, care setting and (tests) order type from the previous order, so the stop always matches what it stops.
+	 */
+	static final Set<String> STOP_ORDER_KEYS = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList("uuid",
+	    "type", "action", "patient", "careSetting", "orderer", "previousOrder", "orderReasonNonCoded")));
+
+	/** orders.order_reason_non_coded is varchar(255). */
+	public static final int STOP_REASON_MAX = 255;
+
+	/** TASK-0078: 400 codes ({@code error.globalErrors[0].code}), in the module's agenticmrs.* convention. */
+	public static final String CODE_INVALID = "agenticmrs.pendingOrder.invalid";
+
+	public static final String CODE_DUPLICATE_STOP = "agenticmrs.pendingOrder.duplicateStopRequest";
+
+	public static final String CODE_STOP_NOT_ACTIVE = "agenticmrs.pendingOrder.stopNotActive";
 
 	/** Order keys the server owns at cosign: dropped from the basket (orderer / patient are then set by the server). */
 	static final List<String> SERVER_ORDER_KEYS = Collections.unmodifiableList(Arrays.asList("uuid", "orderer", "patient",
@@ -87,7 +111,8 @@ public final class BasketJson {
 
 	/** SEC-1483: order keys whose value must be a JSON string (or null / absent). */
 	static final Set<String> ORDER_TEXT_KEYS = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList("type",
-	    "action", "dosingType", "urgency", "instructions", "asNeededCondition", "commentToFulfiller")));
+	    "action", "dosingType", "urgency", "instructions", "asNeededCondition", "commentToFulfiller",
+	    "orderReasonNonCoded")));
 
 	/** SEC-1483: order keys whose value must be a JSON number (or null / absent). */
 	static final Set<String> ORDER_NUMBER_KEYS = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList("dose",
@@ -231,6 +256,15 @@ public final class BasketJson {
 			if (type == null || !ORDER_TYPES.contains(type)) {
 				throw new ValidationException("orders[" + i + "].type must be drugorder or testorder");
 			}
+			String action = text(o.get("action"));
+			if (action != null && !ACTIONS.contains(action.toUpperCase())) {
+				throw new ValidationException("orders[" + i + "].action must be NEW, REVISE or DISCONTINUE");
+			}
+			if (action != null && DISCONTINUE.equals(action.toUpperCase())) {
+				validateStopLine(o, i, patientUuid);
+				i++;
+				continue;
+			}
 			// SEC-1473: allow-listed keys only (at submit, at edit and cosign, and on the stored basket at cosign)
 			Set<String> extra = new TreeSet<String>(o.keySet());
 			extra.removeAll("drugorder".equals(type) ? DRUG_ORDER_KEYS : TEST_ORDER_KEYS);
@@ -249,14 +283,7 @@ public final class BasketJson {
 				}
 				o.put("urgency", urgency.toUpperCase()); // SEC-1485: "stat" would fail the REST enum conversion at cosign
 			}
-			String action = text(o.get("action"));
-			if (action == null) {
-				o.put("action", "NEW");
-			} else if (!ACTIONS.contains(action.toUpperCase())) {
-				throw new ValidationException("orders[" + i + "].action must be NEW or REVISE (stop orders are not cosigned)");
-			} else {
-				o.put("action", action.toUpperCase());
-			}
+			o.put("action", action == null ? "NEW" : action.toUpperCase());
 			// SEC-1474: shape here; PendingOrderServiceImpl.checkPreviousOrders checks that the previous order is an
 			// active order of THIS patient with the same type and orderable (at submit and again at cosign)
 			if ("REVISE".equals(o.get("action")) && text(o.get("previousOrder")) == null) {
@@ -278,7 +305,98 @@ public final class BasketJson {
 			}
 			i++;
 		}
+		checkOneChangePerOrder(orders);
 		return b;
+	}
+
+	/** 400 with a code the phone can map (agenticmrs.pendingOrder.*); the message is user-readable. */
+	public static ValidationException failure(String code, String message) {
+		return SupervisorServiceImpl.failure(code, message);
+	}
+
+	/**
+	 * TASK-0078: a DISCONTINUE line = previousOrder (required) + orderReasonNonCoded (required, 1..255) and nothing
+	 * clinical. Any dose or orderable field = 400 {@link #CODE_INVALID} naming the field(s). The previous order itself
+	 * (this patient's, active, same kind) is checked against the database by PendingOrderServiceImpl.
+	 */
+	// SEC[P3|AUDIT|SEC-1799]: the stop reason (orderReasonNonCoded) is free text up to 255 characters, stored in the basket JSON and copied onto the core DISCONTINUE order at cosign; it is neither coded nor screened for PHI of other people, and it is echoed in lines / REST responses. Offer coded reasons (chips -> concept) and review redaction before production (owner: schema + security)
+	static void validateStopLine(Map<String, Object> o, int i, String patientUuid) {
+		Set<String> extra = new TreeSet<String>(o.keySet());
+		extra.removeAll(STOP_ORDER_KEYS);
+		if (!extra.isEmpty()) {
+			throw failure(CODE_INVALID, "orders[" + i + "] field(s) not allowed on a stop request: " + extra
+			        + " (a stop names only previousOrder and orderReasonNonCoded)");
+		}
+		o.put("action", DISCONTINUE);
+		if (text(o.get("previousOrder")) == null) {
+			throw failure(CODE_INVALID, "orders[" + i + "].previousOrder is required to stop an order");
+		}
+		String reason = text(o.get("orderReasonNonCoded"));
+		if (reason == null) {
+			throw failure(CODE_INVALID, "orders[" + i + "].orderReasonNonCoded is required: say why the order should stop");
+		}
+		if (reason.length() > STOP_REASON_MAX) {
+			throw failure(CODE_INVALID, "orders[" + i + "].orderReasonNonCoded is longer than " + STOP_REASON_MAX
+			        + " characters");
+		}
+		o.put("orderReasonNonCoded", reason);
+		String op = text(o.get("patient"));
+		if (op != null && !op.equals(patientUuid)) {
+			throw new ValidationException("orders[" + i + "].patient is not the patient of this pending order");
+		}
+	}
+
+	/**
+	 * TASK-0078: one basket may not stop an order twice, nor stop and change (REVISE) the same order: 400
+	 * {@link #CODE_INVALID}.
+	 */
+	static void checkOneChangePerOrder(List<Map<String, Object>> orders) {
+		Map<String, Integer> stops = new LinkedHashMap<String, Integer>();
+		Map<String, Integer> revises = new LinkedHashMap<String, Integer>();
+		for (int i = 0; i < orders.size(); i++) {
+			Map<String, Object> o = orders.get(i);
+			String prev = text(o.get("previousOrder"));
+			if (prev == null) {
+				continue;
+			}
+			boolean stop = DISCONTINUE.equals(o.get("action"));
+			Integer earlier = stops.containsKey(prev) ? stops.get(prev) : stop ? revises.get(prev) : null;
+			if (earlier != null) {
+				throw failure(CODE_INVALID, "orders[" + i + "] and orders[" + earlier + "] both " + (stop ? "stop" : "change")
+				        + " the same order; a basket may stop an order or change it, once");
+			}
+			(stop ? stops : revises).put(prev, i);
+		}
+	}
+
+	/** True if any line of the basket is a stop request. */
+	public static boolean hasStop(Map<String, Object> basket) {
+		if (basket == null || !(basket.get("orders") instanceof List)) {
+			return false;
+		}
+		for (Object row : (List<?>) basket.get("orders")) {
+			if (row instanceof Map && DISCONTINUE.equalsIgnoreCase(String.valueOf(((Map<?, ?>) row).get("action")))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** The previousOrder uuids of the basket's stop lines (in order). */
+	public static List<String> stoppedOrders(Map<String, Object> basket) {
+		List<String> out = new ArrayList<String>();
+		if (basket == null || !(basket.get("orders") instanceof List)) {
+			return out;
+		}
+		for (Object row : (List<?>) basket.get("orders")) {
+			if (row instanceof Map && DISCONTINUE.equalsIgnoreCase(String.valueOf(((Map<?, ?>) row).get("action")))) {
+				String prev = text(((Map<?, ?>) row).get("previousOrder"));
+				if (prev != null) {
+					out.add(prev);
+				}
+			}
+		}
+		return out;
 	}
 
 	/**

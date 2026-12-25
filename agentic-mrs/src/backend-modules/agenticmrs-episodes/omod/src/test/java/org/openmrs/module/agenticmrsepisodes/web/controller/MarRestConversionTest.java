@@ -348,6 +348,16 @@ public class MarRestConversionTest {
 			}
 
 			@Override
+			public List<DrugOrder> getDrugOrdersSince(Patient p, Date since, Date at) {
+				return new ArrayList<DrugOrder>(Arrays.asList(order));
+			}
+
+			@Override
+			public DrugOrder previousDrugOrder(org.openmrs.Order child) {
+				return null; // a NEW order: no revision chain
+			}
+
+			@Override
 			public List<Provider> getProvidersOf(Person p) {
 				return new ArrayList<Provider>(Arrays.asList(myProvider));
 			}

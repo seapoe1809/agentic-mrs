@@ -159,7 +159,7 @@ describe('pure helpers', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('/agenticmrs-ai/v1/chart-assist');
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', body: { words: 'cough', context: FACTS } });
     const wav = new Blob(['x'], { type: 'audio/wav' });
-    expect(await c.transcribe(wav)).toBe('hi');
+    expect(await c.transcribe(wav)).toMatchObject({ text: 'hi', check: false, refused: false });
     expect(fetchMock.mock.calls[1][0]).toBe('/agenticmrs-ai/v1/transcribe');
     expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'POST', headers: { 'Content-Type': 'audio/wav' } });
     expect(fetchMock.mock.calls[1][1].body).toBe(wav); // raw audio, not JSON

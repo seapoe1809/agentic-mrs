@@ -626,7 +626,7 @@ const URGENCY_WORD: Record<ReferralLetter['urgency'], string> = {
 };
 
 /** The letter as stored (visit note text): plain lines, the record's language. */
-export function referralNoteText(r: ReferralLetter, h: Pick<RxHeader, 'diagnoses' | 'allergies'>): string {
+export function referralNoteText(r: ReferralLetter, h: Pick<RxHeader, 'diagnoses' | 'allergies' | 'allergyStatus'>): string {
   return [
     'Referral letter',
     `To: ${r.to.trim()}`,
@@ -635,7 +635,8 @@ export function referralNoteText(r: ReferralLetter, h: Pick<RxHeader, 'diagnoses
     h.diagnoses?.length ? `Diagnoses: ${h.diagnoses.join(', ')}` : '',
     r.summary?.trim() ? `Clinical summary: ${r.summary.trim()}` : '',
     r.medicines?.length ? `Current medicines: ${r.medicines.join('; ')}` : '',
-    `Allergies: ${h.allergies.length ? h.allergies.join(', ') : 'none recorded'}`,
+    // BUG-0351: "no known allergies" only when that was recorded; else (nobody asked, or not loaded) say it is open
+    `Allergies: ${h.allergies.length ? h.allergies.join(', ') : h.allergyStatus === 'none' ? 'no known allergies' : 'not recorded or not confirmed. Ask the patient.'}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -655,6 +656,7 @@ export function referralPrintHtml(
     | 'medicines'
     | 'allergies'
     | 'noAllergies'
+    | 'allergiesUnknown'
     | 'signature'
     | 'regNo'
     | 'date',
@@ -671,7 +673,7 @@ h1{font-size:20px;margin:10px 0 6px}header{border-bottom:2px solid #000;padding-
 <h1>${esc(words.title)}</h1>${row(words.to, r.to.trim())}${row(words.urgency, URGENCY_WORD[r.urgency])}
 <p class="p"><b>${esc(h.patientName)}</b>${h.patientId ? ` · ${esc(h.patientId)}` : ''}${h.ageSex ? ` · ${esc(h.ageSex)}` : ''}</p>
 ${row(words.reason, r.reason.trim())}${row(words.diagnoses, h.diagnoses?.join(', '))}${row(words.summary, r.summary?.trim())}${row(words.medicines, r.medicines?.join('; '))}
-<p class="a">${esc(h.allergies.length ? `${words.allergies}: ${h.allergies.join(', ')}` : words.noAllergies)}</p>
+<p class="a">${esc(allergyLine(h, words))}</p>
 <p class="s">${esc(words.signature)}${pr?.name ? `<br>${esc(pr.name)}` : ''}</p></body></html>`;
 }
 

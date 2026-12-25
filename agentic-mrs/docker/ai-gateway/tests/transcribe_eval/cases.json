@@ -1,0 +1,22 @@
+{
+  "_comment": "BUG-0395 synthetic transcription eval set. Synthetic text only (no patient data). Clips are made at test time with tests/e2e/tools/tts_wav.py (espeak-ng, en-us, 140 wpm). 'expect' is the spoken text; numbers are written as words because that is what was spoken (the checker normalises digits and number words to the same form). kind: question | number | drug | dictation.",
+  "version": 1,
+  "cases": [
+    {"id": "q-bp", "kind": "question", "expect": "What is the latest blood pressure for this patient"},
+    {"id": "q-k", "kind": "question", "expect": "What is the latest potassium"},
+    {"id": "q-a1c", "kind": "question", "expect": "Show me the last hemoglobin A1C"},
+    {"id": "q-allergy", "kind": "question", "expect": "Does this patient have any allergies"},
+    {"id": "q-weight", "kind": "question", "expect": "What was her weight at the last visit"},
+    {"id": "q-meds", "kind": "question", "expect": "Which medications is he taking"},
+    {"id": "d-metoprolol", "kind": "drug", "expect": "metoprolol twenty five milligrams twice daily"},
+    {"id": "d-lisinopril", "kind": "drug", "expect": "Start lisinopril ten milligrams once daily"},
+    {"id": "d-metformin", "kind": "drug", "expect": "metformin five hundred milligrams with breakfast and dinner"},
+    {"id": "d-amox", "kind": "drug", "expect": "amoxicillin five hundred milligrams three times a day for seven days"},
+    {"id": "n-bp", "kind": "number", "expect": "Blood pressure one hundred thirty over eighty five"},
+    {"id": "n-temp", "kind": "number", "expect": "Temperature thirty eight point two degrees"},
+    {"id": "n-pulse", "kind": "number", "expect": "Pulse ninety two, oxygen saturation ninety seven percent"},
+    {"id": "dict-cough", "kind": "dictation", "expect": "Patient reports a dry cough for three days with no fever"},
+    {"id": "dict-plan", "kind": "dictation", "expect": "Plan: chest X ray and follow up in two weeks"},
+    {"id": "dict-short", "kind": "dictation", "expect": "No chest pain"}
+  ]
+}

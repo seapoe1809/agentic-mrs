@@ -44,12 +44,53 @@ export interface ChartDraft {
   dropped: number;
 }
 
+/**
+ * BUG-0395 follow-up: what /v1/transcribe answers since the dedicated ASR + deterministic guard
+ * (`{text, engine, check, checkReasons, refused, reason}`). `refused` = the gateway would not trust the words (it sends
+ * empty text); `check` = the words are shown but must be re-read (numbers, low confidence, an unverified engine).
+ */
+export interface Transcript {
+  text: string;
+  engine: string | null;
+  check: boolean;
+  /** Known values: `numbers`, `low_confidence`, `unverified` (others are kept and worded generically). */
+  checkReasons: Array<string>;
+  refused: boolean;
+  reason: string | null;
+}
+
 export interface ChartingClient {
-  transcribe(wav: Blob, signal?: AbortSignal): Promise<string>;
+  /** A plain string (older gateways, tests) or the full transcript body; read it with `asTranscript`. */
+  transcribe(wav: Blob, signal?: AbortSignal): Promise<string | Transcript>;
   chartAssist(words: string, facts: ChartFacts, signal?: AbortSignal): Promise<ChartDraft>;
 }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+/** Validate a /v1/transcribe body. A refused transcript never carries text (whatever the body says). */
+export function parseTranscript(raw: unknown): Transcript {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const refused = r.refused === true;
+  const reasons = Array.isArray(r.checkReasons)
+    ? r.checkReasons.filter((x): x is string => typeof x === 'string' && /^[a-z_]{1,40}$/.test(x)).slice(0, 5)
+    : [];
+  return {
+    text: refused ? '' : str(r.text, 4000).trim(),
+    engine: str(r.engine, 40) || null,
+    check: !refused && (r.check === true || reasons.length > 0),
+    checkReasons: refused ? [] : reasons,
+    refused,
+    reason: refused ? str(r.reason, 40) || null : null,
+  };
+}
+
+/** A transcribe result (string from an older client, or the parsed body) as a Transcript. */
+export function asTranscript(v: string | Transcript | null | undefined): Transcript {
+  if (typeof v === 'string' || v == null) {
+    return { text: str(v, 4000).trim(), engine: null, check: false, checkReasons: [], refused: false, reason: null };
+  }
+  return parseTranscript(v);
+}
 
 /** Validate a /v1/chart-assist body. */
 export function parseChartDraft(raw: unknown): ChartDraft {
@@ -96,13 +137,13 @@ export function gatewayChartingClient(baseUrl: string, timeoutMs = 70000): Chart
     async transcribe(wav, signal) {
       const t = withTimeout(timeoutMs, signal);
       try {
-        const res = await openmrsFetch<{ text?: string }>(`${base}/transcribe`, {
+        const res = await openmrsFetch<unknown>(`${base}/transcribe`, {
           method: 'POST',
           headers: { 'Content-Type': 'audio/wav' },
           body: wav as unknown as string, // a Blob is sent as-is (openmrsFetch only stringifies plain objects)
           signal: t.signal,
         });
-        return str(res.data?.text, 4000).trim();
+        return parseTranscript(res.data);
       } finally {
         t.done();
       }

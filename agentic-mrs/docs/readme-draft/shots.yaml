@@ -1,0 +1,155 @@
+# README screenshot shot-list (humanizer working draft, 2026-12-24). Input for the screenshot / ui-tester agent.
+# Synthetic data only: Synthea patients (names with digits) or the seeded "Test Scenario-*" patients. Never real PHI.
+# Every file is written to docs/readme-draft/screenshots/<module>/<theme>-NN-<screen>.png; the publish step copies the folder to
+# docs/screenshots/ of the agentic-mrs/ folder.
+#
+# Viewports (Playwright, isMobile, hasTouch, deviceScaleFactor 2, locale en-US; theme via colorScheme and
+# localStorage agenticmrs.theme, as tests/e2e/specs/persona-lib.ts newCtx does):
+viewports:
+  light: { width: 390, height: 844, theme: light }
+  dark:  { width: 360, height: 800, theme: dark }
+# Logins: tests/e2e/personas/personas.json key (username in brackets). Password comes from the untracked
+# tests/e2e/.personas.local; never write it into a spec, log or image.
+logins:
+  login-doctor: doctor
+  login-nurse: nurse
+  login-midlevel: midlevel
+  login-pharmacist: pharmacist
+  login-lab_tech: lab_tech
+  login-clerk: clerk
+  login-super_admin: super_admin
+  login-credentialer: persona-credentialer
+# Patients (resolve the uuid at run time by name search; do not hard-code new ones):
+patients:
+  DMHTN: "Test Scenario-DMHTN"     # program, signed notes, visit diagnoses, medicines (make seed-scenarios)
+  CRITK: "Test Scenario-CritK"     # critical potassium + penicillin allergy (safety strip)
+  WARD:  "Test Scenario-Ward"
+  MAR:   "fixtures-g.json P"       # the MAR fixture patient used by tests/e2e/specs/ui-tester-screens-mar.spec.ts
+# Setup run once before capture, in this order:
+setup_global:
+  - make seed-workflow             # today's synthetic clinic day: visits, queue, appointments, bills, meds, labs
+  - make seed-scenarios            # Test Scenario-* patients
+  - make seed-refresh              # unacknowledged critical K + fresh triage vitals
+  - make seed-personas             # all 8 logins incl. persona-credentialer
+  - "MAR fixture: run the ui-tester-screens-mar fixture step (fixtures-g.json) if it is missing"
+# Rules: read-only contexts (newCtx readOnly=true) unless a shot says writes: true. Writes only create synthetic rows
+# listed under setup and are logged to tests/e2e/artifacts (append). Wait for skeletons to clear (persona-lib go()).
+# Full-page off for README tiles (viewport only); crop with tests/e2e/tools/gallery_crop.py if needed.
+
+modules:
+
+  agenticmrs:
+    - { id: light-01-today, login: login-doctor, route: /today, themes: [light] }
+    - { id: dark-01-today, login: login-doctor, route: /today, themes: [dark] }
+    - { id: light-02-design-alerts, login: login-super_admin, route: /design/alerts, themes: [light], note: "design gallery of alert levels (fixture data)" }
+
+  login:
+    - { id: 01-sign-in, login: none, route: /login, themes: [light, dark], note: "signed out; empty fields" }
+    - { id: 02-supervisor-pick, login: login-midlevel, route: /today, themes: [light],
+        setup: "fresh context, no supervisor chosen today", action: "capture the 'Who is supervising you today?' sheet after sign-in" }
+    - { id: 03-account-menu, login: login-doctor, route: /today, themes: [light],
+        action: "tap 'Account menu'; Full system item visible" }
+
+  site:
+    - { id: 01-today, login: login-nurse, route: /today, themes: [light, dark] }
+    - { id: 02-tasks, login: login-nurse, route: /tasks, themes: [light], setup: "at least one new order to acknowledge (seed-workflow)" }
+    - { id: 03-location, login: login-super_admin, route: /more, themes: [light],
+        action: "tap 'Location ...'; search box 'Find a location' visible" }
+
+  queue:
+    - { id: 01-queue, login: login-nurse, route: /queue, themes: [light, dark], setup: "seed-workflow queue entries" }
+    # Left out until the owner decides about the admin's queues "Test" and "TestingA" (they show on both screens). Do not touch them.
+    #   02-add-to-queue: login-clerk, /patients, light; search 'Test Scenario', open the queue action on a result, save nothing
+    #   03-manage-queues: login-super_admin, /queue/manage, light
+
+  chart:
+    - { id: 01-summary, login: login-doctor, route: "/patient/{CRITK}/summary", themes: [light, dark], note: "safety strip with allergy + critical K on top" }
+    - { id: 02-orders, login: login-doctor, route: "/patient/{DMHTN}/orders", themes: [light, dark] }
+    - { id: 03-results, login: login-doctor, route: "/patient/{CRITK}/results", themes: [light] }
+    - { id: 04-medicines, login: login-doctor, route: "/patient/{DMHTN}/medicines", themes: [light] }
+    - { id: 05-vitals-history, login: login-nurse, route: "/patient/{DMHTN}/vitals/history", themes: [light] }
+
+  clinician:
+    - { id: 01-order-templates-pick, login: login-doctor, route: "/patient/{DMHTN}/orders/new?kind=drug", themes: [light, dark],
+        setup: "TASK-0084: super_admin creates 2 synthetic templates (one drug, one lab) in Settings > Order templates", writes: true,
+        action: "template picks visible above the search; do not sign" }
+    - { id: 02-order-templates-admin, login: login-super_admin, route: /settings/order-templates, themes: [light], setup: "same 2 templates" }
+    - { id: 03-ordering-blocked, login: login-doctor, route: "/patient/{DMHTN}/orders/new", themes: [light],
+        setup: "TASK-0085: set a synthetic test provider to Not credentialed (POST /agenticmrs/credentialing/provider/{uuid}/ordering) and sign in as that provider; restore to credentialed after", writes: true,
+        note: "if no dedicated blocked test login exists, ask setup for one; do NOT block the shared doctor login" }
+    - { id: 04-awaiting-cosign, login: login-doctor, route: /cosign, themes: [light], setup: "one nurse pending order (ui-tester-screens-cosign fixture)" }
+    - { id: 05-stop-request-cosign, login: login-doctor, route: "/cosign/{pendingStopUuid}", themes: [light],
+        setup: "nurse POST /agenticmrs/pendingorder with one drugorder line action DISCONTINUE, previousOrder = an active DMHTN drug order, orderReasonNonCoded 'Synthetic: patient reports dizziness' (TASK-0078)", writes: true,
+        action: "open the stop request; Cosign / Return visible; do not press" }
+    - { id: 06-supervised-list, login: login-doctor, route: /supervised, themes: [light],
+        setup: "midlevel signs one synthetic order or note with this doctor as supervisor in the last 7 days", writes: true }
+    - { id: 07-acknowledged-by, login: login-doctor, route: "/patient/{DMHTN}/orders", themes: [light],
+        setup: "nurse acknowledges one of this doctor's orders (TASK-0066 / 0080)", writes: true,
+        action: "scroll the acknowledged row into view; 'Acknowledged by ... (nurse)' line visible" }
+
+  nursing:
+    - { id: 01-medicines-due, login: login-nurse, route: "/patient/{MAR}/medicines?view=due", themes: [light, dark] }
+    - { id: 02-give-dose, login: login-nurse, route: "/patient/{MAR}/medicines?view=due", themes: [light],
+        action: "tap 'Given: Oxycodone 5mg'; scroll the 'Check the label' step into view; Cancel after capture" }
+    - { id: 03-mark-done, login: login-nurse, route: "/patient/{MAR}/orders", themes: [light], writes: true,
+        action: "Mark 'Dressing change left forearm' done, reload, Done-by line in view (as ui-tester-screens-mar)" }
+    - { id: 04-request-stop, login: login-nurse, route: "/patient/{DMHTN}/orders", themes: [light],
+        action: "tap 'Request stop' on an active drug order; sheet with reason + doctor picker open; do not send" }
+    - { id: 05-orders-to-acknowledge, login: login-nurse, route: /tasks, themes: [light], note: "the Orders to acknowledge list" }
+    - { id: 06-send-for-cosign, login: login-nurse, route: "/patient/{DMHTN}/orders/new", themes: [light],
+        action: "add one synthetic lab to the basket, open Review; 'Send for cosign' + cosigner picker visible; do not send" }
+
+  documentation:
+    - { id: 01-notes, login: login-doctor, route: "/patient/{DMHTN}/notes", themes: [light, dark],
+        setup: "the 'supervised' fixture: a mid-level's note, first row, with 'Supervising doctor: ...' (BUG-0400)" }
+    - { id: 02-new-note, login: login-doctor, route: "/patient/{DMHTN}/notes/new", themes: [light], note: "dictation button visible; record nothing" }
+    - { id: 03-consult, login: login-pharmacist, route: "/consult/{consultUuid}", themes: [light],
+        setup: "doctor POST /agenticmrs/consult to Clinical pharmacy with a synthetic question (as ui-tester-screens-mar)", writes: true }
+
+  assistant:
+    - { id: 01-assistant, login: login-doctor, route: /today, themes: [light],
+        action: "Main navigation > Assistant; textbox 'Ask the assistant' visible; send nothing" }
+    - { id: 02-chart-assistant, login: login-doctor, route: "/patient/{DMHTN}/summary", themes: [light, dark],
+        action: "Patient navigation > Assistant; scope line visible; send nothing" }
+    - { id: 03-voice, login: login-doctor, route: /today, themes: [light],
+        action: "open Assistant, tap the mic: recording state ('Recording 0:03 of 0:30', Stop). Silent synthetic audio, no microphone; closed without Stop, so nothing is transcribed" }
+
+  messenger:
+    - { id: 01-messages, login: login-doctor, route: /messages, themes: [light, dark], setup: "make seed-nostr; dev relay up" }
+    - { id: 02-thread, login: login-doctor, route: "/messages/{nurseNpub}", themes: [light],
+        setup: "one synthetic message from nurse to doctor ('Synthetic test: bed 4 vitals done')", writes: true }
+
+  lab-pharmacy-ward:
+    - { id: 01-lab, login: login-lab_tech, route: /lab, themes: [light, dark] }
+    - { id: 02-dispensing, login: login-pharmacist, route: /dispensing, themes: [light] }
+    - { id: 03-ward, login: login-nurse, route: /ward, themes: [light], action: "open the ward holding {WARD}" }
+
+  credentialing:
+    - { id: 01-home, login: login-credentialer, route: /settings/credentialing, themes: [light, dark],
+        setup: "fictitious roster from knowledgebase/credentialing/providers.json with at least one licence expiring < 90 days" }
+    - { id: 02-staff-detail, login: login-credentialer, route: "/settings/credentialing/{providerUuid}", themes: [light],
+        note: "fictitious provider; licences, DEA, references, documents (generated test PDF only)" }
+    - { id: 03-ordering-state, login: login-super_admin, route: "/settings/credentialing/{providerUuid}", themes: [light],
+        action: "scroll to Ordering; Active / Not credentialed / Deactivated control visible; change nothing" }
+    - { id: 04-add-staff, login: login-credentialer, route: /settings/credentialing, themes: [light],
+        action: "tap 'Add staff member'; sheet open; save nothing" }
+    - { id: 05-credentialer-chart, login: login-credentialer, route: "/patient/{DMHTN}/summary", themes: [light],
+        note: "read-only chart: no order / note / vitals buttons" }
+
+  personas:
+    - { id: 01-nurse-today, login: login-nurse, route: /today, themes: [light, dark], note: "nurse bottom bar" }
+    - { id: 02-lab-tech-bar, login: login-lab_tech, route: /lab, themes: [light], note: "Laboratory, Queue, Ask" }
+    - { id: 03-clerk-role-gate, login: login-clerk, route: "/patient/{DMHTN}/orders/new", themes: [light], note: "'Not available for your role.'" }
+    - { id: 04-credentialer-settings, login: login-credentialer, route: /settings, themes: [light], note: "only Credentialing is actionable" }
+    - { id: 05-clerk-note, login: login-clerk, route: "/patient/{DMHTN}/notes/new", themes: [light], note: "admin note, no clinical fields" }
+    - { id: 06-pharmacist-new-order, login: login-pharmacist, route: "/patient/{DMHTN}/orders/new", themes: [light], note: "Medicines only, no tab row" }
+
+  billing:
+    # DMHTN has no bill: the spec opens a Synthea patient who has one (Nick779 Hermiston71)
+    - { id: 01-checkout, login: login-clerk, route: "/patient/{DMHTN}/checkout", themes: [light, dark],
+        setup: "seed-workflow bill for that patient; prices from the approved knowledgebase config", note: "read-only; do not press the payment hand-off" }
+
+# Counts (one PNG per id x theme):
+#   agenticmrs 3, login 4, site 4, queue 2, chart 7, clinician 8, nursing 7, documentation 4, assistant 4,
+#   messenger 3, lab-pharmacy-ward 4, credentialing 6, personas 7, billing 2  = 65 PNGs
+# "Set a new password" is not in the list: it needs a login with a temporary password (one new synthetic login per capture).

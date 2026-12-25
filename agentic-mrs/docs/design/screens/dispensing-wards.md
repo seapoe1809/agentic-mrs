@@ -66,7 +66,7 @@ transfer and discharge with the distro's endpoints. Desktop: `esm-ward-app` 12.1
   Requests (admission or "Transfer from Ward X", requested when) · Beds (only when the ward has beds: bed number,
   occupant or Free).
 - Patient sheet: ward, bed, on this ward since, admitted, open request. Request sheet: from, to, decision, requested,
-  requested by; warns when the patient has no active visit (cannot be admitted).
+  requested by (the provider in the clinician encounter role; none or several = the line is left out, BUG-0400); warns when the patient has no active visit (cannot be admitted).
 
 **Actions** (each: one write on the confirm tap).
 | Action | Taps | Writes |

@@ -8,7 +8,8 @@
 import { useCallback, useState } from 'react';
 import useSWR from 'swr';
 import dayjs from 'dayjs';
-import { restBaseUrl } from '@openmrs/esm-framework';
+import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
+import type { AgenticConfig } from '../config-schema';
 import { openmrsFetch } from '../utils/server-text';
 import { httpStatus, serverErrorCodes, serverMessage } from '../utils/errors';
 import { ClientUuidError, saveOnce } from '../utils/client-uuid';
@@ -17,8 +18,9 @@ import { ackBase } from './results.resource';
 
 // TASK-0074 (cycle 7b, ADR 0018, docs/design/screens/mar.md): `medicine.administer` = record a dose Given / Not given /
 // Held against an active drug order. Backend = episodes module 1.7.0 (MarService + MarGuard):
-//   GET    /agenticmrs/mar?patient=<uuid>        the patient's due list (now -12 h .. now +12 h by default, <= 72 h)
-//   GET    /agenticmrs/mar?location=<uuid>       the ward list (counts per patient)
+//   GET    /agenticmrs/mar?patient=<uuid>&from=  the patient's due list (BUG-0356: from = now - late_entry_max_hours, to =
+//                                                the server's default now +12 h; <= 72 h)
+//   GET    /agenticmrs/mar?location=<uuid>&from= the ward list (counts per patient), same period
 //   POST   /encounter                            ONE dose = one encounter (type Medication administration) with one obs
 //                                                group linked to the order; client uuid (ADR 0014); the server guard
 //                                                decides every rule (R1-R15) and writes timing / warnings / label result
@@ -113,6 +115,13 @@ export interface MarRecord {
   scheduled?: string | null;
   /** The recorder's name as the server stores it. */
   by?: string | null;
+  /**
+   * BUG-0352 (module 1.7.6, optional): the order this record was saved on, when the due list also returns the records
+   * of earlier orders in the renewal chain (uuid or ref). Absent (1.7.5) = the item's own order.
+   */
+  order?: string | MarRef | null;
+  /** BUG-0352 (optional): the server marks a record of an earlier order in the chain. */
+  earlierOrder?: boolean | null;
 }
 export interface MarSlot {
   scheduled: string;
@@ -121,6 +130,24 @@ export interface MarSlot {
   status: SlotStatus;
   notRecorded?: boolean;
   record?: MarRecord | null;
+  /**
+   * BUG-0360 (module 1.7.7, optional): the order this slot belongs to (uuid or ref). The item's own order for its own
+   * slots; an earlier order of the renewal chain for a missed slot carried onto the renewed item. Absent (1.7.6) = the
+   * item's order.
+   */
+  order?: string | MarRef | null;
+  /** BUG-0360 (optional): a missed slot of an earlier order in the chain, carried onto the renewed order's item. */
+  earlierOrder?: boolean | null;
+  /**
+   * BUG-0361 (module 1.7.8, optional, on every slot): the dose (null = free text), units, route and number of the order
+   * this slot belongs to (the earlier order for a carried slot, else the item's own order), so a dose given before a
+   * Change dose is shown and sent as that order had it. Absent on a carried slot = the Given sheet cannot save
+   * (`useSlotOrderDose`). The phone uses them for carried slots only (own slots: the item's, the same values).
+   */
+  dose?: number | null;
+  doseUnits?: MarRef | null;
+  route?: MarRef | null;
+  orderNumber?: string | null;
 }
 export interface MarPrn {
   last?: MarRecord | null;
@@ -142,6 +169,8 @@ export interface MarItem {
   asNeededCondition?: string | null;
   dosingInstructions?: string | null;
   dateActivated?: string | null;
+  /** BUG-0352 (optional): the order this one renewed or changed (REVISE). */
+  previousOrder?: string | MarRef | null;
   effectiveStartDate?: string | null;
   effectiveStopDate?: string | null;
   kind: MarKind;
@@ -231,6 +260,27 @@ export function mapWardDue(raw: unknown): MarWardDue {
 export const marBase = (path: string | undefined) => `${ackBase(path)}/mar`;
 export const marPatientUrl = (path: string | undefined, patientUuid: string) => `${marBase(path)}?patient=${encodeURIComponent(patientUuid)}`;
 export const marWardUrl = (path: string | undefined, locationUuid: string) => `${marBase(path)}?location=${encodeURIComponent(locationUuid)}`;
+/** The longest period the server serves, and how far ahead it reads when the phone sends no `to` (TASK-0074 contract). */
+export const MAR_MAX_PERIOD_HOURS = 72;
+export const MAR_DEFAULT_AHEAD_HOURS = 12;
+
+/**
+ * BUG-0356: how far back the due list and the counts read, so a dose nobody recorded stays in Overdue ("Not recorded")
+ * until someone records Given or Not given (proposal §5.3): `late_entry_max_hours` from the knowledgebase (config
+ * `mar.lateEntryMaxHours`, written by tools/kb-frontend-config.mjs), the time the server still accepts a late entry.
+ * Not loaded (0 / missing / not a number) = the widest the server serves with its 12 h ahead (60 h), so a missed dose
+ * is never hidden by a missing setting. Never more than that (the server refuses a period over 72 h).
+ */
+export function marLookbackHours(configured: unknown): number {
+  const most = MAR_MAX_PERIOD_HOURS - MAR_DEFAULT_AHEAD_HOURS;
+  const h = typeof configured === 'number' && Number.isFinite(configured) && configured > 0 ? configured : most;
+  return Math.min(h, most);
+}
+
+/** The due-list URL as sent: `from` = now − lookback (the server's default `to`, now + 12 h). */
+export const marFromUrl = (base: string, lookbackHours: number, now: Date) =>
+  `${base}&from=${encodeURIComponent(new Date(now.getTime() - lookbackHours * 3600_000).toISOString())}`;
+
 /** Dose history: the longest period the server allows (72 h) ending now. */
 export const marHistoryUrl = (path: string | undefined, patientUuid: string, now: Date) =>
   `${marPatientUrl(path, patientUuid)}&from=${encodeURIComponent(new Date(now.getTime() - 72 * 3600_000).toISOString())}&to=${encodeURIComponent(now.toISOString())}`;
@@ -261,8 +311,18 @@ const byTime = (a?: string | null, b?: string | null) => (a ?? '').localeCompare
  */
 export function groupDue(due: MarPatientDue | undefined): Record<DueGroupKey, Array<DueEntry>> {
   const g: Record<DueGroupKey, Array<DueEntry>> = { overdue: [], dueNow: [], dueSoon: [], prn: [], stat: [], later: [], recorded: [] };
+  // BUG-0352: a record of an earlier order may come on more than one item (1.7.6): listed once, on its own order if there
+  const own = new Set<string>();
+  for (const item of due?.results ?? []) {
+    item.records.filter((r) => !isEarlierOrderRecord(item, r)).forEach((r) => own.add(r.uuid));
+  }
+  const seen = new Set<string>();
   for (const item of due?.results ?? []) {
     for (const record of item.records) {
+      if (seen.has(record.uuid) || (own.has(record.uuid) && isEarlierOrderRecord(item, record))) {
+        continue;
+      }
+      seen.add(record.uuid);
       g.recorded.push({ key: `rec:${record.uuid}`, item, record });
     }
     if (item.kind === 'PRN') {
@@ -281,7 +341,8 @@ export function groupDue(due: MarPatientDue | undefined): Record<DueGroupKey, Ar
       continue;
     }
     for (const slot of item.slots) {
-      const key = `slot:${item.order}|${slot.scheduled}`;
+      // BUG-0360: a carried slot is keyed by its own order (it can never share a key with the item's own slot)
+      const key = `slot:${slotOrder(item, slot)}|${slot.scheduled}`;
       const target: DueGroupKey | undefined =
         slot.status === 'overdue' ? 'overdue' : slot.status === 'due_now' ? 'dueNow' : slot.status === 'due_soon' ? 'dueSoon' : slot.status === 'later' ? 'later' : undefined;
       if (target) {
@@ -295,6 +356,163 @@ export function groupDue(due: MarPatientDue | undefined): Record<DueGroupKey, Ar
   }
   g.recorded.sort((a, b) => byTime(b.record?.actual, a.record?.actual));
   return g;
+}
+
+// ---------------- BUG-0352: doses on another order of the same medicine ----------------
+
+const refUuid = (v: string | MarRef | null | undefined) => (typeof v === 'string' ? v : (v?.uuid ?? undefined)) || undefined;
+
+/**
+ * The record was saved on an earlier order of this item's renewal chain (Renew / Change dose = a new order with
+ * previousOrder). Module 1.7.6 may return those records on the renewed item, marked `earlierOrder` or with their own
+ * `order`; 1.7.5 sends neither, so nothing is marked.
+ */
+export function isEarlierOrderRecord(item: MarItem, r: MarRecord | null | undefined): boolean {
+  if (!r) {
+    return false;
+  }
+  if (r.earlierOrder === true) {
+    return true;
+  }
+  const o = refUuid(r.order);
+  return Boolean(o && item.order && o !== item.order);
+}
+
+/**
+ * BUG-0360 (module 1.7.7): a missed slot of an earlier order in this item's renewal chain, carried onto the renewed
+ * order's due item (`earlierOrder`, or its own `order` differs from the item's). 1.7.6 sends neither: nothing is marked.
+ */
+export function isEarlierOrderSlot(item: MarItem, slot: MarSlot | null | undefined): boolean {
+  if (!slot || item.kind === 'PRN') {
+    return false;
+  }
+  if (slot.earlierOrder === true) {
+    return true;
+  }
+  const o = refUuid(slot.order);
+  return Boolean(o && item.order && o !== item.order);
+}
+
+/**
+ * The order a dose is saved on (obs.order) and a label photo is taken for: the slot's own order when the server names
+ * one (BUG-0360, 1.7.7; the server also accepts the renewed order), else the item's order (1.7.6, PRN, no slot).
+ */
+export function slotOrder(item: MarItem, slot: MarSlot | null | undefined): string {
+  return (slot && item.kind !== 'PRN' ? refUuid(slot.order) : undefined) ?? item.order;
+}
+
+/** BUG-0361: the dose facts of the order a carried slot belongs to (dose null = a free-text order: the nurse types it). */
+export interface SlotOrderDose {
+  dose: number | null;
+  doseUnits: MarRef | null;
+  route: MarRef | null;
+  orderNumber?: string | null;
+}
+export type SlotDoseState =
+  /** Not a carried slot: the item's own order (as before). */
+  | { state: 'own' }
+  /** A carried slot: the earlier order's dose, from the due list (module 1.7.8 and later). */
+  | ({ state: 'ready'; from: 'slot' } & SlotOrderDose)
+  /**
+   * A carried slot whose dose the due list does not name (a module older than 1.7.8; the server has been 1.7.10 since
+   * 2026-12-24, so this is a fault): nothing may be sent (never the renewed order's dose).
+   */
+  | { state: 'missing' };
+
+/**
+ * 1.7.8 named the order's dose on the slot: a number, or null for a free-text order (1.7.8 sends `orderNumber` on every
+ * slot, so a null dose with it is meant).
+ */
+export const slotNamesDose = (slot: MarSlot | null | undefined) =>
+  Boolean(slot) && ((typeof slot!.dose === 'number' && Number.isFinite(slot!.dose)) || (slot!.dose === null && typeof slot!.orderNumber === 'string' && slot!.orderNumber !== ''));
+
+/** BUG-0361: "1 Tablet" from the slot's own order (1.7.8, a number only); undefined when the slot does not say it. */
+export function slotDoseText(slot: MarSlot | null | undefined): string | undefined {
+  if (!slot || typeof slot.dose !== 'number' || !Number.isFinite(slot.dose)) {
+    return undefined;
+  }
+  return `${formatNumber(slot.dose)} ${slot.doseUnits?.display ?? ''}`.trim();
+}
+
+/**
+ * BUG-0361: the dose a Given on this slot is shown and sent with. A carried slot (earlierOrder) belongs to the earlier
+ * order, whose dose may differ from the renewed item's (Change dose); the due list names it on the slot (1.7.8+). The
+ * 1.7.7 fallback (reading GET /order/{uuid}) was removed on 2026-12-24 (TASK-0074 tap budgets): the server is 1.7.10.
+ * A carried slot without its dose = `missing`, and the dose sheet cannot save. `needed` is kept for the call sites
+ * (Not given / Held need no dose); nothing is read either way.
+ */
+export function useSlotOrderDose(item: MarItem | undefined, slot: MarSlot | null | undefined, needed: boolean): SlotDoseState {
+  void needed;
+  const carried = Boolean(item && slot && isEarlierOrderSlot(item, slot));
+  if (!carried || !item) {
+    return { state: 'own' };
+  }
+  if (slotNamesDose(slot)) {
+    return { state: 'ready', from: 'slot', dose: typeof slot!.dose === 'number' ? slot!.dose : null, doseUnits: slot!.doseUnits ?? null, route: slot!.route ?? null, orderNumber: slot!.orderNumber ?? null };
+  }
+  const order = slotOrder(item, slot);
+  if (!order || order === item.order) {
+    // flagged earlierOrder but no other order named: the item's order is the one it is saved on
+    return { state: 'own' };
+  }
+  return { state: 'missing' };
+}
+
+/** BUG-0360: the stored warning on a dose saved on the earlier order for its carried slot. Informational only. */
+export const SLOT_OF_RENEWED_ORDER = 'SLOT_OF_RENEWED_ORDER';
+/** The saved dose was stored on the earlier order of the chain (BUG-0360). */
+export const savedOnEarlierOrder = (warnings: ReadonlyArray<string> | undefined) => (warnings ?? []).includes(SLOT_OF_RENEWED_ORDER);
+
+/** The server's item warning: another active order for the same drug concept (R4, soft). */
+export const SAME_DRUG_WARNING = 'SAME_DRUG_OTHER_ORDER';
+/** Warnings that say the dose is linked to another order: SAME_DRUG_* or a code naming an earlier / previous order. */
+// BUG-0360: SLOT_OF_RENEWED_ORDER is not one of them (the dose was due on the earlier order: no double-dose warning)
+export const otherOrderWarning = (warnings: ReadonlyArray<string> | undefined) =>
+  (warnings ?? []).some((w) => w !== SLOT_OF_RENEWED_ORDER && (w === SAME_DRUG_WARNING || /^SAME_DRUG/.test(w) || /(EARLIER|PREVIOUS)_ORDER/.test(w)));
+
+export interface OtherOrderDose {
+  /** Where it was given: an earlier order of this item's chain, or another active order of the same medicine. */
+  where: 'earlier' | 'other';
+  record: MarRecord;
+  /** The medicine name as that order has it. */
+  drug: string;
+}
+
+const sameMedicine = (a: MarItem, b: MarItem) => {
+  const ca = a.concept?.uuid;
+  const da = a.drug?.uuid;
+  return Boolean((ca && ca === b.concept?.uuid) || (da && da === b.drug?.uuid));
+};
+const newer = (a: MarRecord | undefined, b: MarRecord) => (!a || (b.actual ?? '') > (a.actual ?? '') ? b : a);
+
+/**
+ * The newest Given of this medicine that is not on this order: a record of an earlier order in the chain (1.7.6), or a
+ * record on another order of the same drug concept in this list. Display only: the server decides what may be saved.
+ */
+export function givenOnOtherOrder(item: MarItem, due: MarPatientDue | undefined): OtherOrderDose | undefined {
+  let earlier: MarRecord | undefined;
+  for (const r of [...item.records, ...item.slots.map((x) => x.record), item.prn?.last]) {
+    if (r && r.outcome === 'given' && r.actual && isEarlierOrderRecord(item, r)) {
+      earlier = newer(earlier, r);
+    }
+  }
+  let other: MarRecord | undefined;
+  let otherItem: MarItem | undefined;
+  for (const o of due?.results ?? []) {
+    if (o.order === item.order || !sameMedicine(item, o)) {
+      continue;
+    }
+    for (const r of [...o.records, o.prn?.last]) {
+      if (r && r.outcome === 'given' && r.actual && newer(other, r) === r && r !== other) {
+        other = r;
+        otherItem = o;
+      }
+    }
+  }
+  if (earlier && (!other || (earlier.actual ?? '') >= (other.actual ?? ''))) {
+    return { where: 'earlier', record: earlier, drug: drugName(item) };
+  }
+  return other && otherItem ? { where: 'other', record: other, drug: drugName(otherItem) } : undefined;
 }
 
 /** Drug + strength as ordered ("Paracetamol 500 mg"); the concept name for a concept-only order. */
@@ -391,14 +609,31 @@ export interface MarRead<T> {
 /** Refresh the due list every minute while it is on screen (statuses move with the clock). */
 export const MAR_REFRESH_MS = 60_000;
 
+// When each list last came from the server (memory only). SWR hands a cached list to a screen that mounts later without
+// saying how old it is; the time belongs to the answer, not to the screen (SEC-REVIEW-2026-12-22 S1: stale counts).
+const loadedAt = new Map<string, number>();
+
+/** BUG-0356: the lookback in hours from the served config (see marLookbackHours). */
+export function useMarLookbackHours(): number {
+  const config = useConfig<AgenticConfig>();
+  return marLookbackHours(config?.mar?.lateEntryMaxHours);
+}
+
 function useMarRead<T>(url: string | null, path: string | undefined, who: string | undefined, map: (raw: unknown) => T, enabled: boolean): MarRead<T> {
-  const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
+  const [, setLoads] = useState(0); // render again after a load that brought the same list: its time moved
   const missing = enabled && marKnownMissing(path, who);
+  const hours = useMarLookbackHours();
+  // the key holds the lookback, not the clock (a new key every render would load again and again); `from` is worked out
+  // at each load, so every refresh reads the last `hours` up to now. The Due screen, the summary row and the counts
+  // share one key per patient / ward.
   const { data, error, mutate } = useSWR<T, unknown>(
-    enabled && !missing ? url : null,
-    (u: string) =>
-      openmrsFetch(u).then(
-        (r) => map(r?.data),
+    enabled && !missing && url ? [url, hours] : null,
+    ([u, h]: [string, number]) =>
+      openmrsFetch(marFromUrl(u, h, new Date())).then(
+        (r) => {
+          loadedAt.set(u, Date.now());
+          return map(r?.data);
+        },
         (e) => {
           if (httpStatus(e) === 404) {
             rememberMissing(path, who);
@@ -406,8 +641,10 @@ function useMarRead<T>(url: string | null, path: string | undefined, who: string
           throw e;
         },
       ),
-    { refreshInterval: MAR_REFRESH_MS, shouldRetryOnError: false, onSuccess: () => setSavedAt(new Date()) },
+    { refreshInterval: MAR_REFRESH_MS, shouldRetryOnError: false, onSuccess: () => setLoads((n) => n + 1) },
   );
+  const at = data !== undefined && url ? loadedAt.get(url) : undefined;
+  const savedAt = at === undefined ? undefined : new Date(at);
   const retry = useCallback(() => void mutate(), [mutate]);
   const status = httpStatus(error);
   const availability: MarAvailability = !enabled
@@ -522,7 +759,8 @@ export function buildDoseBody(a: { uuid: string; patientUuid: string; visitUuid:
     ...(a.locationUuid ? { location: a.locationUuid } : {}),
     encounterType: MAR.encounterType,
     encounterDatetime: restDateTime(d.at),
-    obs: [{ concept: MAR.group, order: d.item.order, groupMembers: members }],
+    // BUG-0360: a carried slot is saved on its own (earlier) order
+    obs: [{ concept: MAR.group, order: slotOrder(d.item, d.slot), groupMembers: members }],
   };
 }
 export type DoseBody = ReturnType<typeof buildDoseBody>;
@@ -593,13 +831,23 @@ export type MarCode =
   | 'reasonRequired';
 const PREFIX = 'agenticmrs.mar.';
 
-/** A 400 from the MAR guard: the code and the server's own words (shown as they are). */
+/**
+ * A refusal from the MAR guard: the code and the server's own words (shown as they are). 400, and 500 too: the REST
+ * layer has answered a module ValidationException with 500 elsewhere (BUG-0355), and a renewal-chain check (BUG-0352,
+ * 1.7.6) may travel the same way. Only a body with an `agenticmrs.mar.` code counts.
+ */
 export function marRefusal(e: unknown): { code: MarCode; message?: string } | undefined {
-  if (httpStatus(e) !== 400) {
+  const status = httpStatus(e);
+  if (status !== 400 && status !== 500) {
     return undefined;
   }
   const hit = serverErrorCodes(e).find((c) => c.startsWith(PREFIX));
-  return hit ? { code: hit.slice(PREFIX.length) as MarCode, message: serverMessage(e) } : undefined;
+  if (!hit) {
+    return undefined;
+  }
+  // BUG-0352: core's generic "[Invalid Submission]" is not a reason a nurse can act on: no words = the screen's own
+  const said = serverMessage(e);
+  return { code: hit.slice(PREFIX.length) as MarCode, message: said && !/^\[?\s*Invalid Submission/i.test(said) ? said : undefined };
 }
 
 export const verifyDoseUrl = (uuid: string) => `${restBaseUrl}/encounter/${encodeURIComponent(uuid)}?v=${DOSE_REP}`;

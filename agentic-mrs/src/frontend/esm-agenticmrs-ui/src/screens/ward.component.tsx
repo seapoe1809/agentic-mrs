@@ -57,6 +57,7 @@ import { endVisit } from '../resources/visit.resource';
 import { reviewedToday } from '../chart/med-review-strip.component';
 import { VisitSummarySheet } from '../chart/visit-summary.component';
 import { OfflineNote, type SaveError, SaveErrorAlert, toSaveError } from '../patient-summary/edit-common';
+import { isPermissionDenied } from '../utils/errors';
 import { formatClinicalDateTime, formatDisplayDate } from '../utils/format';
 import editStyles from '../patient-summary/summary-edit.scss';
 import chartStyles from '../chart/chart.scss';
@@ -153,6 +154,8 @@ export interface RoundFacts {
   loading: boolean;
   allergyStatus?: 'unknown' | 'none' | 'list';
   allergies?: Array<string>;
+  /** BUG-0351: the list did not load (not a role refusal), or it is empty and the status is missing or says otherwise. */
+  allergiesFailed?: boolean;
   /** Unacknowledged critical lab results (words). */
   critical?: Array<string>;
   vitalsAt?: string | null;
@@ -185,6 +188,9 @@ export const useRoundFacts: RoundFactsHook = (patientUuid, enabled) => {
   return {
     loading: Boolean(enabled) && (allergies.isLoading || crit.isLoading),
     allergyStatus: status.data,
+    allergiesFailed: allergies.error
+      ? !isPermissionDenied(allergies.error)
+      : Boolean(allergies.data && !allergies.data.length && (status.data ? status.data === 'list' : status.error)),
     allergies: allergies.data?.map((a) => (a.severity === 'severe' || a.highCriticality ? `${a.allergen} (severe)` : a.allergen)),
     critical: rows?.filter((r) => !(ackReady && r.obsIds.every((o) => (acks.data![o] ?? []).length > 0))).map((r) => `${r.name} ${r.value}`),
     vitalsAt: vitals.data ? (vitals.data.lastRecorded ?? null) : undefined,
@@ -313,16 +319,20 @@ function RoundFactsBlock({ facts, now }: { facts: RoundFacts; now?: Date }) {
   const allergyWords =
     facts.allergies && facts.allergies.length
       ? t('wardAllergies', 'Allergies: {{list}}', { list: facts.allergies.join(', '), interpolation: { escapeValue: false } })
-      : facts.allergyStatus === 'none'
-        ? t('wardNoKnownAllergies', 'No known allergies')
-        : facts.allergies
-          ? t('wardAllergiesNotRecorded', 'Allergies not recorded')
-          : undefined;
+      : facts.allergiesFailed
+        ? t('wardAllergiesFailed', "Allergies couldn't be checked. Ask the patient.")
+        : facts.allergies && facts.allergyStatus === 'none'
+          ? t('wardNoKnownAllergies', 'No known allergies')
+          : facts.allergies && facts.allergyStatus === 'unknown'
+            ? t('wardAllergiesNotRecorded', 'Allergies not recorded')
+            : facts.allergies
+              ? t('marAllergiesLoading', 'Loading allergies…')
+              : undefined;
   return (
     <div className={chartStyles.t42aRound} data-testid="ward-round-facts">
       {allergyWords ? (
         <p className={kitStyles.small} style={{ margin: 0 }}>
-          <AlertBadge level={facts.allergies?.length ? 'warning' : facts.allergyStatus === 'none' ? 'neutral' : 'info'}>{allergyWords}</AlertBadge>
+          <AlertBadge level={facts.allergies?.length || facts.allergiesFailed ? 'warning' : facts.allergyStatus === 'none' ? 'neutral' : 'info'}>{allergyWords}</AlertBadge>
         </p>
       ) : null}
       {facts.critical?.length ? (
@@ -983,9 +993,9 @@ export function WardScreen() {
   const wards = useWards();
   const ward = wards.data?.find((w) => w.uuid === wardUuid);
   const inpatients = useInpatients();
-  const requests = useWardRequests();
-  const beds = useWardBeds(wardUuid, wards.bedsModule);
   const config = useAdtConfig();
+  const requests = useWardRequests(config.data?.encounterRole);
+  const beds = useWardBeds(wardUuid, wards.bedsModule);
   const hereUuids = useMemo(
     () => (inpatients.data ?? []).filter((p) => p.wardUuid === wardUuid).map((p) => p.patientUuid).sort(),
     [inpatients.data, wardUuid],

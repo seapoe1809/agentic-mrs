@@ -97,6 +97,14 @@ never on your own submission, only while PENDING. Otherwise the request is read-
 Only they (or an admin) can cosign or return it." The admin finds other doctors' requests on the patient's Orders
 (the server has no clinic-wide list yet: handoff).
 
+**Dose notice** (BUG-0397; **draft rule, not clinically approved**): a waiting request with a medicine line such as "500
+Tablet" of a 500 mg tablet shows, after any allergy alert and above the request, "Amoxicillin 500mg: 500 tablets per dose?" /
+"This medicine is 500 mg per tablet. Check the dose and unit." Same component and rule as the order form
+(`orders-results.md`), **display only**: no correction buttons (Edit and cosign has them) and Cosign is never blocked. The
+sender sees it too while the request waits. Reads: `GET /drug/{uuid}` once per distinct medicine of this one request, and the
+order-entry units, both cached; a failed read shows nothing. The lists (inbox, Tasks, Sent, chart Orders) have no Cosign
+button on their rows, so every cosign passes this screen; the rows carry no notice and make no extra read.
+
 ## States
 
 | Screen | Loading | Empty | Error | Offline |
@@ -124,3 +132,67 @@ module once deployed).
   it: Cosign and Edit and cosign are off with "Choose your supervising doctor first." and the gate's **Choose supervising
   doctor** sheet; Return is not gated. Spec: `supervisor.md`.
 - The cosigner box keeps the server's row after a pick (its role line read "{name} · DOC-1" before; now "Doctor · DOC-1").
+
+## Cycle 8b: Request stop (TASK-0079, module 1.9.0, TASK-0078 contract)
+
+A nurse (sign = cosign) cannot stop an order directly (no Add Orders). **Request stop** sends a pending order with one
+DISCONTINUE line; the order stays active until a doctor cosigns ("hold until cosigned", PERSONAS.md §5).
+
+Code: `chart/request-stop-sheet.component.tsx` (the sheet), `chart/use-stop-order.ts` (`useRequestStop`,
+`useRequestStopFeature`), `chart/chart-lists.component.tsx` (row button + pending line), `resources/pending-order.resource.ts`
+(stop lines, `stopRequestBasket`, `stopRequestError`, `useStopRequestSupport`), `screens/cosign.component.tsx` and
+`screens/cosign-lists.component.tsx` (the cosigner's side), `shell/buttons.ts` + `shell/persona-policy.ts` (`COSIGN_ONLY_IDS`).
+
+**Who sees it.** Switch `order.requestStop` (nurse 1; admin 1 by the owner rule, no effect; others 0). Shown only when all
+hold: the merged policy is `cosign` (a direct signer, or a login that also matches one, keeps **Stop**: nobody sees both),
+Send for cosign is available (Submit Orders For Cosign + the "what I sent" read answers), and the episodes module is
+**>= 1.9.0 and started** (`GET /module/agenticmrsepisodes?v=custom:(uuid,version,started)`, readable by any signed-in user;
+asked only for such a user, once per session). Older module, 404, 403 or no answer = hidden, no message.
+
+**Nurse, chart › Orders (Labs, Meds, Other groups).** Active row → **Request stop** (on the row, like Stop: BUG-0260) →
+sheet → reason chip → **Send for cosign** = **3 taps** (budget 4). The sheet: the order (name · dosing line), "The order
+stays active until the doctor cosigns. Nothing changes before that.", "Why stop it?" chips: Patient refused · Side effect ·
+No longer needed · Ordered twice · Other (Other opens "Reason (required)", max 255), the cosigning doctor box (pre-filled as
+on Send for cosign, Change), footer **Keep order** / **Send for cosign**. Missing reason: "Choose a reason." / "Write the
+reason."; no cosigner: "Choose who cosigns.". After the send, the row reads **"Stop requested · waiting for {name}"**
+(small, `--ink-2`, wraps) and offers no second request; the same line comes from the patient's pending list
+(`?patient=&status=PENDING`, the same read as the "Awaiting cosign" section, one SWR key) after a reload.
+
+| Write | Body | Duplicate safety | Outcomes |
+|---|---|---|---|
+| Send for cosign (stop) | `POST /pendingorder {uuid, cosigner, patient, basket}`; basket = `buildDiscontinuePayload()` without the encounter uuid and without `concept` / `drug`; the line keeps only `type` (drugorder / testorder), `action`, `previousOrder`, `orderReasonNonCoded` (1..255), `patient`, `careSetting`, `orderer` | client uuid per order, the same on every retry (ADR 0014); an unknown outcome is read back by uuid first; the sheet latches while sending (double tap = one call) | toast "Stop request sent to {name}. The order stays active until they cosign." (first-try retry: "… It reached the server the first time. …") |
+
+Errors (copy guide 3.1): 400 `duplicateStopRequest` "Not sent. A stop request for this order is already waiting for cosign.
+See Awaiting cosign above the orders."; 400 `stopNotActive` "Not sent. This order is no longer active, so there is nothing to
+stop. The list is reloading." (the orders reload); other 400 "Not sent. The server said: {message}"; 403 "You don't have
+access to ask for a stop. Ask your clinic admin if you need it."; no answer "Not sent. The server did not respond. Try
+again: it is sent once, so it is never sent twice."; conflict "Not sent. The server could not confirm it, so it was not
+sent again. Check Tasks, Sent for cosign, then try once more." Offline: Send off, "Offline. Connect to send a stop request."
+No visit / no provider record: the existing order-blocker words; visit still loading: "Checking the visit… Try again in a moment."
+
+**Doctor / mid-level / admin, Awaiting cosign.** Rows name stop lines "Stop {order}" (inbox, Tasks, Sent, chart Orders).
+The request: "Stop request. The order stays active until you cosign. Cosign stops it now, under your name."; a list
+"Orders to stop": "Stop {order}" (badges Stop + Medicine / Test), "Reason: {reason}", "Stops {order ORD-n (dose …)}"
+(server text). No allergy alert for a medicine being stopped. **Cosign** (docked, 1 tap; 3 from Today) → toast "Cosigned. The
+order is stopped now, under your name."; then the patient's lists reload (the order leaves Active; MAR slots after the stop
+are no longer due, server side). **Edit and cosign is not offered** on a stop request. Return: "Return this stop request?",
+"The order stays active. {name} sees your reason.", reason required. 400 `stopNotActive` at cosign: "Not done. The order is
+no longer active, so there is nothing to stop. Return the request to close it." (the request stays PENDING).
+
+**Nurse, Sent for cosign.** A returned stop request has no Edit and resend (row or request screen); the request says
+"Nothing was stopped. To ask again, tap Request stop on the order." Withdraw: "Withdraw this stop request?", "The order
+stays active, and the request leaves {name}'s list."
+
+States: loading (version check or pending list) = no button yet (never a wrong button); empty = n/a; error / offline as above.
+Accessibility: the row button's name is "Request stop for {order}" (`aria-haspopup="dialog"`); chips are 48 px toggle
+buttons (`aria-pressed` + tick, colour never alone); the pending line is in the row's accessible name.
+Not built (owner-gated): active-then-cosign (verbal orders).
+
+**Nurse, chart › Medicines and Summary › Active medicines (TASK-0079b).** Same feature object (`useRequestStopFeature`:
+switch + `COSIGN_ONLY_IDS` + Send for cosign + module >= 1.9.0), same `RequestStopSheet`, same pending read (one SWR key).
+Active, outpatient rows only (no past, no inpatient rows). The row's ⋮ sheet (where Stop sits for a direct signer) holds
+**Request stop for {medicine}** → reason chip → **Send for cosign** = **4 taps** (⋮, Request stop, chip, Send; budget 4).
+The stop line is a drugorder DISCONTINUE. After the send (or from the pending list) the row shows "Stop requested · waiting
+for {name}" under the dosing line, is in the row's accessible name, and the ⋮ sheet no longer offers Request stop (no ⋮ at
+all when nothing else is in it). A screen with a direct Stop never shows Request stop. Summary: the visit is read only for a
+user who may request a stop. Errors, offline and blocked states as on chart Orders (the same sheet).

@@ -19,7 +19,7 @@ All four must say yes, otherwise nothing is shown and nothing is asked:
 | lab_tech | 1 | `lab` | test request / specimen received (separate from Start test) |
 | clerk | **0 for now** | `clerk` (kept) | referral / follow-up ready to book. Off until a ReferralOrder order type exists and the server filters the clerk scope without core Get Orders (SEC-REVIEW-2026-12-18 R1) |
 | admin | 1 | all four | picks the scope on Tasks |
-| doctor, midlevel | 0 | none | – |
+| doctor, midlevel | 0 | none | read-only lines on chart Orders, Medicines and Summary medicines (TASK-0080, 0080b) |
 
 Row scope (`scopeForOrder`, the same as the server's rule): drug order → pharmacist, test order → lab, referral order → clerk,
 when the user holds that scope; else nurse (any type); else no button. Order types come from config.
@@ -35,6 +35,32 @@ when the user holds that scope; else nurse (any type); else no button. Order typ
 
 The nurse list always sends the session location. Pharmacist, lab and clerk lists are clinic-wide (no location sent: a
 "Pharmacy" session location would filter them to nothing).
+
+## Read-only lines for the ordering clinician (TASK-0080)
+
+Purpose: the doctor / mid-level who placed an order sees who verified, received or picked it up, without asking. Persona:
+doctor, midlevel (no `acknowledge_scope_keys`), and any scope holder on a row outside their scope (pharmacist on a test
+order). 0 taps. Built as `OrderAckLines` (`components/order-ack.component.tsx`); chart Orders asks
+`useOrderAckFeature({ read: true })`.
+
+| Item | Rule |
+|---|---|
+| Where | Patient chart › Orders, active rows of every group (Medicines, Labs, Other) and rows stopped this session; under "Ordered by …" in the row text, not in the actions area |
+| Line | one per active acknowledgement, newest first: "Acknowledged by {name} ({role}) · {time}" (same copy keys `ackByNameRole` / `ackByRole` as the control; the copy has no per-scope verb, so pharmacy and lab use the generic line with the role word) |
+| Controls | none: no Acknowledge, no Undo. A row the user's scope covers keeps today's control (button + Undo + lines); a row never shows both |
+| Who is asked | the shared availability probe (one per session) is sent for any session holding Get Orders, only from the chart (Orders, Medicines, Summary medicines: TASK-0080b); Tasks, Laboratory and Dispensing still ask nothing for a doctor |
+| Reads | one `GET ?order=` per visible active order per chart view, SWR-deduplicated (same URL as the control); none for the Past segment |
+| Loading / empty | nothing (no skeleton, no "not acknowledged" text); the row keeps its height |
+| Error / offline | nothing, no error line; SWR asks again on the next view |
+| Module missing (404) / no Get Orders | nothing at all, no read |
+| Voided (undone) | not shown (`mapOrderAcks`) |
+| Layout | `kit .small` (`--ink-2`, contrast-checked in light and dark), wraps with `overflow-wrap: anywhere`; the order title is never truncated at 360 px |
+
+TASK-0080b: the same `OrderAckLines` on **chart › Medicines** (active rows incl. inpatient and stopped-this-session rows; none
+on Past medicines, so no reads for them) and **Summary › Active medicines** (the shown rows, from load step 2 `secondary`),
+under the dosing line. Both use `useOrderAckFeature({ read: true })` (the summary passes `read` = step 2), so the probe and
+the per-order `GET ?order=` are the same SWR keys as chart Orders (one request per visible order). Read only on both
+screens, for scope holders too: Acknowledge stays on chart Orders and Tasks.
 
 ## Tap and outcome
 

@@ -63,12 +63,28 @@ for (const r of ranges?.status === 'approved' ? (ranges.ranges ?? []) : []) {
   }
 }
 
-const out = resolve(here, '../dist/agenticmrs-ui-config.json');
+// BUG-0341: how old a child's weight may be before the phone asks for a new one: the limits the server's dose guard uses
+// (kb-sync writes the same file to agenticmrsepisodes.mar.config). Copied while draft, as the server does. Missing = the
+// phone flags any weight that is not from today.
+const marKb = readJson(kb('clinical/medication-administration.json'));
+const maxAge = marKb?.paediatric?.weight_max_age_days;
+const paediatric =
+  maxAge?.under_1_year > 0 && maxAge?.default > 0
+    ? { weightMaxAgeDays: { under1Year: maxAge.under_1_year, from1Year: maxAge.default } }
+    : undefined;
+
+// BUG-0356: how far back the due list reads, so a missed dose stays "Not recorded" in Overdue until someone records it:
+// the late-entry limit the server's dose guard applies (same file). Missing = the phone reads the widest period.
+const lateEntry = marKb?.late_entry_max_hours;
+const mar = Number.isInteger(lateEntry) && lateEntry > 0 ? { lateEntryMaxHours: lateEntry } : undefined;
+
+// optional argument: another output file (tests), so the live-mounted dist is not touched
+const out = process.argv[2] ? resolve(process.argv[2]) : resolve(here, '../dist/agenticmrs-ui-config.json');
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(
   out,
   JSON.stringify(
-    { '@agenticmrs/esm-agenticmrs-ui': { billing, allergyClasses, prescription, labDisplayNames } },
+    { '@agenticmrs/esm-agenticmrs-ui': { billing, allergyClasses, prescription, labDisplayNames, ...(paediatric ? { paediatric } : {}), ...(mar ? { mar } : {}) } },
     null,
     2,
   ) + '\n',

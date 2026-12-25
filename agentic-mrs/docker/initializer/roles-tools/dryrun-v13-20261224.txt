@@ -1,0 +1,55 @@
+pending privileges not on the server yet: -
+login        roles after                              before after  buttons  result
+doctor       Organizational: Doctor                      103   103  48/48    OK
+   write paths held: 62/62
+   removed vs today: 0
+nurse        Organizational: Nurse                        90    90  31/31    OK
+   ROUTED (cosign, TASK-0070; no Add Orders): ['medicine.add', 'order.new'] end in Send for cosign; held: ['PENDING_ORDER_SUBMIT', 'PENDING_ORDER_READ']
+   write paths held: 42/42
+   removed vs today: 0
+midlevel     Organizational: Mid-level Provider          103   103  49/49    OK
+   write paths held: 63/63
+   removed vs today: 0
+pharmacist   Organizational: Pharmacist                   78    78  21/21    OK
+   write paths held: 29/29
+   DISPLAY-ONLY ORDER_CREATE_TEST allowed by the server, hidden on the phone: SEC-1447: Add Orders is not order-type scoped; the phone limits New order to drug orders (order_types ["drug"]), a lab / test order save over REST is accepted
+   removed vs today: 0
+lab_tech     Organizational: Lab Technician               75    75   8/8     OK
+   write paths held: 12/12
+   removed vs today: 0
+clerk        Organizational: Registration Clerk           88    88  22/22    OK
+   write paths held: 33/33
+   removed vs today: 0
+super_admin  System Developer, Organizational: System Administrator    318   318  72/72    OK (superuser: System Developer holds every privilege)
+persona-credentialer Organizational: Credentialer                  0    68   0/0     OK
+   APPROVED GRANT (over the --dump baseline): ['AgenticMRS: Manage Credentials', 'AgenticMRS: View Credentials', 'Get Admission Locations', 'Get Allergies', 'Get Beds', 'Get Care Settings', 'Get Concept Attribute Types', 'Get Concept Map Types', 'Get Concept Reference Terms', 'Get Concept Sources', 'Get Concepts', 'Get Conditions', 'Get Diagnoses', 'Get Diagnoses Attribute Types', 'Get Encounter Roles', 'Get Encounters', 'Get Forms', 'Get Location Attribute Types', 'Get Medication Dispense', 'Get Notes', 'Get Observations', 'Get Order Frequencies', 'Get Order Set Attribute Types', 'Get Order Sets', 'Get Orders', 'Get Patient Identifiers', 'Get Patient Program Attribute Types', 'Get Patient Programs', 'Get Patients', 'Get People', 'Get Problems', 'Get Programs', 'Get Providers', 'Get Queue Entries', 'Get Queues', 'Get Visit Attribute Types', 'Get Visit Types', 'Get Visits', 'Patient Dashboard - View Demographics Section', 'Patient Dashboard - View Encounters Section', 'Patient Dashboard - View Forms Section', 'Patient Dashboard - View Graphs Section', 'Patient Dashboard - View Overview Section', 'Patient Dashboard - View Patient Summary', 'Patient Dashboard - View Regimen Section', 'Patient Overview - View Allergies', 'Patient Overview - View Patient Actions', 'Patient Overview - View Problem List', 'Patient Overview - View Programs', 'View Allergies', 'View Appointment Services', 'View Appointments', 'View Attachments', 'View Concept Sources', 'View Concepts', 'View Encounters', 'View Forms', 'View Metadata Via Mapping', 'View Navigation Menu', 'View Observations', 'View OrderTemplates', 'View Orders', 'View Patient Identifiers', 'View Patient Programs', 'View Patients', 'View People', 'View Problems', 'View Programs']
+   write paths held: 0/0
+--- other persona-* test users, same roles as today (informational)
+   persona-physician      Organizational: Doctor                                   103 ->  103
+   persona-nurse          Organizational: Nurse                                     90 ->   90
+   persona-therapist      Application: Uses Patient Summary, Application: Writes Clinical Notes   77 ->   77
+   persona-frontdesk      Organizational: Registration Clerk                        88 ->   88
+   persona-cashier        Organizational: Registration Clerk                        88 ->   88
+   persona-labtech        Organizational: Lab Technician                            75 ->   75
+   persona-pharmacist     Organizational: Pharmacist                                78 ->   78
+   persona-clinicadmin    Organizational: System Administrator                     318 ->  318
+   persona-noaccess       -                                                          0 ->    0
+   test-clinician-a       Organizational: Doctor                                   103 ->  103
+   test-clinician-b       Organizational: Doctor                                   103 ->  103
+--- CSV roles reaching Privilege Level: High after apply
+   Application: Uses Patient Summary          no  effective 66
+   Application: Writes Clinical Notes         no  effective 13
+   Application: Records Allergies             no  effective 2
+   Application: Enters ADT Events             no  effective 8
+   Application: Enters Vitals                 no  effective 4
+   Application: Edits Existing Encounters     no  effective 4
+   Application: Registers Patients            no  effective 39
+   Organizational: Doctor                     no  effective 103
+   Organizational: Mid-level Provider         no  effective 103
+   Organizational: Nurse                      no  effective 90
+   Organizational: Pharmacist                 no  effective 78
+   Organizational: Lab Technician             no  effective 75
+   Organizational: Registration Clerk         no  effective 88
+   Organizational: System Administrator       High via Application: Configures Forms > Privilege Level: High > Application: Configures Metadata  effective 318
+   Organizational: Credentialer               no  effective 68
+RESULT OK

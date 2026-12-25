@@ -58,6 +58,9 @@ public class MySettingsControllerTest {
 
 	private User signedIn = me;
 
+	/** 1.8.3: the module secret table (user id → key). */
+	private final java.util.Map<Integer, String> secrets = new java.util.HashMap<Integer, String>();
+
 	private final MySettingsController controller = new MySettingsController() {
 
 		@Override
@@ -71,6 +74,21 @@ public class MySettingsControllerTest {
 		@Override
 		protected void storeUserProperty(User user, String key, String value) {
 			calls.add("prop:" + user.getUserId() + ":" + key + ":" + (value == null ? "<removed>" : "set"));
+		}
+
+		@Override
+		protected String ownSecret(User user) {
+			return secrets.get(user.getUserId());
+		}
+
+		@Override
+		protected void storeSecret(User user, String value) {
+			calls.add("secret:" + user.getUserId() + ":" + (value == null ? "<removed>" : "set"));
+			if (value == null) {
+				secrets.remove(user.getUserId());
+			} else {
+				secrets.put(user.getUserId(), value);
+			}
 		}
 
 		@Override
@@ -117,7 +135,7 @@ public class MySettingsControllerTest {
 		SimpleObject n = controller.setUserProperty(body("key", "agenticmrs.nostr.nsec", "value", NSEC));
 		assertFalse("secret value is never echoed", n.containsKey("value"));
 		controller.setUserProperty(body("key", "defaultLocation", "value", " "));
-		assertEquals("[prop:1:defaultLocation:set, prop:1:defaultLocale:set, prop:1:agenticmrs.nostr.nsec:set,"
+		assertEquals("[prop:1:defaultLocation:set, prop:1:defaultLocale:set, secret:1:set,"
 		        + " prop:1:defaultLocation:<removed>]",
 		    calls.toString());
 	}
@@ -351,5 +369,69 @@ public class MySettingsControllerTest {
 			out[i] = (byte) Integer.parseInt(s.substring(2 * i, 2 * i + 2), 16);
 		}
 		return out;
+	}
+
+	// ── 1.8.2 (SEC-1786): own-only reads; the secret key only from messaging-key, no-store ────────────────────
+
+	@Test
+	public void messagingKey_ownOnly_noStore() {
+		secrets.put(me.getUserId(), NSEC);
+		org.springframework.mock.web.MockHttpServletResponse res = new org.springframework.mock.web.MockHttpServletResponse();
+		SimpleObject out = controller.messagingKey(res);
+		assertEquals(NSEC, out.get("nsec"));
+		assertEquals(Boolean.TRUE, out.get("set"));
+		assertEquals("no-store", res.getHeader("Cache-Control"));
+		signedIn = user(2, otherPerson);
+		SimpleObject other = controller.messagingKey(new org.springframework.mock.web.MockHttpServletResponse());
+		assertNull("another user gets their own (none), never mine", other.get("nsec"));
+		assertEquals(Boolean.FALSE, other.get("set"));
+		signedIn = null;
+		try {
+			controller.messagingKey(new org.springframework.mock.web.MockHttpServletResponse());
+			org.junit.Assert.fail();
+		}
+		catch (APIAuthenticationException expected) {}
+	}
+
+	@Test
+	public void getUserProperty_allowListOnly() {
+		me.setUserProperty("defaultLocation", "loc-1");
+		me.setUserProperty(MySettingsController.NSEC_PROPERTY, NSEC);
+		org.springframework.mock.web.MockHttpServletResponse res = new org.springframework.mock.web.MockHttpServletResponse();
+		SimpleObject out = controller.getUserProperty("defaultLocation", res);
+		assertEquals("defaultLocation", out.get("key"));
+		assertEquals("loc-1", out.get("value"));
+		assertEquals("no-store", res.getHeader("Cache-Control"));
+		assertNull(controller.getUserProperty("defaultLocale", null).get("value"));
+		for (String bad : new String[] { MySettingsController.NSEC_PROPERTY, "lastLoginTimestamp", "", null }) {
+			try {
+				controller.getUserProperty(bad, null);
+				org.junit.Assert.fail(bad);
+			}
+			catch (IllegalRequestException expected) {}
+		}
+	}
+
+	// ── 1.8.3 (SEC-1790 / SEC-1798): the key lives in the module table, not in user_property ─────────────────────
+
+	@Test
+	public void messagingKey_readsTheModuleTable_notTheUserProperty() {
+		me.setUserProperty(MySettingsController.NSEC_PROPERTY, NSEC); // a stale user property is never served
+		assertNull(controller.messagingKey(new org.springframework.mock.web.MockHttpServletResponse()).get("nsec"));
+		secrets.put(me.getUserId(), NSEC);
+		assertEquals(NSEC, controller.messagingKey(new org.springframework.mock.web.MockHttpServletResponse()).get("nsec"));
+	}
+
+	@Test
+	public void phoneSavePath_samePostContract_goesToTheModuleTable_removalToo() {
+		SimpleObject r = controller.setUserProperty(body("key", "agenticmrs.nostr.nsec", "value", NSEC));
+		assertEquals("agenticmrs.nostr.nsec", r.get("key"));
+		assertEquals(Boolean.TRUE, r.get("set"));
+		assertFalse(r.containsKey("value"));
+		assertEquals(NSEC, secrets.get(me.getUserId()));
+		assertFalse("never a user property", calls.toString().contains("prop:1:agenticmrs.nostr.nsec"));
+		controller.setUserProperty(body("key", "agenticmrs.nostr.nsec", "value", ""));
+		assertNull(secrets.get(me.getUserId()));
+		assertEquals("[secret:1:set, secret:1:<removed>]", calls.toString());
 	}
 }

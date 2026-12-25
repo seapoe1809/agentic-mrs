@@ -44,6 +44,7 @@ function GoToLogin({ to, onDone }: { to: string; onDone: () => void }) {
  * 401 (the sign-in ended mid-retry). The form under it stays as it was, with the same record uuid, so the next Save
  * tap cannot make a second record. Nothing is resent from here (CLAUDE.md rule 3: the user taps Save).
  * BUG-0103: also opened by any REST / FHIR 401 while the app is on screen (utils/auth-guard.ts), with plainer copy.
+ * BUG-0385: an upload refused with 401 (known not stored; the file is not kept) has its own "pick the file again" copy.
  */
 // SEC[P3|AUTHN|SEC-1290]: in-place re-sign-in after a 401 during a save check: the password goes to the same session endpoint as the login screen (refetchCurrentUser), but a different user may sign in here and the open form then saves under that user; decide with the e-signature / shared-device policy (SEC-0320) whether the re-sign-in must be the same user before production
 // BUG-0121 / BUG-0130: the sign-in puts the earlier work location back (same user only); another user, or a location the
@@ -60,6 +61,8 @@ export default function ReauthSheet() {
   const locations = useLoginLocations(Boolean(picking));
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState<SignInReason>('save');
+  // BUG-0385: an upload's sheet after a revoked session says "You were signed out" (the guard's 'revoked' comes first)
+  const [revoked, setRevoked] = useState(false);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -73,26 +76,34 @@ export default function ReauthSheet() {
   useEffect(
     () =>
       onSignInRequested((why) => {
-        if (why === 'session' && (Date.now() < quietUntil.current || onLoginScreen())) {
+        const ended = why === 'session' || why === 'revoked';
+        if (ended && (Date.now() < quietUntil.current || onLoginScreen())) {
           return;
         }
         // BUG-0122: no sign-in since this page loaded (a new phone, or a session that ended before the app opened):
         // nothing was typed and nothing "ended" for the user, so the normal sign-in page (with its location step),
         // returning here after it. "Sign in again" is for a sign-in that ends while the app is in use.
         // (Outside the app's router, e.g. a unit test of this sheet alone, it opens as before.)
-        if (why === 'session' && !isOpen.current && inRouterRef.current && !signedInThisPage()) {
+        if (ended && !isOpen.current && inRouterRef.current && !signedInThisPage()) {
           setToLogin(loginPathFor(window.location.pathname, window.location.search));
           return;
         }
         if (isOpen.current) {
-          // already open (several reads failed at once): keep what the user is typing; a save's reason wins
+          // already open (several reads failed at once): keep what the user is typing; a save's reason wins, then an
+          // upload's (BUG-0385: the guard's 'session' / 'revoked' for the same 401 comes first), then 'revoked'
           if (why === 'save') {
             setReason('save');
+          } else if (why === 'upload') {
+            setReason((r) => (r === 'save' ? r : 'upload'));
+          } else if (why === 'revoked') {
+            setRevoked(true);
+            setReason((r) => (r === 'save' || r === 'upload' ? r : 'revoked'));
           }
           return;
         }
         isOpen.current = true;
         setReason(why);
+        setRevoked(why === 'revoked');
         setPassword('');
         setError(null);
         setOpen(true);
@@ -116,7 +127,9 @@ export default function ReauthSheet() {
     showToast(
       reason === 'save'
         ? t('reauthDone', 'Signed in. Tap Save again. It is sent once, so it will not be saved twice.')
-        : t('reauthDoneSession', 'Signed in. You can carry on.'),
+        : reason === 'upload'
+          ? t('reauthDoneUpload', 'Signed in. Pick the file again to upload it.')
+          : t('reauthDoneSession', 'Signed in. You can carry on.'),
       'success',
       6000,
     );
@@ -203,7 +216,13 @@ export default function ReauthSheet() {
     <Sheet
       open={open}
       onClose={() => close(true)}
-      title={reason === 'save' ? t('reauthTitle', 'Sign in again to save') : t('reauthTitleSession', 'Sign in again')}
+      title={
+        reason === 'save'
+          ? t('reauthTitle', 'Sign in again to save')
+          : reason === 'upload'
+            ? t('reauthTitleUpload', 'Sign in again to upload')
+            : t('reauthTitleSession', 'Sign in again')
+      }
       footer={
         <>
           <Button onClick={() => close(true)} disabled={busy}>
@@ -219,7 +238,13 @@ export default function ReauthSheet() {
         <p style={{ margin: 0 }}>
           {reason === 'save'
             ? t('reauthBody', 'Your sign-in ended, so the app could not check whether your last save reached the server. Sign in, then tap Save again. Your entries are kept.')
-            : t('reauthBodySession', 'Your sign-in ended. Sign in to carry on. What you entered is kept.')}
+            : reason === 'upload'
+              ? revoked
+                ? t('reauthBodyUploadRevoked', "You were signed out, so the file wasn't uploaded. Sign in, then pick the file again.")
+                : t('reauthBodyUpload', "Your sign-in ended, so the file wasn't uploaded. Sign in, then pick the file again.")
+              : reason === 'revoked'
+                ? t('reauthBodyRevoked', 'You were signed out. Sign in again.')
+                : t('reauthBodySession', 'Your sign-in ended. Sign in to carry on. What you entered is kept.')}
         </p>
         <Field
           label={t('username', 'Username')}

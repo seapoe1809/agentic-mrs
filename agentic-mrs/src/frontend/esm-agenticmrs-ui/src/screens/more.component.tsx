@@ -12,6 +12,7 @@ import { useSession } from '../utils/server-text';
 import BrandLogo from '../components/brand-logo.component';
 import LocationPicker from '../components/location-picker.component';
 import { SupervisorMoreSection } from '../components/supervisor-picker.component';
+import { SupervisedMoreRow } from './supervised-list.component';
 import { Button, Card, initials, kitStyles } from '../kit/primitives.component';
 import { List, ListRow, Section, Segmented } from '../kit/collections.component';
 import { showToast } from '../kit/overlays.component';
@@ -39,13 +40,15 @@ export interface MoreViewProps {
   onSignOut: () => void;
   /** TASK-0071: More > Supervising doctor (a mid-level only; the screen passes SupervisorMoreSection). */
   supervisorSection?: React.ReactNode;
+  /** TASK-0083: extra More tools rows above Settings (the screen passes SupervisedMoreRow: doctor / admin only). */
+  moreTools?: React.ReactNode;
 }
 
 /**
  * More (TASK-0011 screen 7): who is signed in, work location (TASK-0028 dropdown; the choice is also the default for
  * the next sign-in), theme, sign out. No desktop link here (TASK-0028): the only way is the top-right "Full system".
  */
-export function MoreView({ userName, userDetail, locationName, locationUuid, locations, onPickLocation, onSignOut, supervisorSection }: MoreViewProps) {
+export function MoreView({ userName, userDetail, locationName, locationUuid, locations, onPickLocation, onSignOut, supervisorSection, moreTools }: MoreViewProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [theme, setTheme] = useThemePreference();
@@ -120,6 +123,7 @@ export function MoreView({ userName, userDetail, locationName, locationUuid, loc
 
       <Section title={t('moreTools', 'More tools')}>
         <List>
+          {moreTools}
           <ListRow
             title={t('settings', 'Settings')}
             subtitle={t('settingsHint', 'Assistant engine: MedGemma or Claude Code.')}
@@ -160,6 +164,7 @@ export default function MoreScreen() {
       }}
       onSignOut={signOut}
       supervisorSection={<SupervisorMoreSection />}
+      moreTools={<SupervisedMoreRow />}
     />
   );
 }

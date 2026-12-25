@@ -17,7 +17,7 @@ import { httpStatus } from '../utils/errors';
 import { rememberPatient } from '../resources/patients.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { type CosignFeature, useLinesSummary, useStatusWord } from '../components/cosign.component';
-import { type PendingList, type PendingOrderItem, patientPendingUrl, usePendingList } from '../resources/pending-order.resource';
+import { type PendingLine, type PendingList, type PendingOrderItem, STOP_ACTION, isStopRequest, patientPendingUrl, usePendingList } from '../resources/pending-order.resource';
 
 // TASK-0070: the cosign lists that sit on other screens (light: Today and Tasks load this, not the detail screen):
 // Tasks "Awaiting your cosign" and "Sent for cosign", the returned-order alert, the Today tiles, and the chart Orders
@@ -31,6 +31,13 @@ export const editAndResendPath = (row: Pick<PendingOrderItem, 'patientUuid' | 'u
 
 const named = (name: string | undefined) => ({ name: name ?? '', interpolation: { escapeValue: false } });
 
+/** TASK-0079: a stop line is named "Stop {order}" wherever a request is listed (inbox, Sent, chart Orders, the request). */
+export function useStopLineName() {
+  const { t } = useTranslation();
+  return (l: Pick<PendingLine, 'action' | 'name'>) =>
+    l.action === STOP_ACTION ? t('stopLineName', 'Stop {{name}}', named(l.name || t('cosignUnnamed', 'Order without a name'))) : l.name;
+}
+
 // ---------------- rows ----------------
 
 type RowMode = 'inbox' | 'sent' | 'patient';
@@ -38,9 +45,10 @@ type RowMode = 'inbox' | 'sent' | 'patient';
 export function PendingRow({ row, mode, now, onOpen, trailing }: { row: PendingOrderItem; mode: RowMode; now?: Date; onOpen: () => void; trailing?: React.ReactNode }) {
   const { t } = useTranslation();
   const summary = useLinesSummary();
+  const stopName = useStopLineName();
   const status = useStatusWord()(row.status);
   const when = formatClinicalDateTime(row.submitted, t, now);
-  const what = summary(row.lines);
+  const what = summary(row.lines.map((l) => ({ ...l, name: stopName(l) })));
   const whoTo = row.cosignerName ? t('cosignToName', 'To {{name}}', named(row.cosignerName)) : undefined;
   const whoFrom = row.submitterName ? t('cosignFromName', 'From {{name}}', named(row.submitterName)) : undefined;
   const title = mode === 'patient' ? what : row.patientName || t('patientUnknown', 'Patient details not available');
@@ -213,7 +221,8 @@ export function SentForCosignSection({ feature, now }: { feature: CosignFeature;
                   now={now}
                   onOpen={() => navigate(cosignPath(x.uuid))}
                   trailing={
-                    x.status === 'RETURNED' ? (
+                    // TASK-0079: a returned stop request is asked again from the order row (Request stop), not edited
+                    x.status === 'RETURNED' && !isStopRequest(x) ? (
                       <Button
                         size="sm"
                         variant="moss"

@@ -31,7 +31,5 @@ export function useUnreadCount(): number {
   );
 }
 
-/** True when the session user has a messaging key (user property), without decoding it. */
-export function hasMessagingKey(session: { user?: { userProperties?: Record<string, string> } } | null | undefined): boolean {
-  return typeof session?.user?.userProperties?.['agenticmrs.nostr.nsec'] === 'string';
-}
+// hasMessagingKey moved to messaging-key.ts (episodes 1.8.2, SEC-1786): the key is no longer in the session.
+export { hasMessagingKey } from './messaging-key';

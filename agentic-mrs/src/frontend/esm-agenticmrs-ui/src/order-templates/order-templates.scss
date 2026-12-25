@@ -1,0 +1,93 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+@use '../styles/tokens' as t;
+
+// TASK-0084 Order templates (Smoother, ADR 0004): layout only. Fields, chips, rows, sheets and alerts are the kit and
+// the order form's own components. Tokens only (no hex): light and dark come from tokens.css. Targets >= 48 px (kit).
+
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+// picked medicine / test + "Change" (same as chart.scss .picked): the name may break anywhere, the button stays whole
+.picked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font: 600 16px / 1.35 var(--font-sans);
+  color: var(--ink);
+
+  > :first-child {
+    flex: 1 1 12em;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  > button {
+    flex: none;
+    margin-left: auto;
+    white-space: nowrap;
+  }
+}
+
+.results {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin: 0;
+
+  dt {
+    @include t.amrs-label;
+  }
+  dd {
+    margin: 2px 0 0;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+
+  > * {
+    flex: 1 1 8em;
+  }
+}
+
+.history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.historyItem {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+
+  &:last-child {
+    border-bottom: 0;
+  }
+  p {
+    margin: 2px 0 0;
+  }
+}
+.historyHead {
+  font-weight: 600;
+}

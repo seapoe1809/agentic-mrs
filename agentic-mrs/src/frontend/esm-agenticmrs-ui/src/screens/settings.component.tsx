@@ -26,6 +26,8 @@ import {
   engineSettingsClient,
   mockEngineSettingsClient,
 } from '../assistant/settings-client';
+import CredentialingEntry from '../credentialing/settings-entry.component';
+import OrderTemplatesEntry from '../order-templates/settings-entry.component';
 import styles from './settings.scss';
 
 export interface SettingsViewProps {
@@ -33,6 +35,10 @@ export interface SettingsViewProps {
   /** Saves the engine choice; resolves when the gateway has stored it. */
   onChoose: (engine: EngineId) => Promise<void>;
   onRefresh: () => void;
+  /** TASK-0077: Staff administration › Credentialing (SettingsScreen passes CredentialingEntry; it draws nothing without the privilege). */
+  credentialing?: React.ReactNode;
+  /** TASK-0084: Ordering › Order templates (SettingsScreen passes OrderTemplatesEntry; it draws nothing without the privilege). */
+  orderTemplates?: React.ReactNode;
 }
 
 function useEngineText() {
@@ -86,7 +92,7 @@ function lastCallText(e: EngineHealth | undefined, t: (k: string, d: string, o?:
  * Claude Code dev only / Auto) with a status badge per engine (icon + word, never colour alone). Read-only unless the
  * gateway says this user may change it (System Developer); the gateway enforces that again.
  */
-export function SettingsView({ settings, onChoose, onRefresh }: SettingsViewProps) {
+export function SettingsView({ settings, onChoose, onRefresh, credentialing, orderTemplates }: SettingsViewProps) {
   const { t } = useTranslation();
   const text = useEngineText();
   const [busy, setBusy] = useState<EngineId | null>(null);
@@ -128,6 +134,8 @@ export function SettingsView({ settings, onChoose, onRefresh }: SettingsViewProp
 
   return (
     <AppShell title={t('settings', 'Settings')} back={{ label: t('tabMore', 'More'), to: -1, fallback: '/more' }}>
+      {credentialing}
+      {orderTemplates}
       <Section title={t('assistantEngine', 'Assistant engine')}>
         {settings.error ? (
           <SectionError message={t('engineLoadFailed', "Assistant settings didn't load. Try again.")} onRetry={settings.retry} error={settings.error} />
@@ -238,5 +246,5 @@ export default function SettingsScreen() {
     [a?.useMock, a?.baseUrl],
   );
   const { settings, choose, refresh } = useEngineSettings(client);
-  return <SettingsView settings={settings} onChoose={choose} onRefresh={refresh} />;
+  return <SettingsView settings={settings} onChoose={choose} onRefresh={refresh} credentialing={<CredentialingEntry />} orderTemplates={<OrderTemplatesEntry />} />;
 }

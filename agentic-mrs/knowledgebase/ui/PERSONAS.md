@@ -14,6 +14,7 @@ It goes with `buttons.json` (v2, TASK-0060) and the files in this folder.
 | `lab_tech.json` | Lab technician |
 | `clerk.json` | Clerk (registration / front desk, beds, queues, uploads, admin notes) |
 | `super_admin.json` | Super admin (id stays `admin`, so it replaces the existing `admin` persona in buttons.json) |
+| `credentialer.json` | Credentialer (staff credentialing only; read-only elsewhere, owner 2026-12-24, TASK-0086; §14) |
 | `proposed-buttons.json` | New actions the personas need that are not built yet |
 
 Each persona file has:
@@ -55,6 +56,7 @@ Recommended: have kb-sync read `personas/*.json` (everything except `proposed-bu
 | Lab tech | none | – | – | – | test orders (= received) |
 | Clerk | none | – | – | – | referral / follow-up orders (= ready to book); hidden until a ReferralOrder type exists |
 | Super admin | direct | all | nurse, pharmacist* | – | all |
+| Credentialer | none | – | – | – | – |
 
 \* Server must accept a cosign only from a user who is a provider and matches the doctor persona. `pharmacist` stays in the doctor / admin `can_cosign_for` lists but is unused: since 2026-12-19 the pharmacist signs drug orders directly.
 
@@ -86,6 +88,8 @@ Server enforcement (this is the part that actually matters):
 - Pharmacist pending orders: reject any order that is not a drug order.
 - Every New order entry point that a cosign persona can reach (`medicine.add`, `order.new`, `medicine.renew`, `medicine.changeDose`, `order.again`, `order.review`) must end in Send for cosign, never Sign order.
 - `medicine.stop` and `order.stop` write directly, so they are 0 for nurse and pharmacist. If they need to stop orders, build "Request stop" through the same pending-order path.
+- Status 2026-12-24 (TASK-0082): **Request stop** is registered as proposed `order.requestStop` (nurse 1, every other persona 0; they stop directly). It writes a pending order with a DISCONTINUE line (`POST /agenticmrs/pendingorder`, needs `AgenticMRS: Submit Orders For Cosign`). Build: TASK-0078 (backend), TASK-0079 (phone).
+- Status 2026-12-24 (TASK-0079): **Request stop is built on the phone** (switch `order.requestStop` in `show`: nurse 1, admin 1 by the owner rule with no effect, others 0). Only a cosign persona sees it; a direct signer keeps Stop (nobody sees both). Hidden until the episodes module is >= 1.9.0 (TASK-0078, not deployed yet). Spec: `docs/design/screens/cosign.md` "Cycle 8b".
 
 Not built yet, decide later: an **active-then-cosign** mode for verbal / telephone orders (order goes live, cosign required within N hours, overdue list). Do not add it without the owner's say-so; it changes clinical risk.
 
@@ -95,6 +99,8 @@ Not built yet, decide later: an **active-then-cosign** mode for verbal / telepho
 - Order sign and note save are disabled until a supervisor is set for the session.
 - The supervisor is recorded on every encounter the mid-level signs (orders, notes) as a second encounter provider with role "Supervising provider" (encounter role to be created by an admin).
 - No cosign. The supervisor is not asked to approve anything; they can see a "Signed under my supervision" list (nice to have).
+- Status 2026-12-24 (TASK-0082): the "Signed under my supervision" list is registered as proposed `supervisor.signedList` (doctor 1, admin 1, others 0). Read only, `GET /agenticmrs/supervisor/signed?since=`, needs `Get Encounters`. Build later: TASK-0083.
+- Status 2026-12-24 (TASK-0083): built (phone + episodes 1.9.2, not deployed). `supervisor.signedList` is now a switch in `show` (doctor 1, admin 1, others 0, default 0): More › Signed under my supervision, by day, newest first, row opens the chart. Hidden until the module is >= 1.9.2.
 - Server: reject an order or note encounter from a mid-level that has no supervising provider, and reject a supervisor who is not a doctor-persona provider.
 - O3 has no mid-level role by default. Until the admin creates one (suggested `Organizational: Mid-level Provider`), `midlevel.json` uses `Organizational: Doctor` and mid-levels are just doctors. Update `roles` when the role exists.
 
@@ -165,3 +171,17 @@ Change the 1/0 or policy in the persona file; no code change needed for button v
 8. `order.complete`; then `medicine.administer` after its design is agreed.
 
 For each new button: add it to buttons.json `buttons` (gated: true), add the id to BUTTON_IDS, move each persona's value from `proposed_show` to `show`, and delete it from `proposed-buttons.json`.
+
+Status 2026-12-24 (TASK-0082): steps 1-8 are built. Cycle 8: `order.requestStop` built (TASK-0078 backend 1.9.0 / TASK-0079 phone, 2026-12-24; live after the 1.9.0 deploy). Proposed next: `supervisor.signedList` (TASK-0083), in `proposed-buttons.json` with a `proposed_show` 1/0 in every persona file.
+Status 2026-12-24 (TASK-0083): `supervisor.signedList` built (moved to `show`; `proposed-buttons.json` is empty again). Live after the episodes 1.9.2 deploy + bundle.
+
+## 14. Credentialer (TASK-0086, owner 2026-12-24)
+
+Owner: "build a credentialer access with only order privileges in credential db otherwise read only on other areas", read as **write access only inside the credentialing records, read-only everywhere else** (DEFERRED "2026-12-24 Owner decisions").
+
+- **Role** (roles v13, gen_v4.py): `Organizational: Credentialer` = `Application: Uses Patient Summary` (the same read set every persona has, §1) + `AgenticMRS: View Credentials` + `AgenticMRS: Manage Credentials`. No other privilege. Dev login `persona-credentialer` (same dev password as the other persona logins).
+- **Writes:** Settings › Credentialing only: licences, DEA, applications, references (mailto request, letter upload), documents (PDF / JPG / PNG), AI extract + accept. The module updates the provider's licence summary attributes itself (proxy privilege, SEC-1775).
+- **Reads:** the chart (patients, visits, encounters, observations, orders, allergies, conditions, programs, attachments, appointments, queues, beds) and the staff / provider lists, like every persona's read-only part.
+- **Off:** every switch in `show` is 0 (no orders, notes, vitals, allergies, results, chart uploads, registration, queues, appointments, ward, dispense, checkout, messages, assistant). No user, role, privilege, provider or global property admin.
+- **Phone:** Settings › Credentialing is not a switch. It shows for any session with View Credentials; add / edit / upload / extract / request reference need Manage Credentials (`credentialing.resource.ts`). Display only: the module refuses every credentialing call without the privilege (403).
+

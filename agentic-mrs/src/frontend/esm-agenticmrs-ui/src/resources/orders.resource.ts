@@ -161,6 +161,30 @@ export function useDrugSearch(query: string) {
   );
 }
 
+/**
+ * BUG-0397: strength and dosage form of medicines that came without them (a renewed order, a request to cosign, an order
+ * set), by uuid. Read only; a medicine that does not load is left out (then there is no dose notice for it).
+ */
+export function useDrugFacts(uuids: Array<string>): Record<string, DrugItem> {
+  const ids = Array.from(new Set(uuids)).sort();
+  const { data } = useSWR<Array<DrugItem>, Error>(
+    ids.length ? ['amrs-drug-facts', ...ids] : null,
+    async () => {
+      const rows = await Promise.all(
+        ids.map((id) =>
+          openmrsFetch<RawDrug>(`${restBaseUrl}/drug/${encodeURIComponent(id)}?v=${DRUG_REP}`).then(
+            (r) => r?.data,
+            () => undefined,
+          ),
+        ),
+      );
+      return mapDrugs({ results: rows.filter((d): d is RawDrug => Boolean(d?.uuid)).map((d) => ({ ...d, retired: false })) });
+    },
+    { shouldRetryOnError: false, revalidateOnFocus: false },
+  );
+  return Object.fromEntries((data ?? []).map((d) => [d.uuid, d]));
+}
+
 // ---------------- drafts + payloads ----------------
 
 export type Urgency = 'ROUTINE' | 'STAT';
@@ -200,6 +224,8 @@ export interface DrugOrderDraft {
   quantity: number;
   quantityUnits: CodedOption;
   asNeeded: boolean;
+  /** BUG-0354: what it is needed for, carried over from the order being renewed / changed (never typed on the phone). */
+  asNeededCondition?: string;
   instructions?: string;
   /**
    * TASK-0039 #1: the clinician's reason for signing despite an allergy alert ("Allergy alert overridden (Penicillins):
@@ -289,6 +315,7 @@ export function buildNewOrderPayload(ctx: Ctx, d: OrderDraft): OrderEncounterPay
     route: d.route.uuid,
     frequency: d.frequency.uuid,
     asNeeded: d.asNeeded,
+    ...(d.asNeeded && d.asNeededCondition ? { asNeededCondition: d.asNeededCondition } : {}),
     duration: d.duration,
     durationUnits: d.durationUnits.uuid,
     quantity: d.quantity,
@@ -741,6 +768,8 @@ export interface DrugDosing {
   quantity?: number;
   quantityUnits?: CodedOption & { short?: string };
   asNeeded?: boolean;
+  /** What an as-needed order is for ("pain"), as written on the order. */
+  asNeededCondition?: string;
   /** Instructions written on the order (order instructions, else the dosing instructions text). */
   instructions?: string;
 }
@@ -768,6 +797,7 @@ export interface RawDosing {
   quantity?: number | null;
   quantityUnits?: RawCoded | null;
   asNeeded?: boolean | null;
+  asNeededCondition?: string | null;
   instructions?: string | null;
   dosingInstructions?: string | null;
 }
@@ -788,6 +818,7 @@ export function mapDosing(o: RawDosing): DrugDosing {
       ? { quantityUnits: { ...qu, ...(shortName(o.quantityUnits) ? { short: shortName(o.quantityUnits) } : {}) } }
       : {}),
     asNeeded: Boolean(o.asNeeded),
+    ...(o.asNeeded && o.asNeededCondition?.trim() ? { asNeededCondition: o.asNeededCondition.trim() } : {}),
     ...(instructions ? { instructions } : {}),
   };
 }
@@ -919,9 +950,9 @@ export function useExistingOrder(orderUuid: string | undefined): TrackedResult<E
   } as TrackedResult<ExistingOrder>;
 }
 
-/** Unit names with their types (v=full gives display only): "mg" for the readable line. Drug orders only. */
+/** Unit names with their types (v=full gives display only): "mg" for the readable line; the as-needed reason. Drug orders only. */
 export const UNIT_NAMES_REP =
-  'custom:(doseUnits:(uuid,display,names:(name,conceptNameType,locale,voided)),quantityUnits:(uuid,display,names:(name,conceptNameType,locale,voided)))';
+  'custom:(doseUnits:(uuid,display,names:(name,conceptNameType,locale,voided)),quantityUnits:(uuid,display,names:(name,conceptNameType,locale,voided)),asNeededCondition)';
 
 /** GET the order in full; for a drug order also its unit names (a second GET; a drug-only rep fails on test orders). */
 export async function fetchExistingOrder(url: string): Promise<{ data: RawFullOrder }> {
@@ -930,7 +961,7 @@ export async function fetchExistingOrder(url: string): Promise<{ data: RawFullOr
     return { data };
   }
   try {
-    const units = await openmrsFetch<Pick<RawFullOrder, 'doseUnits' | 'quantityUnits'>>(
+    const units = await openmrsFetch<Pick<RawFullOrder, 'doseUnits' | 'quantityUnits' | 'asNeededCondition'>>(
       url.replace(/\?v=full$/, `?v=${UNIT_NAMES_REP}`),
     );
     return {
@@ -938,9 +969,14 @@ export async function fetchExistingOrder(url: string): Promise<{ data: RawFullOr
         ...data,
         ...(units.data?.doseUnits ? { doseUnits: units.data.doseUnits } : {}),
         ...(units.data?.quantityUnits ? { quantityUnits: units.data.quantityUnits } : {}),
+        ...(units.data?.asNeededCondition ? { asNeededCondition: units.data.asNeededCondition } : {}),
       },
     };
-  } catch {
+  } catch (e) {
+    // BUG-0354: never copy an as-needed order without knowing its reason; the screen offers Try again
+    if (data.asNeeded && data.asNeededCondition === undefined) {
+      throw e;
+    }
     return { data }; // the long unit name is fine
   }
 }
@@ -1012,6 +1048,7 @@ export function draftFromExisting(
     quantity: d.quantity,
     quantityUnits: plain(d.quantityUnits),
     asNeeded: Boolean(d.asNeeded),
+    ...(d.asNeeded && d.asNeededCondition ? { asNeededCondition: d.asNeededCondition } : {}),
     ...(d.instructions ? { instructions: d.instructions } : {}),
   };
 }

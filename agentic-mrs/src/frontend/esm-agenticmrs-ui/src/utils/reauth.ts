@@ -16,8 +16,15 @@
  * Why the sign-in sheet is asked for:
  * - `save`: a save's check got 401, so whether the save landed is unknown (the copy says so; tap Save again after).
  * - `session`: any request got 401 (the sign-in ended); what is on screen is kept.
+ * - `revoked`: a 401 `agenticmrs.session.revoked` (episodes >= 1.8.2 SessionRevokeFilter: the account was retired,
+ *   its roles changed or an admin ended its sessions). Handled exactly like `session`; only the words differ.
+ * - `upload`: a file upload got 401 (BUG-0385). The server refused it before reading it, so it is known NOT stored, and
+ *   the picked file is not kept: sign in, then pick the file again. Like `save`, it reopens during "Not now" quiet time.
  */
-export type SignInReason = 'save' | 'session';
+export type SignInReason = 'save' | 'session' | 'revoked' | 'upload';
+
+/** The 401 error code of episodes' SessionRevokeFilter (TASK-0076, SEC-1624). */
+export const SESSION_REVOKED_CODE = 'agenticmrs.session.revoked';
 
 type Listener = (reason: SignInReason) => void;
 const listeners = new Set<Listener>();

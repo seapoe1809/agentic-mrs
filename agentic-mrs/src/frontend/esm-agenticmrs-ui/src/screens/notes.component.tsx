@@ -34,6 +34,7 @@ import {
   useLatestVitals,
 } from '../resources/patient-summary.resource';
 import { AiSignedLine } from '../components/ai-signed.component';
+import { useNotePeople } from '../components/note-people.component';
 import {
   type AiProvenance,
   type VisitNoteRow,
@@ -340,6 +341,7 @@ function NoteItem({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const people = useNotePeople()(n);
   const { structured, preview } = notePreview(n.text);
   const long = structured || preview !== n.text.replace(/\s+/g, ' ').trim();
   const textId = useId();
@@ -363,11 +365,12 @@ function NoteItem({
           <b>{formatClinicalDateTime(n.datetime, t)}</b>
           <span>
             {' · '}
-            {[structured ? t('clinicianNote', 'Clinician note') : t('visitNote', 'Visit note'), n.author, n.visitType]
+            {[structured ? t('clinicianNote', 'Clinician note') : t('visitNote', 'Visit note'), people.by, n.visitType]
               .filter(Boolean)
               .join(' · ')}
           </span>
         </p>
+        {people.supervisor ? <p className={styles.noteMeta}>{people.supervisor}</p> : null}
         {n.aiAssisted ? <AiSignedLine author={n.author} /> : null}
         <NoteMoveLine moves={moves} />
         <p className={styles.noteText} id={textId}>

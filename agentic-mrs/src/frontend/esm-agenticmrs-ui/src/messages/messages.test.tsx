@@ -18,7 +18,7 @@ import { ColleaguePicker, MessagesInboxView, ThreadView } from './messages.compo
 import MessagesScreen from './messages.component';
 import { type RelayLike, messagesStore } from './messages-store';
 import { type Colleague, createMyIdentity, mapColleagues } from './messaging.resource';
-import { type DirectMessage, chartLink, groupThreads, newIdentity, openWrap, sealMessage } from './nostr';
+import { type DirectMessage, chartLink, encodeNsec, groupThreads, newIdentity, openWrap, sealMessage } from './nostr';
 
 const fetchMock = openmrsFetch as jest.Mock;
 const NOW = new Date('2026-12-04T10:00:00Z');
@@ -309,11 +309,11 @@ describe('identity + directory', () => {
     (refetchCurrentUser as jest.Mock).mockReset().mockResolvedValue({});
     fetchMock.mockResolvedValueOnce({ data: { key: 'agenticmrs.nostr.nsec', set: true } }).mockResolvedValueOnce({ data: { npub: 'x', providers: ['prov1'], updated: 1 } });
     const r = await createMyIdentity('prov1', 'attr1');
-    expect(fetchMock).toHaveBeenNthCalledWith(1, '/ws/rest/v1/agenticmrs/me/userproperty', expect.objectContaining({ method: 'POST', body: { key: 'agenticmrs.nostr.nsec', value: r.identity.nsec } }));
+    expect(fetchMock).toHaveBeenNthCalledWith(1, '/ws/rest/v1/agenticmrs/me/userproperty', expect.objectContaining({ method: 'POST', body: { key: 'agenticmrs.nostr.nsec', value: encodeNsec(r.identity) } }));
     expect(fetchMock).toHaveBeenNthCalledWith(2, '/ws/rest/v1/agenticmrs/me/npub', expect.objectContaining({ method: 'POST', body: { npub: r.identity.npub, attributeType: 'attr1' } }));
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(setUserProperties).not.toHaveBeenCalled();
-    expect(refetchCurrentUser).toHaveBeenCalledWith(); // session reloaded so the next open finds the key
+    expect(refetchCurrentUser).not.toHaveBeenCalled(); // episodes 1.8.2: the session never carries the key; the next open reads /me/messaging-key
     expect(r.listed).toBe(true);
   });
 
@@ -388,16 +388,20 @@ describe('assistant send_message (one tap = the human Send)', () => {
   it('Messages resolves the recipient to one colleague and opens the prefilled thread (still unsent)', async () => {
     (useSession as jest.Mock).mockReturnValue({
       authenticated: true,
-      user: { uuid: 'u1', display: 'admin', person: { display: 'Super User' }, userProperties: { 'agenticmrs.nostr.nsec': me.nsec } },
+      user: { uuid: 'u1', display: 'admin', person: { display: 'Super User' } },
       currentProvider: { uuid: 'prov-me' },
     });
     messagesStore.setConnector(async () => ({ subscribe: () => ({ close: jest.fn() }), publish: jest.fn(), close: jest.fn() }));
     const send = jest.spyOn(messagesStore, 'send');
-    fetchMock.mockResolvedValue({
-      data: {
-        results: [{ uuid: 'p1', identifier: 'AMRS-DR-0001', person: { uuid: 'x1', display: 'Test Doctor-One' }, attributes: [{ value: one.npub, attributeType: { uuid: 'a9e1c021-0000-4000-8000-000000000001' } }] }],
-      },
-    });
+    fetchMock.mockImplementation(async (url: string) =>
+      url.endsWith('/agenticmrs/me/messaging-key')
+        ? { data: { nsec: encodeNsec(me), set: true } }
+        : {
+            data: {
+              results: [{ uuid: 'p1', identifier: 'AMRS-DR-0001', person: { uuid: 'x1', display: 'Test Doctor-One' }, attributes: [{ value: one.npub, attributeType: { uuid: 'a9e1c021-0000-4000-8000-000000000001' } }] }],
+            },
+          },
+    );
     const { MemoryRouter, Route, Routes, useLocation } = jest.requireActual('react-router-dom');
     const { render } = jest.requireActual('@testing-library/react');
     let seen: { pathname: string; state: unknown } | undefined;

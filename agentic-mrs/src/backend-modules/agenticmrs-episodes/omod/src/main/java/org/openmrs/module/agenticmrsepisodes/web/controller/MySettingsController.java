@@ -29,6 +29,7 @@ import org.openmrs.User;
 import org.openmrs.api.APIAuthenticationException;
 import org.openmrs.api.ValidationException;
 import org.openmrs.api.context.Context;
+import org.openmrs.module.agenticmrsepisodes.api.secret.UserSecretService;
 import org.openmrs.module.webservices.rest.SimpleObject;
 import org.openmrs.module.webservices.rest.web.RestConstants;
 import org.openmrs.module.webservices.rest.web.response.ConversionException;
@@ -42,6 +43,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
 /**
@@ -51,6 +53,9 @@ import org.springframework.web.bind.annotation.ResponseBody;
  * <ul>
  * <li>{@code POST /ws/rest/v1/agenticmrs/me/userproperty} {@code {"key":"defaultLocation","value":"<uuid>"}}</li>
  * <li>{@code POST /ws/rest/v1/agenticmrs/me/npub} {@code {"npub":"npub1...","attributeType":"<optional uuid>"}}</li>
+ * <li>1.8.2 (SEC-1786): {@code GET /ws/rest/v1/agenticmrs/me/messaging-key} = the caller's own Nostr secret key
+ * ({@code Cache-Control: no-store}); {@code GET /ws/rest/v1/agenticmrs/me/userproperty?key=defaultLocation} = one
+ * allow-listed, non-secret property of the caller. The secret key is no longer in GET /session or GET /user.</li>
  * </ul>
  * Literal paths win over the {resource}/{uuid} patterns of {@link AgenticmrsRestController}.
  */
@@ -80,6 +85,61 @@ public class MySettingsController extends BaseRestController {
 	static final Set<String> KEYS = Collections
 	        .unmodifiableSet(new HashSet<String>(Arrays.asList(DEFAULT_LOCATION, DEFAULT_LOCALE, NSEC_PROPERTY)));
 
+	/** Keys GET me/userproperty returns (never a secret: the key has its own endpoint). */
+	static final Set<String> READ_KEYS = Collections
+	        .unmodifiableSet(new HashSet<String>(Arrays.asList(DEFAULT_LOCATION, DEFAULT_LOCALE)));
+
+	// ── GET me/userproperty, GET me/messaging-key (1.8.2, SEC-1786) ───────────────────────────────────────────
+
+	/**
+	 * One allow-listed user property of the authenticated user: {@code {"key":"defaultLocation","value":"<uuid>"|null}}.
+	 * Other keys (the secret key included) = 400.
+	 */
+	@RequestMapping(value = "/userproperty", method = RequestMethod.GET)
+	@ResponseBody
+	public SimpleObject getUserProperty(@RequestParam(value = "key", required = false) String key,
+	        HttpServletResponse response) {
+		User me = currentUser();
+		String k = StringUtils.trimToNull(key);
+		if (k == null || !READ_KEYS.contains(k)) {
+			throw new IllegalRequestException("key must be one of " + new TreeSet<String>(READ_KEYS));
+		}
+		noStore(response);
+		SimpleObject out = new SimpleObject();
+		out.add("key", k);
+		out.add("value", ownProperty(me, k));
+		return out;
+	}
+
+	/**
+	 * The authenticated user's own Nostr secret key for the messaging relay: {@code {"nsec":"nsec1..."|null,
+	 * "set":true|false}}, {@code Cache-Control: no-store}. Nobody can read another user's key here (no parameter).
+	 */
+	// SEC[P2|SECRETS|SEC-1790]: narrowed 1.8.3: the key is no longer written to user_property (module table agenticmrs_user_secret; security 2026-12-24 live: own write and Edit Users write land in the table only, a login without Edit Users gets 403 on another user's key), but it is still stored in plaintext there and this endpoint hands it to any holder of the user's session (same custody as SEC-1291 / SEC-0219); and while -39 is off the 6 old plaintext copies stay in user_property (3 superseded, readable through SEC-1798). Encrypt per user or keep it on the device (keystore / NIP-46) before production (owner: schema + humanizer)
+	@RequestMapping(value = "/messaging-key", method = RequestMethod.GET)
+	@ResponseBody
+	public SimpleObject messagingKey(HttpServletResponse response) {
+		User me = currentUser();
+		noStore(response);
+		String nsec = ownSecret(me);
+		SimpleObject out = new SimpleObject();
+		out.add("nsec", nsec);
+		out.add("set", nsec != null);
+		return out;
+	}
+
+	static void noStore(HttpServletResponse response) {
+		if (response != null) {
+			response.setHeader("Cache-Control", "no-store");
+			response.setHeader("Pragma", "no-cache");
+		}
+	}
+
+	/** The signed-in user's own value (the session's user object, which core updates on the user's own saves). */
+	protected String ownProperty(User me, String key) {
+		return me.getUserProperties() == null ? null : StringUtils.trimToNull(me.getUserProperties().get(key));
+	}
+
 	// ── POST me/userproperty ───────────────────────────────────────────────────────────────────────────────────
 
 	/**
@@ -99,7 +159,11 @@ public class MySettingsController extends BaseRestController {
 		if (value != null) {
 			checkValue(key, value);
 		}
-		storeUserProperty(me, key, value);
+		if (NSEC_PROPERTY.equals(key)) {
+			storeSecret(me, value); // 1.8.3 (SEC-1790 / SEC-1798): same contract for the phone, module table
+		} else {
+			storeUserProperty(me, key, value);
+		}
 		SimpleObject out = new SimpleObject();
 		out.add("key", key);
 		out.add("set", value != null);
@@ -238,12 +302,25 @@ public class MySettingsController extends BaseRestController {
 	 * Edit Users, and they add the "Edit Users" proxy privilege around their own saveUser internally; so no proxy is
 	 * added here. The authenticated user object is updated in place, so the next session response has the new value.
 	 */
-	// SEC[P2|SECRETS|SEC-1291]: this endpoint still stores the Nostr secret key (agenticmrs.nostr.nsec) in plaintext in user_property (dev custody, same gap as SEC-0801/SEC-0213/SEC-0219); production must keep the key on the device (keystore / NIP-46) and drop nsec from the whitelist
+	// SEC[P2|SECRETS|SEC-1291]: narrowed 1.8.3: POST me/userproperty with key agenticmrs.nostr.nsec still accepts the Nostr secret key for server custody (now the module table agenticmrs_user_secret via storeSecret, plaintext; dev custody, same gap as SEC-0801/SEC-0213/SEC-0219); production must keep the key on the device (keystore / NIP-46) and drop nsec from the whitelist
 	protected void storeUserProperty(User me, String key, String value) {
 		if (value == null) {
 			Context.getUserService().removeUserProperty(me, key);
 		} else {
 			Context.getUserService().setUserProperty(me, key, value);
+		}
+	}
+
+	/** 1.8.3: the signed-in user's own Nostr secret key from the module table (never from user_property). */
+	protected String ownSecret(User me) {
+		return Context.getService(UserSecretService.class).getSecret(me.getUserId(), UserSecretService.KIND_NOSTR_NSEC);
+	}
+
+	/** 1.8.3: stores (null = removes) the signed-in user's own Nostr secret key in the module table. */
+	protected void storeSecret(User me, String value) {
+		Context.getService(UserSecretService.class).setSecret(me.getUserId(), UserSecretService.KIND_NOSTR_NSEC, value);
+		if (me.getUserProperties() != null) {
+			me.getUserProperties().remove(NSEC_PROPERTY); // a session user loaded before the move
 		}
 	}
 

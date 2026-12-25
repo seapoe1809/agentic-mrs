@@ -317,7 +317,7 @@ class PersonaFiles(unittest.TestCase):
 
     def test_files_load_in_personas_md_order(self):
         self.assertEqual([p["id"] for p in kb_sync.load_personas()],
-                         ["doctor", "nurse", "midlevel", "pharmacist", "lab_tech", "clerk", "admin"])
+                         ["doctor", "nurse", "midlevel", "pharmacist", "lab_tech", "clerk", "admin", "credentialer"])  # TASK-0086: unknown to PERSONA_ORDER = last
         self.assertNotIn("ui/buttons.json", kb_sync.persona_files())
         self.assertNotIn("ui/proposed-buttons.json", kb_sync.persona_files())
 
@@ -387,7 +387,7 @@ class PersonaFiles(unittest.TestCase):
         self.assertEqual(next(e for e in doc["catalogue"] if e["id"] == "referral.print")["gated_by"], "referral.save")
         self.assertNotIn("referral.save", kb_sync.proposed_ids())
         self.assertEqual({p["id"]: p["show"]["referral.save"] for p in kb_sync.load_personas()},
-                         {"doctor": 1, "nurse": 0, "midlevel": 1, "pharmacist": 0, "lab_tech": 0, "clerk": 0, "admin": 1})
+                         {"doctor": 1, "nurse": 0, "midlevel": 1, "pharmacist": 0, "lab_tech": 0, "clerk": 0, "admin": 1, "credentialer": 0})
 
 
 class OrderAcknowledge(unittest.TestCase):
@@ -411,10 +411,10 @@ class OrderAcknowledge(unittest.TestCase):
         ps = {p["id"]: p for p in kb_sync.load_personas()}
         # orchestrator 2026-12-18 (SEC-REVIEW-2026-12-18 R1): clerk off until a ReferralOrder type exists; key kept
         self.assertEqual({k: p["show"]["order.acknowledge"] for k, p in ps.items()},
-                         {"doctor": 0, "nurse": 1, "midlevel": 0, "pharmacist": 1, "lab_tech": 1, "clerk": 0, "admin": 1})
+                         {"doctor": 0, "nurse": 1, "midlevel": 0, "pharmacist": 1, "lab_tech": 1, "clerk": 0, "admin": 1, "credentialer": 0})
         self.assertEqual({k: p["acknowledge_scope_keys"] for k, p in ps.items()},
                          {"doctor": [], "nurse": ["nurse"], "midlevel": [], "pharmacist": ["pharmacist"], "lab_tech": ["lab"],
-                          "clerk": ["clerk"], "admin": ["nurse", "pharmacist", "lab", "clerk"]})
+                          "clerk": ["clerk"], "admin": ["nurse", "pharmacist", "lab", "clerk"], "credentialer": []})
         for p in ps.values():
             self.assertNotIn("order.acknowledge", p["proposed_show"])
 
@@ -522,6 +522,58 @@ class MedicationAdministration(unittest.TestCase):
 
     def test_bad_timezone(self):
         self.assert_fails(lambda d: d.__setitem__("timezone", "India"), "timezone must be an IANA zone")
+
+
+class Credentialing(unittest.TestCase):
+    """TASK-0077, ADR 0019: credential types, alert thresholds and the reference mail template."""
+    TYPES, ALERTS = "credentialing/credential-types.json", "credentialing/alerts.json"
+
+    def assert_fails(self, rel, mutate, needle):
+        rc, errs = run_check(rel, mutate)
+        self.assertEqual(rc, 1, "bad value must fail kb-check")
+        self.assertTrue(any(needle in e for e in errs), errs)
+
+    def test_real_files_pass_and_gp_is_generated(self):
+        rc, errs = run_check()
+        self.assertEqual(rc, 0, errs)
+        t, a, att = REAL_LOAD(self.TYPES), REAL_LOAD(self.ALERTS), REAL_LOAD("credentialing/attribute-types.json")
+        v = json.loads(kb_sync.cred_gp_value(t, a, att))
+        self.assertNotIn("description", v["types"]); self.assertNotIn("sources", v["alerts"])
+        self.assertEqual(v["alerts"]["thresholds_days"], [90, 60, 30])
+        self.assertEqual(v["provider_attributes"]["license_expiry"], "a9e1c005-0000-4000-8000-000000000006")
+        self.assertEqual(sorted(v["provider_attributes"]), sorted(kb_sync.CRED_ATTRS))
+        self.assertIn("dea", {x["id"] for x in v["types"]["types"]})
+        xml = kb_sync.cred_gp_xml(t, a, att)
+        import xml.etree.ElementTree as ET
+        val = ET.fromstring(xml).find("./globalProperties/globalProperty/value").text
+        self.assertEqual(json.loads(val), v)
+
+    def test_thresholds_largest_first(self):
+        self.assert_fails(self.ALERTS, lambda d: d.__setitem__("thresholds_days", [30, 60, 90]), "largest first")
+
+    def test_unknown_placeholder(self):
+        self.assert_fails(self.ALERTS, lambda d: d["reference_request"].__setitem__("body", "Hi {patient}"), "unknown placeholders")
+
+    def test_subject_one_line(self):
+        self.assert_fails(self.ALERTS, lambda d: d["reference_request"].__setitem__("subject", "a\nBcc: x@y"), "one line")
+
+    def test_server_status_list_fixed(self):
+        self.assert_fails(self.TYPES, lambda d: d["statuses"].append("lapsed"), "statuses must be exactly")
+
+    def test_unknown_number_check(self):
+        self.assert_fails(self.TYPES, lambda d: d["types"][0].__setitem__("number_check", "luhn"), "number_check must be one of")
+
+    def test_document_cap(self):
+        self.assert_fails(self.TYPES, lambda d: d["documents"].__setitem__("max_bytes", 20 * 1024 * 1024), "server cap 10 MB")
+
+    def test_mime_only_narrows(self):
+        self.assert_fails(self.TYPES, lambda d: d["documents"]["mime_types"].append("image/gif"), "mime_types must be")
+
+    def test_duplicate_type_id(self):
+        self.assert_fails(self.TYPES, lambda d: d["types"].append(dict(d["types"][0])), "ids must be unique")
+
+    def test_recredentialing_at_most_36(self):
+        self.assert_fails(self.TYPES, lambda d: d.__setitem__("recredentialing_months", 48), "recredentialing_months")
 
 
 if __name__ == "__main__":

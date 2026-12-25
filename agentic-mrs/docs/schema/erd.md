@@ -44,6 +44,36 @@ erDiagram
     int provider_id FK
     string classification "PHI"
   }
+  agenticmrs_credential {
+    int credential_id PK
+    int provider_id FK
+    int verified_by FK
+    string classification "PII"
+  }
+  agenticmrs_credential_application {
+    int credential_application_id PK
+    int provider_id FK
+    string classification "PII"
+  }
+  agenticmrs_credential_document {
+    int credential_document_id PK
+    int provider_id FK
+    int credential_id FK
+    int application_id FK
+    int reference_id FK
+    int extraction_accepted_by FK
+    string classification "PII"
+  }
+  agenticmrs_credential_history {
+    int credential_history_id PK
+    int provider_id FK
+    string classification "PII"
+  }
+  agenticmrs_credential_reference {
+    int credential_reference_id PK
+    int provider_id FK
+    string classification "PII"
+  }
   agenticmrs_critical_result_ack {
     int critical_result_ack_id PK
     int obs_id FK
@@ -112,6 +142,11 @@ erDiagram
     int user_id FK
     int provider_id FK
     string classification "PHI"
+  }
+  agenticmrs_user_secret {
+    int user_secret_id PK
+    int user_id FK
+    string classification "PII"
   }
   allergy {
     int allergy_id PK
@@ -1535,6 +1570,9 @@ erDiagram
   address_hierarchy_level ||--o{ address_hierarchy_entry : level_id
   address_hierarchy_level ||--o{ address_hierarchy_level : parent_level_id
   agenticmrs_consult ||--o{ agenticmrs_consult_event : consult_id
+  agenticmrs_credential ||--o{ agenticmrs_credential_document : credential_id
+  agenticmrs_credential_application ||--o{ agenticmrs_credential_document : application_id
+  agenticmrs_credential_reference ||--o{ agenticmrs_credential_document : reference_id
   agenticmrs_med_review ||--o{ agenticmrs_med_review_item : med_review_id
   agenticmrs_order_completion_event ||--o{ agenticmrs_order_completion_event : reverses_event_id
   agenticmrs_pending_order ||--o{ agenticmrs_pending_order : previous_pending_order_id
@@ -1906,6 +1944,11 @@ erDiagram
   provider ||--o{ agenticmrs_consult : consultant_provider_id
   provider ||--o{ agenticmrs_consult : requester_provider_id
   provider ||--o{ agenticmrs_consult_event : provider_id
+  provider ||--o{ agenticmrs_credential : provider_id
+  provider ||--o{ agenticmrs_credential_application : provider_id
+  provider ||--o{ agenticmrs_credential_document : provider_id
+  provider ||--o{ agenticmrs_credential_history : provider_id
+  provider ||--o{ agenticmrs_credential_reference : provider_id
   provider ||--o{ agenticmrs_order_ack : provider_id
   provider ||--o{ agenticmrs_order_completion_event : provider_id
   provider ||--o{ agenticmrs_pending_order : cosigner_provider_id
@@ -1993,6 +2036,8 @@ erDiagram
   users ||--o{ agenticmrs_consult : closed_by
   users ||--o{ agenticmrs_consult : requested_by
   users ||--o{ agenticmrs_consult_event : user_id
+  users ||--o{ agenticmrs_credential : verified_by
+  users ||--o{ agenticmrs_credential_document : extraction_accepted_by
   users ||--o{ agenticmrs_critical_result_ack : acknowledged_by
   users ||--o{ agenticmrs_label_token_nonce : user_id
   users ||--o{ agenticmrs_med_review : reviewed_by
@@ -2001,6 +2046,7 @@ erDiagram
   users ||--o{ agenticmrs_pending_order : decided_by
   users ||--o{ agenticmrs_pending_order : submitted_by
   users ||--o{ agenticmrs_pending_order_event : user_id
+  users ||--o{ agenticmrs_user_secret : user_id
   users ||--o{ bill_discount : approver_id
   users ||--o{ bill_discount : initiator_id
   users ||--o{ bill_refund : approver_id

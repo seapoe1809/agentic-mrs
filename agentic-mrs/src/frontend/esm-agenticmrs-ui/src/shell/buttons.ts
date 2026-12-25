@@ -11,7 +11,7 @@ import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import type { SessionUserLike } from '../assistant/privileges';
 import { buttonAllowed } from './button-privileges';
-import { COSIGN_ENTRY_IDS, matchPersonas, orderEntry, policyAllowsButton, resolvePersonaPolicy, rolesOf } from './persona-policy';
+import { COSIGN_ENTRY_IDS, COSIGN_ONLY_IDS, matchPersonas, orderEntry, policyAllowsButton, resolvePersonaPolicy, rolesOf } from './persona-policy';
 import { useTrackedSWR } from '../resources/use-tracked-swr';
 import { type CosignAvailability, availabilityOf, sentUrl } from '../resources/pending-order-urls';
 
@@ -116,6 +116,12 @@ export const BUTTON_IDS = [
   'order.complete',
   // TASK-0074 (cycle 7b): Given / Not given / Held / Give (as needed) on chart Medicines › Due; Undo, Entered in error
   'medicine.administer',
+  // TASK-0079 (cycle 8b): Request stop on an active order / medicine row (chart Orders) for a cosign persona (nurse):
+  // a pending order with one DISCONTINUE line, nothing stops until a doctor cosigns (episodes module >= 1.9.0)
+  'order.requestStop',
+  // TASK-0083 (cycle 8c): More › Signed under my supervision (doctor, admin): read-only list of what mid-levels signed
+  // with you as supervising provider (Get Encounters, episodes module >= 1.9.2)
+  'supervisor.signedList',
 ] as const;
 export type ButtonId = (typeof BUTTON_IDS)[number];
 
@@ -201,6 +207,12 @@ export function useShowButton(): (id: ButtonId) => boolean {
       }
       if (id === 'order.submitForCosign' || (cosignMode && COSIGN_ENTRY_IDS.includes(id))) {
         return cosignReady;
+      }
+      // TASK-0079: Request stop writes the same pending order as Send for cosign, so it needs the same module probe.
+      // Its privilege is its own BUTTON_PRIVILEGES entry (Submit Orders For Cosign, traced in write-path-privileges.json
+      // `order.requestStop` = PENDING_ORDER_SUBMIT, cycle 8 setup), the same one as order.submitForCosign.
+      if (COSIGN_ONLY_IDS.includes(id)) {
+        return cosignReady && buttonAllowed(user, id);
       }
       return buttonAllowed(user, id);
     },

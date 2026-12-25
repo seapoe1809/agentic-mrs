@@ -86,7 +86,9 @@
     "consult.request": 1,
     "consult.respond": 1,
     "order.complete": 1,
-    "medicine.administer": 1
+    "medicine.administer": 1,
+    "order.requestStop": 1,
+    "supervisor.signedList": 1
   },
   "proposed_show": {},
   "order_policy": {
@@ -225,6 +227,11 @@
     "for_proposed_buttons": [
       "Add Orders"
     ],
+    "for_screens": {
+      "settings.orderTemplates": [
+        "Manage OrderTemplates"
+      ]
+    },
     "baseline_read": [
       "Get Patients",
       "Get People",

@@ -47,6 +47,9 @@ public class MarControllerTest {
 
 	RuntimeException failNext;
 
+	/** What service().getConfig() returns (null = rules not loaded). */
+	org.openmrs.module.agenticmrsepisodes.api.mar.MarConfig config;
+
 	final Patient patient = patient();
 
 	final Location ward = new Location(70);
@@ -64,6 +67,18 @@ public class MarControllerTest {
 		id.setPreferred(true);
 		p.addIdentifier(id);
 		return p;
+	}
+
+	/** Order.setOrderNumber needs a running context (core 2.x); tests set the field directly. */
+	static void orderNumber(org.openmrs.Order o, String n) {
+		try {
+			java.lang.reflect.Field fld = org.openmrs.Order.class.getDeclaredField("orderNumber");
+			fld.setAccessible(true);
+			fld.set(o, n);
+		}
+		catch (ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	MarDue.PatientList list() {
@@ -100,6 +115,28 @@ public class MarControllerTest {
 		s.status = MarSchedule.GIVEN;
 		s.record = new MarSchedule.Record("rec-1", MarSchedule.GIVEN, now, now, "Asha Nurse");
 		i.slots.add(s);
+		MarSchedule.Slot missed = new MarSchedule.Slot(); // BUG-0360: a missed slot of the order this one renewed
+		missed.scheduled = new Date(now.getTime() - 12 * 3600000L);
+		missed.status = MarSchedule.OVERDUE;
+		missed.notRecorded = true;
+		missed.earlierOrder = true;
+		missed.orderUuid = "earlier-order-uuid";
+		missed.orderNumber = "ORD-4";
+		DrugOrder earlier = new DrugOrder(4); // BUG-0361: the carried slot shows the earlier order's dose
+		earlier.setUuid("earlier-order-uuid");
+		orderNumber(earlier, "ORD-4");
+		earlier.setDose(2d);
+		Concept tab = new Concept(11);
+		tab.setUuid("tablet-uuid");
+		tab.addName(new ConceptName("Tablet", Locale.ENGLISH));
+		earlier.setDoseUnits(tab);
+		Concept oral = new Concept(12);
+		oral.setUuid("oral-uuid");
+		oral.addName(new ConceptName("Oral", Locale.ENGLISH));
+		earlier.setRoute(oral);
+		missed.sourceOrder = earlier;
+		orderNumber(o, "ORD-5");
+		i.slots.add(missed);
 		i.warnings.add("HIGH_ALERT");
 		i.highAlert = true;
 		l.items.add(i);
@@ -114,11 +151,16 @@ public class MarControllerTest {
 			    failNext = null;
 			    throw e;
 		    }
+		    if ("getConfig".equals(method.getName())) {
+			    return config;
+		    }
 		    if ("getDueForPatient".equals(method.getName())) {
 			    calls.add("span=" + (((Date) args[2]).getTime() - ((Date) args[1]).getTime()));
+			    calls.add("back=" + (now.getTime() - ((Date) args[1]).getTime()));
 			    return list();
 		    }
 		    if ("getDueForLocation".equals(method.getName())) {
+			    calls.add("wardback=" + (now.getTime() - ((Date) args[1]).getTime()));
 			    return new ArrayList<MarDue.PatientList>(Arrays.asList(list()));
 		    }
 		    return null;
@@ -180,6 +222,26 @@ public class MarControllerTest {
 		assertTrue(calls.contains("span=" + 12 * 3600000L));
 	}
 
+	/** BUG-0356: without from, look back late_entry_max_hours (knowledgebase), so a missed slot stays Overdue. */
+	@Test
+	public void default_from_looks_back_late_entry_max_hours() {
+		config = new org.openmrs.module.agenticmrsepisodes.api.mar.MarConfig();
+		config.lateEntryMaxHours = 24;
+		controller.due(patient.getUuid(), null, null, null);
+		assertTrue(calls.toString(), calls.contains("back=" + 24 * 3600000L));
+		assertTrue("now -24 h .. +12 h", calls.contains("span=" + 36 * 3600000L));
+		calls.clear();
+		controller.due(null, ward.getUuid(), null, null); // the ward list and the Tasks counts: the same default
+		assertTrue(calls.toString(), calls.contains("wardback=" + 24 * 3600000L));
+		calls.clear();
+		config.lateEntryMaxHours = 72;
+		controller.due(patient.getUuid(), null, null, null);
+		assertTrue("capped: the default period stays within 72 h", calls.contains("span=" + 72 * 3600000L));
+		calls.clear();
+		controller.due(patient.getUuid(), null, null, "2025-12-19T04:40:00Z");
+		assertTrue("an explicit to keeps the default from", calls.contains("back=" + 60 * 3600000L));
+	}
+
 	@Test
 	public void unknown_patient_or_location_is_404_and_403_passes() {
 		try {
@@ -234,6 +296,28 @@ public class MarControllerTest {
 		SimpleObject rec = (SimpleObject) slot.get("record");
 		assertEquals("rec-1", rec.get("uuid"));
 		assertEquals("Asha Nurse", rec.get("by"));
+		assertEquals("BUG-0352: own record, not an earlier order's", Boolean.FALSE, rec.get("earlierOrder"));
+		assertTrue(rec.containsKey("order"));
+		assertEquals("BUG-0360: the item's own slot names the item's order", "order-uuid", slot.get("order"));
+		assertEquals(Boolean.FALSE, slot.get("earlierOrder"));
+		SimpleObject missed = (SimpleObject) ((List<Object>) item.get("slots")).get(1);
+		assertEquals("overdue", missed.get("status"));
+		assertEquals(Boolean.TRUE, missed.get("notRecorded"));
+		assertEquals(Boolean.TRUE, missed.get("earlierOrder"));
+		assertEquals("earlier-order-uuid", missed.get("order"));
+		assertNull(missed.get("record"));
+		// BUG-0361: every slot names the dose of the order it belongs to
+		assertEquals("ORD-4", missed.get("orderNumber"));
+		assertEquals(Double.valueOf(2d), missed.get("dose"));
+		assertEquals("tablet-uuid", ((SimpleObject) missed.get("doseUnits")).get("uuid"));
+		assertEquals("Tablet", ((SimpleObject) missed.get("doseUnits")).get("display"));
+		assertEquals("oral-uuid", ((SimpleObject) missed.get("route")).get("uuid"));
+		assertEquals("Oral", ((SimpleObject) missed.get("route")).get("display"));
+		assertEquals("own slot: the item's order", "ORD-5", slot.get("orderNumber"));
+		assertEquals(Double.valueOf(1d), slot.get("dose"));
+		assertTrue(slot.containsKey("doseUnits"));
+		assertNull(slot.get("doseUnits"));
+		assertNull(slot.get("route"));
 	}
 
 	@Test
@@ -246,7 +330,7 @@ public class MarControllerTest {
 		assertEquals(patient.getUuid(), p.get("uuid"));
 		assertEquals("Zzmar Testpatient", p.get("display"));
 		assertEquals("10002T-4", p.get("identifier"));
-		assertEquals(false, row.get("highAlert")); // the only high-alert slot is already given
+		assertEquals(true, row.get("highAlert")); // BUG-0360: the carried missed slot of the high-alert item is overdue
 		assertTrue(((Map<String, Integer>) row.get("counts")).containsKey("overdue"));
 	}
 }

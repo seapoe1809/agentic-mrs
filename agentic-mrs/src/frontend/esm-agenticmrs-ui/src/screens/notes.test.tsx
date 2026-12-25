@@ -91,7 +91,7 @@ describe('visit note resource (O3 visit-note conventions)', () => {
             uuid: 'e2',
             encounterDatetime: '2026-12-01T10:00:00Z',
             obs: [{ uuid: 'o2', concept: { uuid: cfg.noteConceptUuid }, value: 'New' }],
-            encounterProviders: [{ provider: { person: { display: 'Dr Test' } } }],
+            encounterProviders: [{ encounterRole: { uuid: cfg.encounterRoleUuid }, provider: { person: { display: 'Dr Test' } } }],
           },
           {
             uuid: 'e3',
@@ -100,7 +100,7 @@ describe('visit note resource (O3 visit-note conventions)', () => {
           },
         ],
       },
-      cfg.noteConceptUuid,
+      cfg,
     );
     expect(rows.map((r) => r.text)).toEqual(['New', 'Old']);
     expect(rows[0].author).toBe('Dr Test');
@@ -469,13 +469,13 @@ describe('TASK-0027 item 8: AI-drafted notes are marked in the record', () => {
           {
             uuid: 'e1',
             encounterDatetime: '2026-12-03T08:40:00Z',
-            encounterProviders: [{ provider: { person: { display: 'Dr Sample' } } }],
+            encounterProviders: [{ encounterRole: { uuid: cfg.encounterRoleUuid }, provider: { person: { display: 'Dr Sample' } } }],
             obs: [{ uuid: 'o1', concept: { uuid: cfg.noteConceptUuid }, value: 'Cough.', comment: 'AIAST: Drafted with AI assistant (assistant)' }],
           },
           { uuid: 'e2', encounterDatetime: '2026-12-02T08:40:00Z', obs: [{ uuid: 'o2', concept: { uuid: cfg.noteConceptUuid }, value: 'Typed by hand.' }] },
         ],
       },
-      cfg.noteConceptUuid,
+      cfg,
     );
     expect(rows.map((r) => Boolean(r.aiAssisted))).toEqual([true, false]);
     renderInApp(<NotesListView patientUuid={P1} patient={patient} visit={visit} allergies={allergies} notes={ok(rows)} />, `/patient/${P1}/notes`);

@@ -10,6 +10,7 @@ package org.openmrs.module.agenticmrsepisodes.api.impl;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -32,6 +33,7 @@ import org.openmrs.api.context.Daemon;
 import org.openmrs.api.impl.BaseOpenmrsService;
 import org.openmrs.module.agenticmrsepisodes.api.PendingOrderService;
 import org.openmrs.module.agenticmrsepisodes.api.SupervisorService;
+import org.openmrs.module.agenticmrsepisodes.api.credentialing.CredentialChecks;
 import org.openmrs.module.agenticmrsepisodes.api.db.PendingOrderDao;
 import org.springframework.validation.Errors;
 import org.springframework.validation.MapBindingResult;
@@ -79,6 +81,11 @@ public class SupervisorServiceImpl extends BaseOpenmrsService implements Supervi
 
 	protected boolean roleHasPrivilege(Role role, String privilege) {
 		return role.hasPrivilege(privilege);
+	}
+
+	/** TASK-0083: the clock of the "Signed under my supervision" window. */
+	protected Date now() {
+		return new Date();
 	}
 
 	protected String globalProperty(String name) {
@@ -208,7 +215,8 @@ public class SupervisorServiceImpl extends BaseOpenmrsService implements Supervi
 					break;
 				}
 				String key = p.getUuid() != null ? p.getUuid() : String.valueOf(p.getProviderId());
-				if (out.containsKey(key) || mine(p, me) || !eligible(p)) {
+				// TASK-0085: a provider an admin deactivated / marked not credentialed is not offered as supervisor
+				if (out.containsKey(key) || mine(p, me) || !eligible(p) || !CredentialChecks.canOrder(p)) {
 					continue;
 				}
 				out.put(key, p);
@@ -285,6 +293,61 @@ public class SupervisorServiceImpl extends BaseOpenmrsService implements Supervi
 			throw failure(CODE_INELIGIBLE, ineligibleMessage(p) + " Choose another supervising doctor; nothing was saved.");
 		}
 		return p;
+	}
+
+	// ── TASK-0083: signed under my supervision (read only) ─────────────────────────────────────────────────────
+
+	static final long DAY_MS = 24L * 60 * 60 * 1000;
+
+	// SEC[P3|PHI-ACCESS|SEC-1828]: GET /supervisor/signed lists patient names / identifiers and order names of every encounter on which the caller's provider is recorded as supervising provider, gated by Get Encounters only (no Get Patients / Get Orders re-check, no patient-level access rule, no read audit row). Scope is the caller's own supervision, and that supervisor entry is chosen by the mid-level (SEC-1480: never attested), so a mid-level can make a patient appear on any eligible doctor's list. Add read auditing and a care-relationship / location scope before production (owner: schema + security)
+	@Override
+	public SupervisedPage getSignedUnderMySupervision(Date since, int startIndex, int limit) {
+		User me = me();
+		if (!hasPrivilege(PRIV_SIGNED_LIST)) {
+			throw new APIAuthenticationException("Privilege required: " + PRIV_SIGNED_LIST);
+		}
+		Date now = now();
+		Date floor = new Date(now.getTime() - SIGNED_MAX_DAYS * DAY_MS);
+		Date from = since == null ? new Date(now.getTime() - SIGNED_DEFAULT_DAYS * DAY_MS) : since;
+		if (from.before(floor)) {
+			from = floor;
+		}
+		int start = Math.max(0, startIndex);
+		int size = limit <= 0 ? SIGNED_PAGE : Math.min(limit, SIGNED_MAX_PAGE);
+		EncounterRole role = getSupervisorEncounterRole();
+		if (role == null) {
+			return new SupervisedPage(Collections.<SupervisedEncounter> emptyList(), 0L, from, start, size, false);
+		}
+		List<Provider> mine = me.getPerson() == null ? Collections.<Provider> emptyList()
+		        : dao.getProvidersOf(me.getPerson());
+		if (mine == null || mine.isEmpty()) {
+			return new SupervisedPage(Collections.<SupervisedEncounter> emptyList(), 0L, from, start, size, true);
+		}
+		long total = dao.countSupervisedEncounters(mine, role, from);
+		List<SupervisedEncounter> out = new ArrayList<SupervisedEncounter>();
+		if (total > start) {
+			Set<String> notes = noteTypes();
+			for (Encounter e : dao.listSupervisedEncounters(mine, role, from, start, size)) {
+				out.add(new SupervisedEncounter(e, signers(e, role),
+				        e.getEncounterType() != null && notes.contains(e.getEncounterType().getUuid())));
+			}
+		}
+		return new SupervisedPage(out, total, from, start, size, true);
+	}
+
+	/** Non-voided encounter providers that are not in the supervisor role (the mid-level who signed). */
+	static List<EncounterProvider> signers(Encounter e, EncounterRole role) {
+		List<EncounterProvider> out = new ArrayList<EncounterProvider>();
+		if (e.getEncounterProviders() != null) {
+			for (EncounterProvider ep : e.getEncounterProviders()) {
+				if (ep == null || Boolean.TRUE.equals(ep.getVoided()) || ep.getProvider() == null
+				        || (ep.getEncounterRole() != null && sameRole(ep.getEncounterRole(), role))) {
+					continue;
+				}
+				out.add(ep);
+			}
+		}
+		return out;
 	}
 
 	// ── save enforcement ───────────────────────────────────────────────────────────────────────────────────────
@@ -400,7 +463,7 @@ public class SupervisorServiceImpl extends BaseOpenmrsService implements Supervi
 	 * {@code error.globalErrors[0].message} (the phone shows it, utils/errors.ts); the module controllers use
 	 * {@code getMessage()}. Errors must not be null (RestUtil.wrapValidationErrorResponse dereferences them).
 	 */
-	static ValidationException failure(String code, String message) {
+	public static ValidationException failure(String code, String message) {
 		Map<String, Object> target = new HashMap<String, Object>();
 		Errors errors = new MapBindingResult(target, "encounter");
 		errors.reject(code, message);

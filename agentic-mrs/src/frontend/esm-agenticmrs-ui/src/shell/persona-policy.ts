@@ -173,9 +173,15 @@ export function orderEntry(policy: Pick<PersonaPolicy, 'sign'>, cosignBuilt: boo
 export const COSIGN_ENTRY_IDS: ReadonlyArray<string> = ['order.new', 'medicine.add'];
 /**
  * TASK-0070: buttons that write orders (or the referral letter) directly. A cosign persona never sees them, whatever its
- * `show` says (PERSONAS.md §5: Stop needs a "Request stop" through the pending-order path, not built).
+ * `show` says (PERSONAS.md §5). TASK-0079: its way to stop an order is Request stop (COSIGN_ONLY_IDS).
  */
 export const DIRECT_ORDER_WRITE_IDS: ReadonlyArray<string> = ['order.sign', 'order.stop', 'medicine.stop', 'referral.save'];
+/**
+ * TASK-0079: buttons only a cosign persona gets (Request stop: a pending order with a DISCONTINUE line). A direct signer
+ * (doctor, mid-level, pharmacist, admin, or a login matching a direct-signing persona too) stops directly, so nobody
+ * sees both Stop and Request stop.
+ */
+export const COSIGN_ONLY_IDS: ReadonlyArray<string> = ['order.requestStop'];
 
 /**
  * TASK-0067: order type filtering (`order_policy.order_types`, merged as the union). The first persona that uses it is
@@ -238,6 +244,7 @@ const BUTTON_ORDER_TYPES: Record<string, ReadonlyArray<string>> = {
   'order.new': NEW_ORDER_KINDS.map((k) => NEW_ORDER_KIND_TYPE[k]),
   'order.sign': NEW_ORDER_KINDS.map((k) => NEW_ORDER_KIND_TYPE[k]),
   'order.stop': NEW_ORDER_KINDS.map((k) => NEW_ORDER_KIND_TYPE[k]),
+  'order.requestStop': NEW_ORDER_KINDS.map((k) => NEW_ORDER_KIND_TYPE[k]),
 };
 
 // SEC[P2|AUTHZ|SEC-1430]: the pharmacist's drug-only ordering (order_policy.order_types ['drug'], TASK-0067) is display only: the phone hides the Labs / Sets / Other / Refer tabs and Stop / Renew / Order again on non-drug rows, but Add Orders is not scoped by order type on the server, so a pharmacist login can POST a test or other order over REST (refs SEC-1330, SEC-1420). Before production add a server-side order-type check for pharmacist roles (module OrderService save handler / AOP, or a drug-only order endpoint) (owner: setup/schema; roles = human approval)
@@ -247,6 +254,9 @@ export function policyAllowsButton(policy: PersonaPolicy, id: string): boolean {
     return false;
   }
   if (entry === 'cosign' && DIRECT_ORDER_WRITE_IDS.includes(id)) {
+    return false;
+  }
+  if (entry !== 'cosign' && COSIGN_ONLY_IDS.includes(id)) {
     return false;
   }
   const types = BUTTON_ORDER_TYPES[id];

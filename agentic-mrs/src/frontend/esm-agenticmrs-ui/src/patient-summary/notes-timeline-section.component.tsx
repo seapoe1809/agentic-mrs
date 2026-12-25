@@ -9,8 +9,9 @@ import React, { useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { AlertBadge } from '../components/alert.component';
 import { AiSignedLine } from '../components/ai-signed.component';
+import { useNotePeople } from '../components/note-people.component';
 import { EmptyNote, Section, SectionError, SectionNoAccess, SectionSkeleton } from '../components/section.component';
-import { Button } from '../kit/primitives.component';
+import { Button, kitStyles } from '../kit/primitives.component';
 import { List, ListRow } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
 import { NOTE_SECTIONS, SECTION_HEADINGS, notePreview, parseNoteText } from '../resources/clinical-note.resource';
@@ -62,11 +63,13 @@ export function sortNewestFirst(notes: Array<VisitNoteRow>): Array<VisitNoteRow>
 export function NoteReader({ note, onClose }: { note: VisitNoteRow | null; onClose: () => void }) {
   const { t } = useTranslation();
   const parsed = note ? parseNoteText(note.text) : null;
+  const notePeople = useNotePeople();
+  const people = note ? notePeople(note) : undefined;
   return (
     <Sheet
       open={Boolean(note)}
       onClose={onClose}
-      kicker={note ? [formatClinicalDateTime(note.datetime, t), note.author, note.visitType].filter(Boolean).join(' · ') : undefined}
+      kicker={note ? [formatClinicalDateTime(note.datetime, t), people?.by, note.visitType].filter(Boolean).join(' · ') : undefined}
       title={parsed?.structured ? t('clinicianNote', 'Clinician note') : t('visitNote', 'Visit note')}
       footer={
         <Button variant="primary" onClick={onClose} style={{ gridColumn: '1 / -1' }}>
@@ -74,6 +77,7 @@ export function NoteReader({ note, onClose }: { note: VisitNoteRow | null; onClo
         </Button>
       }
     >
+      {people?.supervisor ? <p className={kitStyles.small}>{people.supervisor}</p> : null}
       {note?.aiAssisted ? <AiSignedLine author={note.author} /> : null}
       {note && parsed ? (
         <div className={styles.noteBody}>
@@ -106,6 +110,7 @@ interface Props {
 export default function NotesTimelineSection({ result, shown = 5, savedAtStamp, onAll, onWrite }: Props) {
   const { t } = useTranslation();
   const [reading, setReading] = useState<VisitNoteRow | null>(null);
+  const notePeople = useNotePeople();
   const { data, error, isLoading, retry } = result;
   let content: React.ReactNode;
   let bare = false;
@@ -126,10 +131,11 @@ export default function NotesTimelineSection({ result, shown = 5, savedAtStamp, 
           {notes.slice(0, shown).map((n) => {
             const { structured, preview } = summaryNotePreview(n.text, 140);
             const when = formatClinicalDateTime(n.datetime, t);
+            const { by } = notePeople(n);
             return (
               <ListRow
                 key={n.uuid}
-                title={[when, n.author].filter(Boolean).join(' · ')}
+                title={[when, by].filter(Boolean).join(' · ')}
                 subtitle={preview}
                 extra={
                   structured || n.aiAssisted ? (
@@ -141,7 +147,7 @@ export default function NotesTimelineSection({ result, shown = 5, savedAtStamp, 
                 }
                 onClick={() => setReading(n)}
                 ariaLabel={[
-                  t('readNoteFrom', 'Read note from {{when}}', { when: [when, n.author].filter(Boolean).join(', ') }),
+                  t('readNoteFrom', 'Read note from {{when}}', { when: [when, by].filter(Boolean).join(', ') }),
                   n.aiAssisted ? t('aiDraftedSpoken', 'drafted with AI assistant') : '',
                 ]
                   .filter(Boolean)

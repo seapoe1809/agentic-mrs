@@ -1017,6 +1017,19 @@
     "TASK-0070 PendingOrderServiceImpl.requireRead: Get Orders and (Submit or Cosign); deployed 1.4.0 2026-12-19 (TASK-0070 setup), live-smoked by smoke_v8.py"
    ]
   },
+  "SUPERVISOR_SIGNED_READ": {
+   "calls": [
+    "GET /agenticmrs/supervisor/signed?since=&startIndex=&limit="
+   ],
+   "requires": [
+    [
+     "Get Encounters"
+    ]
+   ],
+   "evidence": [
+    "TASK-0083 SupervisorService.PRIV_SIGNED_LIST = Get Encounters (own supervision only, 403 otherwise); episodes 1.9.2, deployed cycle 8 2026-12-24 (setup), a read: the button has no write path (supervisor.signedList: []); the phone gates it with READ_PRIVILEGES supervisor.signed"
+   ]
+  },
   "SUPERVISOR_SELECT": {
    "calls": [
     "GET /agenticmrs/me/supervisor",
@@ -1350,6 +1363,9 @@
   "order.submitForCosign": [
    "PENDING_ORDER_SUBMIT"
   ],
+  "order.requestStop": [
+   "PENDING_ORDER_SUBMIT"
+  ],
   "order.cosign": [
    "PENDING_ORDER_DECIDE"
   ],
@@ -1359,6 +1375,7 @@
   "supervisor.select": [
    "SUPERVISOR_SELECT"
   ],
+  "supervisor.signedList": [],
   "consult.request": [
    "CONSULT_REQUEST"
   ],

@@ -69,13 +69,14 @@ beforeEach(() => {
 });
 
 describe('Assistant sheet', () => {
-  it('app context: chips, 16 px input, disabled mic with "Voice coming soon"', async () => {
+  // TASK-0081: no mic without a recorder + gateway transcribe (jsdom has neither); the "coming soon" line is gone
+  it('app context: chips, 16 px input, no mic and no "Voice coming soon" here', async () => {
     const dialog = await setup({ client: client({ source: 'llm', reply: '', actions: [] }), fallback: null });
     for (const c of ['Open patient Asha Example', "What's waiting?", 'Show my tasks']) {
       expect(within(dialog).getByRole('button', { name: c })).toBeInTheDocument();
     }
-    expect(within(dialog).getByRole('button', { name: 'Voice input' })).toBeDisabled();
-    expect(within(dialog).getByRole('button', { name: 'Voice input' })).toHaveAccessibleDescription(/Voice coming soon/);
+    expect(within(dialog).queryByRole('button', { name: /Voice input|Speak instead of typing/ })).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/Voice coming soon/)).not.toBeInTheDocument();
     expect(within(dialog).getByLabelText('Ask the assistant')).toBeInTheDocument();
     expect(await within(dialog).findByText(/AI on/)).toBeInTheDocument();
   });

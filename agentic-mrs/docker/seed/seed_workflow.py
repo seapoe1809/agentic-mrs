@@ -53,6 +53,9 @@ CASH_POINT_NAME = "OPD Cash Point"
 APPT_SERVICE_NAME = "Outpatient Department"
 FLAG_NAME = "DEMO seeded test patient"
 TAG = "[AgenticMRS synthetic seed]"
+# Patients made by the e2e specs ("Uitest46 Critlab46" ...) also carry digits, but are not demo patients: the specs set
+# up their own visits / orders on them, and seeding them put test names and critical results on the demo day.
+FIXTURE_GIVEN = re.compile(r"uitest", re.I)
 
 
 def ciel(n):
@@ -66,7 +69,7 @@ NOTES = ["Synthetic demo note: fictitious follow-up for app testing. Feels well,
          "Synthetic demo note: fictitious visit for app testing. Reviewed today's test results. Plan: review again next week.",
          "Synthetic demo note: fictitious consultation for app testing. Discussed diet and exercise. Plan: routine follow-up."]
 
-stats = {k: 0 for k in ("visits", "visits_closed", "queue_entries", "queue_entries_ended", "queue_times_refreshed", "appointments",
+stats = {k: 0 for k in ("visits", "visits_closed", "visits_repaired", "queue_entries", "queue_entries_ended", "queue_times_refreshed", "appointments",
                         "appointments_checked_in", "bills_pending", "bills_paid", "bill_line_items", "drug_orders",
                         "flags_defined", "visit_notes", "lab_encounters", "lab_obs", "phones", "skipped_existing", "errors")}
 
@@ -193,14 +196,17 @@ def payment_modes():
 # ── Patients ─────────────────────────────────────────────────────────────────
 
 def pick_patients(n, today):
-    """Adult Synthea patients (family names carry digits), stable order by uuid."""
+    """Adult Synthea patients (family names carry digits; e2e fixture patients left out), stable order by uuid."""
     cutoff = (today - timedelta(days=365 * 20)).strftime("%Y-%m-%d")
     out, url = [], "/Patient" + q(birthdate=f"le{cutoff}", _count=100, _summary="data")
     while url and len(out) < 400:
         b = api("GET", url, fhir=True)
         for e in b.get("entry", []):
             p = e["resource"]
-            fam = (p.get("name") or [{}])[0].get("family", "")
+            name = (p.get("name") or [{}])[0]
+            fam = name.get("family", "")
+            if FIXTURE_GIVEN.match(" ".join(name.get("given") or [])):
+                continue
             if any(ch.isdigit() for ch in fam) and p.get("gender") in ("male", "female"):
                 out.append({"uuid": p["id"], "gender": "M" if p["gender"] == "male" else "F", "name": fam})
         url = next((l["url"] for l in b.get("link", []) if l["relation"] == "next"), None)
@@ -217,25 +223,55 @@ def ensure_phone(p, i):
         p["phone"] = mine[0]["value"]
         stats["skipped_existing"] += 1
         return
-    p["phone"] = f"555-01{i:02d}"          # reserved fictional range (skill synthea-fixtures)
+    # reserved fictional range (skill synthea-fixtures), below the scenario patients' 555-019x; first number from i that
+    # nobody has: the picked list can shift, and the phone search needs one patient per number
+    p["phone"] = next((n for n in (f"555-01{(i + k) % 90:02d}" for k in range(90))
+                       if not api("GET", "/patient" + q(q=n, limit=1, v="custom:(uuid)"))["results"]), None)
+    if not p["phone"]:
+        raise ApiError("no free 555-01xx number left")
     api("POST", f"/person/{p['uuid']}/attribute", {"attributeType": PHONE_ATTR, "value": p["phone"]})
     stats["phones"] += 1
 
 
 # ── Visits, queue, encounters ────────────────────────────────────────────────
 
-def close_stale(p, midnight):
-    """Stop open visits / end open queue entries started before today (yesterday's seed), so today is fresh."""
-    for v in api("GET", "/visit" + q(patient=p["uuid"], includeInactive="false", v="custom:(uuid,startDatetime,stopDatetime)"))["results"]:
-        start = parse(v["startDatetime"])
-        if start < midnight:
-            api("POST", f"/visit/{v['uuid']}", {"stopDatetime": iso(min(start + timedelta(hours=4), midnight - timedelta(seconds=1)))})
-            stats["visits_closed"] += 1
-    for e in api("GET", "/queue-entry" + q(patient=p["uuid"], isEnded="false", v="custom:(uuid,startedAt)"))["results"]:
-        start = parse(e["startedAt"])
-        if start < midnight:
-            api("POST", f"/queue-entry/{e['uuid']}", {"endedAt": iso(min(start + timedelta(hours=4), midnight - timedelta(seconds=1)))})
-            stats["queue_entries_ended"] += 1
+def close_stale(p, midnight, counts=stats):
+    """End open queue entries / stop open visits started before today (an earlier seed), so today is fresh.
+
+    A visit may not stop before its own last activity. Stopping every visit at start + 4 h cut off patients who were
+    transferred to another queue later than that, and the server then refuses every change to such an entry
+    (400 queue.entry.error.cannotStartAfterVisitStopDate), so it stayed open for good. So: entries first, then the visit
+    at max(start + 4 h, last entry, last encounter). A visit an older seed already cut short is moved to just after the
+    entry's start, so the entry can be ended.
+    """
+    def end_of(start):
+        return past(max(start + timedelta(minutes=1), min(start + timedelta(hours=4), midnight - timedelta(seconds=1))))
+
+    visits = api("GET", "/visit" + q(patient=p["uuid"], includeInactive="false",
+                                      v="custom:(uuid,startDatetime,encounters:(encounterDatetime,voided))"))["results"]
+    stale = {v["uuid"]: v for v in visits if parse(v["startDatetime"]) < midnight}
+    last = {}                                     # stale visit uuid -> latest queue activity
+    for e in api("GET", "/queue-entry" + q(patient=p["uuid"], limit=100,
+                                            v="custom:(uuid,startedAt,endedAt,visit:(uuid,stopDatetime))"))["results"]:
+        visit = e.get("visit") or {}
+        start, end = parse(e["startedAt"]), parse(e["endedAt"]) if e.get("endedAt") else None
+        if not end and (start < midnight or visit.get("uuid") in stale):
+            end, stop = end_of(start), parse(visit["stopDatetime"]) if visit.get("stopDatetime") else None
+            if stop and stop <= start:
+                end = start + timedelta(minutes=1)
+                api("POST", f"/visit/{visit['uuid']}", {"stopDatetime": iso(end)})
+                counts["visits_repaired"] = counts.get("visits_repaired", 0) + 1
+            elif stop:
+                end = min(end, stop)
+            api("POST", f"/queue-entry/{e['uuid']}", {"endedAt": iso(end)})
+            counts["queue_entries_ended"] += 1
+        if visit.get("uuid") in stale and end:
+            last[visit["uuid"]] = max(end, last.get(visit["uuid"], end))
+    for uuid, v in stale.items():
+        times = [parse(x["encounterDatetime"]) for x in v.get("encounters", []) if not x.get("voided")]
+        stop = max([end_of(parse(v["startDatetime"])), *times, *([last[uuid]] if uuid in last else [])])
+        api("POST", f"/visit/{uuid}", {"stopDatetime": iso(stop)})
+        counts["visits_closed"] += 1
 
 
 def ensure_visit(p, at, midnight):
@@ -313,7 +349,7 @@ def ensure_queue(m, p, visit, queue_name, status, priority, at, ended_at=None, w
         # same-day re-run later in the day: an entry of today's seeded visit still open and older than the window
         # (e.g. seeded at 08:00, re-run at 22:00) moves to its slot in the current window; idempotent within the window
         for e in mine:
-            if not e.get("endedAt") and e.get("startedAt") and parse(e["startedAt"]) < window_start:
+            if not e.get("endedAt") and e.get("startedAt") and parse(e["startedAt"]) < window_start - REFRESH_SLACK:
                 api("POST", f"/queue-entry/{e['uuid']}", {"startedAt": iso(past(at))})
                 stats["queue_times_refreshed"] += 1
         stats["skipped_existing"] += 1
@@ -456,6 +492,7 @@ def ensure_flag(m, flagged):
 # TASK-0039 #18 follow-up: arrivals spread over the LAST few hours, not from clinic open (08:00), so a late run
 # doesn't show "waiting 14 h". Never before today's midnight, never in the future.
 WINDOW = timedelta(hours=3)          # earliest arrival = now - 3 h
+REFRESH_SLACK = timedelta(minutes=30)  # a re-run within 30 min moves nothing (the window start moves with the clock)
 LAST_ARRIVAL = timedelta(minutes=40)  # latest arrival = now - 40 min (labs/notes/orders follow within minutes)
 
 
