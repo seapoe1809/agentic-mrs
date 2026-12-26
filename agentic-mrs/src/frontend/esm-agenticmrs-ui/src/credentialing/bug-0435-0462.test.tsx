@@ -352,9 +352,9 @@ describe('BUG-0435 / BUG-0460 the role from the server, on any visit', () => {
   const THREE = ['Licence Expiry Date is required', 'Registration Authority is required', 'Registration/Licence No. is required'];
   it.each([
     ['older server, doctor', 'doctor', field(...THREE), 'Not saved. The server needs these on file first: licence expiry date, who issued the licence, licence number. Add the licence on this page, then try again.'],
-    ['older server, clerk (no licence to add)', 'clerk', field(...THREE), 'Not saved. The server needs these on file first: licence expiry date, who issued the licence, licence number. Ask your system administrator.'],
-    ['something else is missing', 'doctor', field('Staff Category is required'), 'Not saved. The server needs these on file first: Staff Category. Ask your system administrator.'],
-    ['a reason the phone does not know', 'doctor', refused(400, { code: 'zz', message: 'org.openmrs.X: boom' }), "Not saved. The server refused it, and trying again won't help. Ask your system administrator."],
+    ['older server, clerk (no licence to add)', 'clerk', field(...THREE), 'Not saved. The server needs these on file first: licence expiry date, who issued the licence, licence number. Ask your clinic admin.'],
+    ['something else is missing', 'doctor', field('Staff Category is required'), 'Not saved. The server needs these on file first: Staff Category. Ask your clinic admin.'],
+    ['a reason the phone does not know', 'doctor', refused(400, { code: 'zz', message: 'org.openmrs.X: boom' }), "Not saved. The server refused it, and trying again won't help. Ask your clinic admin."],
     ['own record', 'doctor', refused(400, { globalErrors: [{ code: 'agenticmrs.credentialing.selfChange', message: 'x' }] }), "You can't change your own provider record. Ask another clinic admin."],
     ['no answer', 'doctor', new TypeError('Failed to fetch'), "Didn't save. Check the connection and try again."],
   ])('refused, %s: the reason and what helps, never "Reload"', async (_n, persona, error, words) => {

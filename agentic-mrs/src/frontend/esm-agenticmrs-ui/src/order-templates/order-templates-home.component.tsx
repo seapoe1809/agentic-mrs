@@ -9,7 +9,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
 import { RowWaitBadge } from '../components/row-wait.component';
-import { isNotConfirmed } from '../utils/settle';
+import { SETTLE_MS, isNotConfirmed } from '../utils/settle';
+import { within } from '../utils/within';
 import { useEnded } from '../resources/list-currency';
 import { useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
@@ -19,6 +20,7 @@ import { Alert, AlertBadge } from '../components/alert.component';
 import { EmptyLine, Section, SectionError } from '../components/section.component';
 import { Button } from '../kit/primitives.component';
 import { Field, List, ListRow, SkeletonList } from '../kit/collections.component';
+import { showToast } from '../kit/overlays.component';
 import AppShell from '../shell/app-shell.component';
 import { ChevronIcon, PlusIcon } from '../shell/icons.component';
 import { useOnline } from '../hooks/useOnline';
@@ -39,6 +41,9 @@ import {
   canManageOrderTemplates,
   replacedReason,
   retireTemplate,
+  nameLeftOver,
+  olderActive,
+  putNameBack,
   supersededTemplates,
   useRevalidateOrderTemplates,
   templateApi,
@@ -57,7 +62,7 @@ export interface OrderTemplatesViewProps {
   canManage: boolean;
   online: boolean;
   /** Active templates. */
-  templates: Loaded<Array<OrderTemplate>> & Pick<TrackedResult<unknown>, 'readAt'>;
+  templates: Loaded<Array<OrderTemplate>> & Pick<TrackedResult<unknown>, 'readAt' | 'updating'>;
   /** Every version (includeAll), read only while History is open. */
   useHistory: (enabled: boolean) => Loaded<Array<OrderTemplate>>;
   orderConfig: Loaded<OrderEntryConfig>;
@@ -141,6 +146,9 @@ export function OrderTemplatesView(props: OrderTemplatesViewProps) {
   } else {
     body = (
       <>
+        {nameLeftOver(list).map((x) => (
+          <NameRepair key={x.uuid} template={x} api={api} paused={!online || Boolean(open) || Boolean(templates.updating)} onSaved={onSaved} />
+        ))}
         {superseded.map((x) => (
           <OldVersionAlert key={x.old.uuid} {...x} api={api} online={online} onSaved={onSaved} waiting={Boolean(ended(x.old.uuid))} />
         ))}
@@ -215,6 +223,7 @@ export function OrderTemplatesView(props: OrderTemplatesViewProps) {
       {open?.mode === 'retire' ? (
         <RetireTemplateSheet
           template={open.template}
+          older={olderActive(list, open.template)}
           api={api}
           online={online}
           onClose={() => setOpen(null)}
@@ -223,6 +232,62 @@ export function OrderTemplatesView(props: OrderTemplatesViewProps) {
       ) : null}
       {open?.mode === 'history' ? <TemplateHistorySheet template={open.template} all={history} onClose={() => setOpen(null)} /> : null}
     </AppShell>
+  );
+}
+
+/** Longer than an Edit on another phone needs between its two writes: its new version is there by then. */
+export const NAME_REPAIR_MS = 4000;
+
+/**
+ * BUG-0560: a save that broke off left the current template with an "(old version …)" name, so the order form doubts it.
+ * The phone puts the name back by itself when an admin opens this list; only when that does not work it is said here.
+ */
+function NameRepair({ template, api, paused, onSaved }: { template: OrderTemplate; api: TemplateApi; paused: boolean; onSaved: () => void }) {
+  const { t } = useTranslation();
+  const [state, setState] = useState<'wait' | 'busy' | 'failed' | 'done'>('wait');
+  const [shown, setShown] = useState(false); // from the first try that did not work
+  const name = { name: template.name, interpolation: { escapeValue: false } };
+  const go = async () => {
+    setState('busy');
+    try {
+      const put = await within(putNameBack(api, template.uuid), SETTLE_MS);
+      setState('done');
+      onSaved();
+      if (put) {
+        showToast(t('otNameBack', 'The name of "{{name}}" is put back. An earlier save had broken off.', name), 'info');
+      }
+    } catch {
+      setShown(true);
+      setState('failed');
+    }
+  };
+  useEffect(() => {
+    if (paused) {
+      setState((s) => (s === 'failed' ? 'wait' : s)); // back online: once more by itself
+    }
+  }, [paused]);
+  useEffect(() => {
+    if (paused || state !== 'wait') {
+      return;
+    }
+    const timer = setTimeout(() => void go(), NAME_REPAIR_MS);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opening, when nothing else is going on
+  }, [paused, state]);
+  if (!shown || state === 'done') {
+    return null;
+  }
+  return (
+    <Alert
+      level="warning"
+      role="status"
+      title={t('otNameLeft', 'A save of "{{name}}" broke off. The order form says that it may be an old version.', name)}
+      actions={
+        <Button variant="secondary" onClick={() => void go()} disabled={paused || state === 'busy'}>
+          {state === 'busy' ? t('saving', 'Saving…') : t('otPutNameBack', 'Put the name back')}
+        </Button>
+      }
+    />
   );
 }
 
@@ -255,7 +320,7 @@ function OldVersionAlert({ old, newer, api, online, onSaved, waiting }: { old: O
     <Alert
       level="warning"
       role="status"
-      title={t('otTwoActive', 'Two versions of "{{name}}" are active. Clinicians see both.', name)}
+      title={t('otTwoActive', 'Two versions of "{{name}}" are active. The order form offers only the new one.', name)}
       actions={
         <Button variant="secondary" onClick={go} disabled={busy || !online}>
           {busy ? t('retiring', 'Retiring…') : t('otRetireOld', 'Retire the old version')}

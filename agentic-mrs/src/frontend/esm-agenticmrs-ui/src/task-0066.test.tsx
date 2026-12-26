@@ -615,6 +615,26 @@ describe('TASK-0066 on the screens (chart Orders, Dispensing)', () => {
     expect(screen.queryByRole('button', { name: /^Acknowledge / })).not.toBeInTheDocument();
   });
 
+  it('a completed test offers neither Acknowledge nor Request stop; a dispensed medicine, still in use, keeps both', async () => {
+    fetchMock.mockResolvedValue({ data: { results: [] } });
+    wrap(
+      <OrdersView
+        patientUuid="p1"
+        allergies={ok([])}
+        chartBasePath=""
+        dashboard="orders"
+        kinds={{ drugOrderTypeUuid: DRUG, testOrderTypeUuid: TEST }}
+        orders={ok(orders.map((o) => ({ ...o, fulfillerStatus: 'COMPLETED' })))}
+        ack={feature({ keys: ['nurse'] })}
+        requestStop={{ pending: {}, send: jest.fn() } as never}
+      />,
+    );
+    expect(await screen.findByRole('button', { name: 'Acknowledge Amoxicillin' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Request stop for Amoxicillin' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Acknowledge Complete blood count' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Request stop for Complete blood count' })).not.toBeInTheDocument();
+  });
+
   it('Dispensing: the unverified warning sits in the sheet and Dispense stays available (warning, not block)', async () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValue({ data: { results: [] } });

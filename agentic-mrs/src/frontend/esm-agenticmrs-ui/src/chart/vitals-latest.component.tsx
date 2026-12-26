@@ -7,6 +7,7 @@
  */
 import React, { useId, useState } from 'react';
 import dayjs from 'dayjs';
+import { NoneText } from '../components/section.component';
 import { useTranslation } from '../utils/i18n';
 import { AlertBadge, type AlertLevel } from '../components/alert.component';
 import { alertLevelForFlag, flagLevel, type FlagLevel, useFlagWord } from '../components/clinical-value.component';
@@ -121,7 +122,7 @@ export function LatestVitals({
       </Card>
     );
   } else if (!Object.keys(data.latest).length) {
-    body = <p className={kitStyles.small}>{t('noVitalsYet', 'No vitals recorded yet. Add them below.')}</p>;
+    body = <p className={kitStyles.small}><NoneText>{t('noVitalsYet', 'No vitals recorded yet. Add them below.')}</NoneText></p>;
   } else {
     const l = data.latest;
     const worst = (levels: Array<FlagLevel>): FlagLevel =>

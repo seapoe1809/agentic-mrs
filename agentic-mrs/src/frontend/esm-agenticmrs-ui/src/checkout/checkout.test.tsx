@@ -59,6 +59,16 @@ describe('Checkout (read-only)', () => {
     expect(screen.getByText('UPI')).toBeInTheDocument();
   });
 
+  it('a name that starts with its code shows the code once; the badge is the first word of the code', () => {
+    mocked.useBillableServices.mockReturnValue(tracked({ data: [{ uuid: 's1', name: 'TST-BASE Test base service', shortName: 'TST-BASE' }, { uuid: 's2', name: 'Test modifier', shortName: 'TST-MOD' }] }));
+    renderInApp(<Checkout patientUuid={PATIENT_UUID} />, '/patient/' + PATIENT_UUID + '/checkout');
+    expect(screen.getByText('TST-BASE Test base service')).toBeInTheDocument();
+    expect(screen.queryByText(/TST-BASE · /)).toBeNull();
+    expect(screen.getByText('TST')).toBeInTheDocument();
+    expect(screen.queryByText('OP-')).toBeNull();
+    expect(screen.getByText(/TST-MOD · Test modifier/)).toBeInTheDocument(); // a name without its code keeps it
+  });
+
   it('hands off to the existing billing flow and never submits a payment itself', async () => {
     renderInApp(<Checkout patientUuid={PATIENT_UUID} />, '/patient/' + PATIENT_UUID + '/checkout');
     await userEvent.click(screen.getByRole('button', { name: 'Take payment in Billing' }));

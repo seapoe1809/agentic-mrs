@@ -45,7 +45,7 @@ import NavDrawer from './nav-drawer.component';
 import { openFullSystem } from './desktop-links';
 import { useUnreadCount } from '../messages/unread';
 import { useShellPath } from './shell-path';
-import { goUpTo, useHistoryTrail } from '../hooks/useLeaveGuard';
+import { goUpTo, pagesBehind, useHistoryTrail } from '../hooks/useLeaveGuard';
 import { applyTheme, useThemePreference } from './theme';
 import styles from './shell.scss';
 import { useShowButton } from './buttons';
@@ -259,7 +259,7 @@ export function AppBar({ title, crumb, back }: Pick<AppShellProps, 'title' | 'cr
           onClick={() => {
             if (back.onBack) {
               back.onBack();
-            } else if (back.to === -1 && window.history.state?.idx > 0) {
+            } else if (back.to === -1 && pagesBehind() > 0) {
               navigate(-1);
             } else if (back.to === -1) {
               navigate(back.fallback ?? '/today');
@@ -643,7 +643,7 @@ export default function AppShell({ title, crumb, back, fab, dock, actionBar, off
   return (
     <>
       <BannerContext.Provider value={registerBanner}>
-        <div className={styles.shell} data-amrs-shell-root="" data-amrs-chart={inChart ? '' : undefined} ref={shellRef}>
+        <div className={styles.shell} data-amrs-shell-root="" data-amrs-chart={inChart ? '' : undefined} data-dock={dock && !fab ? (actionBar ? 'bar' : 'tabs') : undefined} ref={shellRef}>
           <AppBar title={title} crumb={banners > 0 ? undefined : crumb} back={back} />
           <main
             ref={main}

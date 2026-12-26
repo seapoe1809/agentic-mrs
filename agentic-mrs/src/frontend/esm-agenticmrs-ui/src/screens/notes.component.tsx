@@ -469,7 +469,7 @@ export function NotesListView({
         {notes.data?.length && older ? (
           older.state === 'end' ? (
             <p className={kitStyles.small} role="status" data-testid="notes-no-older">
-              {t('noOlderNotes', 'No older notes.')}
+              <NoneText>{t('noOlderNotes', 'No older notes.')}</NoneText>
             </p>
           ) : (
             <Button variant="secondary" block onClick={older.onShowOlder} disabled={older.state === 'loading'} data-testid="notes-show-older">

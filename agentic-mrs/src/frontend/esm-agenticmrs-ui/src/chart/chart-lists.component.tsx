@@ -9,7 +9,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import dayjs from 'dayjs';
 import { RowWaitBadge } from '../components/row-wait.component';
 import { useEnded } from '../resources/list-currency';
-import { useNone } from '../hooks/useNone';
+import { currentCount, useNone } from '../hooks/useNone';
 import { useItemRun } from '../hooks/useItemRun';
 import { LeaveButton } from '../components/leave-button.component';
 import { useSaveSpot } from '../hooks/useSaveSpot';
@@ -498,7 +498,9 @@ export function OrdersView({
                 const stopHere = mayAct && Boolean(onStop) && !stoppedHere;
                 // TASK-0079: a stop already asked for (server list, or sent from here) = the quiet line, no second request
                 const stopAsked = requestStop && !stoppedHere ? (requestStop.pending[o.uuid] ?? (o.uuid in requested ? { cosignerName: requested[o.uuid] } : undefined)) : undefined;
-                const requestHere = Boolean(requestStop) && mayAct && !stoppedHere && !stopAsked;
+                // done (a test or a task; a medicine stays in use after it was dispensed): nothing to acknowledge or to ask to stop
+                const doneOrder = kind !== 'meds' && o.fulfillerStatus === 'COMPLETED';
+                const requestHere = Boolean(requestStop) && mayAct && !stoppedHere && !stopAsked && !doneOrder;
                 const menu = mayAct && med && onChangeDose;
                 const actions = (
                   <>
@@ -547,7 +549,7 @@ export function OrdersView({
                   </>
                 );
                 // TASK-0066: Acknowledge (1 tap, Undo in the toast) + "Acknowledged by …" on rows the user's scope covers
-                const ackScope = ack?.on && !stoppedHere ? scopeForOrder(o.orderTypeUuid, ack.keys, ack.types) : undefined;
+                const ackScope = ack?.on && !stoppedHere && !doneOrder ? scopeForOrder(o.orderTypeUuid, ack.keys, ack.types) : undefined;
                 const ackControl =
                   ack && ackScope ? (
                     <OrderAckControl feature={ack} orderUuid={o.uuid} name={titleOf(o)} scope={ackScope} online={online} mode="lines" />
@@ -1734,7 +1736,7 @@ export function ResultsView({
 
   const filesBlock =
     files && (files.error || fileRows.length) ? (
-      <Section title={t('resultFiles', 'Result files')} meta={String(fileRows.length)}>
+      <Section title={t('resultFiles', 'Result files')} meta={files.data ? currentCount(files, fileRows.length)?.toString() : undefined}>
         {files.error && isPermissionDenied(files.error) ? (
           // TASK-0064 v5: the list read needs Get Observations (BUG-0113 pattern: no Try again, it cannot help)
           <SectionNoAccess />

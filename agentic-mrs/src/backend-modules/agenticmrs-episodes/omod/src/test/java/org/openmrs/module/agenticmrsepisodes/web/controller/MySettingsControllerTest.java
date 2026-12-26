@@ -30,6 +30,12 @@ import org.openmrs.ProviderAttribute;
 import org.openmrs.ProviderAttributeType;
 import org.openmrs.User;
 import org.openmrs.api.APIAuthenticationException;
+import org.openmrs.module.agenticmrsepisodes.api.secret.Bech32;
+import org.openmrs.module.agenticmrsepisodes.api.secret.MessagingKeyService;
+import org.openmrs.module.agenticmrsepisodes.api.secret.MessagingKeyService.KeyState;
+import org.openmrs.module.agenticmrsepisodes.api.secret.MessagingKeyServiceImpl;
+import org.openmrs.module.agenticmrsepisodes.api.secret.NostrKeys;
+import org.openmrs.module.agenticmrsepisodes.api.secret.UserSecretDao;
 import org.openmrs.module.webservices.rest.SimpleObject;
 import org.openmrs.module.webservices.rest.web.response.IllegalRequestException;
 import org.openmrs.module.webservices.rest.web.response.ObjectNotFoundException;
@@ -40,9 +46,14 @@ public class MySettingsControllerTest {
 
 	private static final String TYPE = MySettingsController.DEFAULT_NOSTR_ATTR;
 
-	private static final String NPUB = Bech32.encode("npub", bytes(7));
-
 	private static final String NSEC = Bech32.encode("nsec", bytes(9));
+
+	/** The address of NSEC. */
+	private static final String NPUB = NostrKeys.npub(NSEC);
+
+	private static final String NSEC2 = Bech32.encode("nsec", bytes(4));
+
+	private static final String NPUB2 = NostrKeys.npub(NSEC2);
 
 	private final List<String> calls = new ArrayList<String>();
 
@@ -60,6 +71,84 @@ public class MySettingsControllerTest {
 
 	/** 1.8.3: the module secret table (user id → key). */
 	private final java.util.Map<Integer, String> secrets = new java.util.HashMap<Integer, String>();
+
+	private Collection<Provider> found; // null: the providers of the asked person
+
+	private boolean savable = true;
+
+	/** The real service on in-memory tables. */
+	private final MessagingKeyServiceImpl keys = new MessagingKeyServiceImpl() {
+
+		{
+			setDao(new UserSecretDao() {
+
+				@Override
+				public void lockUser(int userId) {
+					calls.add("lock:" + userId);
+				}
+
+				@Override
+				public String getForUpdate(int userId, String kind) {
+					return secrets.get(userId);
+				}
+
+				@Override
+				public void put(int userId, String kind, String value, int actorId) {
+					calls.add("secret:" + userId + ":set");
+					secrets.put(userId, value);
+				}
+
+				@Override
+				public boolean remove(int userId, String kind) {
+					calls.add("secret:" + userId + ":<removed>");
+					return secrets.remove(userId) != null;
+				}
+			});
+		}
+
+		@Override
+		protected User currentUser() {
+			return signedIn;
+		}
+
+		@Override
+		protected String attributeTypeUuid() {
+			return TYPE;
+		}
+
+		@Override
+		protected ProviderAttributeType attributeType(String uuid) {
+			return TYPE.equals(uuid) ? type : null;
+		}
+
+		@Override
+		protected Collection<Provider> providersOf(Person person) {
+			if (found != null) {
+				return found;
+			}
+			List<Provider> out = new ArrayList<Provider>();
+			for (Provider p : providersInDb) {
+				if (p.getPerson() != null && person.getUuid().equals(p.getPerson().getUuid())) {
+					out.add(p);
+				}
+			}
+			return out;
+		}
+
+		@Override
+		protected void refresh(Provider p) {
+		}
+
+		@Override
+		protected boolean savable(Provider p) {
+			return savable;
+		}
+
+		@Override
+		protected void saveProvider(Provider p) {
+			calls.add("save:" + p.getUuid());
+		}
+	};
 
 	private final MySettingsController controller = new MySettingsController() {
 
@@ -82,40 +171,22 @@ public class MySettingsControllerTest {
 		}
 
 		@Override
-		protected void storeSecret(User user, String value) {
-			calls.add("secret:" + user.getUserId() + ":" + (value == null ? "<removed>" : "set"));
+		protected KeyState storeSecret(User user, String value, boolean replace) {
 			if (value == null) {
-				secrets.remove(user.getUserId());
-			} else {
-				secrets.put(user.getUserId(), value);
+				keys.remove();
+				return null;
 			}
+			return keys.store(value, replace);
+		}
+
+		@Override
+		protected KeyState publishKey(String npub) {
+			return keys.publish(npub);
 		}
 
 		@Override
 		protected String npubTypeUuid() {
 			return TYPE;
-		}
-
-		@Override
-		protected ProviderAttributeType npubType(String uuid) {
-			return TYPE.equals(uuid) ? type : null;
-		}
-
-		@Override
-		protected Collection<Provider> providersOf(Person person) {
-			calls.add("providersOf:" + person.getUuid());
-			List<Provider> out = new ArrayList<Provider>();
-			for (Provider p : providersInDb) {
-				if (p.getPerson() != null && person.getUuid().equals(p.getPerson().getUuid())) {
-					out.add(p);
-				}
-			}
-			return out;
-		}
-
-		@Override
-		protected void saveProvider(Provider p) {
-			calls.add("save:" + p.getUuid());
 		}
 	};
 
@@ -135,7 +206,7 @@ public class MySettingsControllerTest {
 		SimpleObject n = controller.setUserProperty(body("key", "agenticmrs.nostr.nsec", "value", NSEC));
 		assertFalse("secret value is never echoed", n.containsKey("value"));
 		controller.setUserProperty(body("key", "defaultLocation", "value", " "));
-		assertEquals("[prop:1:defaultLocation:set, prop:1:defaultLocale:set, secret:1:set,"
+		assertEquals("[prop:1:defaultLocation:set, prop:1:defaultLocale:set, lock:1, secret:1:set,"
 		        + " prop:1:defaultLocation:<removed>]",
 		    calls.toString());
 	}
@@ -206,13 +277,15 @@ public class MySettingsControllerTest {
 		Provider mine = provider("prov-me", myPerson);
 		Provider theirs = provider("prov-other", otherPerson);
 		providersInDb.addAll(Arrays.asList(mine, theirs));
+		secrets.put(1, NSEC);
 		SimpleObject r = controller.setNpub(body("npub", NPUB, "attributeType", TYPE));
 		assertEquals(NPUB, r.get("npub"));
 		assertEquals(Arrays.asList("prov-me"), r.get("providers"));
 		assertEquals(Integer.valueOf(1), r.get("updated"));
 		assertEquals(NPUB, mine.getActiveAttributes(type).get(0).getValueReference());
 		assertTrue(theirs.getActiveAttributes().isEmpty());
-		assertEquals("[providersOf:person-me, save:prov-me]", calls.toString());
+		assertEquals(Boolean.TRUE, r.get("listed"));
+		assertEquals("[lock:1, save:prov-me]", calls.toString());
 	}
 
 	@Test
@@ -223,53 +296,29 @@ public class MySettingsControllerTest {
 		old.setValueReferenceInternal(Bech32.encode("npub", bytes(1)));
 		mine.addAttribute(old);
 		providersInDb.add(mine);
+		secrets.put(1, NSEC);
 		controller.setNpub(body("npub", NPUB.toUpperCase()));
 		assertEquals(1, mine.getActiveAttributes(type).size());
 		assertEquals(NPUB, old.getValueReference());
 		SimpleObject again = controller.setNpub(body("npub", NPUB));
 		assertEquals(Integer.valueOf(0), again.get("updated"));
-		assertEquals("[providersOf:person-me, save:prov-me, providersOf:person-me]", calls.toString());
+		assertEquals("[lock:1, save:prov-me, lock:1]", calls.toString());
 	}
 
 	@Test
 	public void npub_providerOfAnotherPersonIsNeverSaved_evenIfReturned() {
 		Provider imposter = provider("prov-other", otherPerson);
-		MySettingsController leaky = new MySettingsController() {
-
-			@Override
-			protected User currentUser() {
-				return me;
-			}
-
-			@Override
-			protected String npubTypeUuid() {
-				return TYPE;
-			}
-
-			@Override
-			protected ProviderAttributeType npubType(String uuid) {
-				return type;
-			}
-
-			@Override
-			protected Collection<Provider> providersOf(Person person) {
-				return Arrays.asList(imposter); // a buggy lookup must not leak a write
-			}
-
-			@Override
-			protected void saveProvider(Provider p) {
-				calls.add("save:" + p.getUuid());
-			}
-		};
+		found = Arrays.asList(imposter); // a buggy lookup must not leak a write
+		secrets.put(1, NSEC);
 		try {
-			leaky.setNpub(body("npub", NPUB));
+			controller.setNpub(body("npub", NPUB));
 			fail("expected 404");
 		}
 		catch (ObjectNotFoundException expected) {
 			// ok
 		}
 		assertTrue(imposter.getActiveAttributes().isEmpty());
-		assertTrue(calls.isEmpty());
+		assertEquals("[lock:1]", calls.toString());
 	}
 
 	@Test
@@ -289,6 +338,7 @@ public class MySettingsControllerTest {
 
 	@Test
 	public void npub_noProviderIs404() {
+		secrets.put(1, NSEC);
 		try {
 			controller.setNpub(body("npub", NPUB));
 			fail("expected 404");
@@ -432,6 +482,115 @@ public class MySettingsControllerTest {
 		assertFalse("never a user property", calls.toString().contains("prop:1:agenticmrs.nostr.nsec"));
 		controller.setUserProperty(body("key", "agenticmrs.nostr.nsec", "value", ""));
 		assertNull(secrets.get(me.getUserId()));
-		assertEquals("[secret:1:set, secret:1:<removed>]", calls.toString());
+		assertEquals("[lock:1, secret:1:set, lock:1, secret:1:<removed>]", calls.toString());
+	}
+
+	// ── 1.9.9 (BUG-0525 / BUG-0526): the first key wins; stored key and listed address stay together ──────────
+
+	private static final String KEY = "agenticmrs.nostr.nsec";
+
+	private static String listed(Provider p) {
+		return p.getActiveAttributes().isEmpty() ? null : p.getActiveAttributes().iterator().next().getValueReference();
+	}
+
+	private Provider mine() {
+		Provider p = provider("prov-me", myPerson);
+		providersInDb.add(p);
+		return p;
+	}
+
+	private static void assertCode(String code, Call c) {
+		try {
+			c.run();
+			fail("expected " + code);
+		}
+		catch (org.openmrs.api.ValidationException e) {
+			assertEquals(code, e.getErrors().getGlobalError().getCode());
+		}
+	}
+
+	private static void assertState(SimpleObject r, String state, String npub, boolean listed) {
+		assertEquals(Arrays.<Object> asList(Boolean.TRUE, state, npub, listed),
+		    Arrays.asList(r.get("set"), r.get("state"), r.get("npub"), r.get("listed")));
+		assertFalse("the secret is never answered", r.toString().contains("nsec1"));
+	}
+
+	@Test
+	public void store_firstWins_listsItsAddress_secondIsKept() {
+		Provider p = mine();
+		assertState(controller.setUserProperty(body("key", KEY, "value", NSEC)), "stored", NPUB, true);
+		assertEquals(NPUB, listed(p));
+		assertState(controller.setUserProperty(body("key", KEY, "value", NSEC2)), "kept", NPUB, true);
+		assertState(controller.setUserProperty(body("key", KEY, "value", NSEC)), "kept", NPUB, true);
+		// the slow call of the phone whose key was not kept
+		assertCode(MessagingKeyService.NOT_STORED_KEY, () -> controller.setNpub(body("npub", NPUB2)));
+		assertEquals(NSEC, secrets.get(1));
+		assertEquals(NPUB, listed(p));
+	}
+
+	@Test
+	public void store_deliberateChange_replacesKeyAndAddress() {
+		Provider p = mine();
+		controller.setUserProperty(body("key", KEY, "value", NSEC));
+		assertState(controller.setUserProperty(body("key", KEY, "value", NSEC2, "replace", true)), "replaced", NPUB2, true);
+		assertEquals(NSEC2, secrets.get(1));
+		assertEquals(NPUB2, listed(p));
+		assertEquals(1, p.getActiveAttributes().size());
+		// removed first, then a new one: also a deliberate change, as before
+		controller.setUserProperty(body("key", KEY, "value", ""));
+		assertState(controller.setUserProperty(body("key", KEY, "value", NSEC)), "stored", NPUB, true);
+		assertEquals(NPUB, listed(p));
+		assert400(() -> controller.setUserProperty(body("key", KEY, "value", NSEC, "replace", "yes")));
+		assert400(() -> controller.setUserProperty(body("key", KEY, "value", "", "replace", true)));
+		assert400(() -> controller.setUserProperty(body("key", "defaultLocale", "value", "fr", "replace", true)));
+	}
+
+	@Test
+	public void store_withoutARecordThatCanBeSaved_keepsTheKey_notListed() {
+		assertState(controller.setUserProperty(body("key", KEY, "value", NSEC)), "stored", NPUB, false);
+		Provider p = mine();
+		savable = false;
+		assertState(controller.setUserProperty(body("key", KEY, "value", NSEC)), "kept", NPUB, false);
+		assertNull(listed(p));
+	}
+
+	@Test
+	public void repair_addsAMissingAddress_leavesADifferentOne() {
+		assertCode(MessagingKeyService.NO_KEY, () -> controller.setNpub(new SimpleObject()));
+		assertCode(MessagingKeyService.NO_KEY, () -> controller.setNpub(body("npub", NPUB)));
+		secrets.put(1, NSEC);
+		Provider p = mine();
+		SimpleObject r = controller.setNpub(new SimpleObject());
+		assertEquals(Arrays.<Object> asList(NPUB, 1, true), Arrays.asList(r.get("npub"), r.get("updated"), r.get("listed")));
+		assertEquals(NPUB, listed(p));
+		assertEquals(0, controller.setNpub(new SimpleObject()).<Object> get("updated"));
+		secrets.put(1, NSEC2); // an existing mismatch
+		r = controller.setNpub(new SimpleObject());
+		assertEquals(Arrays.<Object> asList(NPUB2, 0, false), Arrays.asList(r.get("npub"), r.get("updated"), r.get("listed")));
+		assertState(controller.setUserProperty(body("key", KEY, "value", NSEC)), "kept", NPUB2, false);
+		assertEquals("left alone", NPUB, listed(p));
+		assertEquals(Boolean.TRUE, controller.setNpub(body("npub", NPUB2)).get("listed"));
+		assertEquals(NPUB2, listed(p));
+		secrets.put(1, "not a key");
+		assertCode(MessagingKeyService.UNREADABLE_KEY, () -> controller.setNpub(new SimpleObject()));
+	}
+
+	@Test
+	public void nostrKeys_knownVectors() {
+		// BIP-340 test vectors 0 to 2 (secret key, public key), public test data
+		String[][] v = {
+		        { "0000000000000000000000000000000000000000000000000000000000000003",
+		                "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9" },
+		        { "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef",
+		                "dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659" },
+		        { "c90fdaa22168c234c4c6628b80dc1cd129024e088a67cc74020bbea63b14e5c9",
+		                "dd308afec5777e13121fa72b9cc1b7cc0139715309b086c960e18fd969774eb8" } };
+		for (String[] x : v) {
+			assertEquals(Bech32.encode("npub", hex(x[1])), NostrKeys.npub(Bech32.encode("nsec", hex(x[0]))));
+		}
+		assertNull(NostrKeys.npub(Bech32.encode("nsec", new byte[32])));
+		assertNull(NostrKeys.npub(Bech32.encode("nsec", hex("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"))));
+		assertNull(NostrKeys.npub(null));
+		assertNull(NostrKeys.npub(NPUB));
 	}
 }

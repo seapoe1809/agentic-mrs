@@ -17,7 +17,7 @@ import { Alert } from './alert.component';
 import { SectionError } from './section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { Field, SkeletonList } from '../kit/collections.component';
-import { Sheet } from '../kit/overlays.component';
+import { Sheet, useBackCloses } from '../kit/overlays.component';
 import { useShowButton } from '../shell/buttons';
 import { PlusIcon } from '../shell/icons.component';
 import {
@@ -86,6 +86,7 @@ export default function LocationPicker({
     setFilter('');
     trigger.current?.focus();
   };
+  useBackCloses(open && !defaultOpen, close); // BUG-0540; at sign-in the list is the step itself
 
   let panel: React.ReactNode = null;
   if (open) {

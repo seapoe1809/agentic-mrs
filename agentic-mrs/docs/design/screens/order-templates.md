@@ -94,7 +94,7 @@ Drawn only with the privilege; nothing is fetched for anyone else.
 - Closing with something entered or changed asks "Discard what you entered?" (H9); untouched, or only the kind chosen, closes
   at once. The sheet stays while saving.
 - Footer Cancel · **Save template**. Saved -> toast "Template saved. Clinicians see it when they order." Edit whose retire
-  failed -> alert "The new version is saved, but the old one is still active. Clinicians see both until it is retired." +
+  failed -> alert "The new version is saved, but the old one is still active. The order form on the phone offers only the new one. Retire the old one too." +
   **Retry**. 403 -> "Only a clinic admin can manage order templates."; the server's duplicate-name refusal ->
   "Another template already has this name. Choose a different name." (never the 500 text); other -> "The template wasn't
   saved. Check your connection and try again."
@@ -140,7 +140,14 @@ Chips 48 px with tick + `aria-pressed` (chosen state never by colour only); grou
 ## Leaving and lost replies (2026-12-26)
 - The sheet closes at any time while it saves ("Don't wait"). Not saved: the message at the top of every screen shows what was entered, and
   "Open the form" opens it again with everything in it (this phone, this user, until the page is loaded again).
-- An Edit whose old version was not retired: the list shows "Two versions of "{name}" are active. Clinicians see both." until it is done, on
+- An Edit whose old version was not retired: the list shows "Two versions of "{name}" are active. The order form offers only the new one." until it is done, on
   every phone and after a reload. **Retire the old version** does only that step.
 - No answer: the phone looks on the server first (an Edit: the version that replaces the old one; New: same name and content as this form sent).
   Save again never makes a second version. A newer version with other content: nothing is written, and the sheet says so.
+
+## Versions in the order form (BUG-0527)
+- Only the newest version is offered. If the phone cannot tell which is newest, both are shown as "{name} (saved {date})".
+- Every tap asks the server for the list again (BUG-0541). Changed: nothing is filled in, and it says so.
+  No answer in 4 seconds: filled in, with "this template may be an old version (saved {date}). Check every field."
+- Review repeats it ("It may be an old version. Check the dose.") until the prescriber taps "The dose is right" or edits the dose. It never blocks Sign.
+- A save that broke off leaves "{name} (old version ...)". 4 seconds after an admin opens the list the phone puts the name back, if no newer version exists (BUG-0560).

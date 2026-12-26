@@ -25,6 +25,8 @@ export interface DischargeNoteInput {
   course: string;
   /** "Metformin 500 mg · Oral · Twice daily" lines. */
   homeMedicines: Array<string>;
+  /** BUG-0545: the list did not load, or not all of it: said instead of "None". */
+  medicinesNote?: string;
   diagnoses?: Array<string>;
   followUp?: string;
   admitted?: string;
@@ -41,7 +43,7 @@ export function dischargeNoteText(d: DischargeNoteInput): string {
     lines.push(`Diagnoses: ${d.diagnoses.join(', ')}`);
   }
   lines.push('', COURSE, d.course.trim() || '-');
-  lines.push('', MEDS, ...(d.homeMedicines.length ? d.homeMedicines.map((m) => `- ${m}`) : ['- None']));
+  lines.push('', MEDS, ...[...d.homeMedicines, ...(d.medicinesNote ? [d.medicinesNote] : d.homeMedicines.length ? [] : ['None'])].map((m) => `- ${m}`));
   if (d.followUp) {
     lines.push('', `${FOLLOW} ${d.followUp}`);
   }

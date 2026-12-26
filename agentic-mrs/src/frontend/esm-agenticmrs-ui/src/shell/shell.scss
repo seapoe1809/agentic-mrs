@@ -162,6 +162,9 @@ $col: 560px;
   padding: calc(var(--safe-t) + var(--amrs-nav-h, 0px) + 6px + var(--appbar-h) + 18px) var(--gutter)
     calc(var(--safe-b) + var(--amrs-bottom-real, var(--tabbar-h)) + var(--amrs-fab-space, 104px));
   display: grid;
+  // BUG-0532: a long name without a space breaks; it never makes the cards wider than the screen
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: break-word;
   gap: 14px;
   align-content: start;
   outline: none;
@@ -343,6 +346,39 @@ $col: 560px;
   .segCompact .assistPill {
     width: 40px;
   }
+  // BUG-0515: "Summary" is almost as wide as its 56 px slot, and the round ends of the pill cut it: a little wider and
+  // less round here, so the whole word stands on the colour
+  .segCompact .segInd {
+    margin: 0 -2px;
+    padding: 0 2px;
+    box-sizing: content-box;
+    border-radius: 20px;
+  }
+}
+// BUG-0514: a phone on its side (844 x 390): the tab bar and the action dock share one row, so the first facts under
+// the name (allergies) and the text box of a form are not behind two bars
+@media (orientation: landscape) and (max-height: 480px) and (min-width: 700px) {
+  .shell[data-dock='tabs'] > .tabbar {
+    left: max(12px, env(safe-area-inset-left, 0px));
+    right: calc(50% + 4px);
+  }
+  .shell[data-dock='tabs'] > .dock {
+    left: calc(50% + 4px);
+    right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: calc(var(--safe-b) + 8px);
+  }
+  .shell[data-dock='tabs'] > .tabbarCompact .segBtn,
+  .shell[data-dock='tabs'] > .tabbarCompact .segBtn[aria-current='page'] {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+  .shell[data-dock='tabs'] > .tabbarCompact .segInd {
+    border-radius: 20px;
+  }
+  .shell[data-dock='tabs'] > .screenDock {
+    --amrs-bottom-real: 0px; // the dock is the taller of the two
+  }
 }
 
 // ---------------- FAB ----------------
@@ -361,7 +397,8 @@ $col: 560px;
       max-width var(--dur) var(--ease),
       padding var(--dur) var(--ease);
   }
-  &[data-small] > :global(button) {
+  // BUG-0533: only a button with an icon may shrink to it; one with words alone keeps its whole name
+  &[data-small] > :global(button):has(svg) {
     max-width: var(--touch-lg, 56px);
     width: var(--touch-lg, 56px);
     padding-left: calc((var(--touch-lg, 56px) - 24px) / 2);

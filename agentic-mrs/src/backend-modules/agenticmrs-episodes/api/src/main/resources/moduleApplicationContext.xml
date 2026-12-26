@@ -227,6 +227,19 @@
     <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
   </bean>
 
+  <!-- 1.9.9 BUG-0525 / 0526: the own messaging key and its listed address, one transaction -->
+  <bean id="agenticmrsepisodes.MessagingKeyService"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager"><ref bean="transactionManager"/></property>
+    <property name="target">
+      <bean class="org.openmrs.module.agenticmrsepisodes.api.secret.MessagingKeyServiceImpl">
+        <property name="dao" ref="agenticmrsepisodes.UserSecretDao"/>
+      </bean>
+    </property>
+    <property name="preInterceptors"><ref bean="serviceInterceptors"/></property>
+    <property name="transactionAttributeSource"><ref bean="transactionAttributeSource"/></property>
+  </bean>
+
   <!-- BUG-0017/0018: one open enrollment per patient for the programs in GP agenticmrsepisodes.singleOpenProgramUuids.
        Picked up by core validation (HandlerUtil finds every Validator bean whose @Handler supports PatientProgram). -->
   <bean id="agenticmrsepisodes.SingleOpenEnrollmentValidator"
@@ -335,6 +348,14 @@
       <list>
         <value>org.openmrs.module.agenticmrsepisodes.api.secret.UserSecretService</value>
         <ref bean="agenticmrsepisodes.UserSecretService"/>
+      </list>
+    </property>
+  </bean>
+  <bean parent="serviceContext">
+    <property name="moduleService">
+      <list>
+        <value>org.openmrs.module.agenticmrsepisodes.api.secret.MessagingKeyService</value>
+        <ref bean="agenticmrsepisodes.MessagingKeyService"/>
       </list>
     </property>
   </bean>

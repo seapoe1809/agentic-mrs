@@ -167,6 +167,20 @@ export const HI_AS_NEEDED = 'सिर्फ़ ज़रूरत होने 
 // ---------------- fixed sentences (patient part) ----------------
 
 /** Draft Hindi for the patient part of the visit / discharge summary and the Rx page (keys = the English words' keys). */
+/** BUG-0545: parts of a paper that did not load (draft wording, like the rest of this file). */
+export const HI_GAPS: Record<string, string> = {
+  allergies: 'एलर्जी की जानकारी लोड नहीं हुई। किसी भी एलर्जी के बारे में डॉक्टर या फार्मासिस्ट को बताएँ।',
+  allergiesSome: 'और भी एलर्जी हो सकती हैं: सूची पूरी लोड नहीं हुई',
+  diagnoses: 'बीमारी की जानकारी लोड नहीं हुई, इसलिए इस कागज़ पर नहीं है।',
+  nextVisit: 'अगली विज़िट की तारीख लोड नहीं हुई। तारीख हमसे पूछें।',
+  regNo: 'लोड नहीं हुआ',
+  medicines: 'दवाइयाँ लोड नहीं हुईं। इस कागज़ को दवाइयों की सूची न मानें।',
+  medicinesSome: 'कुछ दवाइयाँ छूटी या बदली हो सकती हैं। इस कागज़ को दवाइयों की सूची न मानें।',
+  howToTake: 'दवाइयाँ कैसे लेनी हैं, यह लोड नहीं हुआ। जाने से पहले डॉक्टर या फार्मासिस्ट से पूछें।',
+  course: 'अस्पताल में इलाज का सहेजा हुआ ब्योरा लोड नहीं हुआ।',
+  record: 'इस विज़िट की सबसे नई जानकारी लोड नहीं हुई। इस कागज़ पर कुछ छूटा हो सकता है।',
+};
+
 export const HI_SUMMARY: Record<string, string> = {
   title: 'विज़िट का सारांश',
   dischargeTitle: 'छुट्टी का सारांश (डिस्चार्ज समरी)',

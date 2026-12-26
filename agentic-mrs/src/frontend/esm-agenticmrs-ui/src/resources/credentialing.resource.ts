@@ -632,6 +632,14 @@ export async function getMailto(uuid: string): Promise<MailtoReply & { href: str
   }
   return { ...r, href };
 }
+/**
+ * BUG-0530: the reference as the server has it now. The server marks a reference as received in the same step as its
+ * letter, so after a refused or lost "received" the truth is here.
+ */
+export async function readReference(provider: string, uuid: string): Promise<Reference | undefined> {
+  const r = await openmrsFetch<ProviderDetail>(providerUrl(provider), { cache: 'no-store' });
+  return r.data?.references?.find((x) => x.uuid === uuid);
+}
 /** Only after the user said "Yes, I sent it". */
 export async function markRequested(uuid: string, sentOn: string = todayIso()): Promise<Reference | undefined> {
   let now: Reference | undefined;

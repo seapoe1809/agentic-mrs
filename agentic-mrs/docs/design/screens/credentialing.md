@@ -209,7 +209,7 @@ and the detail carries an `ordering` block. Older server / no block = no card, n
     `notConfigured` "Ordering privileges are not set up on this server yet. Ask your system administrator."; 403 "You
     don't have access to change ordering. Ask your clinic admin."; 404, refused, no answer: plain fallbacks. Something is
     missing on file: "Not saved. The server needs these on file first: {list}." + "Add the licence on this page, then try
-    again." (only licence details missing, role places orders) or "Ask your system administrator." "Reload" is never the advice.
+    again." (only licence details missing, role places orders) or "Ask your clinic admin." "Reload" is never the advice.
 - After any save on the page (BUG-0462): the server's answer shows in its list at once; without a usable answer the page
   loads again. The licence facts say "Loading…" until the server has worked them out. Staff list, alerts and histories are emptied.
   - Done toast: "{name} is marked not credentialed. They can't sign or send orders." / "{name} is deactivated. They

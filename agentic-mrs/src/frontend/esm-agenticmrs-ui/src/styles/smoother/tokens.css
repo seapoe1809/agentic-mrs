@@ -214,6 +214,9 @@
   --surface: #211a15;
   --surface-2: #2c231c;
   --surface-3: #3a2e24;
+  /* BUG-0517: the chosen option of a segmented control is lighter than its track, with an edge (dark theme) */
+  --seg-on: #4a3b2f;
+  --seg-on-edge: inset 0 0 0 1.5px var(--ink-3);
   --field: #1c1612;
 
   --ink: #f2e9dc;
@@ -281,6 +284,9 @@
     --surface: #211a15;
     --surface-2: #2c231c;
     --surface-3: #3a2e24;
+    /* BUG-0517: the chosen option of a segmented control is lighter than its track, with an edge (dark theme) */
+    --seg-on: #4a3b2f;
+    --seg-on-edge: inset 0 0 0 1.5px var(--ink-3);
     --field: #1c1612;
 
     --ink: #f2e9dc;

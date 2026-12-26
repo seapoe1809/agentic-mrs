@@ -11,8 +11,8 @@ import { join } from 'path';
 // TASK-0089 H24: one name for the person to ask. "clinic admin" = people, access, passwords, ordering and the lists a
 // clinic keeps. "system administrator" = only server or installation set-up a clinic admin can't do: the keys below.
 const SERVER_SETUP = [
-  'admitNotSetUp', 'assistOffBody', 'credErrMissing', 'credErrNotConfigured', 'credErrUnknown', 'credOrderingErrNotConfigured', 'credOrderingErrRefused', 'engineForbidden', 'engineReadOnly',
-  'labNotifyNotSetUpNext', 'marNotConfigured', 'marSecondCheckNotOnPhone', 'otErrOtherSetup', 'pwErrLocked', 'staffErrNotConfigured', 'staffErrRefused',
+  'admitNotSetUp', 'assistOffBody', 'credErrNotConfigured', 'credOrderingErrNotConfigured', 'engineForbidden', 'engineReadOnly',
+  'labNotifyNotSetUpNext', 'marNotConfigured', 'marSecondCheckNotOnPhone', 'otErrOtherSetup', 'staffErrNotConfigured', 'staffErrRefused',
   'staffErrRoleNotAvailable', 'staffErrSaveFailedNext', 'staffNoRoles',
 ];
 /** "administrator" as what a page is for, or an unnamed checker: nobody is told to ask them. */

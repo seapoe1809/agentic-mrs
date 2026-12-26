@@ -901,9 +901,9 @@
     inset: -4px 0;
   }
   &[aria-checked='true'] {
-    background: var(--surface);
+    background: var(--seg-on, var(--surface));
     color: var(--ink);
-    box-shadow: var(--sh-sm);
+    box-shadow: var(--seg-on-edge, 0 0 0 0 transparent), var(--sh-sm);
   }
   &:focus-visible {
     outline: none;
@@ -952,6 +952,13 @@
 .sheetDragging {
   transition: none;
 }
+// BUG-0532: a phone on its side with large text: the sheet takes the whole height, so Save is not cut off
+@media (max-height: 480px) {
+  .sheet {
+    max-height: calc(100dvh - 12px);
+    padding-bottom: calc(10px + var(--safe-b));
+  }
+}
 // TASK-0051: a sheet that replaces its loading placeholder in the same place does not slide or fade in again
 .scrim.still,
 .sheet.still {
@@ -989,6 +996,15 @@
     flex: 1;
     min-width: 0;
     margin: 0;
+  }
+}
+@media (max-height: 480px) {
+  .sheetHead {
+    margin-bottom: 6px;
+  }
+  .sheetHandle {
+    height: 3px;
+    margin: 0 auto;
   }
 }
 // Full-height sheet (assistant chat): head, scrolling body, docked input at the bottom.

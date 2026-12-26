@@ -234,7 +234,7 @@ export function issueText(i: CheckIssue, t: T, fallback?: string): string {
   return (
     (Object.prototype.hasOwnProperty.call(m, i.code) ? m[i.code] : undefined) ??
     fallback ??
-    t('credErrUnknown', "The server didn't accept this. Check the details and try again. If it happens again, ask your system administrator.")
+    t('credErrUnknown', "The server didn't accept this. Check the details and try again. If it happens again, ask your clinic admin.")
   );
 }
 

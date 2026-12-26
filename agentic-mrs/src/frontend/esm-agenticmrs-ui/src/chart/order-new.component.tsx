@@ -5,6 +5,10 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import type { TFunction } from 'i18next';
+import { useNone } from '../hooks/useNone';
+import { SECOND_STEP_MS, within } from '../utils/within';
+import { formatClinicalDateTime } from '../utils/format';
 import { NotConfirmed } from '../components/not-confirmed.component';
 import { isNotConfirmed } from '../utils/settle';
 import { type SaveError, SaveErrorAlert, toSaveError } from '../patient-summary/edit-common';
@@ -39,6 +43,7 @@ import { useAssistantDraftEvent } from '../assistant/use-assistant-draft';
 import {
   type BasketDraft,
   type BasketItem,
+  type UnconfirmedTemplate,
   type CodedOption,
   type DrugItem,
   type LabTest,
@@ -104,7 +109,13 @@ import styles from './chart.scss';
 import {
   type ReferralLetter,
   printHtml,
+  PaperGapNote,
+  allergyGap,
+  gapLines,
+  gapOf,
+  gapsOnScreen,
   referralNoteText,
+  usePaperGapWords,
   referralPrintHtml,
   useRxHeader,
 } from './patient-instructions.component';
@@ -164,6 +175,8 @@ import {
   type TemplatePick,
   type TemplatePickKey,
   numberText,
+  readTemplates,
+  sameTemplateName,
   templatePicks,
   useTemplatePicks,
 } from '../resources/order-templates.resource';
@@ -329,6 +342,8 @@ export interface NewOrderViewProps {
   prefill?: { mode: PrefillMode; order: TrackedResult<ExistingOrder> };
   /** TASK-0036 #11: the patient's active orders: picking the same medicine or test shows an "already active" note (never blocks). */
   activeOrders?: Array<OrderItem>;
+  /** BUG-0545: how the read of the active orders stands (the referral letter lists the medicines). */
+  activeOrdersRead?: { error?: unknown; updating?: boolean; retry?: () => void };
   /** Order type of drug orders (config): which active orders are medicines. */
   drugOrderTypeUuid?: string;
   /** "Other" free-text orders' concept (config): Order again of an Other order. */
@@ -361,7 +376,9 @@ export interface NewOrderViewProps {
    */
   /** BUG-0397: strength and form of medicines that came without them (hook; none = no dose notice for those). */
   useDrugFacts?: (uuids: Array<string>) => Record<string, DrugItem>;
-  useOrderTemplatePicks?: (key: TemplatePickKey | null) => Pick<TrackedResult<Array<OrderTemplate>>, 'data' | 'error'>;
+  useOrderTemplatePicks?: (key: TemplatePickKey | null) => TemplateRows;
+  /** BUG-0527: the same list straight from the server, asked for on a tap when the list on screen may be out of date. */
+  readOrderTemplates?: (key: TemplatePickKey) => Promise<Array<OrderTemplate>>;
   /**
    * TASK-0085 (episodes >= 1.9.1): the signed-in user's own ordering status (GET /ordering/status, read on open). When an
    * administrator turned ordering off, a banner says why and Sign / Send for cosign / Cosign are off; licence / DEA
@@ -370,7 +387,10 @@ export interface NewOrderViewProps {
   ordering?: OrderingFeature;
 }
 
-const NO_TEMPLATE_PICKS: Pick<TrackedResult<Array<OrderTemplate>>, 'data' | 'error'> = { data: undefined, error: undefined };
+type TemplateRows = Pick<TrackedResult<Array<OrderTemplate>>, 'data' | 'error'> & Partial<Pick<TrackedResult<unknown>, 'savedAt' | 'updating' | 'retry'>>;
+/** BUG-0541: the dose (medicine), the instructions (lab) or the words (other) of an order, to see that it was edited. */
+const doseOf = (d: BasketDraft) => (d.kind === 'drug' ? `${d.dose}|${d.doseUnits.uuid}` : d.kind === 'lab' ? (d.instructions ?? '').trim() : d.text);
+const NO_TEMPLATE_PICKS: TemplateRows = { data: undefined, error: undefined };
 const noTemplatePicks = () => NO_TEMPLATE_PICKS;
 const NO_DRUG_FACTS: Record<string, DrugItem> = {};
 const noDrugFacts = () => NO_DRUG_FACTS;
@@ -400,6 +420,7 @@ function SetMemberPicks({
   useLastResults?: () => LastResults;
 }) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const results = (useLastResults ?? noResults)();
   const last = latestByConcept(results.data, members.filter((m) => m.kind === 'lab').map((m) => m.conceptUuid));
   const kindWord = (k: string) =>
@@ -418,7 +439,7 @@ function SetMemberPicks({
               ago: ageInWords(r.effective, t),
               interpolation: { escapeValue: false },
             })
-          : m.kind === 'lab' && results.data && !results.hasMore && !results.error
+          : m.kind === 'lab' && results.data && !results.hasMore && !results.error && !none.unsure
             ? t('setNoResult', 'No result on file')
             : undefined;
         return (
@@ -456,6 +477,7 @@ export function NewOrderView({
   onSign,
   prefill,
   activeOrders,
+  activeOrdersRead,
   drugOrderTypeUuid,
   otherConceptUuid,
   onOpenExisting,
@@ -473,6 +495,7 @@ export function NewOrderView({
   seedNote,
   supervisor,
   useOrderTemplatePicks = noTemplatePicks,
+  readOrderTemplates,
   useDrugFacts = noDrugFacts,
   ordering,
 }: NewOrderViewProps) {
@@ -524,13 +547,15 @@ export function NewOrderView({
   const [ref, setRef] = useState<ReferralLetter>({ to: '', reason: '', urgency: 'routine', summary: '' });
   const [refState, setRefState] = useState<'edit' | 'saving' | 'saved' | 'firstSaved' | 'unknown' | 'failed'>('edit');
   const [refError, setRefError] = useState<SaveError | null>(null);
-  const { header: rxHead } = useRxHeader(patientUuid, patient, kind === 'referral');
+  const { header: rxHead, allergyStatus: rxStatus, retryGaps } = useRxHeader(patientUuid, patient, kind === 'referral');
   // the screen's own allergy list (already loaded and shown on this screen) is the one the letter names
   const letterHead: typeof rxHead = {
     ...rxHead,
     allergies: (allergies.data ?? []).map((a) => a.allergen),
     allergyStatus: allergies.data?.length ? 'list' : allergies.data && !allergies.updating && rxHead.allergyStatus === 'none' ? 'none' : 'unknown',
+    gaps: { ...(({ allergies: _a, allergiesSome: _s, ...rest }) => rest)(rxHead.gaps ?? {}), ...allergyGap(allergies, rxStatus) },
   };
+  const gapWords = usePaperGapWords();
   const [basket, setBasket] = useState<Array<BasketItem>>([]);
   /** Basket line being completed (an order-set medicine without its dose yet). */
   const [completing, setCompleting] = useState<string | null>(null);
@@ -913,19 +938,27 @@ export function NewOrderView({
           ? { concept: otherConceptUuid, kind: 'other' }
           : null;
   const tplRows = useOrderTemplatePicks(tplKey);
-  const picks: Array<TemplatePick> = templatePicks(tplRows.data, tplKey, cfg);
-  const [tplApplied, setTplApplied] = useState<{ key: string; label: string; fields: Array<TplField>; snap: string } | null>(null);
+  // BUG-0527, BUG-0541: only the newest version is offered. The list can be from before an edit, however short ago it
+  // loaded: every tap asks the server first, and never fills in from an old version unnoticed.
+  const tplItem = tplKey ? JSON.stringify(tplKey) : '';
+  const [tplRead, setTplRead] = useState<{ item: string; rows: Array<OrderTemplate>; over: number | undefined } | null>(null);
+  const tplMine = tplRead?.item === tplItem && tplRead.over === tplRows.savedAt?.getTime() ? tplRead : null;
+  const picks: Array<TemplatePick> = templatePicks(tplMine?.rows ?? tplRows.data, tplKey, cfg);
+  const [tplCheck, setTplCheck] = useState<{ item: string; key: string; label: string; state: 'asking' | 'replaced' | 'gone' | 'changed' } | null>(null);
+  const [tplApplied, setTplApplied] = useState<{ item: string; key: string; label: string; fields: Array<TplField>; snap: string; unchecked?: string; old: UnconfirmedTemplate } | null>(null);
   const tplSnap = (x: { f: DrugFields; urgency: Urgency; instructions: string; otherText: string }) =>
     kind === 'drug'
       ? JSON.stringify([x.f.dose, x.f.doseUnits, x.f.route, x.f.frequency, x.f.duration, x.f.durationUnits, x.f.asNeeded, x.f.asNeededFor])
       : kind === 'lab'
         ? JSON.stringify([x.urgency, x.instructions])
         : JSON.stringify([x.urgency, x.otherText]);
+  /** BUG-0541: the order on the form came from a version nobody could confirm (kept through Add and Edit). */
+  const [unconfirmed, setUnconfirmed] = useState<UnconfirmedTemplate | null>(null);
   const tplOn =
     tplApplied && picks.some((p) => p.key === tplApplied.key) && tplApplied.snap === tplSnap({ f, urgency, instructions, otherText })
       ? tplApplied.key
       : undefined;
-  const applyTemplate = (p: TemplatePick) => {
+  const applyTemplate = (p: TemplatePick, unchecked?: boolean) => {
     const fields: Array<TplField> = [];
     let nf = f;
     let nu = urgency;
@@ -985,7 +1018,63 @@ export function NewOrderView({
       setInstructions(p.instructions);
       fields.push('instructions');
     }
-    setTplApplied({ key: p.key, label: p.label, fields, snap: tplSnap({ f: nf, urgency: nu, instructions: ni, otherText: no }) });
+    setTplCheck(null);
+    const dose = kind === 'drug' ? (p.dose === undefined || !p.doseUnits ? undefined : `${pos(nf.dose)}|${p.doseUnits.uuid}`) : kind === 'lab' ? ni.trim() : no.trim();
+    const old = { name: p.label, made: tplMade(p), ...(dose === undefined ? {} : { dose }) };
+    setUnconfirmed(unchecked ? old : null);
+    setTplApplied({
+      item: tplItem,
+      key: p.key,
+      label: p.label,
+      fields,
+      snap: tplSnap({ f: nf, urgency: nu, instructions: ni, otherText: no }),
+      old,
+      ...(unchecked ? { unchecked: tplMade(p) } : {}),
+    });
+  };
+  function tplMade(p: TemplatePick) {
+    return formatClinicalDateTime(p.made, t as unknown as TFunction) || t('otDateUnknown', 'on an unknown date');
+  }
+  const tplLabel = (p: TemplatePick) =>
+    p.unsure === 'old'
+      ? t('otPickMaybeOld', '{{name}} (may be an old version, saved {{when}})', { name: p.label, when: tplMade(p), interpolation: { escapeValue: false } })
+      : p.unsure
+        ? t('otPickVersion', '{{name}} (saved {{when}})', { name: p.label, when: tplMade(p), interpolation: { escapeValue: false } })
+        : p.label;
+  const savedNow = useRef<number | undefined>(undefined);
+  savedNow.current = tplRows.savedAt?.getTime();
+  /** What is on the form when the answer to a tap arrives. */
+  const tplNow = useRef({ item: '', snap: '', apply: applyTemplate });
+  tplNow.current = { item: tplItem, snap: tplSnap({ f, urgency, instructions, otherText }), apply: applyTemplate };
+  const tapTemplate = async (p: TemplatePick) => {
+    if (tplCheck?.item === tplItem && tplCheck.state === 'asking') {
+      return;
+    }
+    if (!tplKey || !readOrderTemplates) {
+      applyTemplate(p);
+      return;
+    }
+    const start = tplNow.current;
+    const said = { item: tplItem, key: p.key, label: p.label };
+    setTplCheck({ ...said, state: 'asking' });
+    const rows = await within(readOrderTemplates(tplKey), SECOND_STEP_MS).catch(() => undefined);
+    const now = tplNow.current;
+    if (now.item !== start.item) {
+      setTplCheck((c) => (c?.key === p.key ? null : c));
+      return; // another medicine or test was chosen meanwhile
+    }
+    if (rows) {
+      setTplRead({ item: start.item, rows, over: savedNow.current });
+    }
+    const fresh = rows ? templatePicks(rows, tplKey, cfg) : undefined;
+    const pick = fresh ? fresh.find((x) => x.key === p.key) : p;
+    if (!pick) {
+      setTplCheck({ ...said, state: fresh!.length && rows!.some((x) => x.uuid === p.key || x.replaces === p.key || sameTemplateName(x.name, p.label)) ? 'replaced' : 'gone' });
+    } else if (now.snap !== start.snap) {
+      setTplCheck({ ...said, state: 'changed' }); // what was typed meanwhile stays
+    } else {
+      now.apply(pick, !rows);
+    }
   };
   const tplFieldWord = (k: TplField) =>
     ({
@@ -1000,19 +1089,56 @@ export function NewOrderView({
       urgency: t('urgencyWord', 'urgency'),
       text: t('orderWordsWord', 'order words'),
     })[k];
-  const templateBlock = picks.length ? (
+  const tplSaid = tplCheck?.item === tplItem ? tplCheck : null;
+  const tplFilled = tplApplied?.item === tplItem ? tplApplied : null;
+  /** Filled in from a version that a later list no longer offers. */
+  const tplStale = Boolean(tplFilled && (tplMine?.rows ?? tplRows.data) && !picks.some((p) => p.key === tplFilled.key));
+  const templateBlock = picks.length || tplSaid || tplStale ? (
     <>
-      <ChipChoices<string>
+      {picks.length ? <ChipChoices<string>
         label={t('otPicksLabel', 'Templates (tap to fill in)')}
         value={tplOn}
         onChange={(k) => {
           const p = picks.find((x) => x.key === k);
           if (p) {
-            applyTemplate(p);
+            void tapTemplate(p);
           }
         }}
-        options={picks.map((p) => ({ key: p.key, label: p.label }))}
-      />
+        options={picks.map((p) => ({ key: p.key, label: tplLabel(p) }))}
+      /> : null}
+      {tplSaid ? (
+        tplSaid.state === 'asking' ? (
+          <p className={kitStyles.small} style={{ margin: 0 }} role="status">
+            {t('otChecking', 'Checking for a newer version…')}
+          </p>
+        ) : (
+          <Alert
+            level="warning"
+            role="status"
+            title={
+              tplSaid.state === 'replaced'
+                ? t('otPickReplaced', 'The template "{{name}}" was changed. Nothing was filled in from the old version. Tap the new one to fill in.', { name: tplSaid.label, interpolation: { escapeValue: false } })
+                : tplSaid.state === 'gone'
+                  ? t('otPickGone', 'The template "{{name}}" is no longer in use. Nothing was filled in.', { name: tplSaid.label, interpolation: { escapeValue: false } })
+                  : t('otPickTyped', 'Not filled in: you changed the form in the meantime. Tap the template again to use it.')
+            }
+          />
+        )
+      ) : null}
+      {tplFilled?.unchecked ? (
+        <Alert
+          level="warning"
+          role="status"
+          title={t('otPickUnchecked', 'The server did not answer, so this template may be an old version (saved {{when}}). Check every field.', { when: tplFilled.unchecked, interpolation: { escapeValue: false } })}
+        />
+      ) : null}
+      {tplFilled && tplStale ? (
+        <Alert
+          level="warning"
+          role="status"
+          title={t('otFilledOld', 'Filled in from "{{name}}", which was changed or retired since. Check every field, or tap the new version.', { name: tplFilled.label, interpolation: { escapeValue: false } })}
+        />
+      ) : null}
       {tplApplied && picks.some((p) => p.key === tplApplied.key) && tplApplied.fields.length ? (
         <p className={kitStyles.small} style={{ margin: 0 }} role="status">
           {t('otFilledFrom', 'Filled in from the template "{{name}}": {{list}}. Check them.', {
@@ -1134,11 +1260,14 @@ export function NewOrderView({
     setDurOther(false);
     setFromDrug([]);
     prefillDrug.current = null;
+    setTplApplied(null);
+    setUnconfirmed(null);
   };
   /** BUG-0078: a medicine picked by the clinician: its own values are filled in once the order options are there. */
   const pickDrug = (d: DrugItem | null) => {
     if (d?.uuid !== drug?.uuid) {
       setF((p) => (p.asNeededFor ? { ...p, asNeededFor: '' } : p)); // the reason belongs to the old medicine
+      setUnconfirmed(null);
     }
     setDrug(d);
     prefillDrug.current = d?.uuid ?? null;
@@ -1149,10 +1278,13 @@ export function NewOrderView({
     if (!order) {
       return false;
     }
+    // BUG-0541: also a version that a later list no longer offers
+    const old: UnconfirmedTemplate | null = unconfirmed ?? (tplStale && tplApplied?.old ? tplApplied.old : null);
+    const mark = old && (old.dose === undefined || old.dose === doseOf(order)) ? { unconfirmedTemplate: old } : {};
     setBasket((b) =>
       completing
-        ? b.map((x) => (x.id === completing ? { id: x.id, fromSet: x.fromSet, draft: order } : x))
-        : [...b, { id: newBasketId(), draft: order }],
+        ? b.map((x) => (x.id === completing ? { id: x.id, fromSet: x.fromSet, draft: order, ...mark } : x))
+        : [...b, { id: newBasketId(), draft: order, ...mark }],
     );
     resetForm();
     return true;
@@ -1182,6 +1314,8 @@ export function NewOrderView({
     }
     setBasket((b) => b.filter((x) => x.id !== item.id));
     loadIntoForm(item.draft);
+    setTplApplied(null);
+    setUnconfirmed(item.unconfirmedTemplate ?? null);
     setStep('edit');
   };
 
@@ -1232,11 +1366,11 @@ export function NewOrderView({
     );
     const next = { ...d, dose: fix.dose, doseUnits: fix.unit };
     if (quantity !== undefined) {
-      setBasket((b) => b.map((x) => (x.id === item.id ? { ...x, draft: { ...next, quantity } } : x)));
+      setBasket((b) => b.map((x) => (x.id === item.id ? { ...x, draft: { ...next, quantity }, unconfirmedTemplate: undefined } : x)));
       return;
     }
     // the old quantity was for the old dose and cannot be worked out for this one: never kept, the clinician types it
-    edit({ ...item, draft: next });
+    edit({ ...item, draft: next, unconfirmedTemplate: undefined });
     setF((p) => ({ ...p, quantity: '' }));
     setQtyTouched(false);
     setShowErrors(true);
@@ -1445,6 +1579,7 @@ export function NewOrderView({
   })();
 
   const count = n + (started && !completing ? 1 : 0);
+  const nothingYet = !n && !started; // Review looks and is off until there is something to review
   // TASK-0044 #2: an order basket, a started form or a typed referral is work; leaving (Cancel, back chevron, reload)
   // asks first. Nothing typed -> leave at once (0 extra taps).
   const refTyped = kind === 'referral' && refState !== 'saved' && refState !== 'saving' && Boolean(ref.to.trim() || ref.reason.trim() || ref.summary?.trim());
@@ -1458,7 +1593,8 @@ export function NewOrderView({
   const refMeds = (activeOrders ?? [])
     .filter((o) => drugOrderTypeUuid && o.orderTypeUuid === drugOrderTypeUuid)
     .map((o) => [o.name, o.detail ? tidyLine(o.detail, o.name) : ''].filter(Boolean).join(' '));
-  const letter: ReferralLetter = { ...ref, medicines: refMeds };
+  const letter: ReferralLetter = { ...ref, medicines: refMeds, gaps: gapOf({ ...activeOrdersRead, data: activeOrders }, 'medicines', 'medicinesSome') };
+  const letterSaid = gapLines(gapsOnScreen({ ...letterHead.gaps, ...letter.gaps }), { gaps: gapWords }, ['allergies', 'allergiesSome', 'diagnoses', 'medicines', 'medicinesSome']);
   const printLetter = () =>
     printHtml(
       referralPrintHtml(letterHead, letter, {
@@ -1475,6 +1611,7 @@ export function NewOrderView({
         signature: t('rxSignature', 'Doctor’s signature and stamp'),
         regNo: t('rxRegNo', 'Reg. No.'),
         date: t('rxDate', 'Date'),
+        gaps: gapWords,
       }),
     );
   const saveReferral = async () => {
@@ -1567,6 +1704,11 @@ export function NewOrderView({
       <BottomActionBar note={reason} noteLevel={orderingBlock || visit.data === null ? 'warning' : 'info'}>
         {/* BUG-0078: with an order on the form, the docked secondary action puts it in the basket ("Add another");
             leaving stays on the back chevron (asks first). Review adds the form's order too, then shows them all. */}
+        {nothingYet ? (
+          <span id="review-why-off" className={kitStyles.srOnly}>
+            {t('orderNothingChosen', 'Choose what to order first.')}
+          </span>
+        ) : null}
         {/* H8: ordering off = nothing to build: Cancel instead (it asks before anything typed is dropped) */}
         {started && !orderingBlock ? (
           <Button variant="secondary" onClick={addAnother}>
@@ -1577,7 +1719,7 @@ export function NewOrderView({
             {t('cancel', 'Cancel')}
           </Button>
         )}
-        <Button variant="primary" onClick={review} disabled={Boolean(orderingBlock)}>
+        <Button variant="primary" onClick={review} disabled={Boolean(orderingBlock) || nothingYet} aria-describedby={nothingYet ? 'review-why-off' : undefined}>
           {count > 1 ? t('reviewNOrders', 'Review {{count}} orders', { defaultValue_one: 'Review {{count}} order', count }) : t('reviewOrder', 'Review order')}
         </Button>
       </BottomActionBar>
@@ -1758,7 +1900,17 @@ export function NewOrderView({
       </>
     );
   } else if (kind === 'referral') {
-    picker =
+    // BUG-0545: said before saving and before printing: the letter names what did not load
+    const gapNote = letterSaid.length ? (
+      <PaperGapNote
+        lines={letterSaid}
+        onRetry={() => {
+          retryGaps();
+          [allergies, activeOrdersRead].forEach((r) => (r?.error ? r.retry?.() : undefined));
+        }}
+      />
+    ) : null;
+    const form =
       refState === 'firstSaved' ? (
         <Alert level="warning" role="alert" title={t('firstVersionSaved', 'The first version was saved. Your later changes were not saved. Check it and add the changes if needed.')} />
       ) : refState === 'saved' ? (
@@ -1834,6 +1986,12 @@ export function NewOrderView({
           ) : null}
         </>
       );
+    picker = (
+      <>
+        {gapNote}
+        {form}
+      </>
+    );
   } else if (kind === 'other') {
     picker = (
       <>
@@ -2634,6 +2792,32 @@ export function NewOrderView({
                       : t('replacesHint', 'The current order stops when you sign. This one starts now.')}
                 </Alert>
               ) : null}
+              {b.draft && b.unconfirmedTemplate ? (
+                <Alert
+                  level="warning"
+                  role="status"
+                  data-testid="review-template"
+                  title={t('otReviewUnconfirmed', 'Filled in from the template "{{name}}" (saved {{when}}). It may be an old version.', {
+                    name: b.unconfirmedTemplate.name,
+                    when: b.unconfirmedTemplate.made,
+                    interpolation: { escapeValue: false },
+                  })}
+                  actions={
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={signing}
+                      onClick={() => setBasket((list) => list.map((x) => (x.id === b.id ? { ...x, unconfirmedTemplate: undefined } : x)))}
+                    >
+                      {b.draft.kind === 'drug' ? t('otReviewDoseOk', 'The dose is right') : t('otReviewWordsOk', 'The text is right')}
+                    </Button>
+                  }
+                >
+                  {b.draft.kind === 'drug'
+                    ? t('otReviewCheckDose', 'Check the dose. Tap Edit to change it.')
+                    : t('otReviewCheckWords', 'Check the text. Tap Edit to change it.')}
+                </Alert>
+              ) : null}
               {b.draft?.kind === 'drug' && needsReason(b)
                 ? hitAlert(
                     b.draft.drug,
@@ -2971,6 +3155,7 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
       medChange={medChange && typeof medChange === 'object' && mode !== 'again' ? medChange : undefined}
       prefill={mode && fromUuid ? { mode, order: existing } : undefined}
       activeOrders={active.data}
+      activeOrdersRead={active}
       drugOrderTypeUuid={config.orders?.drugOrderTypeUuid}
       otherConceptUuid={config.orders?.otherConceptUuid}
       onOpenExisting={(m, uuid) => navigate(prefillPath(patientUuid, m, uuid))}
@@ -2993,6 +3178,7 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
       frequencyPerDay={frequencyPerDay.data}
       // TASK-0084: admin-built order templates of the picked orderable (fetched per orderable, never pre-selected)
       useOrderTemplatePicks={(k) => useTemplatePicks(k, config.orders?.otherConceptUuid)}
+      readOrderTemplates={(k) => readTemplates(k, config.orders?.otherConceptUuid)}
       useDrugs={useDrugSearch}
       useDrugFacts={useDrugFacts}
       orderSets={orderSets}

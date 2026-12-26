@@ -324,10 +324,13 @@ describe('identity + directory', () => {
     (setUserProperties as jest.Mock).mockReset();
     (refetchCurrentUser as jest.Mock).mockReset().mockResolvedValue({});
     fetchMock.mockResolvedValueOnce({ data: { key: 'agenticmrs.nostr.nsec', set: true } }).mockResolvedValueOnce({ data: { npub: 'x', providers: ['prov1'], updated: 1 } });
+    // BUG-0525: an older module does not say which key it kept, so the stored one is read once more
+    fetchMock.mockImplementationOnce(async () => ({ data: { nsec: (fetchMock.mock.calls[0][1] as { body: { value: string } }).body.value, set: true } }));
     const r = await createMyIdentity('prov1', 'attr1');
     expect(fetchMock).toHaveBeenNthCalledWith(1, '/ws/rest/v1/agenticmrs/me/userproperty', expect.objectContaining({ method: 'POST', body: { key: 'agenticmrs.nostr.nsec', value: encodeNsec(r.identity) } }));
     expect(fetchMock).toHaveBeenNthCalledWith(2, '/ws/rest/v1/agenticmrs/me/npub', expect.objectContaining({ method: 'POST', body: { npub: r.identity.npub, attributeType: 'attr1' } }));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(3, '/ws/rest/v1/agenticmrs/me/messaging-key', expect.anything());
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(setUserProperties).not.toHaveBeenCalled();
     expect(refetchCurrentUser).not.toHaveBeenCalled(); // episodes 1.8.2: the session never carries the key; the next open reads /me/messaging-key
     expect(r.listed).toBe(true);

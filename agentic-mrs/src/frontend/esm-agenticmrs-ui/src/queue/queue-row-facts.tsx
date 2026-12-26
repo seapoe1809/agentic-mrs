@@ -8,6 +8,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import type { TFunction } from 'i18next';
+import { useNone } from '../hooks/useNone';
 import { AlertBadge } from '../components/alert.component';
 import { kitStyles } from '../kit/primitives.component';
 import type { QueueVitalKey, QueueVitalsFact } from '../resources/queue.resource';
@@ -32,10 +33,10 @@ export function vitalShort(key: QueueVitalKey, t: TFunction): string {
   }
 }
 
-/** Plain words for the row and its spoken label: "Vitals 05:24 · Critical: HR 118, Temp 38.7" / "No vitals yet today". */
-export function queueVitalsWords(fact: QueueVitalsFact | undefined, t: TFunction): { done?: string; critical?: string; spoken: string } {
+/** `say` = `useNone().say` of the screen: "no vitals" only while its lists are current. Plain words for the row and its spoken label: "Vitals 05:24 · Critical: HR 118, Temp 38.7" / "No vitals yet today". */
+export function queueVitalsWords(fact: QueueVitalsFact | undefined, t: TFunction, say: (words: string) => string = (x) => x): { done?: string; critical?: string; spoken: string } {
   if (!fact) {
-    const none = t('qvNone', 'No vitals yet today');
+    const none = say(t('qvNone', 'No vitals yet today'));
     return { done: none, spoken: none };
   }
   const done = t('qvAt', 'Vitals {{time}}', { time: dayjs(fact.at).format('HH:mm') });
@@ -49,8 +50,19 @@ export function queueVitalsWords(fact: QueueVitalsFact | undefined, t: TFunction
 }
 
 /** The second line of a queue row: vitals state, critical values as a badge (icon + word, never colour alone). */
+export const queueVitalsFailedWords = (t: TFunction) => t('wardRowVitalsFailed', "Vitals didn't load");
+
+/** BUG-0556: the read failed: said on the row, never left out in silence. */
+export function QueueVitalsFailed({ t }: { t: TFunction }) {
+  return (
+    <span className={kitStyles.small} data-testid="queue-vitals">
+      {queueVitalsFailedWords(t)}
+    </span>
+  );
+}
+
 export function QueueVitalsLine({ fact, t }: { fact: QueueVitalsFact | undefined; t: TFunction }) {
-  const w = queueVitalsWords(fact, t);
+  const w = queueVitalsWords(fact, t, useNone().say);
   return (
     <>
       <span className={kitStyles.small} data-testid="queue-vitals">

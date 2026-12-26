@@ -284,3 +284,10 @@ The Smoother `.card-glow` hero is dark ember in **both** themes. Its fixed colou
 gradient, `--glow-ember`, `--glow-ink`, `--glow-ink-2`, `--glow-bar`, `--glow-bar-now`), values from the Smoother source, and
 are contrast-checked by `npm run contrast`: `--glow-ink` on `--glow-2` 14.74:1, `--glow-ink-2` 9.27:1 (labels, meta),
 `--glow-bar-now` 8.22:1 (3:1 UI). The badge on the hero is neutral (no good/bad colour: more patients is not "good").
+
+## Phone on its side, sheets and messages (BUG-0514 to 0517, 0532, 0533)
+- Height up to 480 px: the tab bar and the action dock share one row (from 700 px wide); a note stands beside the buttons
+  (from 640 px wide); a sheet uses the whole height.
+- A message never covers a text field of the open sheet.
+- Only a round button with an icon shrinks on scrolling.
+- Dark theme: the chosen part of a segmented control is `--seg-on` with the edge `--seg-on-edge` (3:1 or more against the track).

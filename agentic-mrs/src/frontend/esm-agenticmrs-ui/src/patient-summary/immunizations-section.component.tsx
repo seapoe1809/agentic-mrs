@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useNone } from '../hooks/useNone';
 import { perOpening } from '../hooks/per-opening';
 import { LeaveButton } from '../components/leave-button.component';
 import { useDiscardGuard } from '../components/discard-guard.component';
@@ -59,6 +60,7 @@ export interface ImmunizationSheetProps {
 
 function ImmunizationSheetBody({ open, onClose, online, hasVisit, hasProvider, vaccines, history, onSave }: ImmunizationSheetProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const today = todayIso();
   const [d, setD] = useState<ImmunizationDraft>({ date: today });
   const [dose, setDose] = useState('');
@@ -192,7 +194,7 @@ function ImmunizationSheetBody({ open, onClose, online, hasVisit, hasProvider, v
             value={dose}
             onChange={(e) => setDose(e.target.value.replace(/[^\d]/g, ''))}
             error={showErrors && errors.dose ? t('doseNumberInvalid', 'Use a whole number from 1 to 20.') : undefined}
-            hint={d.vaccine ? (earlier.length ? t('earlierDoses', '{{count}} recorded before', { count: earlier.length }) : t('noEarlierDoses', 'None recorded before')) : undefined}
+            hint={d.vaccine ? (earlier.length ? t('earlierDoses', '{{count}} recorded before', { count: earlier.length }) : none.say(t('noEarlierDoses', 'None recorded before'))) : undefined}
             disabled={saving}
           />
         </div>

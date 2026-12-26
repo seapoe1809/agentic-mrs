@@ -84,6 +84,8 @@ export interface OrderTemplate {
   test?: TestTemplateContent;
   /** The version this one replaced (edit chain). */
   replaces?: string;
+  /** Its stored name says "(old version …)": an Edit took the name away from it (BUG-0527). */
+  namedOld?: boolean;
   created: Stamp;
   retiredInfo?: Stamp & { reason?: string };
 }
@@ -173,6 +175,7 @@ export function parseOrderTemplate(raw: unknown, otherConceptUuid?: string): Ord
         }
       : {}),
     ...(str(ext.replaces) ? { replaces: str(ext.replaces) } : {}),
+    ...(OLD_VERSION_SUFFIX.test(str(r.name) ?? str(r.display) ?? '') ? { namedOld: true } : {}),
     created: { by: str(r.auditInfo?.creator?.display), at: str(r.auditInfo?.dateCreated) },
   };
   if (!base.name) {
@@ -561,11 +564,49 @@ export interface TemplatePick {
   instructions?: string;
   urgency?: Urgency;
   text?: string;
+  /** When this version was saved. */
+  made?: string;
+  /**
+   * BUG-0527: which version is the newest cannot be told: 'versions' = one of several, 'old' = its own name says that it
+   * was replaced. The label must then carry the date.
+   */
+  unsure?: 'versions' | 'old';
 }
 
 export type TemplatePickKey = { drug: string } | { concept: string; kind: 'lab' | 'other' };
 
-/** Active templates for the picked orderable, as picks. Name order (A-Z); none is ever pre-selected. */
+/** Every version `t` replaced, nearest first, as far as `rows` knows them. */
+function olderVersions<T extends { uuid: string }>(rows: Array<T>, replaces: (t: T) => string | undefined, t: T): Array<T> {
+  const out: Array<T> = [];
+  let cur: T | undefined = t;
+  while (cur) {
+    const prev: string | undefined = replaces(cur);
+    cur = prev && prev !== t.uuid && !out.some((x) => x.uuid === prev) ? rows.find((x) => x.uuid === prev) : undefined;
+    if (cur) {
+      out.push(cur);
+    }
+  }
+  return out;
+}
+
+/**
+ * BUG-0527: the versions an order form may offer. A version that an active one replaced is left out, also when the link
+ * between them is missing but the newer one took over its name. What is left and still cannot be told apart (two
+ * versions of the same one, or an old one whose new version is not here) is marked, all of them, for the label.
+ */
+export function newestVersions(active: Array<OrderTemplate>): Array<OrderTemplate & Pick<TemplatePick, 'unsure'>> {
+  const replaced = new Set(active.flatMap((t) => olderVersions(active, (x) => x.replaces, t).map((x) => x.uuid)));
+  const later = (a: OrderTemplate, b: OrderTemplate) => Date.parse(a.created.at ?? '') > Date.parse(b.created.at ?? '');
+  const left = active.filter(
+    (t) => !replaced.has(t.uuid) && !(t.namedOld && active.some((x) => !x.namedOld && sameTemplateName(x.name, t.name) && later(x, t))),
+  );
+  const twin = (t: OrderTemplate) =>
+    left.some((x) => x.uuid !== t.uuid && (sameTemplateName(x.name, t.name) || (Boolean(t.replaces) && x.replaces === t.replaces)));
+  const doubt = left.some((t) => t.namedOld || twin(t));
+  return left.map((t) => (t.namedOld ? { ...t, unsure: 'old' } : doubt ? { ...t, unsure: 'versions' } : t));
+}
+
+/** Active templates for the picked orderable, newest versions only, as picks. Name order (A-Z); none is ever pre-selected. */
 export function templatePicks(
   rows: Array<OrderTemplate> | undefined,
   key: TemplatePickKey | null,
@@ -575,16 +616,13 @@ export function templatePicks(
     return [];
   }
   const find = (list: Array<CodedOption> | undefined, v: string | undefined) => (v ? list?.find((o) => o.uuid === v) : undefined);
-  return rows
-    .filter(
-      (t) =>
-        !t.retired &&
-        ('drug' in key ? t.kind === 'drug' && t.drug?.uuid === key.drug : t.kind === key.kind && t.concept.uuid === key.concept),
-    )
+  return newestVersions(rows.filter((t) => !t.retired))
+    .filter((t) => ('drug' in key ? t.kind === 'drug' && t.drug?.uuid === key.drug : t.kind === key.kind && t.concept.uuid === key.concept))
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((t) => {
+      const version = { ...(t.created.at ? { made: t.created.at } : {}), ...(t.unsure ? { unsure: t.unsure } : {}) };
       if (t.kind !== 'drug' || !t.dosing) {
-        return { key: t.uuid, label: t.name, urgency: t.test?.urgency, instructions: t.test?.instructions, text: t.test?.text };
+        return { key: t.uuid, label: t.name, ...version, urgency: t.test?.urgency, instructions: t.test?.instructions, text: t.test?.text };
       }
       const d = t.dosing;
       const durationUnits = find(cfg?.durationUnits, d.durationUnits);
@@ -592,6 +630,7 @@ export function templatePicks(
       const p: TemplatePick = {
         key: t.uuid,
         label: t.name,
+        ...version,
         ...(d.dose !== undefined ? { dose: d.dose } : {}),
         ...(find(cfg?.doseUnits, d.doseUnits) ? { doseUnits: find(cfg?.doseUnits, d.doseUnits) } : {}),
         ...(find(cfg?.routes, d.route) ? { route: find(cfg?.routes, d.route) } : {}),
@@ -631,6 +670,17 @@ export function useOrderTemplates(opts: { includeAll?: boolean; enabled: boolean
 export function useTemplatePicks(key: TemplatePickKey | null, otherConceptUuid?: string) {
   const url = key ? templatesUrl('drug' in key ? { drug: key.drug } : { concept: key.concept }) : null;
   return useTrackedSWR<{ results?: Array<unknown> }, Array<OrderTemplate>>(url, (raw) => parseOrderTemplates(raw, otherConceptUuid));
+}
+
+/** BUG-0527: the same list straight from the server, for a tap on a template whose list may be from before an edit. */
+export async function readTemplates(key: TemplatePickKey, otherConceptUuid?: string): Promise<Array<OrderTemplate>> {
+  const res = await openmrsFetch<{ results?: Array<unknown> }>(templatesUrl('drug' in key ? { drug: key.drug } : { concept: key.concept }), {
+    cache: 'no-store',
+  });
+  if (!Array.isArray(res?.data?.results)) {
+    throw new Error('order templates: not a list');
+  }
+  return parseOrderTemplates(res.data, otherConceptUuid);
 }
 
 /** Is this SWR key one of the template reads (Settings list, History, order-form picks)? */
@@ -773,6 +823,25 @@ export function retireTemplate(api: TemplateApi, uuid: string, reason: string, l
   }));
 }
 
+/** Versions of `t` that are still active although it replaced them (an Edit whose retire did not finish), oldest first. */
+export const olderActive = (active: Array<OrderTemplate>, t: OrderTemplate): Array<string> =>
+  olderVersions(active, (x) => x.replaces, t)
+    .filter((x) => !x.retired)
+    .map((x) => x.uuid)
+    .reverse();
+
+/**
+ * BUG-0527: retires a template and, before it, every older version of it that is still active. The oldest goes first: if one
+ * fails, the link from the newer to the older one is still among the active ones, so an old version is never left behind
+ * looking like the only one.
+ */
+export async function retireWithOlder(api: TemplateApi, uuid: string, older: Array<string>, reason: string, limitMs?: number) {
+  for (const o of older) {
+    await retireTemplate(api, o, reason, limitMs);
+  }
+  return retireTemplate(api, uuid, reason, limitMs);
+}
+
 /**
  * New template, or Edit = create the new version (replaces = old) then retire the old one. If the retire fails the new
  * version is kept and `oldRetired` is false: the phone shows both and offers Retry (which looks first).
@@ -822,7 +891,9 @@ export async function saveTemplate(
     if (holders.some((r) => !r.retired && r.uuid !== old?.uuid)) {
       throw new TemplateNameInUseError();
     }
-    const oldHeldName = old && (sameTemplateName(old.name, body.name) || holders.some((r) => r.uuid === old.uuid));
+    // for another medicine or test the old one stands in another list, without its new version: its name must say it is old
+    const moved = old && orderableKey(old) !== orderableKey({ kind: f.kind, concept: { uuid: concept }, ...(f.drug ? { drug: f.drug } : {}) });
+    const oldHeldName = old && (moved || sameTemplateName(old.name, body.name) || holders.some((r) => r.uuid === old.uuid));
     const giveNameBack = async () => {
       if (old && oldHeldName) {
         await within(api.rename(old.uuid, old.name), SECOND_STEP_MS).catch(() => undefined);
@@ -847,6 +918,13 @@ export async function saveTemplate(
     } catch (e) {
       if (isDuplicateNameError(e) || unknownOutcome(e) !== 'transport') {
         await giveNameBack();
+        if (old && isDuplicateNameError(e)) {
+          // BUG-0559: the name can be taken by another phone's new version of this same template
+          const now2 = await within(api.names(), SETTLE_MS).catch(() => [] as Array<TemplateName>);
+          if (mine(now2, undefined)) {
+            throw new NewerVersionError();
+          }
+        }
         throw isDuplicateNameError(e) ? new TemplateNameInUseError() : e;
       }
       if (input.tryId) {
@@ -874,11 +952,36 @@ export async function saveTemplate(
     return { ...res, oldRetired: true };
   }
   try {
-    await retireTemplate(api, old.uuid, replacedReason(uuid), SECOND_STEP_MS);
+    const older = olderVersions(all, (r) => replacesOf(r.template) ?? (r.uuid === old.uuid ? old.replaces : undefined), { uuid: old.uuid, name: old.name, retired: false, template: all.find((r) => r.uuid === old.uuid)?.template });
+    await retireWithOlder(api, old.uuid, older.filter((r) => !r.retired).map((r) => r.uuid).reverse(), replacedReason(uuid), SECOND_STEP_MS);
     return { ...res, oldRetired: true };
   } catch (e) {
     return { ...res, oldRetired: false, ...(isNotConfirmed(e) ? { unsure: true } : {}) };
   }
+}
+
+/**
+ * BUG-0560: an Edit first gives the old version an "(old version …)" name (names are unique on the server, so the new one
+ * cannot be made before); when the line breaks right after, the current template keeps that name. These are the ones: they
+ * say that they are old, and no version replaced them.
+ */
+export const nameLeftOver = (active: Array<OrderTemplate>): Array<OrderTemplate> =>
+  active.filter((t) => t.namedOld && !t.retired && !active.some((x) => x.replaces === t.uuid || (x.uuid !== t.uuid && sameTemplateName(x.name, t.name))));
+
+/** Puts the true name back, after looking at every version there is (retired ones too). False = it is not such a case (any more). */
+export async function putNameBack(api: TemplateApi, uuid: string): Promise<boolean> {
+  const rows = await api.names();
+  const row = rows.find((r) => r.uuid === uuid);
+  // a very long name was cut to make room for the addition: the true name is not known any more
+  if (!row || row.retired || !OLD_VERSION_SUFFIX.test(row.name) || row.name.length >= NAME_MAX - 1) {
+    return false;
+  }
+  const name = displayName(row.name);
+  if (rows.some((r) => r.uuid !== uuid && (replacesOf(r.template) === uuid || sameTemplateName(r.name, name)))) {
+    return false;
+  }
+  await api.rename(uuid, name);
+  return true;
 }
 
 /** Active templates that an active newer version says it replaced: the retire of an Edit did not finish. */

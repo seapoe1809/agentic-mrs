@@ -5,7 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-package org.openmrs.module.agenticmrsepisodes.web.controller;
+package org.openmrs.module.agenticmrsepisodes.api.secret;
 
 import java.io.ByteArrayOutputStream;
 
@@ -13,7 +13,7 @@ import java.io.ByteArrayOutputStream;
  * NIP-19 bech32 keys (npub / nsec): format check only (BIP-173 checksum, 32-byte payload). Same algorithm as
  * docker/seed/seed_nostr.py. TASK-0058.
  */
-final class Bech32 {
+public final class Bech32 {
 
 	private static final String CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 
@@ -23,12 +23,12 @@ final class Bech32 {
 	}
 
 	/** True if {@code s} is a bech32 string with prefix {@code hrp} that decodes to exactly 32 bytes. */
-	static boolean isKey(String hrp, String s) {
+	public static boolean isKey(String hrp, String s) {
 		return decode(hrp, s) != null;
 	}
 
 	/** The 32-byte payload, or null if {@code s} is not a valid bech32 key with prefix {@code hrp}. */
-	static byte[] decode(String hrp, String s) {
+	public static byte[] decode(String hrp, String s) {
 		if (s == null || s.length() > 120 || !(s.equals(s.toLowerCase()) || s.equals(s.toUpperCase()))) {
 			return null; // BIP-173: mixed case is invalid
 		}
@@ -61,8 +61,8 @@ final class Bech32 {
 		return out;
 	}
 
-	/** Encodes 32 bytes (used by the tests to build valid keys). */
-	static String encode(String hrp, byte[] key) {
+	/** Encodes 32 bytes. */
+	public static String encode(String hrp, byte[] key) {
 		int[] in = new int[key.length];
 		for (int i = 0; i < key.length; i++) {
 			in[i] = key[i] & 0xff;

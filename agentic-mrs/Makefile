@@ -43,7 +43,9 @@ PORT ?= 80
 # 1.9.6 (cycle 12) = 1.9.5 + TASK-0089 H7: the order-acknowledge list carries the dosing fields of drug orders and the orderer's name (additive read fields only; no schema or privilege change)
 # 1.9.7 (cycle 13) = 1.9.6 + BUG-0438 (add staff: one at a time under a DB row lock, own system id "S<number>-<check digit>") + BUG-0419 server half (the sender can withdraw a RETURNED request) + refusal wording + engine / model on new extraction history rows; no schema or privilege change
 # 1.9.8 (cycle 14) = 1.9.7 + BUG-0460 (reactivate, message key and licence / NPI save work for staff without the three old licence attributes) + BUG-0435 server half (persona on the provider detail) + BUG-0419 (replaced returned requests are off the sender's list and total); no schema or privilege change
-EPISODES_OMOD = docker/modules/agenticmrsepisodes-1.9.8.omod
+# 1.9.9 (cycle 16) = 1.9.8 + BUG-0525 / BUG-0526 (message key: storing and listing the address are one step, a stored key is never replaced unless asked, a wrong key is refused) + staff by address (GET messagingstaff); no schema, privilege or role change
+# 1.9.10 (cycle 17) = 1.9.9 + BUG-0535 (GET messagingstaff accepts a comma list); no schema, privilege or role change
+EPISODES_OMOD = docker/modules/agenticmrsepisodes-1.9.10.omod
 
 # make secrets (docker/secrets.sh): local dev secrets in docker/data/secrets/ (gitignored). The backend and the
 # ai-gateway container get the owner's group to read them (compose group_add); see docker/secrets.sh for why not 600.
@@ -105,7 +107,7 @@ seed-refresh:   ## TASK-0048: scenario run + add-only top-up (new unacknowledged
 	@python3 -I docker/seed/seed_scenarios.py --refresh
 seed-personas:  ## dev-only synthetic persona test users on EXISTING O3 roles (TASK-0017; PERSONAS=clinicianA,clinicianB for a subset); idempotent; password in untracked tests/e2e/.personas.local
 	@python3 -I tests/e2e/personas/seed_personas.py $(if $(PERSONAS),--only $(PERSONAS),)
-seed-nostr:     ## Nostr identity (npub provider attribute, dev-custody secret key) + synthetic email for every provider (TASK-0021); idempotent
+seed-nostr:     ## Nostr identity (npub provider attribute, dev-custody secret key) + synthetic email for every provider (TASK-0021); idempotent; leaves people with a login alone
 	@python3 -I docker/seed/seed_nostr.py
 
 # ── Accounts (production account tool, TASK-0076; runbook docs/ops/personas-and-accounts.md) ──

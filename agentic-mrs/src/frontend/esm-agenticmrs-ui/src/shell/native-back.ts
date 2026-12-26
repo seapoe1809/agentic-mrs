@@ -5,7 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { chartParents, closeTopOverlay, seedColdStartBackStack } from '../hooks/useLeaveGuard';
+import { chartParents, closeTopOverlay, pagesBehind, seedColdStartBackStack } from '../hooks/useLeaveGuard';
 
 // TASK-0051: the Android hardware back button in the native wrapper. There is no Capacitor wrapper in the repo yet
 // (handoff to setup, TASK-0051): when it lands, call `registerNativeBack(App)` once with `App` from `@capacitor/app`.
@@ -28,11 +28,6 @@ export interface NativeAppLike {
 }
 
 export type NativeBackResult = 'closed-overlay' | 'back' | 'exit';
-
-function historyIdx(): number | undefined {
-  const idx = (window.history.state as { idx?: unknown } | null)?.idx;
-  return typeof idx === 'number' ? idx : undefined;
-}
 
 /** The router basename and the in-app path of the current URL. */
 function splitBase(basename: string): { base: string; path: string } {
@@ -58,15 +53,14 @@ export function handleNativeBack(app: Pick<NativeAppLike, 'minimizeApp' | 'exitA
     overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     return 'closed-overlay';
   }
-  const idx = historyIdx();
-  if (idx === undefined || idx <= 0) {
+  if (!pagesBehind()) {
     const { base, path } = splitBase(basename);
     if (chartParents(path.split('#')[0]).length) {
       seedColdStartBackStack(path, base);
     }
   }
-  const now = historyIdx();
-  if (now !== undefined && now > 0) {
+  // BUG-0510: the entry a sheet put under a first page is not a page to go back to
+  if (pagesBehind() > 0) {
     window.history.back();
     return 'back';
   }

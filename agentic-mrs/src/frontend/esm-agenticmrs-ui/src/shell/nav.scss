@@ -34,6 +34,7 @@
   b {
     font: 600 var(--fs-md) / 1.25 var(--font-sans);
     color: var(--ink);
+    overflow-wrap: anywhere; // BUG-0515: a long name wraps, never over Sign out
   }
   small {
     @include t.amrs-label;

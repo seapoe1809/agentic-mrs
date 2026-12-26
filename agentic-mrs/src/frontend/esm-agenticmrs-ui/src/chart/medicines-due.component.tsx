@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useNone } from '../hooks/useNone';
 import { LeaveButton } from '../components/leave-button.component';
 import { type SaveSpot, useSaveSpot } from '../hooks/useSaveSpot';
 import { keyMentions } from '../resources/revalidate';
@@ -520,6 +521,7 @@ export interface MedicinesDueProps {
 
 export function MedicinesDue({ patientUuid, patient: chartPatient, visit, feature, online, now: fixedNow }: MedicinesDueProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const groupTitle = useGroupTitle();
   const recordLine = useRecordLine();
   const outcomeWord = useOutcomeWord();
@@ -707,7 +709,7 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
             ]
               .filter(Boolean)
               .join(' · ')
-          : t('marNotGivenYet', 'Not given yet')
+          : none.say(t('marNotGivenYet', 'Not given yet'))
         : undefined;
     const prnBlocked = item.kind === 'PRN' && (Boolean(prn?.limitReached) || Boolean(nextAllowed));
     const wait = waitOf(e);
@@ -797,9 +799,11 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
       <>
         {nothingNow ? (
           <p className={kitStyles.small} role="status">
-            {next
-              ? t('marNothingDueNext', 'Nothing due in the next hour. Next: {{drug}} at {{time}}.', { drug: drugName(next.item), time: hhmm(next.slot?.scheduled), ...noEsc })
-              : t('marNothingDue', 'No more doses due today.')}
+            {none.say(
+              next
+                ? t('marNothingDueNext', 'Nothing due in the next hour. Next: {{drug}} at {{time}}.', { drug: drugName(next.item), time: hhmm(next.slot?.scheduled), ...noEsc })
+                : t('marNothingDue', 'No more doses due today.'),
+            )}
           </p>
         ) : null}
         {DUE_GROUP_ORDER.map((g) => {

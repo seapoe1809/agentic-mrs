@@ -23,7 +23,7 @@ import { Button, kitStyles } from '../kit/primitives.component';
 import { Field, SkeletonList } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { type OrderTemplate, type TemplateApi, retireTemplate, versionChain } from '../resources/order-templates.resource';
+import { type OrderTemplate, type TemplateApi, retireWithOlder, versionChain } from '../resources/order-templates.resource';
 import { useKindWord } from './template-form-sheet.component';
 import styles from './order-templates.scss';
 
@@ -113,12 +113,15 @@ const REASONS = ['noLonger', 'wrong', 'duplicate'] as const;
 /** Retire with a reason (stock retire, DELETE without purge): row (1) -> Retire (1) -> reason chip (1) -> Confirm (1). */
 export function RetireTemplateSheet({
   template,
+  older = [],
   api,
   online,
   onClose,
   onSaved,
 }: {
   template: OrderTemplate;
+  /** Older versions of it that are still active: retired with it (BUG-0527). */
+  older?: Array<string>;
   api: TemplateApi;
   online: boolean;
   onClose: () => void;
@@ -154,7 +157,7 @@ export function RetireTemplateSheet({
           typed: text,
         },
         async (spot) => {
-          await retireTemplate(api, template.uuid, text);
+          await retireWithOlder(api, template.uuid, older, text);
           onSaved();
           spot.toast(t('otRetiredToast', '{{name}} retired. Clinicians no longer see it.', { name: template.name, interpolation: { escapeValue: false } }));
           spot.leave(onClose);

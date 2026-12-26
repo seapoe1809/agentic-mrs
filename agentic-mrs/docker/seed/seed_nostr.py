@@ -17,7 +17,12 @@ For every non-retired provider (except the UNKNOWN placeholder):
     docker/data/nostr/dev-keys.json (gitignored, chmod 600) so providers without a login keep the same key;
   - an "email" person attribute, synthetic: given.family@example.org (only when the person has none).
 
-Idempotent: an existing key (user property first, then key file) is kept; nothing changes on a re-run.
+People with a login are left alone (only a missing email is added): the phone makes their key when they first open
+Messages, and since episodes 1.8.3 the server no longer shows an admin whether one is stored, so writing here could
+replace a key in use and make their messages unreadable. `--logins` writes keys for them too: ONLY on a fresh dev
+database where nobody has opened Messages yet.
+Without a login: an address already listed whose key is not in the dev key file is also left alone.
+Idempotent: nothing changes on a re-run.
 Env: AGENTICMRS_URL (default http://localhost/openmrs), AGENTICMRS_USER / AGENTICMRS_PASSWORD (dev defaults).
 """
 import base64, json, os, re, secrets, sys, urllib.error, urllib.parse, urllib.request
@@ -219,7 +224,10 @@ def synthetic_email(display):
     return f"{local}@example.org"
 
 
-def main():
+def main(argv=None):
+    logins = "--logins" in (sys.argv[1:] if argv is None else argv)
+    if logins and os.environ.get("AGENTICMRS_ENV", "").lower() == "production":
+        raise SystemExit("refused: --logins with AGENTICMRS_ENV=production (dev only)")
     email_type = ensure_types()
     keys = load_keys()
     users = {}
@@ -229,32 +237,35 @@ def main():
     providers = all_results("/provider?v=custom:(uuid,identifier,retired,"
                             "person:(uuid,display,attributes:(uuid,voided,value,attributeType:(uuid))),"
                             "attributes:(uuid,voided,value,attributeType:(uuid)))")
-    created = changed = unchanged = 0
+    created = changed = unchanged = left = 0
     for prov in providers:
         if prov.get("retired") or prov.get("identifier") == "UNKNOWN" or not prov.get("person"):
             continue
         person, pid = prov["person"], prov["uuid"]
         user = users.get(person["uuid"])
         props = dict((user or {}).get("userProperties") or {})
-        sk = valid_nsec(props.get(USER_PROP)) or valid_nsec((keys.get(pid) or {}).get("nsec"))
-        is_new = sk is None
-        sk = sk or new_secret_hex()
-        nsec, npub = bech32_encode("nsec", sk), bech32_encode("npub", pubkey_hex(sk))
-        touched = is_new
-        if keys.get(pid) != {"identifier": prov.get("identifier"), "npub": npub, "nsec": nsec}:
-            keys[pid] = {"identifier": prov.get("identifier"), "npub": npub, "nsec": nsec}
-            save_keys(keys)
-        if user and props.get(USER_PROP) != nsec:
-            # userProperties replaces the whole map: merge with what is there (locale, login stamps…)
-            api("POST", f"/user/{user['uuid']}", {"userProperties": {**props, USER_PROP: nsec}})
-            touched = True
         cur = [a for a in prov.get("attributes") or [] if not a.get("voided") and a["attributeType"]["uuid"] == NOSTR_ATTR_UUID]
-        if not cur:
-            api("POST", f"/provider/{pid}/attribute", {"attributeType": NOSTR_ATTR_UUID, "value": npub})
-            touched = True
-        elif cur[0].get("value") != npub:
-            api("POST", f"/provider/{pid}/attribute/{cur[0]['uuid']}", {"value": npub})
-            touched = True
+        sk = valid_nsec(props.get(USER_PROP)) or valid_nsec((keys.get(pid) or {}).get("nsec"))
+        listed = cur[0].get("value") if cur else None
+        # never replace a key that may be in use: see the module docstring
+        keep = (user and not logins) or (listed and (sk is None or bech32_encode("npub", pubkey_hex(sk)) != listed))
+        is_new = sk is None and not keep
+        touched = is_new
+        if keep:
+            left += 1
+        else:
+            sk = sk or new_secret_hex()
+            nsec, npub = bech32_encode("nsec", sk), bech32_encode("npub", pubkey_hex(sk))
+            if keys.get(pid) != {"identifier": prov.get("identifier"), "npub": npub, "nsec": nsec}:
+                keys[pid] = {"identifier": prov.get("identifier"), "npub": npub, "nsec": nsec}
+                save_keys(keys)
+            if user and props.get(USER_PROP) != nsec:
+                # userProperties replaces the whole map: merge with what is there (locale, login stamps…)
+                api("POST", f"/user/{user['uuid']}", {"userProperties": {**props, USER_PROP: nsec}})
+                touched = True
+            if not cur:
+                api("POST", f"/provider/{pid}/attribute", {"attributeType": NOSTR_ATTR_UUID, "value": npub})
+                touched = True
         has_email = any(not a.get("voided") and a["attributeType"]["uuid"] == email_type and a.get("value")
                         for a in person.get("attributes") or [])
         if not has_email:
@@ -272,7 +283,7 @@ def main():
             unchanged += 1
     if not os.path.exists(KEY_FILE):
         save_keys(keys)
-    print(f"nostr identities: {created} created, {changed} updated, {unchanged} unchanged "
+    print(f"nostr identities: {created} created, {changed} updated, {unchanged} unchanged; keys left alone for {left} (login, or a key made elsewhere) "
           f"(dev key file: {os.path.relpath(KEY_FILE, REPO)})")
 
 

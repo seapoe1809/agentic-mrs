@@ -7,6 +7,7 @@
  */
 import React from 'react';
 import dayjs from 'dayjs';
+import { useNone } from '../hooks/useNone';
 import { useTranslation } from '../utils/i18n';
 import { AlertBadge } from '../components/alert.component';
 import { alertLevelForFlag, flagLevel, useFlagWord, type FlagLevel } from '../components/clinical-value.component';
@@ -54,6 +55,7 @@ const TONE: Partial<Record<VitalKey, string>> = {
  */
 export default function VitalsSection({ result, criticalCodes, staleHours, unitLabels, onRecord, savedAtStamp, now, patientUuid, onOpenHistory }: Props) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const flagWord = useFlagWord();
   const { patient } = usePatient(patientUuid ?? '');
   const bmiBandOf = useBmiBand((patient as { birthDate?: string } | undefined)?.birthDate);
@@ -136,7 +138,7 @@ export default function VitalsSection({ result, criticalCodes, staleHours, unitL
     // BUG-0072: a core vital sign with no reading is said out loud, never left out. "Not recorded" only when the
     // per-vital read ($lastn) found none; after the 100-reading fallback it may exist further back, so it says that.
     const missing = (key: string, label: string) => {
-      const word = data.partial ? t('notInRecentReadings', 'Not in recent readings') : t('notRecorded', 'Not recorded');
+      const word = data.partial ? t('notInRecentReadings', 'Not in recent readings') : none.say(t('notRecorded', 'Not recorded'));
       return (
         <Tile
           key={key}

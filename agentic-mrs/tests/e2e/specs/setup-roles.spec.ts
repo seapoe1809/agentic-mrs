@@ -17,7 +17,7 @@
  *   - privileges given back from Privilege Level: High: queue / appointments / beds / attachments reads = 200 for the
  *     roles that got them (EXPECT_200), session holds the write privileges (EXPECT_PRIV)
  *   - POST /agenticmrs/me/userproperty: unauthenticated 401, nurse own defaultLocation 200 (restored), key "foo" 400
- *   - POST /agenticmrs/me/npub: nurse, generated valid npub for her own provider 200 (seeded value restored), bad 400
+ *   - POST /agenticmrs/me/npub: nurse, valid npub of another key 400 (>= 1.9.9), her own 200 and unchanged, bad 400
  * Rows -> artifacts/setup-roles/results.jsonl. Run once: --project phone-390x844-light. Synthea data only.
  */
 import * as crypto from 'crypto';
@@ -242,33 +242,43 @@ for (const key of ['admin', ...PERSONAS.filter((p) => !p.key.startsWith('clinici
         expect.soft(set.status(), 'nurse sets own defaultLocation').toBe(200);
         expect.soft(row.nurseDefaultLocationStored, 'defaultLocation stored on the nurse user').toBe(true);
         expect.soft(foo.status(), 'key "foo" refused').toBe(400);
+      }
 
-        // own npub: read the seeded value (admin), publish a generated one, check, restore the seeded one
-        expect(myProvider, 'nurse has a provider').toBeTruthy();
+      // own npub (episodes >= 1.9.9, BUG-0525): only the address of the stored key is accepted. An address of another key
+      // answers 400 and changes nothing (notStoredKey; noKey when she has no key yet); her own address and the empty
+      // repair form answer 200 without a new row. login-nurse has a key (make seed), persona-nurse has none.
+      if (key === 'nurse' || key === 'login-nurse') {
+        const url = `${REST}/agenticmrs/me/npub`;
+        const provider = sess.currentProvider?.uuid as string | undefined;
+        expect(provider, `${key} has a provider`).toBeTruthy();
         const attrsOf = async () =>
-          ((await (await api.get(`${REST}/provider/${myProvider}?v=custom:(attributes:(uuid,value,voided,attributeType:(uuid)))`)).json()).attributes ?? [])
-            .filter((a: any) => !a.voided && a.attributeType?.uuid === NOSTR_TYPE);
-        const seeded = (await attrsOf())[0]?.value as string | undefined;
-        row.nurseSeededNpubPresent = !!seeded;
+          ((await (await api.get(`${REST}/provider/${provider}?v=custom:(attributes:(uuid,value,voided,attributeType:(uuid)))`)).json()).attributes ?? [])
+            .filter((a: any) => !a.voided && a.attributeType?.uuid === NOSTR_TYPE)
+            .map((a: any) => `${a.uuid} ${a.value}`);
+        const listed = await attrsOf();
+        const hasKey = (await (await context.request.get(`${REST}/agenticmrs/me/messaging-key`)).json()).set === true;
+        row.npubHasKey = hasKey;
+        const codeOf = (b: any) => b?.error?.globalErrors?.[0]?.code;
         const fresh = randomNpub();
-        const pn = await context.request.post(`${me}/npub`, { data: { npub: fresh } });
-        row.nurseNpub = pn.status();
-        row.nurseNpubBody = (await pn.text()).slice(0, 300);
-        row.nurseNpubStored = (await attrsOf()).some((a: any) => a.value === fresh);
-        if (seeded) {
-          row.nurseNpubRestore = (await context.request.post(`${me}/npub`, { data: { npub: seeded } })).status();
-          row.nurseNpubRestored = (await attrsOf()).some((a: any) => a.value === seeded);
+        const foreign = await context.request.post(url, { data: { npub: fresh } });
+        row.npubForeign = [foreign.status(), codeOf(await foreign.json().catch(() => null))];
+        expect.soft(row.npubForeign, 'an address of another key is refused').toEqual([400, hasKey ? 'agenticmrs.messaging.notStoredKey' : 'agenticmrs.messaging.noKey']);
+        if (hasKey) {
+          const ownNpub = listed[0]?.split(' ')[1];
+          const mine = await context.request.post(url, { data: { npub: ownNpub } });
+          const mineBody = await mine.json().catch(() => null);
+          const repair = await context.request.post(url, { data: {} });
+          const repairBody = await repair.json().catch(() => null);
+          row.npubOwn = [mine.status(), mineBody?.listed, mineBody?.npub === ownNpub, repair.status(), repairBody?.listed, repairBody?.npub === ownNpub];
+          expect.soft(row.npubOwn, 'her own address, and the empty repair form').toEqual([200, true, true, 200, true, true]);
         } else {
-          // no seeded npub: void the probe attribute (RESTWS cannot purge a ProviderAttribute)
-          for (const a of await attrsOf()) await api.delete(`${REST}/provider/${myProvider}/attribute/${a.uuid}?reason=setup-roles-smoke-probe`);
-          row.nurseNpubRestored = (await attrsOf()).length === 0;
+          expect(key, 'login-nurse must have a key (make seed)').not.toBe('login-nurse');
         }
-        const bad = await context.request.post(`${me}/npub`, { data: { npub: fresh.slice(0, -1) + (fresh.endsWith('q') ? 'p' : 'q') } });
-        row.nurseBadNpub = bad.status();
-        expect.soft(pn.status(), 'nurse publishes own npub').toBe(200);
-        expect.soft(row.nurseNpubStored, 'npub stored on her provider').toBe(true);
-        expect.soft(row.nurseNpubRestored, 'seeded npub restored').toBe(true);
+        const bad = await context.request.post(url, { data: { npub: fresh.slice(0, -1) + (fresh.endsWith('q') ? 'p' : 'q') } });
+        row.npubBad = bad.status();
         expect.soft(bad.status(), 'bad npub (checksum) refused').toBe(400);
+        row.npubListedUnchanged = JSON.stringify(await attrsOf()) === JSON.stringify(listed);
+        expect.soft(row.npubListedUnchanged, 'the listed address never changed').toBe(true);
       }
 
       record(row);

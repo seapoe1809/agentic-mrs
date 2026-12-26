@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useNone } from '../hooks/useNone';
 import { useStillHere } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
@@ -55,16 +56,20 @@ export interface FormsViewProps {
   patientLoading?: boolean;
   activeVisit?: ActiveVisit | null;
   forms: TrackedResult<Array<FormRow>>;
+  /** BUG-0544: the read of what was filled lately. Not loaded = nobody knows, never "not filled". Absent = known. */
+  filled?: Pick<TrackedResult<unknown>, 'data' | 'error' | 'retry'>;
   online: boolean;
   canFill: boolean;
   visitStart?: VisitStartProps;
   onOpen: (form: FormRow) => void;
 }
 
-export function FormsView({ patientUuid, patient, patientLoading, activeVisit, forms, online, canFill, visitStart, onOpen }: FormsViewProps) {
+export function FormsView({ patientUuid, patient, patientLoading, activeVisit, forms, filled, online, canFill, visitStart, onOpen }: FormsViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const [query, setQuery] = useState('');
   const name = patient ? displayName(patient) : '';
+  const unknown = !filled || filled.data ? undefined : filled.error ? t('filledNotLoaded', "didn't load") : t('loading', 'Loading…');
   const rows = forms.data ?? [];
   const q = query.trim().toLowerCase();
   const shown = q ? rows.filter((f) => f.name.toLowerCase().includes(q)) : rows;
@@ -79,6 +84,9 @@ export function FormsView({ patientUuid, patient, patientLoading, activeVisit, f
   } else {
     body = (
       <Section title={t('formsForVisit', 'Forms')} meta={String(rows.length)}>
+        {filled?.error ? (
+          <SectionError message={t('filledFailed', "When the forms were last filled didn't load. A form may be filled already. Try again.")} onRetry={filled.retry} error={filled.error} />
+        ) : null}
         {rows.length > SEARCH_FROM ? (
           <Field label={t('searchForms', 'Search forms')} type="search" autoComplete="off" value={query} onChange={(e) => setQuery(e.target.value)} />
         ) : null}
@@ -87,14 +95,16 @@ export function FormsView({ patientUuid, patient, patientLoading, activeVisit, f
             {shown.map((f) => {
               const last = f.lastFilled
                 ? t('lastFilled', 'Last filled {{date}}', { date: formatDisplayDate(datePart(f.lastFilled)) })
-                : t('notFilledYet', 'Not filled yet');
+                : unknown
+                  ? t('lastFilled', 'Last filled {{date}}', { date: unknown })
+                  : none.say(t('notFilledYet', 'Not filled yet'));
               return (
                 <ListRow
                   key={f.uuid}
                   title={f.name}
                   subtitle={f.encounterType}
                   end={f.lastFilled ? formatDisplayDate(datePart(f.lastFilled)) : undefined}
-                  endSub={f.lastFilled ? t('lastFilledShort', 'last filled') : t('notFilledShort', 'not filled')}
+                  endSub={f.lastFilled ? t('lastFilledShort', 'last filled') : unknown ?? none.say(t('notFilledShort', 'not filled'))}
                   onClick={canFill ? () => onOpen(f) : undefined}
                   ariaLabel={canFill ? t('fillFormAria', 'Fill {{form}}. {{last}}', { form: f.name, last, interpolation: { escapeValue: false } }) : undefined}
                 />
@@ -369,6 +379,7 @@ export default function FormsScreen({ patientUuid }: { patientUuid: string }) {
       patientLoading={isLoading}
       activeVisit={useActiveVisit(patientUuid).data}
       forms={merged}
+      filled={recent}
       online={online}
       canFill={show('form.fill')}
       visitStart={unlessDeceased(patient, useVisitStart(patientUuid))}

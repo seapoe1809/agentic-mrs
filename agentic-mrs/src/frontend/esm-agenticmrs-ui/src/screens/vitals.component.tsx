@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useNone } from '../hooks/useNone';
 import { LeaveButton } from '../components/leave-button.component';
 import { useSaveSpot } from '../hooks/useSaveSpot';
 import { NotConfirmed } from '../components/not-confirmed.component';
@@ -303,6 +304,7 @@ export function VitalsView(props: VitalsViewProps) {
   } = props;
   const showButton = useShowButton();
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const outcomeCopy = useSaveOutcomeCopy();
   const navigate = useNavigate();
   const flowsheet = props.flowsheet ?? CLASSIC_FLOWSHEET;
@@ -1099,7 +1101,7 @@ export function VitalsView(props: VitalsViewProps) {
     }
     const x = sectionLatest?.data?.[g.id];
     if (!x) {
-      return sectionLatest?.data && g.fields.length ? t('noEntriesYet', 'Nothing recorded yet.') : null;
+      return sectionLatest?.data && g.fields.length ? none.say(t('noEntriesYet', 'Nothing recorded yet.')) : null;
     }
     return (
       <>

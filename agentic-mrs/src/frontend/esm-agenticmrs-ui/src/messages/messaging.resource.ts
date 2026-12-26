@@ -8,13 +8,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import { openmrsFetch, useSession } from '../utils/server-text';
-import { postMine, setMyUserProperty } from '../resources/session.resource';
+import { postMine } from '../resources/session.resource';
 import type { AgenticConfig } from '../config-schema';
 import { type TrackedResult, useTrackedSWR } from '../resources/use-tracked-swr';
-import { type Identity, encodeNsec, identityFromNsec, newIdentity, pubkeyFromNpub } from './nostr';
+import { type Identity, encodeNsec, identityFromNsec, newIdentity, npubFromPubkey, pubkeyFromNpub } from './nostr';
 import { ClientUuidError, unknownOutcome } from '../utils/client-uuid';
 import { SETTLE_MS } from '../utils/settle';
-import { within } from '../utils/within';
+import { SECOND_STEP_MS, within } from '../utils/within';
+import { httpStatus, serverErrorCodes } from '../utils/errors';
 import { fetchMessagingKey, hasMessagingKey } from './messaging-key';
 
 /**
@@ -113,7 +114,41 @@ export const rememberedColleague = (pubkey: string | undefined): Colleague | und
 export const forgetColleagues = () => {
   met.clear();
   notInDirectory.clear();
+  byKeyMissing = false;
 };
+
+/**
+ * Module >= 1.9.9: staff by messaging address, 1 to 50 at once, the same rows as the directory. A module without it is
+ * asked once per page load, then the pages are read as before.
+ */
+export const staffByKeyUrl = (pubkeys: Array<string>) => `${restBaseUrl}/agenticmrs/messagingstaff?npub=${pubkeys.map(npubFromPubkey).join(',')}`;
+const KEYS_PER_READ = 50;
+let byKeyMissing = false;
+
+/** The rows of these keys, or undefined when this server cannot look up by key. */
+async function staffByKey(keys: Array<string>, attr: string, signal: AbortSignal): Promise<Array<Colleague> | undefined> {
+  if (byKeyMissing) {
+    return undefined;
+  }
+  const out: Array<Colleague> = [];
+  for (let i = 0; i < keys.length; i += KEYS_PER_READ) {
+    try {
+      const raw = (await openmrsFetch<RawDirectory>(staffByKeyUrl(keys.slice(i, i + KEYS_PER_READ)), { signal }))?.data;
+      if (!Array.isArray(raw?.results)) {
+        return undefined;
+      }
+      out.push(...mapColleagues(raw!, attr));
+    } catch (e) {
+      const status = httpStatus(e);
+      if (signal.aborted || !status || status === 401 || status === 403 || status > 501) {
+        throw e; // no answer, or not allowed: the pages would not tell more
+      }
+      byKeyMissing = status !== 500;
+      return undefined;
+    }
+  }
+  return out;
+}
 
 /** Keys the whole directory was searched for without a match: a sender from outside. Not asked again until a reload. */
 const notInDirectory = new Set<string>();
@@ -125,8 +160,9 @@ const pageUrl = (n: number) => `${DIRECTORY_URL}&startIndex=${n * 100}`;
 export type SenderName = 'loading' | 'failed' | 'unknown';
 
 /**
- * The colleagues of these conversations who are not on the first page (after a reload nobody is remembered). The server
- * can't search by key, so the next pages are read one by one, only until everyone is found; no one else is kept.
+ * The colleagues of these conversations who are not on the first page (after a reload nobody is remembered). A module
+ * from 1.9.9 on is asked for exactly these keys; before that the next pages are read one by one, only until everyone is
+ * found; no one else is kept.
  */
 export function useMissingColleagues(peers: Array<string>, first: ColleagueDirectory): { find: (peer: string) => Colleague | undefined; missing: (peer: string) => SenderName; failed: boolean; retry: () => void } {
   const attr = useKeyAttribute();
@@ -144,6 +180,16 @@ export function useMissingColleagues(peers: Array<string>, first: ColleagueDirec
     setFailed(false);
     (async () => {
       const left = new Set(wanted.split(','));
+      const byKey = await staffByKey([...left], attr, c.signal);
+      if (c.signal.aborted) {
+        return;
+      }
+      if (byKey) {
+        byKey.forEach((x) => x.pubkey && left.delete(x.pubkey) && rememberColleague(x));
+        left.forEach((p) => notInDirectory.add(p));
+        seen((n) => n + 1);
+        return;
+      }
       let more = true;
       for (let n = 1; more && left.size && n <= MAX_PAGES; n++) {
         const raw = (await openmrsFetch<RawDirectory>(pageUrl(n), { signal: c.signal }))?.data;
@@ -300,7 +346,8 @@ export function useMyIdentity(): MyIdentity {
 }
 
 /** `listed` 'unsure': the reply about the public key was lost twice. */
-export type CreateResult = { identity: Identity; listed: boolean | 'unsure' };
+/** `late` (BUG-0558): the server's answer to a call this phone had stopped waiting for; it may never come. */
+export type CreateResult = { identity: Identity; listed: boolean | 'unsure'; late?: Promise<boolean> };
 
 /** One key per user while the app is open: two screens, or a second tap, never make two. A key whose reply was lost is sent again as it is. */
 const made = new Map<string, { identity: Identity; run?: Promise<CreateResult> }>();
@@ -310,7 +357,7 @@ export const forgetMadeKeys = () => made.clear();
 /**
  * First open of Messages without a key: generate on the phone, keep the secret in the user property, publish the npub
  * on the user's own provider record(s) via the module's own-settings endpoints (TASK-0058). When publishing fails the
- * key still works for reading, and `make seed-nostr` copies it to the provider record (it trusts the user property).
+ * key still works for reading; the next opening of Messages lists it again (`makeReachable`).
  */
 // SEC[P1|SECRETS|SEC-0219]: the phone-generated secret key is sent to and stored by the server as a plaintext user property (same dev custody as SEC-0213; since episodes 1.8.2 it is not in /session but comes back from GET /agenticmrs/me/messaging-key, SEC-1786 / SEC-1790) — device keystore / NIP-46 remote signer before production
 export function createMyIdentity(providerUuid: string | undefined, nostrAttrUuid: string, userUuid?: string): Promise<CreateResult> {
@@ -333,11 +380,87 @@ export function createMyIdentity(providerUuid: string | undefined, nostrAttrUuid
   return run;
 }
 
+/** POST me/userproperty for the key. Module >= 1.9.9 says what is stored now; an older one only `{key, set}`. */
+interface StoreReply {
+  state?: 'stored' | 'kept' | 'replaced';
+  npub?: string | null;
+  listed?: boolean;
+}
+
+/** The key the server has now. No key, or one that this phone cannot read, is an error. */
+async function storedKey(): Promise<Identity> {
+  const reply = await within(fetchMessagingKey(), SETTLE_MS);
+  const stored = hasMessagingKey(reply) ? identityFromNsec(reply.nsec) : null;
+  if (!stored) {
+    throw new Error('no key that this phone can read');
+  }
+  return stored;
+}
+
+/**
+ * BUG-0525 / 0526: colleagues write to the address on the staff record, so it must be the address of the key that is
+ * stored. Sent at every first use of Messages, also for a key that was there already: the same address again changes
+ * nothing on the server. `verify`: the key was just made. A module before 1.9.9 lets a second phone store its own key over
+ * it at the same moment and never says so, so the stored key is read once more and, if it is another one, that one is
+ * used and listed. The key given back is the one to use.
+ */
+export async function makeReachable(ours: Identity, nostrAttrUuid: string, verify = false): Promise<CreateResult> {
+  let identity = ours;
+  for (let i = 0; i < 3; i++) {
+    // Own provider(s) only, server-side (TASK-0058): no Manage Providers needed
+    const sent: Array<Promise<{ listed?: boolean }>> = [];
+    const post = () => {
+      const call = postMine<{ listed?: boolean }>('npub', { npub: identity.npub, attributeType: nostrAttrUuid });
+      sent.push(call);
+      return within(call, SECOND_STEP_MS);
+    };
+    let otherKey = false;
+    try {
+      // the same address twice changes nothing on the server, so a lost reply is asked once more
+      const reply = await post().catch((e) => (unknownOutcome(e) === 'transport' ? post() : Promise.reject(e)));
+      if (reply.listed !== undefined || !verify) {
+        return { identity, listed: reply.listed !== false };
+      }
+    } catch (e) {
+      otherKey = serverErrorCodes(e).includes('agenticmrs.messaging.notStoredKey');
+      if (!otherKey) {
+        if (unknownOutcome(e) !== 'transport') {
+          return { identity, listed: false };
+        }
+        const late = new Promise<boolean>((tell) =>
+          sent.forEach((p) => p.then((r) => (r?.listed !== undefined || !verify ? tell(r?.listed !== false) : undefined), () => undefined)),
+        );
+        return { identity, listed: 'unsure', late };
+      }
+    }
+    let now: Identity;
+    try {
+      now = await storedKey();
+    } catch {
+      return { identity, listed: 'unsure' };
+    }
+    if (now.npub === identity.npub) {
+      return { identity, listed: otherKey ? 'unsure' : true };
+    }
+    identity = now;
+  }
+  return { identity, listed: 'unsure' };
+}
+
 async function storeIdentity(ours: Identity, providerUuid: string | undefined, nostrAttrUuid: string): Promise<CreateResult> {
   let identity = ours;
+  let known = false;
   // Own-property endpoint (TASK-0058): one key, no Edit Users. Any error throws (key not kept; Messages shows "try again").
   try {
-    await setMyUserProperty(NSEC_USER_PROPERTY, encodeNsec(identity));
+    const reply = await postMine<StoreReply>('userproperty', { key: NSEC_USER_PROPERTY, value: encodeNsec(identity) });
+    if (reply.state) {
+      known = true;
+      if (reply.npub !== ours.npub) {
+        identity = await storedKey(); // BUG-0525: another phone was first; its key is the one
+      } else if (reply.listed) {
+        return { identity, listed: true };
+      }
+    }
   } catch (e) {
     if (unknownOutcome(e) !== 'transport') {
       throw e;
@@ -359,17 +482,5 @@ async function storeIdentity(ours: Identity, providerUuid: string | undefined, n
     identity = stored;
   }
   // no session reload: since episodes 1.8.2 the session never carries the key; the next open reads /me/messaging-key
-  let listed: CreateResult['listed'] = false;
-  if (providerUuid) {
-    // Own provider(s) only, server-side (TASK-0058): no Manage Providers needed
-    const publish = () => postMine('npub', { npub: identity.npub, attributeType: nostrAttrUuid });
-    try {
-      // the same key twice changes nothing on the server, so a lost reply is asked once more
-      await publish().catch((e) => (unknownOutcome(e) === 'transport' ? publish() : Promise.reject(e)));
-      listed = true;
-    } catch (e) {
-      listed = unknownOutcome(e) === 'transport' ? 'unsure' : false;
-    }
-  }
-  return { identity, listed };
+  return providerUuid ? makeReachable(identity, nostrAttrUuid, !known) : { identity, listed: false };
 }

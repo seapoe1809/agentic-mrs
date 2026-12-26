@@ -6,6 +6,8 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { NoneText } from '../components/section.component';
+import { useNone } from '../hooks/useNone';
 import { NotConfirmed } from '../components/not-confirmed.component';
 import { isNotConfirmed } from '../utils/settle';
 import { ownedBy, verifyEncounter } from '../resources/verify.resource';
@@ -40,6 +42,15 @@ import { formatDisplayDate } from '../utils/format';
 import { formatValueDisplayUnit, labShortName } from '../utils/units';
 import {
   ALLERGIES_UNKNOWN_EN,
+  PAPER_GAPS,
+  type PaperGap,
+  PaperGapNote,
+  type PaperGaps,
+  gapLines,
+  gapOf,
+  gapText,
+  gapsOnScreen,
+  usePaperGapWords,
   PatientPrintControls,
   type RxHeader,
   type RxPrescriber,
@@ -47,11 +58,12 @@ import {
   esc,
   printHtml,
   rxNameParts,
+  regNoGapLine,
   useOrdererRecords,
   useRxHeader,
   useRxLines,
 } from './patient-instructions.component';
-import { HI_SUMMARY, type PatientLang, type PatientPrintOptions, printLangAttrs, usePatientPrintOptions } from './patient-language';
+import { HI_GAPS, HI_SUMMARY, type PatientLang, type PatientPrintOptions, printLangAttrs, usePatientPrintOptions } from './patient-language';
 import dayjs from 'dayjs';
 import { orderName } from './visits.component';
 import styles from './chart.scss';
@@ -478,7 +490,7 @@ export type SummaryWords = Record<
   | 'allergiesUnknown',
   string
 > &
-  Record<Flag, string>;
+  Record<Flag, string> & { gaps?: Record<PaperGap, string> };
 
 /** TASK-0044 #5/#6/#7/#9 options for the patient part. */
 export interface PatientPartOptions {
@@ -505,7 +517,7 @@ export const valueLine = (v: SummaryValue, w: Record<Flag, string>, lang?: Patie
 /** The plain-words part for the patient (short sentences, everyday words). */
 export function patientLines(
   doc: VisitSummaryDoc,
-  h: Pick<RxHeader, 'clinic' | 'nextVisit'>,
+  h: Pick<RxHeader, 'clinic' | 'nextVisit' | 'gaps'>,
   w: SummaryWords,
   discharge?: { admitted: string; discharged: string; homeMeds?: Array<string> },
   opts: PatientPartOptions = {},
@@ -525,21 +537,24 @@ export function patientLines(
     discharge
       ? fill(opts.child ? w.admittedChild : w.admitted, { from: discharge.admitted, to: discharge.discharged })
       : fill(opts.child ? w.cameOnChild : w.cameOn, { date: day(doc.start), clinic: h.clinic ?? '' }),
+    ...gapLines(h.gaps, w, ['record']),
     doc.diagnoses.length ? fill(w.found, { list: doc.diagnoses.map((d) => plainName(d.name)).join(', ') }) : '',
     ...homeLines,
+    ...(discharge ? gapLines(h.gaps, w, ['medicines', 'medicinesSome', 'howToTake']) : []),
     doc.started.length ? fill(w.newMeds, { list: meds(doc.started) }) : '',
     doc.changed.length ? fill(w.changedMeds, { list: meds(doc.changed) }) : '',
     doc.stopped.length ? fill(w.stoppedMeds, { list: meds(doc.stopped) }) : '',
     doc.tests.length ? fill(w.tests, { list: doc.tests.map(plainName).join(', ') }) : '',
     toKnow.length ? fill(w.yourResults, { list: toKnow.map((r) => valueLine(r, w, opts.lang).replace(/\s*\n\s*/g, ' ')).join('; ') }) : '',
     h.nextVisit ? fill(w.comeBack, { date: h.nextVisit }) : '',
+    ...gapLines(h.gaps, w, ['nextVisit']),
     opts.child ? w.comeSoonerChild : w.comeSooner,
   ].filter(Boolean);
 }
 
 /** TASK-0044 #7: the patient-part words in Hindi (draft, patient-language.ts); clinician words stay English. */
 export function summaryWordsHindi(w: SummaryWords): SummaryWords {
-  const keys: Array<keyof SummaryWords> = [
+  const keys: Array<Exclude<keyof SummaryWords, 'gaps'>> = [
     'title',
     'dischargeTitle',
     'forYou',
@@ -574,6 +589,7 @@ export function summaryWordsHindi(w: SummaryWords): SummaryWords {
     }
   }
   out.noAllergies = HI_SUMMARY.noKnownAllergies;
+  out.gaps = { ...PAPER_GAPS, ...w.gaps, ...HI_GAPS };
   return out;
 }
 
@@ -598,32 +614,38 @@ export function visitSummaryHtml(
   const vals = (items: Array<SummaryValue>) => (items.length ? `<ul>${items.map((v) => `<li>${esc(valueLine(v, w))}</li>`).join('')}</ul>` : `<p class="p">${esc(w.none)}</p>`);
   const results = vals(doc.results).replace('<ul>', '<ul class="r">'); // text results keep their line breaks
   const title = opts.discharge ? pw.dischargeTitle : pw.title;
+  // BUG-0545: what did not load is said where it belongs, for the clinician too
+  const gap = (keys: Array<PaperGap>) => gapLines(h.gaps, w, keys).map((l) => `<p class="p"><b>${esc(l)}</b></p>`).join('');
   return `<!doctype html><html lang="${la.lang}"><head><meta charset="utf-8"><title>${esc(title)} - ${esc(h.patientName)}</title><style>
 @page{size:A4;margin:14mm}body{font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;color:#000;background:#fff;margin:0}
 h1{font-size:20px;margin:8px 0 4px}h2{font-size:16px;margin:12px 0 4px}header{border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:10px}
 .c{font-weight:700;font-size:16px;margin:0}.p{margin:3px 0}.m{margin:0;font-size:13px}.a{border:2px solid #000;padding:6px 8px;margin:8px 0;font-weight:700}
 .y{border:1px solid #000;padding:8px 10px;margin:8px 0}.y p{margin:4px 0;font-size:16px}ul{margin:2px 0 2px 18px;padding:0}li,.y p{overflow-wrap:anywhere}.r li{white-space:pre-line}
 .s{margin-top:32px;border-top:1px solid #000;width:60%;padding-top:4px}footer{margin-top:14px;font-size:12px}${la.extraCss}
-</style></head><body><header>${h.clinic ? `<p class="c">${esc(h.clinic)}</p>` : ''}${pr?.name ? `<p class="p"><b>${esc(pr.name)}</b>${pr.qualification ? `, ${esc(pr.qualification)}` : ''}</p>${pr.registration ? `<p class="m">${esc(w.regNo)}: ${esc(pr.registration)}${pr.authority ? ` (${esc(pr.authority)})` : ''}</p>` : ''}` : ''}
+</style></head><body><header>${h.clinic ? `<p class="c">${esc(h.clinic)}</p>` : ''}${pr?.name ? `<p class="p"><b>${esc(pr.name)}</b>${pr.qualification ? `, ${esc(pr.qualification)}` : ''}</p>${pr.registration || pr.notLoaded ? `<p class="m">${esc(w.regNo)}: ${esc(pr.registration ?? gapText(w, 'regNo'))}${pr.authority ? ` (${esc(pr.authority)})` : ''}</p>` : ''}` : ''}
 <h1>${esc(title)}</h1><p class="p"><b>${esc(h.patientName)}</b>${h.patientId ? ` · ${esc(h.patientId)}` : ''}${h.ageSex ? ` · ${esc(h.ageSex)}` : ''}</p><p class="p">${esc(w.date)}: ${esc(opts.discharge ? `${opts.discharge.admitted} – ${opts.discharge.discharged}` : formatDisplayDate(doc.start))}${doc.location ? ` · ${esc(doc.location)}` : ''}</p></header>
 <p class="a">${esc(allergyLine(h, pw))}</p>
 <section class="y"><h2>${esc(pw.forYou)}</h2>${patientLines(doc, h, pw, opts.discharge, opts.patient)
     .map((l) => `<p>${esc(l)}</p>`)
     .join('')}</section>
 <h2>${esc(w.forClinician)}</h2>
+${gap(['record'])}
 ${list(w.diagnoses, doc.diagnoses.map((d) => [d.name, d.primary ? w.primary : '', d.confirmed ? '' : w.provisional].filter(Boolean).join(', ')))}
-${opts.discharge?.course?.trim() ? sec(w.course, `<p class="p">${esc(opts.discharge.course.trim()).replace(/\n/g, '<br>')}</p>`) : ''}
+${opts.discharge?.course?.trim() ? sec(w.course, `<p class="p">${esc(opts.discharge.course.trim()).replace(/\n/g, '<br>')}</p>`) : opts.discharge ? sec(w.course, gap(['course'])) : ''}
 ${sec(w.vitals, vals(doc.vitals))}${sec(w.results, results)}
-${opts.discharge?.homeMeds?.length ? sec(w.homeMeds, `<ul>${opts.discharge.homeMeds.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>`) : ''}
+${opts.discharge ? sec(w.homeMeds, `${opts.discharge.homeMeds?.length ? `<ul>${opts.discharge.homeMeds.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}${gap(['medicines', 'medicinesSome'])}`) : ''}
 ${doc.started.length || doc.changed.length || doc.stopped.length ? sec(w.medicines, `${list(w.started, doc.started)}${list(w.changed, doc.changed)}${list(w.stopped, doc.stopped)}`) : ''}
 ${list(w.testsOrdered, doc.tests)}${doc.plan ? sec(w.plan, `<p class="p">${esc(doc.plan).replace(/\n/g, '<br>')}</p>`) : ''}
-${h.nextVisit ? `<p class="p"><b>${esc(w.nextVisit)}: ${esc(h.nextVisit)}</b></p>` : ''}
+${h.nextVisit ? `<p class="p"><b>${esc(w.nextVisit)}: ${esc(h.nextVisit)}</b></p>` : ''}${gap(['nextVisit'])}
 <p class="s">${esc(w.signature)}${pr?.name ? `<br>${esc(pr.name)}` : ''}</p>${h.printedBy ? `<footer>${esc(w.printedBy)} ${esc(h.printedBy.name)}, ${esc(h.printedBy.date)}</footer>` : ''}</body></html>`;
 }
 
 export function useSummaryWords(): SummaryWords {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
+  const gaps = usePaperGapWords();
   return {
+    gaps,
     title: t('vsTitle', 'Visit summary'),
     dischargeTitle: t('vsDischargeTitle', 'Discharge summary'),
     forYou: t('vsForYou', 'For you'),
@@ -662,7 +684,8 @@ export function useSummaryWords(): SummaryWords {
     admittedChild: t('vsAdmittedChild', 'Your child stayed with us from {{from}} to {{to}}.'),
     comeSoonerChild: t('vsComeSoonerChild', "Come back sooner if your child gets worse. Bring this paper and your child's medicines."),
     homeMedsHead: t('vsHomeMedsHead', 'Medicines to take at home:'),
-    none: t('vsNone', 'None recorded'),
+    // printed and shared too: a list that is older than a save says nothing about "none"
+    none: none.unsure ? t('vsNotConfirmed', 'Not confirmed (still loading)') : t('vsNone', 'None recorded'),
     primary: t('primaryWord', 'primary'),
     provisional: t('provisionalWord', 'provisional'),
     printedBy: t('rxPrintedBy', 'Printed by'),
@@ -714,7 +737,7 @@ export function VisitSummarySheet({
   const online = useOnline();
   const revalidate = useRevalidatePatient();
   const doc = useVisitSummaryDoc(open ? visitUuid : undefined);
-  const { header: base } = useRxHeader(patientUuid, patient, open);
+  const { header: base, retryGaps } = useRxHeader(patientUuid, patient, open);
   const clinicianUuid = doc.data?.clinician?.uuid;
   const records = useOrdererRecords(clinicianUuid ? [clinicianUuid] : [], open);
   const [course, setCourse] = useState('');
@@ -722,13 +745,20 @@ export function VisitSummarySheet({
   // the newest saved discharge summary of this visit (prefills the course once; Save to chart is an explicit tap)
   const isDischarge = Boolean(discharge);
   const home = useReviewMedicines(patientUuid, config?.orders?.careSettingUuid, config?.orders?.drugOrderTypeUuid, open && isDischarge);
-  const homeMeds = useMemo(() => (home.data ?? []).map((m) => [m.name, m.line].filter(Boolean).join(' · ')), [home.data]);
   // TASK-0044 #6: how to take each home medicine, in the patient's words (same builder as "For the patient")
   const rx = useRxLines(patientUuid, open && isDischarge, popts.lang);
   const homePlain = useMemo(
     () => (rx.data ?? []).map((l) => `${rxNameParts(l).generic}: ${l.instruction}`),
     [rx.data],
   );
+  // BUG-0545: the two reads are of the same orders: one of them is enough for the list; without both the paper says so
+  const homeMeds = useMemo(() => (home.data ? home.data.map((m) => [m.name, m.line].filter(Boolean).join(' · ')) : homePlain), [home.data, homePlain]);
+  const medGaps: PaperGaps = !isDischarge
+    ? {}
+    : {
+        ...gapOf(home.data || !rx.data ? home : rx, 'medicines', 'medicinesSome'),
+        ...(rx.data ? gapOf(rx, 'medicinesSome') : home.data?.length ? gapOf(rx, 'howToTake') : {}),
+      };
   const partOpts: PatientPartOptions = { child, lang: popts.lang, ...(homePlain.length ? { homePlain } : {}) };
   const saved = useLatestDischarge(patientUuid, visitUuid, config?.visitNote, open && isDischarge);
   const prefilled = useRef(false);
@@ -791,6 +821,7 @@ export function VisitSummarySheet({
           text: dischargeNoteText({
             course,
             homeMedicines: homeMeds,
+            medicinesNote: gapLines(medGaps, {}, ['medicines', 'medicinesSome'])[0],
             diagnoses: doc.data.diagnoses.map((d) => d.name),
             admitted: discharge.admitted,
             discharged: discharge.discharged,
@@ -823,7 +854,7 @@ export function VisitSummarySheet({
     .sort((a, b) => a.start.localeCompare(b.start))[0];
   const header: RxHeader = useMemo(() => {
     const rec = clinicianUuid ? records.data?.[clinicianUuid] : undefined;
-    const pr = doc.data?.clinician ? [{ ...(clinicianUuid ? { uuid: clinicianUuid } : {}), ...rec, name: rec?.name || doc.data.clinician.name }] : [];
+    const pr = doc.data?.clinician ? [{ ...(clinicianUuid ? { uuid: clinicianUuid } : {}), ...rec, name: rec?.name || doc.data.clinician.name, ...(clinicianUuid && !rec ? { notLoaded: true } : {}) }] : [];
     const me = base.prescriber?.name;
     return {
       ...base,
@@ -832,12 +863,30 @@ export function VisitSummarySheet({
       ...(me && me !== pr[0]?.name ? { printedBy: { name: me, date: base.date } } : {}),
     };
   }, [base, doc.data, records.data, clinicianUuid, next]);
+  const { diagnoses: _own, ...baseGaps } = base.gaps ?? {}; // the diagnoses come with the visit itself
+  const paper: RxHeader = {
+    ...header,
+    gaps: {
+      ...baseGaps,
+      ...(doc.data ? gapOf(doc, 'record') : {}),
+      ...medGaps,
+      ...(isDischarge && visitUuid && config?.visitNote?.encounterTypeUuid && !course.trim() ? gapOf(saved, 'course') : {}),
+    },
+  };
+  const said = gapLines(gapsOnScreen(paper.gaps), pw, ['record', 'allergies', 'allergiesSome', 'course', 'medicines', 'medicinesSome', 'howToTake', 'nextVisit']).concat(regNoGapLine(header.prescribers, pw));
+  const retryAll = () => {
+    retryGaps();
+    [home, rx, saved].forEach((r) => (isDischarge && r.error ? r.retry() : undefined));
+    if (header.prescribers?.some((x) => x.notLoaded)) {
+      records.retry();
+    }
+  };
   const ready = Boolean(doc.data) && doc.settled && !records.isLoading && (!isDischarge || (!home.isLoading && !rx.isLoading));
   const dis = discharge ? { ...discharge, homeMeds } : undefined;
   const print = () =>
     doc.data &&
     printHtml(
-      visitSummaryHtml(doc.data, header, w, {
+      visitSummaryHtml(doc.data, paper, w, {
         ...(dis ? { discharge: { ...dis, course } } : {}),
         patientWords: pw,
         print: popts,
@@ -849,7 +898,7 @@ export function VisitSummarySheet({
     if (!doc.data) {
       return;
     }
-    const text = [`${discharge ? pw.dischargeTitle : pw.title} - ${header.patientName}`, allergyLine(header, pw), ...patientLines(doc.data, header, pw, dis, partOpts)].join('\n');
+    const text = [`${discharge ? pw.dischargeTitle : pw.title} - ${header.patientName}`, allergyLine(paper, pw), ...patientLines(doc.data, paper, pw, dis, partOpts)].join('\n');
     const nav = navigator as Navigator & { share?: (d: { title?: string; text?: string }) => Promise<void> };
     try {
       if (typeof nav.share === 'function') {
@@ -892,13 +941,14 @@ export function VisitSummarySheet({
             <SkeletonList rows={3} label={t('vsLoading', 'Loading the visit')} />
           ) : (
             <>
+              {ready && said.length ? <PaperGapNote lines={said} lang={popts.lang} onRetry={retryAll} /> : null}
               <PatientPrintControls value={popts} onChange={setPopts} />
               <Card className={styles.rxCard}>
                 <p className={styles.rxName} lang={popts.lang}>
                   {pw.forYou}
                 </p>
                 <p className={kitStyles.small} lang={popts.lang} data-testid="vs-allergy-line">
-                  {allergyLine(header, pw)}
+                  {allergyLine({ ...paper, gaps: gapsOnScreen(paper.gaps) }, pw)}
                 </p>
                 {patientLines(d, header, pw, dis, partOpts).map((l) => (
                   <p key={l} className={styles.rxInstruction} lang={popts.lang} style={{ overflowWrap: 'anywhere', ...(popts.large ? { fontSize: '1.25em' } : {}) }}>
@@ -947,7 +997,7 @@ export function VisitSummarySheet({
                       ))}
                     </ul>
                   ) : (
-                    <p className={kitStyles.small}>{t('vsHomeMedsNone', 'No active medicines. The patient goes home without medicines from this clinic.')}</p>
+                    <p className={kitStyles.small}><NoneText>{t('vsHomeMedsNone', 'No active medicines. The patient goes home without medicines from this clinic.')}</NoneText></p>
                   )}
                 </Card>
               ) : null}

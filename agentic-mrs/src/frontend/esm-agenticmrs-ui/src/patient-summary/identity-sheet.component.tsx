@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { useNone } from '../hooks/useNone';
 import { perOpening } from '../hooks/per-opening';
 import { LeaveButton } from '../components/leave-button.component';
 import { NotConfirmed } from '../components/not-confirmed.component';
@@ -64,6 +65,7 @@ function DetailRow({ label, value, action }: { label: string; value: React.React
 function IdentitySheetBody(props: IdentitySheetProps) {
   const { open, onClose, name, meta, photo, contact, pcp, online, rules, onSavePhoto } = props;
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const cameraRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -208,7 +210,7 @@ function IdentitySheetBody(props: IdentitySheetProps) {
           />
           <DetailRow
             label={t('phone', 'Phone')}
-            value={contact.error && !c ? t('notLoaded', "Didn't load") : !c ? '…' : c.phone || t('notRecorded', 'Not recorded')}
+            value={contact.error && !c ? t('notLoaded', "Didn't load") : !c ? '…' : c.phone || none.say(t('notRecorded', 'Not recorded'))}
             action={
               props.canEditContact && c ? (
                 <Button size="sm" variant="ghost" onClick={props.onEditContact} aria-label={t('editPhoneAddress', 'Edit phone and address')}>
@@ -219,12 +221,12 @@ function IdentitySheetBody(props: IdentitySheetProps) {
           />
           <DetailRow
             label={t('address', 'Address')}
-            value={contact.error && !c ? t('notLoaded', "Didn't load") : !c ? '…' : address || t('notRecorded', 'Not recorded')}
+            value={contact.error && !c ? t('notLoaded', "Didn't load") : !c ? '…' : address || none.say(t('notRecorded', 'Not recorded'))}
           />
           {pcp ? (
             <DetailRow
               label={t('primaryCareProvider', 'Primary care provider')}
-              value={pcp.error && pcp.data === undefined ? t('notLoaded', "Didn't load") : pcp.data === undefined ? '…' : pcp.data?.name || t('notRecorded', 'Not recorded')}
+              value={pcp.error && pcp.data === undefined ? t('notLoaded', "Didn't load") : pcp.data === undefined ? '…' : pcp.data?.name || none.say(t('notRecorded', 'Not recorded'))}
               action={
                 props.canEditPcp && props.onEditPcp && pcp.data !== undefined ? (
                   <Button size="sm" variant="ghost" onClick={props.onEditPcp} aria-label={t('changePcp', 'Change primary care provider')}>

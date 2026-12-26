@@ -110,20 +110,23 @@ describe('SEC-1786 (episodes 1.8.2): the messaging key comes only from /agenticm
 
     keyReply = async () => ({ data: { nsec: null, set: false } });
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/me/messaging-key')).length).toBe(2));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/me/messaging-key')).length).toBe(3)); // BUG-0526: failed, none, and the check that this older module kept the new key
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith('/ws/rest/v1/agenticmrs/me/userproperty', expect.objectContaining({ method: 'POST', body: expect.objectContaining({ key: 'agenticmrs.nostr.nsec' }) })),
     );
   });
 
-  it('Messages with a stored key: starts with it and saves nothing', async () => {
+  it('Messages with a stored key: starts with it, saves no key, sends only the public address', async () => {
     (useSession as jest.Mock).mockReturnValue({ authenticated: true, user: { uuid: 'u1', display: 'admin' }, currentProvider: { uuid: 'prov-me' } });
     messagesStore.setConnector(async () => ({ subscribe: () => ({ close: jest.fn() }), publish: jest.fn(), close: jest.fn() }));
     const start = jest.spyOn(messagesStore, 'start');
     fetchMock.mockImplementation(async (url: string) => (url.endsWith('/me/messaging-key') ? { data: { nsec: encodeNsec(me), set: true } } : { data: { results: [] } }));
     renderInApp(<MessagesScreen />, '/messages');
     await waitFor(() => expect(start).toHaveBeenCalledWith(expect.objectContaining({ pubkey: me.pubkey }), expect.any(String)));
-    expect(fetchMock.mock.calls.filter(([, i]) => i?.method === 'POST')).toHaveLength(0);
+    // BUG-0525: colleagues must be able to reach the person, so the address is sent again; never the key
+    const posts = fetchMock.mock.calls.filter(([, i]) => i?.method === 'POST');
+    expect(posts.map(([u]) => String(u).replace(/^.*\/agenticmrs/, ''))).toEqual(['/me/npub']);
+    expect(JSON.stringify(posts)).not.toContain('nsec');
     start.mockRestore();
   });
 

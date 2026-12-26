@@ -48,3 +48,24 @@ $col: 560px;
     flex-direction: column;
   }
 }
+
+// BUG-0514: a phone on its side: the note stands beside the buttons, not above them, so a form keeps its lines
+@media (orientation: landscape) and (max-height: 480px) and (min-width: 640px) {
+  .bar:has(> .note) {
+    left: max(12px, env(safe-area-inset-left, 0px));
+    right: max(12px, env(safe-area-inset-right, 0px));
+    display: flex;
+    align-items: center;
+    gap: 12px;
+
+    > * {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    > .note {
+      padding-bottom: 0;
+      max-height: 40dvh;
+      overflow-y: auto;
+    }
+  }
+}

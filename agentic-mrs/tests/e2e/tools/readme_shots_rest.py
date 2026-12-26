@@ -31,7 +31,9 @@ def sql(q):  # the few look-ups of the shared helpers, answered over REST
         return [[a['value']] for a in at if a['attributeType']['uuid'] == d.NPUB_ATTR and not a.get('voided')][:1]
     m = re.match(r"select uuid, retired from order_template where name = '(.+)'", q)
     if m:
-        rows = res('ordertemplates/orderTemplate?v=custom:(uuid,name,retired)&includeAll=true&limit=100')
+        rows, i = [], 0
+        while (more := res(f'ordertemplates/orderTemplate?v=custom:(uuid,name,retired)&includeAll=true&limit=100&startIndex={i}')):  # over 100 retired ones by now
+            rows, i = rows + more, i + len(more)
         return [[r['uuid'], '1' if r.get('retired') else '0'] for r in rows if r['name'] == m[1]]
     if re.match(r"select count\(\*\) from provider where identifier", q):
         return [['1']]  # retired rows keep their identifier: always take a new one

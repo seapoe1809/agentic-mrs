@@ -21,7 +21,8 @@ usage: python3 -I smoke_v9.py <persona password file (.personas.local)> <results
                nothing stored
   SEC-1481     (known, documenting) midlevel FHIR Encounter (Visit Note) with no supervisor = 201: fhir2 bypasses the
                guard; recorded as known, not a failure
-Cleanup (always): created encounters + visits voided, pending rows deleted by uuid, nurse lastCosigner restored,
+Cleanup (always): created encounters + visits voided, open requests withdrawn by the sender (rows kept,
+nothing deleted by SQL), nurse lastCosigner put back over REST,
 midlevel agenticmrs.defaultSupervisor CLEARED (ui-tester starts fresh). Synthea patients only (no active visit, no
 active orders). Credentials on curl's stdin config, never printed. Exit 0 only if every non-known row passed.
 """
@@ -109,7 +110,7 @@ def A(login):
     return ADMIN if login == 'admin' else f'{login}:{pw}'
 
 
-created = {'visit': [], 'encounter': [], 'pending': []}
+created = {'visit': [], 'encounter': [], 'pending': {}}
 
 
 def session_of(login):
@@ -313,7 +314,7 @@ def flow():
     rec('admin', 'PENDING_ORDER_SUBMIT', f'SEC-1483: nothing stored ({n} rows)', 200 if n == '0' else 299, 'ok',
         None if n == '0' else {'error': {'message': f'{n} rows'}})
     if n != '0':
-        created['pending'].append(pu)
+        created['pending'][pu] = 'nurse'
     # --- midlevel cosign: 400 until me/supervisor is set, then COSIGNED with 3 providers
     pu = str(uuid.uuid4())
     good = {'patient': p2, 'encounterType': ET['order'], 'visit': v2, 'location': LOCATION,
@@ -324,7 +325,7 @@ def flow():
     rec('nurse', 'PENDING_ORDER_SUBMIT', 'nurse submits a test order to the midlevel', c, 'ok', d,
         (isinstance(d, dict) and d.get('status') == 'PENDING', short(d)))
     if 200 <= c < 300:
-        created['pending'].append(pu)
+        created['pending'][pu] = 'nurse'
         c, d = call('POST', f'agenticmrs/pendingorder/{pu}/cosign', {}, A('midlevel'))
         msg = ((d or {}).get('error') or {}).get('message') if isinstance(d, dict) else ''
         rec('midlevel', 'PENDING_ORDER_DECIDE', 'midlevel cosign with no supervisor = 400 "Choose your supervising doctor first"', c, 400, d,
@@ -350,6 +351,31 @@ def flow():
                     (((od or {}).get('orderer') or {}).get('uuid') == mid, short(od)))
 
 
+def put_property(uid, key, value):
+    """User property back to its value from before the run, over REST (the POST replaces the whole map, so the rest is sent along)."""
+    c, d = call('GET', f'user/{uid}?v=custom:(userProperties)')
+    props = (d or {}).get('userProperties') if isinstance(d, dict) else None
+    if c != 200 or props is None:
+        print('  property', key, 'not read', c)
+        return False
+    if props.get(key) != value:
+        props = {k: v for k, v in props.items() if k != key}
+        if value is not None:
+            props[key] = value
+        print('  property', key, 'put back', call('POST', f'user/{uid}', {'userProperties': props})[0])
+        c, d = call('GET', f'user/{uid}?v=custom:(userProperties)')
+        props = (d or {}).get('userProperties') or {}
+    return props.get(key) == value
+
+
+def withdraw_open():
+    """Requests of this run that are still open: withdrawn by their sender. Cosigned, withdrawn and already re-sent ones stay as they are (kept, never deleted)."""
+    for pu, who in created['pending'].items():
+        _, d = call('GET', f'agenticmrs/pendingorder/{pu}', auth=A(who))
+        if isinstance(d, dict) and d.get('status') in ('PENDING', 'RETURNED'):
+            print('  pending', pu, d['status'], 'withdraw', call('POST', f'agenticmrs/pendingorder/{pu}/withdraw', {'reason': 'TASK-0071 clean-up'}, auth=A(who))[0])
+
+
 def cleanup():
     print('--- cleanup (admin)')
     for e in created['encounter']:
@@ -360,23 +386,17 @@ def cleanup():
             print('  encounter (visit)', x['uuid'], call('DELETE', f"encounter/{x['uuid']}?reason=TASK-0071%20smoke_v9")[0])
         print('  visit', v, call('DELETE', f'visit/{v}?reason=TASK-0071%20smoke_v9')[0])
     ids = lambda xs: ','.join("'%s'" % x for x in xs if all(ch in '0123456789abcdef-' for ch in x))
-    if created['pending']:
-        p = ids(created['pending'])
-        sql(f"update agenticmrs_pending_order set previous_pending_order_id = null where uuid in ({p});"
-            f"delete e from agenticmrs_pending_order_event e join agenticmrs_pending_order o on o.pending_order_id = e.pending_order_id where o.uuid in ({p});"
-            f"delete from agenticmrs_pending_order where uuid in ({p});")
-    for uid, before in LAST_COSIGNER.items():
-        sql(f"delete up from user_property up join users u on u.user_id = up.user_id where u.uuid = '{uid}' and up.property = 'agenticmrs.lastCosigner';")
-        if before is not None:
-            sql(f"insert into user_property (user_id, property, property_value) select user_id, 'agenticmrs.lastCosigner', '{before}' from users where uuid = '{uid}';")
+    withdraw_open()
+    back = [put_property(uid, 'agenticmrs.lastCosigner', before) for uid, before in LAST_COSIGNER.items()]
     c, d = call('POST', 'agenticmrs/me/supervisor', {'supervisor': None}, A('midlevel'))
     print('  midlevel me/supervisor cleared', c, short(d))
-    left = sql(f"select (select count(*) from agenticmrs_pending_order where uuid in ({ids(created['pending']) or 'null'})),"
+    left = sql(f"select (select count(*) from agenticmrs_pending_order p where p.status in ('PENDING','RETURNED') and p.uuid in ({ids(created['pending']) or 'null'}) and not exists (select 1 from agenticmrs_pending_order n where n.previous_pending_order_id = p.pending_order_id)),"
                f"(select count(*) from encounter where voided = 0 and uuid in ({ids(created['encounter']) or 'null'})),"
                f"(select count(*) from visit where voided = 0 and uuid in ({ids(created['visit']) or 'null'})),"
                f"(select count(*) from user_property up join users u on u.user_id = up.user_id where u.uuid = '{USER['midlevel']}'"
                f" and up.property = 'agenticmrs.defaultSupervisor' and up.property_value <> '');").split()
-    print('  left after cleanup (pending rows, open encounters, open visits, midlevel supervisor set):', left)
+    left.append(str(back.count(False)))
+    print('  left after cleanup (open requests, open encounters, open visits, midlevel supervisor set, properties not put back):', left, '| requests kept in their final state:', len(created['pending']))
     return left
 
 
@@ -384,7 +404,7 @@ try:
     flow()
 finally:
     left = cleanup()
-    if left != ['0', '0', '0', '0']:
+    if left != ['0', '0', '0', '0', '0']:
         ok = False
         print('cleanup NOT clean')
 n = [r for r in results if not r.get('known')]

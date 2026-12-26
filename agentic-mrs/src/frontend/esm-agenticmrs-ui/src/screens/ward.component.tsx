@@ -109,7 +109,7 @@ export function WardsView({ wards, inpatients, requests, onOpen }: WardsViewProp
                   ? undefined
                   : [
                       t('wardPatientCount', '{{count}} patients', { count: n }),
-                      w.totalBeds ? t('wardBedsUsed', '{{used}} of {{total}} beds used', { used: w.occupiedBeds ?? 0, total: w.totalBeds }) : undefined,
+                      w.totalBeds && w.occupiedBeds !== undefined ? t('wardBedsUsed', '{{used}} of {{total}} beds used', { used: w.occupiedBeds, total: w.totalBeds }) : undefined,
                     ]
                       .filter(Boolean)
                       .join(' · ')
@@ -155,6 +155,8 @@ export interface WardRowFact {
   vitalsCritical?: string;
   /** Unacknowledged critical lab results in words ("Potassium 6.8"). */
   labCritical?: Array<string>;
+  /** The vitals did not load: never read as "no vitals". */
+  vitalsFailed?: boolean;
 }
 
 /** TASK-0042 #4: the ward-round facts at the top of the patient sheet (safety first). */
@@ -292,17 +294,18 @@ function RequestSheet({ ward, item, onClose, online, canAdmit, onAdmit, wait, on
 }
 
 /** "Vitals 06:10 · 8 h ago" (TASK-0042 #4/#8). */
-function vitalsAgo(at: string | undefined | null, t: ReturnType<typeof useTranslation>['t'], now = new Date()) {
+function vitalsAgo(at: string | undefined | null, t: ReturnType<typeof useTranslation>['t'], now: Date | undefined, say: (words: string) => string) {
   if (!at) {
-    return t('wardNoVitals', 'No vitals recorded');
+    return say(t('wardNoVitals', 'No vitals recorded'));
   }
-  const h = Math.max(0, Math.floor((now.getTime() - new Date(at).getTime()) / 3_600_000));
+  const h = Math.max(0, Math.floor(((now ?? new Date()).getTime() - new Date(at).getTime()) / 3_600_000));
   return t('wardVitalsAgo', 'Vitals {{time}} · {{hours}} h ago', { time: formatClinicalDateTime(at, t, now), hours: h, interpolation: { escapeValue: false } });
 }
 
 /** TASK-0042 #4: safety line, last vitals, problems: what a ward round needs before anything else. */
 function RoundFactsBlock({ facts, now }: { facts: RoundFacts; now?: Date }) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   if (facts.loading && !facts.allergies && !facts.critical) {
     return <SkeletonList rows={2} label={t('wardLoadingFacts', 'Loading allergies and results')} />;
   }
@@ -332,7 +335,7 @@ function RoundFactsBlock({ facts, now }: { facts: RoundFacts; now?: Date }) {
           </AlertBadge>
         </p>
       ) : null}
-      {facts.vitalsAt !== undefined ? <p className={kitStyles.small} style={{ margin: 0 }}>{vitalsAgo(facts.vitalsAt, t, now)}</p> : null}
+      {facts.vitalsAt !== undefined ? <p className={kitStyles.small} style={{ margin: 0 }}>{vitalsAgo(facts.vitalsAt, t, now, none.say)}</p> : null}
       {facts.problems?.length ? (
         <p className={kitStyles.small} style={{ margin: 0 }}>
           {t('wardProblems', 'Problems: {{list}}', { list: facts.problems.slice(0, 4).join(', ') + (facts.problems.length > 4 ? ` +${facts.problems.length - 4}` : ''), interpolation: { escapeValue: false } })}
@@ -349,17 +352,18 @@ function checkWord(ok: boolean | undefined, t: ReturnType<typeof useTranslation>
 /** TASK-0042 #1: the discharge checklist. Reminders only: it never blocks the discharge (as Finish visit). */
 function DischargeChecklist({ p, checks, onSummary, onOpen }: { p: Inpatient; checks: DischargeChecks; onSummary?: () => void; onOpen: (seg: string) => void }) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const rows: Array<{ key: string; label: string; state: string; ok?: boolean; action?: React.ReactNode }> = [
     {
       key: 'summary',
       label: t('vsDischargeTitle', 'Discharge summary'),
-      ok: checks.summarySavedAt === undefined ? undefined : Boolean(checks.summarySavedAt),
+      ok: checks.summarySavedAt === undefined || (!checks.summarySavedAt && none.unsure) ? undefined : Boolean(checks.summarySavedAt),
       state:
         checks.summarySavedAt === undefined
           ? t('wardChecking', 'Checking…')
           : checks.summarySavedAt
             ? t('wardSummarySaved', 'Saved {{when}}', { when: formatClinicalDateTime(checks.summarySavedAt, t), interpolation: { escapeValue: false } })
-            : t('wardSummaryNotSaved', 'Not saved yet'),
+            : none.say(t('wardSummaryNotSaved', 'Not saved yet')),
       action: onSummary ? (
         <Button size="md" variant={checks.summarySavedAt ? 'ghost' : 'secondary'} onClick={onSummary} aria-haspopup="dialog" data-testid="discharge-summary-open">
           {checks.summarySavedAt ? t('wardSummaryOpen', 'Open') : t('wardSummaryWrite', 'Write')}
@@ -369,8 +373,8 @@ function DischargeChecklist({ p, checks, onSummary, onOpen }: { p: Inpatient; ch
     {
       key: 'pending',
       label: t('wardPendingResults', 'Results still pending'),
-      ok: checks.pending === undefined ? undefined : checks.pending === 0,
-      state: checks.pending === undefined ? '' : checks.pending ? t('wardPendingN', '{{count}} tests waiting', { defaultValue_one: '{{count}} test waiting', count: checks.pending }) : t('wardNone', 'None'),
+      ok: checks.pending === undefined || (!checks.pending && none.unsure) ? undefined : checks.pending === 0,
+      state: checks.pending === undefined ? '' : checks.pending ? t('wardPendingN', '{{count}} tests waiting', { defaultValue_one: '{{count}} test waiting', count: checks.pending }) : none.say(t('wardNone', 'None')),
       action: checks.pending ? (
         <Button size="md" variant="ghost" onClick={() => onOpen('results')}>
           {t('wardSeeResults', 'Results')}
@@ -380,8 +384,8 @@ function DischargeChecklist({ p, checks, onSummary, onOpen }: { p: Inpatient; ch
     {
       key: 'critical',
       label: t('wardCriticalCheck', 'Critical results not acknowledged'),
-      ok: checks.critical === undefined ? undefined : checks.critical === 0,
-      state: checks.critical === undefined ? '' : checks.critical ? t('wardCriticalN', '{{count}} critical', { count: checks.critical }) : t('wardNone', 'None'),
+      ok: checks.critical === undefined || (!checks.critical && none.unsure) ? undefined : checks.critical === 0,
+      state: checks.critical === undefined ? '' : checks.critical ? t('wardCriticalN', '{{count}} critical', { count: checks.critical }) : none.say(t('wardNone', 'None')),
       action: checks.critical ? (
         <Button size="md" variant="ghost" onClick={() => onOpen('results?flagged=1')}>
           {t('wardSeeResults', 'Results')}
@@ -512,7 +516,7 @@ function PatientSheet({
             setTouched(true);
             const w = otherWards.find((x) => x.uuid === to);
             if (w) {
-              run(t('wardTransfer', 'Transfer'), (say) => onTransfer(p, w, say), { record: `/ward/${encodeURIComponent(w.uuid)}` }); // BUG-0480: "Open" shows the ward the patient is in now
+              run(t('wardTransfer', 'Transfer'), (say) => onTransfer(p, w, say), { record: `/ward/${encodeURIComponent(w.uuid)}?tab=requests` }); // BUG-0480/0534: "Open" shows the place the patient is in now: the requests of the other ward
             }
           }}
         >
@@ -766,16 +770,18 @@ function DischargedSheet({
 }
 
 /** Row second line words (TASK-0042 #8): vitals state + critical values in words. */
-export function wardRowWords(fact: WardRowFact | undefined, dueHours: number, t: ReturnType<typeof useTranslation>['t'], now = new Date()) {
+export function wardRowWords(fact: WardRowFact | undefined, dueHours: number, t: ReturnType<typeof useTranslation>['t'], now = new Date(), say: (words: string) => string = (x) => x) {
   const v = wardVitalsState(fact?.vitalsAt, dueHours, now);
   const vitals =
-    v.state === 'none'
-      ? t('wardRowNoVitals', 'No vitals since yesterday')
+    fact?.vitalsFailed
+      ? t('wardRowVitalsFailed', "Vitals didn't load")
+      : v.state === 'none'
+      ? say(t('wardRowNoVitals', 'No vitals since yesterday'))
       : v.state === 'due'
         ? t('wardRowVitalsDue', 'Vitals due · last {{hours}} h ago', { hours: v.hours })
         : t('wardRowVitalsAt', 'Vitals {{time}} · {{hours}} h ago', { time: dayjs(fact!.vitalsAt).format('HH:mm'), hours: v.hours });
   const critical = [fact?.vitalsCritical, ...(fact?.labCritical ?? [])].filter(Boolean).join(', ');
-  return { vitals, needsVitals: v.state !== 'ok', critical: critical ? t('wardRowCritical', 'Critical: {{list}}', { list: critical, interpolation: { escapeValue: false } }) : undefined };
+  return { vitals, needsVitals: !fact?.vitalsFailed && v.state !== 'ok', critical: critical ? t('wardRowCritical', 'Critical: {{list}}', { list: critical, interpolation: { escapeValue: false } }) : undefined };
 }
 
 export interface WardViewProps {
@@ -801,6 +807,8 @@ export interface WardViewProps {
   vitalsDueHours?: number;
   /** Patient whose sheet opens on arrival (chart header "Inpatient" line, TASK-0042 #3). */
   openPatientUuid?: string;
+  /** BUG-0534: `?tab=requests` opens the requests (the "Open" of a transfer that was left). */
+  openTab?: 'requests';
   roundFacts?: RoundFactsHook;
   dischargeChecks?: DischargeChecksHook;
   now?: Date;
@@ -826,6 +834,7 @@ export function WardView({
   onFinishVisit,
   rowFacts,
   vitalsDueHours = 8,
+  openTab,
   openPatientUuid,
   roundFacts = useRoundFacts,
   dischargeChecks = useDischargeChecks,
@@ -834,7 +843,7 @@ export function WardView({
 }: WardViewProps) {
   const { t } = useTranslation();
   const none = useNone(); // BUG-0496
-  const [tab, setTab] = useState<Tab>('patients');
+  const [tab, setTab] = useState<Tab>(openTab ?? 'patients');
   const [openPatient, setOpenPatient] = useState<string | null>(openPatientUuid ?? null);
   const [openRequest, setOpenRequest] = useState<string | null>(null);
   const [discharged, setDischarged] = useState<{ p: Inpatient; bed?: Bed; bedLeft: boolean } | null>(null);
@@ -858,8 +867,10 @@ export function WardView({
   const bedOf = (patientUuid: string) => (beds.data ?? []).find((b) => b.patients.some((x) => x.uuid === patientUuid));
   const patient = here.find((p) => p.patientUuid === openPatient) ?? null;
   const request = waiting.find((r) => r.key === openRequest) ?? null;
-  const words = (p: Inpatient) => (rowFacts ? wardRowWords(rowFacts[p.patientUuid], vitalsDueHours, t, now) : undefined);
+  const words = (p: Inpatient) => (rowFacts ? wardRowWords(rowFacts[p.patientUuid], vitalsDueHours, t, now, none.say) : undefined);
   const needsVitals = rowFacts ? here.filter((p) => words(p)?.needsVitals) : [];
+  // BUG-0555: vitals that did not load say nothing about who needs them: no badge, no number
+  const vitalsUnknown = here.some((p) => rowFacts?.[p.patientUuid]?.vitalsFailed);
 
   let body: React.ReactNode;
   const failed = tab === 'patients' || tab === 'needsVitals' ? inpatients : tab === 'requests' ? requests : beds;
@@ -917,7 +928,7 @@ export function WardView({
         })}
       </List>
     ) : (
-      <EmptyLine>{tab === 'needsVitals' ? t('wardAllVitalsDone', 'Every patient on this ward has recent vitals.') : t('wardNoPatients', 'No patients on this ward.')}</EmptyLine>
+      <EmptyLine>{tab === 'needsVitals' && vitalsUnknown ? t('wardVitalsUnknown', "Vitals didn't load, so it is not known who needs them.") : tab === 'needsVitals' ? t('wardAllVitalsDone', 'Every patient on this ward has recent vitals.') : t('wardNoPatients', 'No patients on this ward.')}</EmptyLine>
     );
   } else if (tab === 'requests') {
     body = waiting.length ? (
@@ -960,7 +971,7 @@ export function WardView({
     ...(medicines?.on
       ? [{ key: 'medicines' as const, label: t('wardMedicines', 'Medicines'), count: medicines.list.data ? medicines.list.data.results.reduce((n, r) => n + dueNowCount(r.counts), 0) : undefined }]
       : []),
-    ...(rowFacts ? [{ key: 'needsVitals' as const, label: t('wardNeedsVitals', 'Needs vitals'), count: none.count(needsVitals.length) }] : []),
+    ...(rowFacts ? [{ key: 'needsVitals' as const, label: t('wardNeedsVitals', 'Needs vitals'), count: vitalsUnknown ? undefined : none.count(needsVitals.length) }] : []),
     { key: 'requests', label: t('wardRequests', 'Requests'), count: requests.data ? none.count(waiting.length) : undefined },
     ...(showBeds ? [{ key: 'beds' as const, label: t('wardBeds', 'Beds'), count: beds.data?.length }] : []),
   ];
@@ -1038,7 +1049,7 @@ function useWardRowFacts(patientUuids: Array<string>): Record<string, WardRowFac
       const w = f ? queueVitalsWords(f, t) : undefined;
       const labs = (crit.data ?? []).filter((r) => r.patientUuid === u).map((r) => `${r.name} ${r.value}`);
       out[u] = {
-        ...(f ? { vitalsAt: f.at } : {}),
+        ...(f ? { vitalsAt: f.at } : vitals.data ? {} : { vitalsFailed: true }),
         ...(f?.critical.length ? { vitalsCritical: w?.critical?.replace(/^[^:]*:\s*/, '') } : {}),
         ...(labs.length ? { labCritical: labs } : {}),
       };
@@ -1106,7 +1117,9 @@ export function WardScreen() {
       rowFacts={rowFacts}
       medicines={medicines}
       vitalsDueHours={config0?.ward?.vitalsDueHours ?? 8}
+      key={`${wardUuid}:${params.toString()}`}
       openPatientUuid={params.get('patient') ?? undefined}
+      openTab={params.get('tab') === 'requests' ? 'requests' : undefined}
       onAdmit={async (r, say) => {
         const key = `admit:${r.patientUuid}`;
         const res = await renewAfter(() => adtIds.renew(key), admit(r, wardUuid!, c, who, (step) => adtIds.get(key, step))).catch((e) => unsure(r.patientUuid, e));

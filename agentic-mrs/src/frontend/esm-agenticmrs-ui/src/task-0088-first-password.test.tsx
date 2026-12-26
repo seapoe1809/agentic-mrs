@@ -83,7 +83,7 @@ const LIVE_REFUSALS: Array<[string, ReturnType<typeof passwordErrorKind>, string
   ['Please choose a stronger password', { kind: 'weak' }, 'Password not changed. Choose a stronger one that is not your username.'],
   ['Please choose a password that contains at least one non digit character', { kind: 'letter' }, 'Password not changed. Add at least one letter.'],
   ['Please choose a different password.', { kind: 'custom' }, "Password not changed. It doesn't meet this server's own rule. Try a different password."],
-  ['admin.password.is.locked', { kind: 'locked' }, "This account's password can't be changed here. Ask your system administrator."],
+  ['admin.password.is.locked', { kind: 'locked' }, "This account's password can't be changed here. Ask your clinic admin."],
 ];
 const GENERIC = 'Password not changed. Try again. If it keeps failing, ask your clinic admin.';
 

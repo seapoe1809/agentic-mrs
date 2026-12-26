@@ -12,6 +12,10 @@ by OpenMRS Inc.
 > order for 0.0625 mg reads "0.063 mg" in the chart, and 0.125 mg reads "0.13 mg" on the patient's instructions. The stored order
 > was right. This version shows the exact amount.
 
+> **Do not run `make seed` or `make seed-nostr` again with the version published earlier on 2026-12-26, or an older one, on a system where
+> people already use Messages.** It can replace their message keys, and earlier messages can then no longer be read. Update first: this
+> version leaves everyone who has a login alone.
+
 ## Contents
 
 1. [Run it](#run-it)
@@ -78,10 +82,14 @@ Prices, units, lab ranges, staff and the 8 role personas live in `knowledgebase/
     shown at the top until you close it.
   - A list that is older than your last change says so ("Updating…", "Not up to date").
   - A quick second tap no longer goes through a closing sheet. Long sheets keep their title and Save in view.
-- Tested: 3035 phone UI tests, 817 server module tests on each of two OpenMRS core versions (one test is skipped on 2.8.10), 342 ai-gateway
+  - **Back closes what is open first**: a sheet, a menu or the location list, also on the first page you open and while it saves.
+  - **A list that failed says "didn't load"**, never "none" or 0. "Try again" always asks the server.
+  - **Phone on its side**: the tab bar and the action buttons share one row, so the allergies at the top stay in view.
+  - In the dark theme the chosen tab is easy to see. A late message no longer covers the box you are typing in.
+- Tested: 3195 phone UI tests, 829 server module tests on each of two OpenMRS core versions (one test is skipped on 2.8.10), 342 ai-gateway
   tests. Gates: 7 pass, 4 are not built yet. Live checks run in a browser at phone sizes (390x844 and 360x800) with synthetic data.
-  **Not tested: a real phone, a real screen reader, real patients.**
-- Versions: server module 1.9.8, roles v13.
+  **Not tested: a real phone, a real screen reader, a real printer, real patients.**
+- Versions: server module 1.9.10, roles v13.
 - Earlier (2026-12-25): persona cycles 1-8 built from `knowledgebase/ui/*.json`.
 
 | Phone home (light) | Design gallery | Phone home (dark) |
@@ -94,7 +102,8 @@ Sign in on the phone with username and password, then pick where you work. Mid-l
 supervising them today (can be skipped). A sign-in-again sheet keeps unsaved work when a session expires.
 
 - What's new (2026-12-26): password rules stand above the boxes when new staff set their own password. In the account menu, Dark mode is
-  now announced properly to screen readers (checked with an automatic tool, not with a screen reader).
+  now announced properly to screen readers (checked with an automatic tool, not with a screen reader). A long staff name no longer runs
+  into "Sign out" in the menu.
 - Earlier (2026-12-25): one dev login per persona (username = persona id, shared dev password), including `persona-credentialer`. New staff set
   their own password at first sign-in.
 
@@ -109,7 +118,8 @@ Tasks lists work to do, including new orders to acknowledge. More holds the loca
 add a location from the same sheet.
 
 - What's new (2026-12-26): Tasks shows the dose on each new order to acknowledge (below the critical results). A returned order can be edited and sent again, or removed
-  from your list. A returned stop request can be removed too.
+  from your list. A returned stop request can be removed too. When visits or the queue did not load, Today says so instead of showing
+  "No visits yet today" or 0.
 - Earlier (2026-12-25): More › "Signed under my supervision" for doctors and admins.
 
 | Today | Tasks | Change location | Today (dark) |
@@ -121,8 +131,8 @@ add a location from the same sheet.
 Patients waiting at this location, with the key facts on each row. Call, send to another queue, mark done. Admins
 manage queues from Queue › Manage queues. A clerk adds patients to a queue from search results.
 
-- What's new (2026-12-26): no new queue features. Adding, moving and finishing a patient follow the new rules for weak connections and for
-  leaving during a save.
+- What's new (2026-12-26): when vitals did not load, each row says "Vitals didn't load". "Call next" keeps its whole name when you
+  scroll. Adding, moving and finishing a patient follow the new rules for weak connections and for leaving during a save.
 
 | Queue | Queue (dark) |
 |---|---|
@@ -138,6 +148,9 @@ Medicines and Vitals history each have their own screen.
   - **Allergy state is always said**: known allergies with their severity, none known, not recorded, still loading or didn't load.
   - **Exact dose amounts** in the chart, on patient instructions and in print. Older versions round small amounts, so please update.
   - Visit and discharge summaries list repeated and text results, and no longer print an internal admission line as a result.
+  - **Papers name what did not load**: summaries, take-home medicines and referral letters say which part is missing, such as the medicines. The
+    phone tells you before you print.
+  - Visits, Results and Clinical forms no longer say "none", 0 or "not filled" when the list did not load.
 - Earlier (2026-12-25): the ordering clinician sees "Acknowledged by (name, role)" on their orders.
 
 | Summary | Orders | Results | Medicines |
@@ -158,7 +171,11 @@ doctor.
   - **Stop requests** have their own title, wording and button ("Cosign stop"), so they can't be taken for a new order. The nurse can withdraw one, or
     clear one that was returned.
   - **Large amounts** (draft, not clinically approved): a notice when a dose is more than 10 tablets or other counted items. It never blocks.
-  - **Templates**: closing the form asks before it drops your entries. The list says when two versions of one template are active.
+  - **Templates are checked on every tap**: if a template was changed or retired, nothing is filled in and the app says so. If the server
+    doesn't answer within 4 seconds, it fills in with a warning that this may be an old version, and Review says it again.
+  - **Editing templates**: closing the form asks before it drops your entries. If two versions of one template are active, the list says so and the
+    order form offers only the new one. If two admins save at once, the second is told that a newer version exists.
+  - "Review order" stays off until something is chosen.
   - **Ordering turned off**: said before you start. Review names the supervising doctor.
 - Earlier (2026-12-25):
   - **Order templates**: admins build standard drug and non-drug templates in Settings › Order templates; they show as picks in New order. A template only fills the form; the clinician still reviews and signs.
@@ -184,6 +201,7 @@ and patient. Nurses acknowledge new orders, mark nursing orders done and send or
   - **Doses with their day**: a missed dose from yesterday reads "Yesterday 14:30".
   - **Orders to acknowledge show the order in full**: medicine, dose, route, how often, and who ordered it.
   - **Double-dose protection**: after a slow or lost answer the app looks for the dose before it can be recorded again.
+  - A completed test or nursing order no longer offers Acknowledge or Request stop. A medicine keeps both.
 - Earlier (2026-12-25): **Request stop** on an active order, with a reason, sent to a doctor for cosign.
 
 | Medicines due | Give a dose (label check) | Mark done | Request stop |
@@ -230,6 +248,9 @@ phone's mail app. Development key custody only (see Security status).
   - **Colleague search** finds any active staff member by name or staff ID, not only the first 100.
   - A message without an answer reads "Not confirmed". Sending it again checks first, so your colleague doesn't get it twice.
   - Colleagues you can only email open the mail app.
+  - **One key per person**: if you open Messages for the first time on two phones, the first key stays and both phones use it.
+  - **Repairs itself**: if setting up was interrupted, Messages finishes it when you open it again or are back online.
+  - The Send button stays in view with very large text.
 
 | Messages | Thread | Messages (dark) |
 |---|---|---|
@@ -240,8 +261,17 @@ phone's mail app. Development key custody only (see Security status).
 Lab: incoming test orders and result entry with a critical-value step. Pharmacy: dispensing queue and dispense sheet.
 Ward: beds, admit, transfer, discharge.
 
-- What's new (2026-12-26): **double-dispense protection**. After a slow or lost answer, the app stops the same dispense or admission from being
-  recorded twice on that phone. A second phone is not covered yet (see [Known issues](#known-issues)).
+- What's new (2026-12-26):
+  - **Double-dispense protection**: after a slow or lost answer, the app stops the same dispense or admission from being recorded twice on that
+    phone. A prescription is also read again when you open it and before a dispense is sent, so a change made on another phone is
+    seen. This does not cover every case (see [Known issues](#known-issues)).
+  - **"Not finished" prescriptions**: if a dispense, pause or close was saved only in part, the row says "Not finished". "Update status" sends
+    the missing part, and nothing is dispensed again.
+  - **Partial dispense**: the next dispense starts with what is left, not the full amount, and shows what was already given. More than what is
+    left gives a warning. Older versions suggest the full amount again.
+  - When the whole quantity, with refills, is dispensed, the app says so and offers no further dispense.
+  - **Ward**: when vitals did not load, the ward says so and no longer marks patients "Needs vitals". After a transfer, "Open" goes to the
+    ward's requests, where the patient is.
 
 | Lab | Dispensing | Ward | Lab (dark) |
 |---|---|---|---|
@@ -261,6 +291,7 @@ or SMS yet). Admins set a provider to Deactivated or Not credentialed, which is 
   - The one-time password can't be closed by accident. If the sheet is left before the answer, the app says that the login was created and that
     the clinic admin must reset the password.
   - Roles that never order no longer show ordering warnings.
+  - After a reference letter is uploaded, the app says correctly whether it was marked as received.
 - Earlier (2026-12-25):
   - **Credentialer persona** (roles v13): writes only inside credentialing, reads the rest, no orders or chart writes.
   - **Ordering state** per provider (Active / Not credentialed / Deactivated) with reason and history.
@@ -310,7 +341,7 @@ person.
 and UB-04 PDFs, and sending to a clearinghouse over SFTP when one is set up. A biller reviews and presses Submit; nothing
 is sent automatically. Needs human sign-off and code-set licences before any use.
 
-- What's new (2026-12-26): nothing new. Claims output (TASK-0087) is still planned.
+- What's new (2026-12-26): Checkout shows each code once. Claims output (TASK-0087) is still planned.
 
 | Checkout | Checkout (dark) |
 |---|---|
@@ -325,36 +356,35 @@ The production checklist is `harness/board/TASK-0069.md`.
 
 ## Known issues
 
-**Last test round (2026-12-26, module 1.9.8, phone bundle 484e61158858):** run in a browser at two phone sizes against a live
-development server, with slow, failing and lost replies. No fault was found that loses a chart entry, stores an order, dose or dispense twice on
-one phone, or shows a screen to a role that should not have it. Still open:
+**Last test round (2026-12-26, module 1.9.10, phone bundle faa639d4709e):** run in a browser at two phone sizes against a live
+development server, with slow, failing and lost replies. The faults it looked for are fixed. Still open, all small:
 
-- **Messages, first use on two devices at once (BUG-0525):** if a new staff member opens Messages for the first time on two phones or tabs at the
-  same moment, two keys can be made. On a slow line, colleagues may then write to the wrong one, and those messages can't be read later. Open
-  Messages on one device first.
-- **Messages, lost reply at first use (BUG-0526):** Messages can look normal while colleagues see "Can't be reached here yet". Ask a colleague to
-  check that they can find you.
-- **Two versions of a template (BUG-0527):** an edit saves the new version, then retires the old one. If the second
-  step fails, both stay active: the template list says so, but the order form shows two buttons with the same name, and nothing says which
-  is old. Check the filled-in order, and retire the old version from the template list.
-- **Back button (BUG-0510):** if Today, Patients, Tasks, Wards, Messages or Dispensing is the first page you open, Back leaves the app even
-  while a sheet is open or saving. A dispense is then stored without a message, and pausing a prescription can stay half done.
-- **"None" too early (BUG-0511, 0529):** Visits can say "None recorded" right after a diagnosis was saved, and Today can say "No visits yet
-  today" when the visits did not load.
-- **Smaller:** at 200% text the Send button in a conversation is off the screen (BUG-0531), a template edit can wrongly say that the name is taken
-  (BUG-0528), and some layout and wording faults (BUG-0512 to 0517, 0530, 0532 to 0534).
+- Dispensing with two phones on one prescription: if another phone gives a part while you have a quantity typed in, your first try is refused, but the
+  field keeps your number. Check the quantity before you tap Dispense again (BUG-0590).
+- Allergies: after "Try again" the list loads, but the line at the top can still say "Allergies didn't load" (BUG-0571).
+- Referral letter: the paper says when the registration number did not load, but the phone does not say so first (BUG-0572).
+- Order templates: if another admin opens the template list during a very slow save, the save can be refused with "Another template already has this
+  name". Tap Save again (BUG-0580). If only the newer of two versions is retired, the older one keeps "may be an old version" (BUG-0581).
 
 Safety and clinical:
 
-- **Two phones, same dispense or admission (SEC-1951):** the protection against doing it twice works on one phone. A second phone, or a page
-  reloaded before the list has loaded, can still record the same dispense or admission twice. The server does not check this yet.
+- **Two phones, same dispense or admission (SEC-1951):** the phone reads a prescription again before it sends a dispense. If that check gets no
+  answer, or two phones dispense at the same moment, the same dispense can still be recorded twice. An admission can be recorded twice from
+  a second phone too. The server does not check this yet.
 - **Late allergy warning lost on reload:** if allergies load only after you sign, the warning is kept in the open page. Reload or close the app before
   it shows, and nobody is warned. Check the allergies on the chart.
 - **Merged patients (BUG-0403):** after two patient records are merged, orders waiting for cosign stay on the old record. One
   without a visit can still be cosigned there, where nurses don't see it to acknowledge. Consult requests on the old record
   drop out of the consult lists.
+- **Stop request for a completed medicine order:** it is accepted, because the server still counts such an order as active. Check the order
+  before you cosign the stop.
 - **Draft clinical rules:** medicine administration, consult and dose-notice rules are not clinically approved. That includes the limit of 10 per dose
   for the large-amount notice, which is a starting guess. No notice does not mean a dose is safe.
+  "Fully supplied = quantity x (1 + refills)", which ends dispensing on the phone, still has to be confirmed by a pharmacist.
+- **Template name after a broken save (BUG-0560):** if an admin's edit breaks off halfway, the order form may call the current template an "old
+  version" until an admin opens the template list, which repairs the name.
+- **One extra Back:** in a new browser tab, leaving the app can take one more Back after a sheet was used.
+- **Hindi papers:** the new Hindi lines about parts that did not load are a draft. A Hindi reader has not checked them.
 
 Staff and access:
 

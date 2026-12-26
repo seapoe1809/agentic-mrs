@@ -30,6 +30,9 @@ import PatientHeader from '../screens/patient-header.component';
 import screenStyles from '../screens/screens.scss';
 import { useShowButton } from '../shell/buttons';
 
+/** "OP-NEW" -> "OP": the first word of the code, never half a dash. */
+const badgeOf = (code: string) => (code.split(/[^\p{L}\p{N}]+/u).find(Boolean) ?? '').slice(0, 3).toUpperCase();
+
 /**
  * Checkout (TASK-0011 screen 6, docs/design/screens/checkout.md). READ-ONLY: shows the bill with units ×
  * rate maths from the knowledgebase config, then hands off to @openmrs/esm-billing-app to take payment.
@@ -104,12 +107,12 @@ export default function Checkout({ patientUuid }: { patientUuid: string }) {
             key={l.id}
             lead={
               <span className={kitStyles.avatar} aria-hidden="true" style={{ '--tone': l.isModifier ? 'var(--sage)' : 'var(--clay)' } as React.CSSProperties}>
-                {l.isModifier ? '+' : (l.code || l.name).slice(0, 3).toUpperCase()}
+                {l.isModifier ? '+' : badgeOf(l.code || l.name)}
               </span>
             }
             title={
               <>
-                {l.code ? `${l.code} · ` : ''}
+                {l.code && !l.name.startsWith(l.code) ? `${l.code} · ` : ''}
                 {l.name}
               </>
             }

@@ -229,7 +229,10 @@ export function AllergiesView({
     );
   } else if (!rows.length) {
     body = (
+      // BUG-0512: as in the header chip. Only an allergy write can change this, and it empties the list first, so it stays
+      // said while other lists are being updated
       <EmptyLine
+        always
         action={
           can.add ? (
             <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>
@@ -905,7 +908,7 @@ export function ProblemsScreen({ patientUuid }: { patientUuid: string }) {
         existingNames={(records.data ?? []).filter((c) => c.active).map((c) => c.name)}
         useSearch={useSearch}
         onSave={(items: Array<ConditionInput>) =>
-        atSpot({ what: t('leftDiagnoses', 'Diagnoses'), record: `/patient/${encodeURIComponent(patientUuid)}/problems`, typed: items.map((x) => x.concept?.display ?? x.freeText ?? '').join('\n') }, async (spot) => {
+        atSpot({ what: t('leftDiagnosis', 'Diagnosis'), record: `/patient/${encodeURIComponent(patientUuid)}/problems`, typed: items.map((x) => x.concept?.display ?? x.freeText ?? '').join('\n') }, async (spot) => {
           const res = await addConditions(patientUuid, items, { recorderProviderUuid: session?.currentProvider?.uuid });
           if (res.saved.length) {
             revalidate(patientUuid, ALLERGIES_STAY);

@@ -48,10 +48,7 @@ import org.openmrs.module.agenticmrsepisodes.api.credentialing.LicenceGap;
 import org.openmrs.module.agenticmrsepisodes.api.credentialing.StaffAccounts;
 import org.openmrs.module.agenticmrsepisodes.credentialing.Credential;
 import org.openmrs.module.agenticmrsepisodes.credentialing.CredentialHistory;
-import org.openmrs.module.agenticmrsepisodes.web.controller.MySettingsController;
-import org.openmrs.module.webservices.rest.SimpleObject;
 import org.openmrs.module.webservices.rest.web.v1_0.controller.jupiter.RestControllerTestUtils;
-import org.openmrs.validator.ValidateUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
@@ -71,8 +68,6 @@ public class ReactivateStaffTest extends RestControllerTestUtils {
 	static final String NUMBER = "a9e1c005-0000-4000-8000-000000000004";
 
 	static final String ORDERING = CredentialChecks.ORDERING_ATTRIBUTE_UUID;
-
-	static final String NPUB = "npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptg";
 
 	@Autowired
 	DbSessionFactory sessions;
@@ -383,22 +378,6 @@ public class ReactivateStaffTest extends RestControllerTestUtils {
 		fresh();
 		assertTrue(attributes().contains("Registration/Licence No.|TEST-MED-0460|FALSE|"), attributes());
 		assertFalse(LicenceGap.isOnlyProblem(provider()), "complete now: core's own path again");
-	}
-
-	@Test
-	public void messageKey_ofStaffWithoutLicenceAttributes_isSaved_otherFaultsStillRefused() {
-		as("clerk");
-		SimpleObject body = new SimpleObject();
-		body.add("npub", NPUB);
-		assertEquals(1, new MySettingsController().setNpub(body).<Object> get("updated"));
-		assertFalse(ValidateUtil.isValidationDisabledForThread());
-		fresh();
-		assertTrue(attributes().contains("Nostr public key|" + NPUB + "|FALSE|"), attributes());
-		authenticate();
-		staff = staff("nocategory", "it-clerk", STATUS, "pending");
-		as("nocategory");
-		assertThrows(ValidationException.class, () -> new MySettingsController().setNpub(body));
-		assertFalse(ValidateUtil.isValidationDisabledForThread());
 	}
 
 	@Test

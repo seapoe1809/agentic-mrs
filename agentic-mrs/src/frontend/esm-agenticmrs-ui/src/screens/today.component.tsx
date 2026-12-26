@@ -113,23 +113,27 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
   const barsLabel = t('visitsPerDay', 'Visits per day, last 7 days: {{list}}', {
     list: days.map((d) => `${dayjs(d.date).format('ddd')} ${d.count}`).join(', '),
   });
+  // BUG-0529: a list that has not answered, or failed, has no number and is never "none"
+  const queueKnown = queueMissing || (queue.data !== undefined && !queue.error);
   const heroMeta =
     model && model.total > 0
       ? [
-          t('nWaiting', '{{count}} waiting', { count: model.counts.waiting }),
+          queueKnown ? t('nWaiting', '{{count}} waiting', { count: model.counts.waiting }) : '',
           t('nFinished', '{{count}} finished', { count: model.counts.finished }),
           model.longestWait !== undefined ? t('longestWait', 'longest wait {{wait}}', { wait: formatWait(model.longestWait, t) }) : '',
         ]
           .filter(Boolean)
           .join(' · ')
-      : visits.isLoading
-        ? t('loading', 'Loading…')
+      : !model
+        ? visits.error
+          ? isPermissionDenied(visits.error) ? t('notForYourRole', 'Not available for your role.') : t('didntLoad', "didn't load")
+          : t('loading', 'Loading…')
         : none.say(t('noVisitsYet', 'No visits yet today'));
 
   // ---- tiles ----
-  const total = model?.total ?? 0;
+  const total = model?.total;
   const dash = '–';
-  const queueValue = (n: number | undefined) => (queueMissing || queue.error ? dash : none.count(n) === undefined ? dash : `${n}${more(queue)}`);
+  const queueValue = (n: number | undefined) => (queueMissing || !queueKnown ? dash : none.count(n) === undefined ? dash : `${n}${more(queue)}`);
   const more = (r: PagedResult<unknown>) => (r.page && !r.page.complete ? '+' : '');
   const billCount = bills.data ? `${bills.data.length}${more(bills)}` : undefined;
   // BUG-0227: a read refused for this role (or not sent: the session lacks the privilege) is not "didn't load"
@@ -150,7 +154,9 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
         t('tileCriticalIncompleteAck', '{{n}} critical results found, but not all critical values from the last {{hours}} h were checked. Open tasks.', { defaultValue_one: '{{n}} critical result found, but not all critical values from the last {{hours}} h were checked. Open tasks.', n: critN, count: critCount ?? Number.NaN, hours })
       : t('tileCriticalIncompleteWindow', '{{n}} critical results found, but not all lab results from the last {{hours}} h were checked. Open tasks.', { defaultValue_one: '{{n}} critical result found, but not all lab results from the last {{hours}} h were checked. Open tasks.', n: critN, count: critCount ?? Number.NaN, hours })
     : unacked
-      ? critCount === 0
+      ? critN === dash && !critical.error
+        ? t('tileCriticalLoading', 'Critical results: loading. Open tasks.')
+        : critN === 0
         ? t('tileCriticalNoneOpen', 'No critical results waiting to be acknowledged. Open tasks.')
         : critCount === 1
           ? t('tileCriticalOneOpen', '1 critical result not acknowledged yet, for 1 patient. Open the list.')
@@ -256,7 +262,7 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
             label={t('statusConsult', 'In consult')}
             value={queueValue(model?.counts.consult)}
             tone="var(--moss)"
-            aside={<span className={kitStyles.small}>{t('ofTotal', 'of {{n}}', { n: total })}</span>}
+            aside={none.count(total) === undefined ? undefined : <span className={kitStyles.small}>{t('ofTotal', 'of {{n}}', { n: total })}</span>}
             onClick={() => setFilter('consult')}
             ariaLabel={t('tileConsult', '{{n}} in consult. Show them.', { n: queueValue(model?.counts.consult) })}
           >
@@ -296,7 +302,7 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
                 <AlertBadge level="critical">{t('notAllChecked', 'Not all checked')}</AlertBadge>
               ) : critCount ? (
                 <AlertBadge level="critical">{patientsWords}</AlertBadge>
-              ) : critCount === 0 ? (
+              ) : critN === 0 ? (
                 <AlertBadge level="success">{t('none', 'None')}</AlertBadge>
               ) : undefined
             }

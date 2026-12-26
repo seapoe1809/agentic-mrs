@@ -24,7 +24,7 @@ usage: python3 -I smoke_v10.py <persona password file (.personas.local)> <result
   midlevel   midlevel -> General medicine (doctor = member): doctor accept, midlevel withdraw
   refusals   nurse / clerk / lab_tech / pharmacist POST /consult = 403 (nothing stored); non-UUID client uuid = 400;
              yourself = 400; a nurse as consultant = 400; no question = 400; both targets = 400
-Cleanup (always): consults + events deleted by uuid, created encounters + visits voided, the midlevel's temporary
+Cleanup (always): open consults withdrawn / closed by the requester (rows kept, nothing deleted by SQL), created encounters + visits voided, the midlevel's temporary
 "Consult service" attribute voided, the midlevel's agenticmrs.defaultSupervisor restored. Synthea patients only.
 Credentials on curl's stdin config, never printed. Exit 0 only if every row passed.
 """
@@ -113,7 +113,7 @@ def A(login):
     return ADMIN if login == 'admin' else f'{login}:{pw}'
 
 
-created = {'visit': [], 'encounter': [], 'consult': [], 'attribute': []}
+created = {'visit': [], 'encounter': [], 'consult': {}, 'attribute': []}
 
 
 def session_of(login):
@@ -172,7 +172,7 @@ def request(login, body, step, expect='ok', check=None, track=True):
         check = (isinstance(d, dict) and d.get('status') == 'REQUESTED', short(d))
     rec(login, 'CONSULT_REQUEST', step, c, expect, d, check)
     if track and body.get('uuid') and body['uuid'] not in created['consult']:
-        created['consult'].append(body['uuid'])
+        created['consult'][body['uuid']] = login
     return c, d
 
 
@@ -389,10 +389,11 @@ def flow():
 def cleanup():
     print('--- cleanup (admin)')
     ids = lambda xs: ','.join("'%s'" % x for x in xs if all(ch in '0123456789abcdef-' for ch in x))
-    if created['consult']:
-        c = ids(created['consult'])
-        sql(f"delete e from agenticmrs_consult_event e join agenticmrs_consult o on o.consult_id = e.consult_id where o.uuid in ({c});"
-            f"delete from agenticmrs_consult where uuid in ({c});")
+    for cu, who in created['consult'].items():  # still open: withdrawn (answered: closed) by the requester; the rows are kept
+        _, d = call('GET', f'agenticmrs/consult/{cu}', auth=A(who))
+        action = {'REQUESTED': 'withdraw', 'ACCEPTED': 'withdraw', 'ANSWERED': 'close'}.get(d.get('status')) if isinstance(d, dict) else None
+        if action:
+            print('  consult', cu, d['status'], action, call('POST', f'agenticmrs/consult/{cu}/{action}', {}, A(who))[0])
     for e in created['encounter']:
         print('  encounter', e, call('DELETE', f'encounter/{e}?reason=TASK-0072%20smoke_v10')[0])
     for v in created['visit']:
@@ -402,15 +403,14 @@ def cleanup():
         print('  visit', v, call('DELETE', f'visit/{v}?reason=TASK-0072%20smoke_v10')[0])
     for prov, au in created['attribute']:
         print('  attribute', au, call('DELETE', f'provider/{prov}/attribute/{au}?reason=TASK-0072%20smoke_v10')[0])
-    sql(f"delete up from user_property up join users u on u.user_id = up.user_id where u.uuid = '{USER['midlevel']}' and up.property = 'agenticmrs.defaultSupervisor';")
-    if SUP_BEFORE:
-        sql(f"insert into user_property (user_id, property, property_value) select user_id, 'agenticmrs.defaultSupervisor', '{SUP_BEFORE}' from users where uuid = '{USER['midlevel']}';")
-    left = sql(f"select (select count(*) from agenticmrs_consult where uuid in ({ids(created['consult']) or 'null'})),"
+    c, d = call('POST', 'agenticmrs/me/supervisor', {'supervisor': SUP_BEFORE}, A('midlevel'))
+    print('  midlevel supervisor put back', c)
+    left = sql(f"select (select count(*) from agenticmrs_consult where status in ('REQUESTED','ACCEPTED','ANSWERED') and uuid in ({ids(created['consult']) or 'null'})),"
                f"(select count(*) from encounter where voided = 0 and uuid in ({ids(created['encounter']) or 'null'})),"
                f"(select count(*) from visit where voided = 0 and uuid in ({ids(created['visit']) or 'null'})),"
                f"(select count(*) from provider_attribute where voided = 0 and uuid in ({ids([a for _, a in created['attribute']]) or 'null'})),"
-               f"(select count(*) from agenticmrs_consult);").split()
-    print('  left after cleanup (consults, open encounters, open visits, temp attributes, all consult rows):', left)
+               f"(select count(*) from agenticmrs_consult where uuid not in ({ids(created['consult'] or ['0'])}));").split() + [str(c)]
+    print('  left after cleanup (open consults, open encounters, open visits, temp attributes, all other consult rows, supervisor reset status):', left)
     return left
 
 
@@ -418,7 +418,7 @@ try:
     flow()
 finally:
     left = cleanup()
-    if left[:4] != ['0', '0', '0', '0'] or left[4:] != [LEFT_BEFORE]:
+    if left[:4] != ['0', '0', '0', '0'] or left[4:] != [LEFT_BEFORE, '200']:
         ok = False
         print('cleanup NOT clean')
 print(f"rows {sum(1 for r in results if r['pass'])}/{len(results)}")

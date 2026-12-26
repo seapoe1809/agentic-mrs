@@ -15,9 +15,9 @@ usage: python3 -I smoke_v8.py <persona password file (.personas.local)> <results
             provider), return (reason required) + resend + edit and cosign (changes recorded), mid-level cosigns,
             super_admin overrides (Cosign Any Order), withdraw, wrong-user / no-privilege refusals; order-ack per scope.
 Synthea patients only (picked with no active visit and no active orders); admin opens a visit per patient. Cleanup
-(always): ack DELETE, cosigned encounters + visits voided (voids their orders), then the test rows of
-agenticmrs_order_ack / agenticmrs_pending_order(_event) created by this run are deleted by uuid (no REST purge
-exists), and the agenticmrs.lastCosigner user property is put back as it was. HTTP through the gateway container;
+(always, all over REST, nothing deleted by SQL): acks undone by the login that made them, cosigned encounters + visits
+voided (voids their orders), requests still open withdrawn by their sender; the rows stay in their final state, and the
+agenticmrs.lastCosigner user property is put back as it was. HTTP through the gateway container;
 credentials on curl's stdin config, never printed. Exit 0 only if every row passed.
 TASK-0072 (2026-12-19): since cycle 5 (episodes 1.5.x, ADR 0016) a mid-level cosign needs a supervising doctor, so the
 default mode sets the midlevel's agenticmrs.defaultSupervisor to the doctor first and puts it back as it was at the end
@@ -101,7 +101,7 @@ def A(login):
     return ADMIN if login == 'admin' else f'{login}:{pw}'
 
 
-created = {'visit': [], 'encounter': [], 'pending': [], 'ack': []}
+created = {'visit': [], 'encounter': [], 'pending': {}, 'ack': {}}  # pending / ack: uuid -> login that made it
 
 
 def provider_of(login):
@@ -172,7 +172,7 @@ def submit(login, cosigner, b, step, expect='ok', puid=None, prev=None, check_ms
     rec(login, 'PENDING_ORDER_SUBMIT', step, c, expect, d, chk)
     if 200 <= c < 300 and isinstance(d, dict) and d.get('uuid'):
         if d['uuid'] not in created['pending']:
-            created['pending'].append(d['uuid'])
+            created['pending'][d['uuid']] = login
         return d
     return None
 
@@ -216,7 +216,7 @@ def ack_flow(login, scope, order_uuid, location=None, expect='ok', step_extra=''
         (isinstance(d, dict) and d.get('uuid') == au, 'client uuid kept') if expect == 'ok' else None)
     if not (200 <= c < 300):
         return None
-    created['ack'].append(au)
+    created['ack'][au] = login
     c, d = call('POST', 'agenticmrs/orderack', {'uuid': au, 'order': order_uuid, 'scope': scope}, A(login))
     rec(login, 'ORDER_ACK', f'POST orderack again (same uuid) = same row', c, 'ok', d,
         (isinstance(d, dict) and d.get('uuid') == au, 'same uuid'))
@@ -234,10 +234,35 @@ def undo(login, au, step='DELETE orderack (undo own)', expect='ok'):
     rec(login, 'ORDER_ACK', step, c, expect, d)
 
 
+def put_property(uid, key, value):
+    """User property back to its value from before the run, over REST (the POST replaces the whole map, so the rest is sent along)."""
+    c, d = call('GET', f'user/{uid}?v=custom:(userProperties)')
+    props = (d or {}).get('userProperties') if isinstance(d, dict) else None
+    if c != 200 or props is None:
+        print('  property', key, 'not read', c)
+        return False
+    if props.get(key) != value:
+        props = {k: v for k, v in props.items() if k != key}
+        if value is not None:
+            props[key] = value
+        print('  property', key, 'put back', call('POST', f'user/{uid}', {'userProperties': props})[0])
+        c, d = call('GET', f'user/{uid}?v=custom:(userProperties)')
+        props = (d or {}).get('userProperties') or {}
+    return props.get(key) == value
+
+
+def withdraw_open():
+    """Requests of this run that are still open: withdrawn by their sender. Cosigned, withdrawn and already re-sent ones stay as they are (kept, never deleted)."""
+    for pu, who in created['pending'].items():
+        _, d = call('GET', f'agenticmrs/pendingorder/{pu}', auth=A(who))
+        if isinstance(d, dict) and d.get('status') in ('PENDING', 'RETURNED'):
+            print('  pending', pu, d['status'], 'withdraw', call('POST', f'agenticmrs/pendingorder/{pu}/withdraw', {'reason': 'TASK-0070 clean-up'}, auth=A(who))[0])
+
+
 def cleanup():
     print('--- cleanup (admin)')
-    for au in created['ack']:
-        print('  ack void', au, call('DELETE', f'agenticmrs/orderack/{au}?reason=smoke%20cleanup')[0])
+    for au, who in created['ack'].items():  # only the login that acknowledged can undo it
+        print('  ack void', au, call('DELETE', f'agenticmrs/orderack/{au}?reason=smoke%20cleanup', auth=A(who))[0])
     for e in created['encounter']:
         print('  encounter', e, call('DELETE', f'encounter/{e}?reason=TASK-0070%20smoke_v8')[0])
     for v in created['visit']:
@@ -247,26 +272,18 @@ def cleanup():
                 print('  encounter (visit)', x['uuid'], call('DELETE', f"encounter/{x['uuid']}?reason=TASK-0070%20smoke_v8")[0])
         print('  visit', v, call('DELETE', f'visit/{v}?reason=TASK-0070%20smoke_v8')[0])
     ids = lambda xs: ','.join("'%s'" % x for x in xs if all(ch in '0123456789abcdef-' for ch in x))
-    if created['ack']:
-        sql(f"delete from agenticmrs_order_ack where uuid in ({ids(created['ack'])});")
-    if created['pending']:
-        p = ids(created['pending'])
-        sql(f"update agenticmrs_pending_order set previous_pending_order_id = null where uuid in ({p});"
-            f"delete e from agenticmrs_pending_order_event e join agenticmrs_pending_order o on o.pending_order_id = e.pending_order_id where o.uuid in ({p});"
-            f"delete from agenticmrs_pending_order where uuid in ({p});")
-    for uid, before in LAST_COSIGNER.items():
-        sql(f"delete up from user_property up join users u on u.user_id = up.user_id where u.uuid = '{uid}' and up.property = 'agenticmrs.lastCosigner';")
-        if before is not None:
-            sql(f"insert into user_property (user_id, property, property_value) select user_id, 'agenticmrs.lastCosigner', '{before}' from users where uuid = '{uid}';")
+    withdraw_open()
+    back = [put_property(uid, 'agenticmrs.lastCosigner', before) for uid, before in LAST_COSIGNER.items()]
     if not MODULE:  # TASK-0072: the midlevel's supervisor back as it was
-        sql(f"delete up from user_property up join users u on u.user_id = up.user_id where u.uuid = '{USER['midlevel']}' and up.property = 'agenticmrs.defaultSupervisor';")
-        if SUP_BEFORE:
-            sql(f"insert into user_property (user_id, property, property_value) select user_id, 'agenticmrs.defaultSupervisor', '{SUP_BEFORE}' from users where uuid = '{USER['midlevel']}';")
-    left = sql(f"select (select count(*) from agenticmrs_pending_order where uuid in ({ids(created['pending']) or 'null'})),"
-               f"(select count(*) from agenticmrs_order_ack where uuid in ({ids(created['ack']) or 'null'})),"
+        c, d = call('POST', 'agenticmrs/me/supervisor', {'supervisor': SUP_BEFORE}, A('midlevel'))
+        print('  midlevel supervisor put back', c)
+        back.append(c == 200)
+    left = sql(f"select (select count(*) from agenticmrs_pending_order p where p.status in ('PENDING','RETURNED') and p.uuid in ({ids(created['pending']) or 'null'}) and not exists (select 1 from agenticmrs_pending_order n where n.previous_pending_order_id = p.pending_order_id)),"
+               f"(select count(*) from agenticmrs_order_ack where voided = 0 and uuid in ({ids(created['ack']) or 'null'})),"
                f"(select count(*) from encounter where voided = 0 and uuid in ({ids(created['encounter']) or 'null'})),"
                f"(select count(*) from visit where voided = 0 and uuid in ({ids(created['visit']) or 'null'}));").split()
-    print('  left after cleanup (pending rows, ack rows, open encounters, open visits):', left)
+    left.append(str(back.count(False)))
+    print('  left after cleanup (open requests, unvoided acks, open encounters, open visits, properties not put back):', left, '| kept in their final state: requests', len(created['pending']), 'acks', len(created['ack']))
     return left
 
 
@@ -495,6 +512,6 @@ try:
 finally:
     left = cleanup()
 n_ok = sum(1 for r in results if r['pass'])
-clean = left == ['0', '0', '0', '0']
+clean = left == ['0', '0', '0', '0', '0']
 print(f"RESULT {'OK' if ok and clean else 'FAIL'}: {n_ok}/{len(results)} rows passed, cleanup {'clean' if clean else left} (run {RUN})")
 sys.exit(0 if ok and clean else 1)

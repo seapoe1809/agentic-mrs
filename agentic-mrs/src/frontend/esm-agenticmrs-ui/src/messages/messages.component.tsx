@@ -26,7 +26,7 @@ import { useSaveSpot } from '../hooks/useSaveSpot';
 import { ClientUuidError } from '../utils/client-uuid';
 import { isNotConfirmed } from '../utils/settle';
 import { FirstMessageArrived, type RelayStatus, messagesStore, useMessagesState } from './messages-store';
-import { type Colleague, type ColleagueDirectory, COLLEAGUE_MIN_CHARS, type SenderName, createMyIdentity, rememberColleague, rememberedColleague, useColleagueSearch, useColleagues, useMissingColleagues, useMyIdentity } from './messaging.resource';
+import { type Colleague, type ColleagueDirectory, COLLEAGUE_MIN_CHARS, type SenderName, createMyIdentity, makeReachable, rememberColleague, rememberedColleague, useColleagueSearch, useColleagues, useMissingColleagues, useMyIdentity } from './messaging.resource';
 import { type DirectMessage, type Thread, MAX_TEXT, chartLink, groupThreads, mailtoHref, npubFromPubkey, pubkeyFromNpub, relayWsUrl, splitChartLinks } from './nostr';
 import styles from './messages.scss';
 import { useShowButton } from '../shell/buttons';
@@ -82,6 +82,32 @@ function RelayLine({ status, online, onRetry }: { status: RelayStatus; online: b
     );
   }
   return null;
+}
+
+/** BUG-0526: colleagues cannot (surely) write to this person. Never left out while that is so. */
+function ListedNotice({ listed, checking, onRetry }: { listed: boolean | 'unsure'; checking?: boolean; onRetry?: () => void }) {
+  const { t } = useTranslation();
+  if (listed === true) {
+    return null;
+  }
+  return (
+    <Alert
+      level="warning"
+      role="status"
+      title={listed === 'unsure' ? t('listedUnsure', 'It is not confirmed that colleagues can find you.') : t('notListed', 'Colleagues can’t find you yet.')}
+      actions={
+        onRetry ? (
+          <Button size="sm" onClick={onRetry} disabled={checking}>
+            {checking ? t('checking', 'Checking…') : t('tryAgain', 'Try again')}
+          </Button>
+        ) : undefined
+      }
+    >
+      {listed === 'unsure'
+        ? t('listedUnsureBody', 'The server did not answer. You can read and send messages, but a colleague may not be able to write to you first. Try again.')
+        : t('notListedBody', 'You can read and send messages. So colleagues can write to you first, ask your clinic admin to turn on messages for you.')}
+    </Alert>
+  );
 }
 
 // ---------------- colleague picker ----------------
@@ -191,10 +217,13 @@ export interface InboxViewProps {
   onCompose: () => void;
   onRetry: () => void;
   onRetryIdentity: () => void;
+  /** The address on the staff record is being sent again. */
+  checking?: boolean;
+  onRetryListed?: () => void;
   now?: Date;
 }
 
-export function MessagesInboxView({ identity, listed = true, threads, loaded, status, online, colleagues, others, onOpen, onCompose, onRetry, onRetryIdentity, now = new Date() }: InboxViewProps) {
+export function MessagesInboxView({ identity, listed = true, threads, loaded, status, online, colleagues, others, onOpen, onCompose, onRetry, onRetryIdentity, checking, onRetryListed, now = new Date() }: InboxViewProps) {
   const { t } = useTranslation();
   const showButton = useShowButton();
   const byKey = useMemo(() => new Map((colleagues.data ?? []).filter((c) => c.pubkey).map((c) => [c.pubkey!, c])), [colleagues.data]);
@@ -248,15 +277,7 @@ export function MessagesInboxView({ identity, listed = true, threads, loaded, st
         </Alert>
       ) : (
         <>
-          {listed === 'unsure' ? (
-            <Alert level="info" role="status" title={t('listedUnsure', 'It is not confirmed that colleagues can find you.')}>
-              {t('notListedBody', 'You can read and send messages. So colleagues can write to you first, ask your clinic admin to turn on messages for you.')}
-            </Alert>
-          ) : !listed ? (
-            <Alert level="info" role="status" title={t('notListed', 'Colleagues can’t find you yet.')}>
-              {t('notListedBody', 'You can read and send messages. So colleagues can write to you first, ask your clinic admin to turn on messages for you.')}
-            </Alert>
-          ) : null}
+          <ListedNotice listed={listed} checking={checking} onRetry={onRetryListed} />
           <RelayLine status={status} online={online} onRetry={onRetry} />
           <p className={styles.e2e}>{t('e2eNote', 'Texts are end-to-end encrypted. Share only what your colleague needs; link a chart instead of copying it.')}</p>
           <Section title={t('conversations', 'Conversations')} meta={threads.length ? String(threads.length) : undefined}>
@@ -341,10 +362,12 @@ export interface ThreadViewProps {
   onSend: (text: string) => Promise<void>;
   onRetry: () => void;
   onOpenChart: (patientUuid: string) => void;
+  /** Shown above the conversation, e.g. that colleagues cannot find you. */
+  notice?: React.ReactNode;
   now?: Date;
 }
 
-export function ThreadView({ peer, colleague, nameless = 'unknown', loaded = true, messages, status, online, myName, draft, onSend, onRetry, onOpenChart, now = new Date() }: ThreadViewProps) {
+export function ThreadView({ peer, colleague, nameless = 'unknown', loaded = true, messages, status, online, myName, draft, onSend, onRetry, onOpenChart, notice, now = new Date() }: ThreadViewProps) {
   const { t } = useTranslation();
   const showButton = useShowButton();
   const [text, setText] = useState(draft?.text ?? '');
@@ -434,6 +457,7 @@ export function ThreadView({ peer, colleague, nameless = 'unknown', loaded = tru
           {t('draftMsgBody', 'Nothing is sent until you tap Send.')}
         </Alert>
       ) : null}
+      {notice}
       <RelayLine status={status} online={online} onRetry={onRetry} />
       {error === 'unsure' ? (
         <Alert level="warning" role="alert" title={t('sentUnsure', 'Not confirmed. There was no answer, so your message may already be sent. Your text is kept. Tap Send again: it checks first and never sends it twice.')} />
@@ -471,6 +495,11 @@ export function ThreadView({ peer, colleague, nameless = 'unknown', loaded = tru
 
 // ---------------- screens (wiring) ----------------
 
+/** Users whose address was confirmed on this page load: colleagues can write to them, so it is not asked again. */
+const reachable = new Set<string>();
+/** Tests. */
+export const forgetReachable = () => reachable.clear();
+
 function useIdentityState() {
   const session = useSession();
   const config = useConfig<AgenticConfig>();
@@ -478,7 +507,77 @@ function useIdentityState() {
   const { identity, providerUuid, loaded, failed } = my;
   const [state, setState] = useState<IdentityState>(identity ? 'ready' : providerUuid ? 'creating' : 'no-provider');
   const [listed, setListed] = useState<boolean | 'unsure'>(true);
+  const [checking, setChecking] = useState(false);
+  const [check, setCheck] = useState(0);
+  const userUuid = session?.user?.uuid;
+  const attr = config?.messaging?.nostrAttributeTypeUuid ?? 'a9e1c021-0000-4000-8000-000000000001';
+  // BUG-0526: a key that was there already says nothing about colleagues: the address must be on the staff record too. Sent
+  // again (the same address changes nothing), and said when it did not work, also in a conversation.
+  const { reload } = my;
+  useEffect(() => {
+    if (!identity || !userUuid) {
+      return;
+    }
+    if (!providerUuid) {
+      setListed(false);
+      return;
+    }
+    const who = `${userUuid}|${identity.npub}`;
+    if (reachable.has(who)) {
+      setListed(true);
+      return;
+    }
+    let on = true;
+    setChecking(true);
+    makeReachable(identity, attr)
+      .then((r) => {
+        if (!on) {
+          return;
+        }
+        setChecking(false);
+        if (r.identity.npub !== identity.npub) {
+          reload(); // another key is stored since: that one is used
+          return;
+        }
+        if (r.listed === true) {
+          reachable.add(who);
+        }
+        setListed(r.listed);
+        void r.late?.then((ok) => {
+          if (on) {
+            if (ok) {
+              reachable.add(who);
+            }
+            setListed(ok); // BUG-0558
+          }
+        });
+      })
+      .catch(() => {
+        if (on) {
+          setChecking(false);
+          setListed('unsure');
+        }
+      });
+    return () => {
+      on = false;
+    };
+  }, [identity, userUuid, providerUuid, attr, check, reload]);
   const [attempt, setAttempt] = useState(0);
+  // BUG-0557: also when making or reading the key did not work: back online, the phone tries by itself, as "Try again" does
+  const noKey = state === 'failed' || state === 'unsure';
+  useEffect(() => {
+    if (listed === true && !noKey) {
+      return;
+    }
+    const again = () => {
+      if (noKey) {
+        setAttempt((n) => n + 1);
+      }
+      return identity ? setCheck((n) => n + 1) : reload();
+    };
+    window.addEventListener('online', again);
+    return () => window.removeEventListener('online', again);
+  }, [listed, noKey, identity, reload]);
   const started = useRef(-1);
   useEffect(() => {
     if (identity) {
@@ -505,20 +604,31 @@ function useIdentityState() {
     }
     started.current = attempt;
     setState('creating');
-    createMyIdentity(providerUuid, config?.messaging?.nostrAttributeTypeUuid ?? 'a9e1c021-0000-4000-8000-000000000001', session.user.uuid)
+    createMyIdentity(providerUuid, attr, session.user.uuid)
       .then((r) => {
         setListed(r.listed);
+        if (r.listed === true) {
+          reachable.add(`${session.user!.uuid}|${r.identity.npub}`);
+        }
+        void r.late?.then((ok) => {
+          if (ok) {
+            reachable.add(`${session.user!.uuid}|${r.identity.npub}`);
+          }
+          setListed(ok); // BUG-0558: the answer came after the phone had stopped waiting
+        });
         messagesStore.start(r.identity, relayWsUrl(config?.messaging?.relayUrl ?? '/relay'));
         setState('ready');
       })
       .catch((e) => setState(isNotConfirmed(e) ? 'unsure' : 'failed'));
-  }, [identity, providerUuid, session?.user, loaded, failed, attempt, config?.messaging?.relayUrl, config?.messaging?.nostrAttributeTypeUuid]);
+  }, [identity, providerUuid, session?.user, loaded, failed, attempt, config?.messaging?.relayUrl, attr]);
   // "Try again" always reads the stored key first; only when that read says "no key" is one made
   const retry = () => {
     setAttempt((n) => n + 1);
     my.reload();
   };
-  return { state, listed, retry };
+  // a key made just now is not read again: "Try again" for the address reads it first
+  const retryListed = () => (identity ? setCheck((n) => n + 1) : my.reload());
+  return { state, listed, checking, retry, retryListed };
 }
 
 /** Assistant draft ({to, text}) or "about this patient" -> the picker, then the thread with the draft. */
@@ -583,6 +693,8 @@ export default function MessagesScreen() {
         onCompose={() => setPicker({ query: '' })}
         onRetry={() => messagesStore.retry()}
         onRetryIdentity={id.retry}
+        checking={id.checking}
+        onRetryListed={id.retryListed}
       />
       <ColleaguePicker
         open={Boolean(picker) && id.state === 'ready'}
@@ -614,7 +726,7 @@ export function ThreadScreen() {
   const location = useLocation();
   const online = useOnline();
   const session = useSession();
-  useIdentityState();
+  const id = useIdentityState();
   const s = useMessagesState();
   const colleagues = useColleagues();
   const peer = pubkeyFromNpub(param) ?? '';
@@ -676,6 +788,7 @@ export function ThreadScreen() {
         );
       }}
       onRetry={() => messagesStore.retry()}
+      notice={id.state === 'ready' ? <ListedNotice listed={id.listed} checking={id.checking} onRetry={id.retryListed} /> : undefined}
       onOpenChart={(uuid) => navigate(`/patient/${encodeURIComponent(uuid)}/summary`)}
     />
   );

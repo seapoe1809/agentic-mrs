@@ -494,6 +494,14 @@ export interface BasketItem {
   incomplete?: { name: string; conceptUuid?: string; drug?: DrugItem };
   /** Which order set put it here (shown on the line). */
   fromSet?: string;
+  /** BUG-0541: filled in from a template version nobody could confirm; gone once the dose is edited or confirmed. Never sent. */
+  unconfirmedTemplate?: UnconfirmedTemplate;
+}
+/** `dose` = what was filled in (`undefined`: the template has no dose, so an edit cannot settle it). */
+export interface UnconfirmedTemplate {
+  name: string;
+  made: string;
+  dose?: string;
 }
 
 export interface OtherOrderConfig {

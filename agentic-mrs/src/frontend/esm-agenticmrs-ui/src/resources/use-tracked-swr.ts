@@ -6,7 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useCallback, useState } from 'react';
-import { fetchClaimingEarly } from './early-fetch';
+import { fetchClaimingEarly, takeEarly } from './early-fetch';
 import { readAt, useCurrentSWR } from './list-currency';
 
 export interface TrackedResult<T> {
@@ -46,8 +46,11 @@ export function useTrackedSWR<Raw, T>(url: string | null, map: (raw: Raw) => T):
     shouldRetryOnError: false,
   });
   const retry = useCallback(() => {
+    if (url) {
+      void takeEarly(url); // BUG-0545: "Try again" asks the server, never takes over a request that was sent before (it may have failed)
+    }
     mutate();
-  }, [mutate]);
+  }, [mutate, url]);
   const mapped = data ? map(data.data) : undefined;
   const unknown = emptyAndBehind(behind, mapped);
   return {

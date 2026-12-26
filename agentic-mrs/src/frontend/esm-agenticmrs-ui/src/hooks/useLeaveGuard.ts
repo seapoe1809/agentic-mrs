@@ -35,6 +35,27 @@ function historyIdx(state: unknown): number | undefined {
 }
 
 /**
+ * BUG-0510: this tab's first page has one more entry of itself under it (`putFloor`), so what the user sees as the first
+ * entry is idx 1, not 0. Kept for a reload of the tab (a flag, no patient data).
+ */
+const FLOOR_FLAG = 'amrs-back-floor';
+let floor = false;
+function setFloor(on: boolean): void {
+  floor = on;
+  try {
+    on ? window.sessionStorage.setItem(FLOOR_FLAG, '1') : window.sessionStorage.removeItem(FLOOR_FLAG);
+  } catch {
+    // no session storage: the flag lives as long as the page
+  }
+}
+
+/** How many of the app's own pages are behind this one (0 = it was opened first). Ask this, never `history.state.idx`. */
+export function pagesBehind(): number {
+  const idx = historyIdx(window.history.state) ?? 0;
+  return Math.max(0, floor ? idx - 1 : idx);
+}
+
+/**
  * single-spa has started (the O3 app shell): its start() wraps `history.pushState` on the instance and takes over the
  * popstate listeners. Merely loading single-spa (e.g. the framework's jest mock) does not, so this checks the patch,
  * not the `singleSpaNavigate` global.
@@ -70,8 +91,7 @@ const exiting = () => Date.now() < exitingUntil;
  */
 export function exitForm(navigate: NavigateFunction, path: string): void {
   exitingUntil = Date.now() + 2000;
-  const idx = historyIdx(window.history.state);
-  if (idx !== undefined && idx > 0) {
+  if (pagesBehind() > 0) {
     navigate(-1);
   } else {
     navigate(path, { replace: true });
@@ -111,8 +131,7 @@ export function exitFormTo(navigate: NavigateFunction, path: string, options: { 
 
 /** Step back one entry; if that is not `path`, push `path` (cold start: replace). Shared by exitFormTo and goUpTo. */
 function stepBackTo(navigate: NavigateFunction, path: string, state?: unknown): void {
-  const idx = historyIdx(window.history.state);
-  if (idx === undefined || idx <= 0) {
+  if (!pagesBehind()) {
     navigate(path, { replace: true, state });
     return;
   }
@@ -145,6 +164,8 @@ function stepBackTo(navigate: NavigateFunction, path: string, state?: unknown): 
  * uuid already in the URL); a reload empties it and `goUpTo` falls back to stepping back and checking.
  */
 const trail = new Map<number, string>();
+/** The whole address the page above the floor showed last (BUG-0510). */
+let aboveFloor = '';
 
 export function samePath(a: string, b: string): boolean {
   const norm = (x: string) => {
@@ -166,6 +187,9 @@ export function samePath(a: string, b: string): boolean {
 export function useHistoryTrail(pathname: string, search = ''): void {
   useEffect(() => {
     const idx = historyIdx(window.history.state);
+    if (idx === 1) {
+      aboveFloor = window.location.href;
+    }
     if (idx !== undefined) {
       const had = trail.get(idx);
       if (search || had === undefined || !samePath(had, pathname)) {
@@ -177,8 +201,7 @@ export function useHistoryTrail(pathname: string, search = ''): void {
 
 /** TASK-0051: the in-app path (with query) of the history entry before this one, when known. */
 export function previousEntry(): string | undefined {
-  const idx = historyIdx(window.history.state);
-  return idx !== undefined && idx > 0 ? trail.get(idx - 1) : undefined;
+  return pagesBehind() > 0 ? trail.get(historyIdx(window.history.state)! - 1) : undefined;
 }
 
 /**
@@ -243,10 +266,24 @@ export function seedColdStartBackStack(path: string, basename: string, home = '/
   const state = window.history.state as { idx?: unknown; key?: unknown; usr?: unknown } | null;
   const idx = historyIdx(state);
   if (idx !== undefined && idx > 0) {
+    // the same tab after a reload
+    try {
+      floor = window.sessionStorage.getItem(FLOOR_FLAG) === '1';
+    } catch {
+      floor = false;
+    }
+    if (floor) {
+      listenOnFloor();
+    }
     return false;
   }
+  setFloor(false);
   const parents = chartParents(path.split('#')[0], home);
   if (!parents.length) {
+    // a sheet or menu that is open from the start registered before this ran (BUG-0100)
+    if (backClosers.length) {
+      putFloor();
+    }
     return false;
   }
   const base = basename.replace(/\/+$/, '');
@@ -277,6 +314,9 @@ export function seedColdStartBackStack(path: string, basename: string, home = '/
 /** Tests: allow seeding again. */
 export function resetBackStackSeedForTests(): void {
   backStackSeeded = false;
+  setFloor(false);
+  floorBusy = false;
+  window.removeEventListener('popstate', onFloorPop, true);
 }
 
 /**
@@ -289,6 +329,87 @@ export function useColdStartBackStack(pathname: string, search: string, hash: st
     // once per page load: later route changes are in-app navigation with their own history
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+}
+
+/**
+ * BUG-0510: a page that is the first one of the tab has nothing under it, so Back left the app although a sheet or the
+ * menu was open, also in the middle of a save. When the first of them opens there, one more entry of the same page is put
+ * under it (the "floor"): Back then lands on the floor, which is ours to answer. Something open: step up again and close
+ * it. Nothing open: go on out of the app at once, as Back does on a first page. Made only when something opens (by a tap,
+ * so the browser does not skip it), so a page where nothing was opened is left as before.
+ *
+ * Limit (web only): in a new tab with nothing before the app, `history.back()` cannot leave, so there the page stays for
+ * one more Back. The native bridge has no such step (`pagesBehind`).
+ */
+function putFloor(): void {
+  if (!backStackSeeded || floor || (historyIdx(window.history.state) ?? 0) > 0) {
+    return;
+  }
+  const state = (window.history.state ?? {}) as Record<string, unknown>;
+  const here = window.location.href;
+  // the same key and state in both, so for react-router the two entries are one place
+  const same = { usr: null, ...state, key: typeof state.key === 'string' ? state.key : 'default' };
+  History.prototype.replaceState.call(window.history, { ...same, idx: 0, amrsFloor: true }, '', here);
+  History.prototype.pushState.call(window.history, { ...same, idx: 1 }, '', here);
+  const path = trail.get(0);
+  if (path !== undefined) {
+    trail.set(1, path);
+  }
+  aboveFloor = here;
+  setFloor(true);
+  backClosers.forEach((c) => {
+    if (c.current.href === here) {
+      c.current = { ...c.current, idx: 1 };
+    }
+  });
+  listenOnFloor();
+}
+
+function listenOnFloor(): void {
+  window.addEventListener('popstate', onFloorPop, true);
+}
+
+/** between a Back that landed on the floor and the return to the page */
+let floorBusy = false;
+function onFloorPop(e: PopStateEvent): void {
+  if (!floor || !(e.state as { amrsFloor?: unknown } | null)?.amrsFloor || !e.isTrusted) {
+    return;
+  }
+  // leaving a form on purpose never lands here (`pagesBehind`), so only our own step back is not the user's
+  if (backClosers.length && !ownBack) {
+    // another address than the sheet's: the listener below undoes it (it must also keep the router from showing it)
+    if (pathOf(window.location.href) !== pathOf(backClosers[backClosers.length - 1].current.href)) {
+      return;
+    }
+    if (floorBusy) {
+      window.history.go(1); // a second Back before the first was answered: one thing closes, never the app
+      return;
+    }
+    floorBusy = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const up = (up: PopStateEvent) => !(up.state as { amrsFloor?: unknown } | null)?.amrsFloor && finish();
+    const finish = () => {
+      window.removeEventListener('popstate', up);
+      clearTimeout(timer);
+      // a task later: the router and single-spa have handled the return by then
+      setTimeout(() => {
+        floorBusy = false;
+        closeTopOverlay();
+      }, 0);
+    };
+    window.addEventListener('popstate', up);
+    timer = setTimeout(finish, 1000); // never stuck
+    window.history.go(1);
+    return;
+  }
+  // nothing is open: this Back leaves the app. The floor shows what the page above it showed, in case it cannot.
+  if (aboveFloor && aboveFloor !== window.location.href) {
+    History.prototype.replaceState.call(window.history, window.history.state, '', aboveFloor);
+    // the router may have read the address already (single-spa calls it first): let it read it again
+    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+  }
+  setFloor(false);
+  window.history.back();
 }
 
 /** Tests: forget the recorded entries. */
@@ -305,12 +426,11 @@ export function resetHistoryTrailForTests(): void {
  * are not bypassed: screens with unsaved work pass `onBack` instead.
  */
 export function goUpTo(navigate: NavigateFunction, path: string): void {
-  const idx = historyIdx(window.history.state);
-  if (idx === undefined || idx <= 0) {
+  if (!pagesBehind()) {
     navigate(path, { replace: true });
     return;
   }
-  const prev = trail.get(idx - 1);
+  const prev = trail.get(historyIdx(window.history.state)! - 1);
   if (prev === undefined) {
     stepBackTo(navigate, path);
   } else if (samePath(prev, path)) {
@@ -459,6 +579,7 @@ export function closeTopOverlay(): boolean {
  * Not taken: in-app navigation (single-spa marks it), a Back to the same URL, leaving on purpose (`markLeaving`).
  */
 export function registerBackClose(close: () => void, order = nextOverlayOrder()): { update: (close: () => void) => void; remove: () => void } {
+  putFloor();
   const entry = { current: { close, idx: historyIdx(window.history.state), href: window.location.href }, order };
   // top-most last; a later registration with a lower order (an outer sheet whose effect ran after its child's) goes below
   let at = backClosers.length;

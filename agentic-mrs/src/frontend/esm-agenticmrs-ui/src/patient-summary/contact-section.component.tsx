@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useNone } from '../hooks/useNone';
 import { perOpening } from '../hooks/per-opening';
 import { LeaveButton } from '../components/leave-button.component';
 import { useSaveSpot } from '../hooks/useSaveSpot';
@@ -60,6 +61,7 @@ export interface ContactSectionViewProps {
 
 export function ContactSectionView({ contact, online, canEdit = true, savedAtStamp, onSave }: ContactSectionViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const [editing, setEditing] = useState(false);
   const c = contact.data;
   const open = () => setEditing(true);
@@ -81,11 +83,11 @@ export function ContactSectionView({ contact, online, canEdit = true, savedAtSta
         <div style={{ display: 'grid', gap: 6 }}>
           <p>
             <span className={kitStyles.small}>{t('phone', 'Phone')}: </span>
-            {c.phone ? <a className={kitStyles.link} href={`tel:${c.phone.replace(/[^\d+]/g, '')}`}>{c.phone}</a> : t('notRecorded', 'Not recorded')}
+            {c.phone ? <a className={kitStyles.link} href={`tel:${c.phone.replace(/[^\d+]/g, '')}`}>{c.phone}</a> : none.say(t('notRecorded', 'Not recorded'))}
           </p>
           <p>
             <span className={kitStyles.small}>{t('address', 'Address')}: </span>
-            {addressLines.length ? addressLines.join(' · ') : t('notRecorded', 'Not recorded')}
+            {addressLines.length ? addressLines.join(' · ') : none.say(t('notRecorded', 'Not recorded'))}
           </p>
         </div>
       );

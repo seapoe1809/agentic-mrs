@@ -22,7 +22,7 @@ import { issueText } from './credentialing/shared.component';
 const fetchMock = openmrsFetch as jest.Mock;
 const t = (_k: string, d: string, o?: Record<string, unknown>) => d.replace(/\{\{(\w+)\}\}/g, (_m, k) => String(o?.[k]));
 const CORE = '[You must have the following privileges in order to assign them: Add Allergies, Add Encounters, Add Observations, App: x]';
-const UNKNOWN = "The server didn't accept this. Check the details and try again. If it happens again, ask your system administrator.";
+const UNKNOWN = "The server didn't accept this. Check the details and try again. If it happens again, ask your clinic admin.";
 const REFUSED = "The staff member wasn't added. The server didn't accept it. Check the details and try again. If it happens again, ask your system administrator.";
 const PERSONAS: Array<StaffPersona> = [{ key: 'nurse', role: { uuid: 'r-n', display: 'Organizational: Nurse' }, category: 'Nurse' }];
 const ADDED = { created: true, warnings: [] } as unknown as AddStaffReply;

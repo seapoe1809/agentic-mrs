@@ -267,7 +267,7 @@ describe('order template: the sheet can always be left', () => {
     await userEvent.click(within(sheet()).getByRole('button', { name: "Don't wait" }));
     await act(async () => w.s.release!('ok'));
     expect(await screen.findByTestId('left-save')).toHaveTextContent(/Partly saved.*the old one may still be active/s);
-    expect(screen.getByText('Two versions of "Physio" are active. Clinicians see both.')).toBeInTheDocument();
+    expect(screen.getByText('Two versions of "Physio" are active. The order form offers only the new one.')).toBeInTheDocument();
     w.s.retire = 'ok';
     await userEvent.click(screen.getByRole('button', { name: 'Retire the old version' }));
     await waitFor(() => expect(w.active()).toMatchObject([{ uuid: 'new-1' }]));

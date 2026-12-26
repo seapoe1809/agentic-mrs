@@ -49,6 +49,7 @@ const http = (status: number, error: Rec = {}) => Object.assign(new Error(String
 /** `lost`: stored, no reply. `cut`: never arrived. `held`: stored when `release()` is called. */
 let mode: Array<Reply>;
 let reads: 'answer' | 'fail';
+let letterMarks = false; // the live server marks the reference in the same step as its letter
 let release: () => void;
 let db: { person: ProviderDetail; kind: Record<string, Record<string, Rec>>; staff: Record<string, Rec> };
 let sent: Array<{ method: string; url: string; body: Rec }>;
@@ -83,6 +84,10 @@ function store(method: string, url: string, body: Rec): unknown {
   if (p[0] === 'document') {
     const uuid = `doc-${Object.keys(all).length + 1}`;
     all[uuid] = { uuid, ...body, dateCreated: new Date().toISOString() };
+    const owner = body.owner as { kind: string; uuid: string };
+    if (letterMarks && owner.kind === 'reference') {
+      db.kind.reference[owner.uuid] = { ...db.kind.reference[owner.uuid], status: 'received' };
+    }
     return all[uuid];
   }
   const uuid = p[1] ?? String(body.uuid);
@@ -112,6 +117,7 @@ beforeEach(() => {
   resetCredentialSettleForTests();
   mode = [];
   reads = 'answer';
+  letterMarks = false;
   pageHeld = false;
   sent = [];
   db = {
@@ -431,6 +437,32 @@ describe('item 4: the letter is uploaded, "received" failed', () => {
     await waitFor(() => expect(screen.queryByText(/but not marked as received/)).toBeNull());
     expect(writes()).toEqual(['POST /document', 'POST /reference/r-1', 'POST /reference/r-1']);
     expect(db.kind.reference['r-1'].status).toBe('received');
+  });
+
+  it.each([['refused' as const], ['cut' as const]])('BUG-0530: the letter marked it already and "received" is %s: saved, nothing left to do', async (how) => {
+    letterMarks = true;
+    mode = ['answer', how];
+    app();
+    await letter();
+    await waitFor(() => expect(text()).toContain('Letter saved. Marked as received.'));
+    expect(text()).not.toMatch(/not marked as received|not confirmed that/);
+    expect(leftSaves.get()).toEqual([]);
+  });
+
+  it('BUG-0530: refused and the read fails too: never said as done; the next read tells the truth', async () => {
+    letterMarks = true;
+    mode = ['answer', 'refused'];
+    app();
+    await button('Upload letter from Test Referee-One');
+    reads = 'fail';
+    await letter();
+    await waitFor(() => expect(writes()).toEqual(['POST /document', 'POST /reference/r-1']));
+    await waitFor(() => expect(text()).toMatch(/didn't load/));
+    expect(text()).not.toContain('Marked as received.');
+    reads = 'answer';
+    await tap('Try again');
+    await waitFor(() => expect(text()).toContain('Test Referee-One'));
+    expect(text()).not.toContain('but not marked as received');
   });
 
   it('left before it failed: the card says what is missing, and the page still offers the step later', async () => {

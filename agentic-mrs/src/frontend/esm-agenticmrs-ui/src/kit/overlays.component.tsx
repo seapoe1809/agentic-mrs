@@ -176,7 +176,9 @@ function useDockedWhenLong(on: boolean, sheetRef: React.RefObject<HTMLElement>, 
     if (!sheet || !el) {
       return;
     }
-    const min = DOCKED_BODY_MIN_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    // BUG-0532: on a phone on its side the footer (Save) comes before the third line of the body
+    const min = (window.innerHeight <= 480 ? DOCKED_BODY_MIN_REM / 2 : DOCKED_BODY_MIN_REM) * rem;
     let next = true;
     if (now.current && el.scrollHeight > el.clientHeight + 8) {
       // still scrolling: do not touch the scroll position (the user may be mid-swipe)
@@ -665,6 +667,7 @@ export function GlassMenu({
   const id = useId();
   const wrap = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
+  useBackCloses(open, close); // BUG-0540
 
   useEffect(() => {
     if (!open) {

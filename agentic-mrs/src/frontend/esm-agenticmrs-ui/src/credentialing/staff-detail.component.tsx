@@ -8,6 +8,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
+import { SECOND_STEP_MS, within } from '../utils/within';
+import { readReference } from '../resources/credentialing.resource';
 import { useTranslation } from '../utils/i18n';
 import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
@@ -361,14 +363,24 @@ export function StaffDetailView({
   // The letter is stored; only "received" may be missing. The retry sends that step alone, never the file again.
   const [toReceive, setToReceive] = useState<{ ref: Reference; unsure: boolean } | null>(null);
   const markReceived = async (r: Reference, spot: SaveSpot, letter?: CredWritten['document']) => {
+    const done = () => {
+      setToReceive((x) => (x?.ref.uuid === r.uuid ? null : x));
+      spot.toast(spot.here() ? t('credLetterSaved', 'Letter saved. Marked as received.') : t('credLetterSavedName', 'The letter from {{name}} is saved and marked as received.', { name: r.refereeName }));
+    };
     try {
       const saved = await refs.saveReference({ status: 'received', receivedOn: todayIso() }, r.uuid);
       onChanged({ reference: saved ?? {}, ...(letter ? { document: letter } : {}) });
-      setToReceive((x) => (x?.ref.uuid === r.uuid ? null : x));
-      spot.toast(spot.here() ? t('credLetterSaved', 'Letter saved. Marked as received.') : t('credLetterSavedName', 'The letter from {{name}} is saved and marked as received.', { name: r.refereeName }));
+      done();
     } catch (e) {
       if (letter) {
         onChanged({ document: letter });
+      }
+      // BUG-0530: refused or no answer: the letter itself may have marked it, so the reference is read again first
+      const now = await within(readReference(d!.provider.uuid, r.uuid), SECOND_STEP_MS).catch(() => undefined);
+      if (now?.status === 'received') {
+        onChanged({ reference: now });
+        done();
+        return;
       }
       const unsure = isNotConfirmed(e);
       setToReceive({ ref: r, unsure });
@@ -1135,7 +1147,7 @@ function orderingWriteError(e: OrderingRefusal, none: boolean, t: (k: string, d:
     const o = { list, interpolation: { escapeValue: false } };
     return licenceOnly && !none
       ? t('credErrMissingLicence', 'Not saved. The server needs these on file first: {{list}}. Add the licence on this page, then try again.', o)
-      : t('credErrMissing', 'Not saved. The server needs these on file first: {{list}}. Ask your system administrator.', o);
+      : t('credErrMissing', 'Not saved. The server needs these on file first: {{list}}. Ask your clinic admin.', o);
   }
   switch (e?.issues?.[0]?.code) {
     case 'selfChange':
@@ -1158,7 +1170,7 @@ function orderingWriteError(e: OrderingRefusal, none: boolean, t: (k: string, d:
   if (kind === 'signIn') {
     return t('credOrderingErrSignIn', 'Not saved. Sign in again, then try once more.');
   }
-  return kind === 'invalid' ? t('credOrderingErrRefused', "Not saved. The server refused it, and trying again won't help. Ask your system administrator.") : t('credSaveFailed', "Didn't save. Check the connection and try again.");
+  return kind === 'invalid' ? t('credOrderingErrRefused', "Not saved. The server refused it, and trying again won't help. Ask your clinic admin.") : t('credSaveFailed', "Didn't save. Check the connection and try again.");
 }
 
 const docKind = (mime: string) => (mime === 'application/pdf' ? 'PDF' : mime === 'image/png' ? 'PNG' : mime === 'image/jpeg' ? 'JPG' : mime);

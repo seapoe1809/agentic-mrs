@@ -92,7 +92,7 @@ function serverText(t: TFn, e: PasswordErrorKind): { text: string; field?: 'curr
     case 'custom':
       return { text: t('pwErrCustom', "Password not changed. It doesn't meet this server's own rule. Try a different password."), field: 'next' };
     case 'locked':
-      return { text: t('pwErrLocked', "This account's password can't be changed here. Ask your system administrator.") };
+      return { text: t('pwErrLocked', "This account's password can't be changed here. Ask your clinic admin.") };
     case 'signedOut':
       return { text: t('pwErrSignedOut', 'Your sign-in ended, so the password was not changed. Sign out, then sign in again with the temporary password.') };
     case 'forbidden':

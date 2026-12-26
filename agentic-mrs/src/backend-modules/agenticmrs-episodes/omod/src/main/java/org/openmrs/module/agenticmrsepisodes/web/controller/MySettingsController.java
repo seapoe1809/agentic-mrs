@@ -7,12 +7,9 @@
  */
 package org.openmrs.module.agenticmrsepisodes.web.controller;
 
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -21,15 +18,14 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
 import org.apache.commons.lang3.StringUtils;
-import org.openmrs.Person;
 import org.openmrs.Provider;
-import org.openmrs.ProviderAttribute;
-import org.openmrs.ProviderAttributeType;
 import org.openmrs.User;
 import org.openmrs.api.APIAuthenticationException;
 import org.openmrs.api.ValidationException;
-import org.openmrs.module.agenticmrsepisodes.api.credentialing.LicenceGap;
-import org.openmrs.validator.ValidateUtil;
+import org.openmrs.module.agenticmrsepisodes.api.secret.Bech32;
+import org.openmrs.module.agenticmrsepisodes.api.secret.MessagingKeyService;
+import org.openmrs.module.agenticmrsepisodes.api.secret.MessagingKeyService.KeyState;
+import org.openmrs.module.agenticmrsepisodes.api.secret.MessagingKeyServiceImpl;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.agenticmrsepisodes.api.secret.UserSecretService;
 import org.openmrs.module.webservices.rest.SimpleObject;
@@ -75,9 +71,9 @@ public class MySettingsController extends BaseRestController {
 	static final String DEFAULT_LOCALE = "defaultLocale";
 
 	/** Provider attribute type "Nostr public key" (docker/initializer/attributetypes/agenticmrs-messaging.csv). */
-	static final String GP_NOSTR_ATTR = "agenticmrsepisodes.nostrAttributeTypeUuid";
+	static final String GP_NOSTR_ATTR = MessagingKeyServiceImpl.GP_NOSTR_ATTR;
 
-	static final String DEFAULT_NOSTR_ATTR = "a9e1c021-0000-4000-8000-000000000001";
+	static final String DEFAULT_NOSTR_ATTR = MessagingKeyServiceImpl.DEFAULT_NOSTR_ATTR;
 
 	private static final Pattern LOCATION_UUID = Pattern.compile("^[A-Za-z0-9-]{1,38}$");
 
@@ -147,11 +143,14 @@ public class MySettingsController extends BaseRestController {
 	/**
 	 * Sets (or, with a null / blank value, removes) one whitelisted user property of the authenticated user.
 	 * Response: {@code {"key":"...","set":true|false}} (the value is never echoed: it may be the secret key).
+	 * BUG-0525 (1.9.9): a messaging key that is stored already is never replaced (except with {@code "replace":true}, the
+	 * deliberate change); storing and listing its address are one step, and the answer adds {@code state}
+	 * (stored | kept | replaced), {@code npub} (address of the key that is stored now) and {@code listed}.
 	 */
 	@RequestMapping(value = "/userproperty", method = RequestMethod.POST)
 	@ResponseBody
 	public SimpleObject setUserProperty(@RequestBody SimpleObject body) {
-		onlyFields(body, "key", "value");
+		onlyFields(body, "key", "value", "replace");
 		User me = currentUser();
 		String key = text(body.get("key"));
 		if (key == null || !KEYS.contains(key)) {
@@ -161,14 +160,24 @@ public class MySettingsController extends BaseRestController {
 		if (value != null) {
 			checkValue(key, value);
 		}
+		Object replace = body.get("replace");
+		if (replace != null && !(replace instanceof Boolean && value != null && NSEC_PROPERTY.equals(key))) {
+			throw new IllegalRequestException("replace is true or false, and only for a new " + NSEC_PROPERTY);
+		}
+		KeyState r = null;
 		if (NSEC_PROPERTY.equals(key)) {
-			storeSecret(me, value); // 1.8.3 (SEC-1790 / SEC-1798): same contract for the phone, module table
+			r = storeSecret(me, value, Boolean.TRUE.equals(replace)); // 1.8.3 (SEC-1790 / SEC-1798): module table
 		} else {
 			storeUserProperty(me, key, value);
 		}
 		SimpleObject out = new SimpleObject();
 		out.add("key", key);
 		out.add("set", value != null);
+		if (r != null) {
+			out.add("state", r.state);
+			out.add("npub", r.npub);
+			out.add("listed", r.listed);
+		}
 		return out;
 	}
 
@@ -189,81 +198,35 @@ public class MySettingsController extends BaseRestController {
 	// ── POST me/npub ──────────────────────────────────────────────────────────────────────────────────────────
 
 	/**
-	 * Publishes the authenticated user's npub on every non-retired provider linked to their person (only those).
-	 * Response: {@code {"npub":"npub1...","providers":["<uuid>",...],"updated":<count changed>}}.
+	 * Lists the address of the authenticated user's STORED key on every non-retired provider linked to their person (only
+	 * those). BUG-0526: {@code {}} adds a missing address (idempotent); {@code {"npub":...}} must be the stored key's own
+	 * address (BUG-0525: a late call for a key that was not kept is 400 and changes nothing).
+	 * Response: {@code {"npub":"npub1...","providers":["<uuid>",...],"updated":<count changed>,"listed":true|false}}.
 	 */
 	// SEC[P3|AUDIT|SEC-1292]: a key change is only visible as provider-attribute audit columns (changedBy/dateChanged); no change alert to colleagues or key pinning (SEC-0400), so a stolen session can still re-key its own provider and receive new DMs; add a key-change notice / TOFU pin before production
 	@RequestMapping(value = "/npub", method = RequestMethod.POST)
 	@ResponseBody
 	public SimpleObject setNpub(@RequestBody SimpleObject body) {
 		onlyFields(body, "npub", "attributeType");
-		User me = currentUser();
-		String typeUuid = npubTypeUuid();
+		currentUser(); // 401 first
 		String asked = text(body.get("attributeType"));
-		if (asked != null && !asked.equals(typeUuid)) {
-			throw new IllegalRequestException("attributeType must be the Nostr public key type " + typeUuid);
+		if (asked != null && !asked.equals(npubTypeUuid())) {
+			throw new IllegalRequestException("attributeType must be the Nostr public key type " + npubTypeUuid());
 		}
 		String npub = text(body.get("npub"));
-		if (npub == null || !Bech32.isKey("npub", npub)) {
+		if (npub == null ? body.containsKey("npub") : !Bech32.isKey("npub", npub)) {
 			throw new IllegalRequestException("npub must be a NIP-19 npub (bech32, 32-byte key)");
 		}
-		npub = npub.toLowerCase();
-		Person person = me.getPerson();
-		if (person == null) {
-			throw new IllegalRequestException("the current user has no person record");
-		}
-		ProviderAttributeType type = npubType(typeUuid);
-		if (type == null || type.getRetired()) {
-			throw new IllegalRequestException("Nostr public key attribute type " + typeUuid + " is not installed");
-		}
-		List<String> uuids = new ArrayList<String>();
-		int updated = 0;
-		for (Provider p : providersOf(person)) {
-			if (p == null || p.getRetired() || p.getPerson() == null || !samePerson(person, p.getPerson())) {
-				continue; // defence in depth: never touch a provider of another person
-			}
-			uuids.add(p.getUuid());
-			if (applyNpub(p, type, npub)) {
-				saveProvider(p);
-				updated++;
-			}
-		}
-		if (uuids.isEmpty()) {
+		KeyState r = publishKey(npub);
+		if (r.providers.isEmpty()) {
 			throw new ObjectNotFoundException("no provider record is linked to the current user");
 		}
 		SimpleObject out = new SimpleObject();
-		out.add("npub", npub);
-		out.add("providers", uuids);
-		out.add("updated", updated);
+		out.add("npub", r.npub);
+		out.add("providers", r.providers);
+		out.add("updated", r.updated);
+		out.add("listed", r.listed);
 		return out;
-	}
-
-	/** Sets the single npub attribute (maxOccurs 1): updates the live one in place or adds one. True if changed. */
-	static boolean applyNpub(Provider p, ProviderAttributeType type, String npub) {
-		ProviderAttribute cur = null;
-		for (ProviderAttribute a : p.getActiveAttributes()) {
-			if (a.getAttributeType() != null && type.getUuid().equals(a.getAttributeType().getUuid())) {
-				cur = a;
-				break;
-			}
-		}
-		if (cur != null && npub.equals(cur.getValueReference())) {
-			return false;
-		}
-		if (cur == null) {
-			cur = new ProviderAttribute();
-			cur.setAttributeType(type);
-			p.addAttribute(cur);
-		}
-		cur.setValueReferenceInternal(npub); // FreeTextDatatype: the reference is the value
-		return true;
-	}
-
-	static boolean samePerson(Person a, Person b) {
-		if (a.getPersonId() != null && b.getPersonId() != null) {
-			return a.getPersonId().equals(b.getPersonId());
-		}
-		return a.getUuid() != null && a.getUuid().equals(b.getUuid());
 	}
 
 	// ── helpers ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -318,12 +281,23 @@ public class MySettingsController extends BaseRestController {
 		return Context.getService(UserSecretService.class).getSecret(me.getUserId(), UserSecretService.KIND_NOSTR_NSEC);
 	}
 
-	/** 1.8.3: stores (null = removes) the signed-in user's own Nostr secret key in the module table. */
-	protected void storeSecret(User me, String value) {
-		Context.getService(UserSecretService.class).setSecret(me.getUserId(), UserSecretService.KIND_NOSTR_NSEC, value);
+	/** Stores (null = removes) the signed-in user's own Nostr secret key; null after a removal. */
+	protected KeyState storeSecret(User me, String value, boolean replace) {
+		MessagingKeyService keys = Context.getService(MessagingKeyService.class);
+		KeyState r = null;
+		if (value == null) {
+			keys.remove();
+		} else {
+			r = keys.store(value, replace);
+		}
 		if (me.getUserProperties() != null) {
 			me.getUserProperties().remove(NSEC_PROPERTY); // a session user loaded before the move
 		}
+		return r;
+	}
+
+	protected KeyState publishKey(String npub) {
+		return Context.getService(MessagingKeyService.class).publish(npub);
 	}
 
 	protected String npubTypeUuid() {
@@ -333,49 +307,6 @@ public class MySettingsController extends BaseRestController {
 		}
 		finally {
 			Context.removeProxyPrivilege(PrivilegeConstants.GET_GLOBAL_PROPERTIES);
-		}
-	}
-
-	protected ProviderAttributeType npubType(String uuid) {
-		Context.addProxyPrivilege(PrivilegeConstants.GET_PROVIDER_ATTRIBUTE_TYPES);
-		try {
-			return Context.getProviderService().getProviderAttributeTypeByUuid(uuid);
-		}
-		finally {
-			Context.removeProxyPrivilege(PrivilegeConstants.GET_PROVIDER_ATTRIBUTE_TYPES);
-		}
-	}
-
-	/** Providers of the given person only (lookup by the authenticated user's person, never by request input). */
-	protected Collection<Provider> providersOf(Person person) {
-		Context.addProxyPrivilege(PrivilegeConstants.GET_PROVIDERS);
-		try {
-			return Context.getProviderService().getProvidersByPerson(person, false);
-		}
-		finally {
-			Context.removeProxyPrivilege(PrivilegeConstants.GET_PROVIDERS);
-		}
-	}
-
-	/** Manage Providers is proxied for this one save of the user's own provider (person checked by the caller). */
-	// SEC[P2|AUTHZ|SEC-1306]: Context.addProxyPrivilege stores the proxy on the UserContext, which OpenMRS keeps per HTTP session, not per thread; a second concurrent request on the same session (e.g. POST /provider/{other}/attribute fired in a loop) also holds Manage Providers during this save and can swap any provider's npub (SEC-1270/SEC-0400 class). Unverified live (no race probe). Before production run the save in Daemon.runInDaemonThread / a module service with its own narrow check, not a session proxy (owner: schema)
-	protected void saveProvider(Provider p) {
-		// BUG-0460: staff added on the phone have no legacy licence attributes. When that is all core would refuse, the
-		// provider has just been validated and core's own save (its transaction, its privilege check) runs without
-		// validating it again. The switch is for this thread only.
-		boolean skip = LicenceGap.isOnlyProblem(p) && !ValidateUtil.isValidationDisabledForThread();
-		Context.addProxyPrivilege(PrivilegeConstants.MANAGE_PROVIDERS);
-		if (skip) {
-			ValidateUtil.disableValidationForThread();
-		}
-		try {
-			Context.getProviderService().saveProvider(p);
-		}
-		finally {
-			if (skip) {
-				ValidateUtil.resumeValidationForThread();
-			}
-			Context.removeProxyPrivilege(PrivilegeConstants.MANAGE_PROVIDERS);
 		}
 	}
 

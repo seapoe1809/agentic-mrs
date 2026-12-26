@@ -141,7 +141,10 @@ $col: 560px;
 }
 
 .input {
-  flex: 1;
+  // BUG-0531: a text box is as wide as its 20 letters unless it may be narrower: at 200% text it pushed Send off the screen
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
   min-height: var(--touch);
   max-height: 140px;
   padding: 11px 14px;

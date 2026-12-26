@@ -1289,7 +1289,7 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
         existingNames={(conditions.data?.active ?? []).map((c) => c.name)}
         useSearch={useSearchDiagnoses}
         onSave={(items) =>
-        atSpot({ what: t('leftDiagnoses', 'Diagnoses'), record: `/patient/${encodeURIComponent(patientUuid)}/problems`, typed: items.map((x) => x.concept?.display ?? x.freeText ?? '').join('\n') }, async (spot) => {
+        atSpot({ what: t('leftDiagnosis', 'Diagnosis'), record: `/patient/${encodeURIComponent(patientUuid)}/problems`, typed: items.map((x) => x.concept?.display ?? x.freeText ?? '').join('\n') }, async (spot) => {
           const res = await addConditions(patientUuid, items, { recorderProviderUuid: providerUuid });
           if (res.saved.length) {
             revalidate(patientUuid, ALLERGIES_STAY);

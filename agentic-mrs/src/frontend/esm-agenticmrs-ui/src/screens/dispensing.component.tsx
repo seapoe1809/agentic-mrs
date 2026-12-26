@@ -41,11 +41,19 @@ import {
   type DispenseStatus,
   type Prescription,
   FulfillerStatusNotSaved,
+  RxChanged,
   canDispense,
   dispenseProblems,
+  fullySupplied,
+  leftToSupply,
+  suggestedQuantity,
+  missingStatus,
+  readPrescription,
+  rxChanged,
   saveDispense,
   saveStatusChange,
   setFulfillerStatus,
+  stillAsShown,
   useDispensingWorklist,
   useSubstitutes,
   useValueSet,
@@ -99,6 +107,17 @@ export function useDispenseStatusWord() {
       paused: t('dispPaused', 'Paused'),
       closed: t('dispClosed', 'Closed'),
     })[s];
+}
+
+/** BUG-0510: what was saved without its second step. */
+function useUnfinishedWord() {
+  const { t } = useTranslation();
+  return (code: 'ON_HOLD' | 'DECLINED' | null) =>
+    code === 'ON_HOLD'
+      ? t('dispUnfinishedPause', 'The pause was saved, but not finished.')
+      : code === 'DECLINED'
+        ? t('dispUnfinishedClose', 'The closing was saved, but not finished. Do not dispense it.')
+        : t('dispUnfinishedDispense', 'The last dispense was saved, but not finished.');
 }
 
 // ---------------- safety: allergies, always shown on the prescription ----------------
@@ -195,7 +214,9 @@ function PrescriptionSheet({
   ack,
   wait,
   onRetryList,
+  readNow,
 }: {
+  readNow?: DispensingViewProps['readNow'];
   /** BUG-0447: this prescription's last action is saved and the list is still the old one: no actions. */
   wait?: RowWait;
   onRetryList: () => void;
@@ -214,18 +235,20 @@ function PrescriptionSheet({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const statusWord = useDispenseStatusWord();
-  const [mode, setMode] = useState<Mode>('view');
-  const [draft, setDraft] = useState<DispenseDraft>({ quantity: '', substitute: false });
+  const [picked, setMode] = useState<Mode>('view');
+  // the quantity is null until it is typed: then it follows what is left of the prescription (BUG-0570)
+  const [form, setDraft] = useState<Omit<DispenseDraft, 'quantity'> & { quantity: string | null }>({ quantity: null, substitute: false });
   const [reason, setReason] = useState<string | undefined>(undefined);
   const [touched, setTouched] = useState(false);
   const { run: runItem, saving } = useItemRun(item?.uuid);
+  const unfinished = useUnfinishedWord();
   const atSpot = useSaveSpot();
   const [error, setError] = useState<SaveError | null>(null);
   const [statusPending, setStatusPending] = useState<{ code: 'ON_HOLD' | 'DECLINED' | null } | null>(null);
 
   useEffect(() => {
     setMode('view');
-    setDraft({ quantity: item?.quantity?.value !== undefined ? String(item.quantity.value) : '', substitute: false });
+    setDraft({ quantity: null, substitute: false });
     setReason(undefined);
     setTouched(false);
     setError(null);
@@ -233,7 +256,39 @@ function PrescriptionSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset per order, not when the list refreshes the same order
   }, [item?.uuid]);
 
-  const p = item;
+  // BUG-0542: the row can be from before another phone closed or gave it: the prescription is read again when it is
+  // opened. Its answer stands until the list itself brings a newer one.
+  const [now, setNow] = useState<{ over: Prescription['raw']; rx?: Prescription; state: 'asking' | 'ok' | 'failed' } | null>(null);
+  const [changed, setChanged] = useState(false);
+  const askNow = async (row: Prescription) => {
+    if (!readNow || !online) {
+      return;
+    }
+    const over = row.raw;
+    setNow({ over, state: 'asking' });
+    const rx = await readNow(row).catch(() => undefined);
+    setNow((x) => (x?.over === over && x.state === 'asking' ? { over, rx, state: rx ? 'ok' : 'failed' } : x));
+    if (rx && rxChanged(row, rx)) {
+      onRetryList();
+    }
+  };
+  useEffect(() => {
+    setNow(null);
+    setChanged(false);
+    if (item && !wait) {
+      void askNow(item);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opened prescription, and when the connection is back
+  }, [item?.uuid, online]);
+  const mine = item && now?.over === item.raw ? now : null;
+
+  const p = mine?.rx ?? item;
+  const suggested = p ? suggestedQuantity(p) : undefined;
+  const draft: DispenseDraft = { ...form, quantity: form.quantity ?? (suggested === undefined ? '' : String(suggested)) };
+  // BUG-0510: the second step of an earlier dispense, pause or close was never sent
+  const missing = p && !wait && !statusPending && !saving ? missingStatus(p) : undefined;
+  // BUG-0542: a step already open closes when the prescription turns out to be unfinished, closed or all given
+  const mode: Mode = p && !saving && !statusPending && (missing || !canDispense(p)) ? 'view' : picked;
   const allergies = hooks.useAllergies(p?.patientUuid ?? '');
   const allergyStatus = hooks.useAllergyStatus?.(p?.patientUuid ?? '');
   const reasons = hooks.useValueSet(mode === 'pause' ? valueSets.pauseReason : mode === 'close' ? valueSets.closeReason : undefined);
@@ -263,6 +318,7 @@ function PrescriptionSheet({
     };
     void runItem(async (stillOpen) => {
     setError(null);
+    setChanged(false);
     try {
       await atSpot(info, async (spot) => {
         await write(spot.toast);
@@ -272,7 +328,11 @@ function PrescriptionSheet({
       if (!stillOpen()) {
         return; // said, with the patient's name, on the screen that is open now
       }
-      if (e instanceof FulfillerStatusNotSaved) {
+      if (e instanceof RxChanged) {
+        setNow({ over: item!.raw, rx: e.now, state: 'ok' });
+        setMode('view');
+        setChanged(true);
+      } else if (e instanceof FulfillerStatusNotSaved) {
         setStatusPending({ code: e.code });
       } else if (e instanceof MaybeSaved) {
         setMode('view'); // what was dispensed so far is on this view; the notice says what happened
@@ -307,6 +367,14 @@ function PrescriptionSheet({
     );
   } else if (wait && !saving) {
     footer = null; // BUG-0447: nothing from the old row
+  } else if (p && missing) {
+    // BUG-0542: first the step that is missing; Dispense comes back when a fresh list shows it is settled
+    footer =
+      can.dispense || can.pause || can.close ? (
+        <Button variant="primary" onClick={() => run(t('dispUpdateStatus', 'Update status'), (say) => onRetryStatus(p, missing.code, say))} disabled={!online}>
+          {t('dispUpdateStatus', 'Update status')}
+        </Button>
+      ) : null;
   } else if (p && mode === 'dispense') {
     footer = (
       <>
@@ -331,14 +399,14 @@ function PrescriptionSheet({
     );
   } else if (p && canDispense(p) && can.dispense) {
     footer = (
-      <Button variant="primary" onClick={() => setMode('dispense')} disabled={!online}>
+      <Button variant="primary" onClick={() => setMode('dispense')} disabled={!online || mine?.state === 'asking'}>
         {p.status === 'dispensed' ? t('dispDispenseAgain', 'Dispense again') : t('dispDispense', 'Dispense')}
       </Button>
     );
   }
   // secondary actions stay in the sheet body, away from the primary Dispense in the thumb zone
   const secondary =
-    p && mode === 'view' && !statusPending && !wait && canDispense(p) && (can.pause || can.close) ? (
+    p && mode === 'view' && !statusPending && !wait && !missing && canDispense(p) && (can.pause || can.close) ? (
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {can.pause && p.status !== 'paused' ? (
           <Button variant="secondary" size="sm" onClick={() => setMode('pause')}>
@@ -403,6 +471,7 @@ function PrescriptionSheet({
       </dl>
     );
     if (mode === 'dispense') {
+      const left = leftToSupply(p);
       body = (
         <>
           <Field
@@ -412,7 +481,13 @@ function PrescriptionSheet({
             unit={p.quantity?.unit}
             value={draft.quantity}
             onChange={(e) => setDraft((d) => ({ ...d, quantity: e.target.value }))}
-            hint={p.quantity?.value !== undefined ? t('dispOrderedHint', 'Ordered: {{qty}}', { qty: qty(p.quantity), interpolation: { escapeValue: false } }) : undefined}
+            hint={
+              p.quantity?.value === undefined
+                ? undefined
+                : p.dispensed
+                  ? t('dispOrderedGivenHint', 'Ordered: {{qty}}. Already dispensed: {{given}}.', { qty: qty(p.quantity), given: qty({ value: p.dispensed, unit: p.quantity.unit }), interpolation: { escapeValue: false } })
+                  : t('dispOrderedHint', 'Ordered: {{qty}}', { qty: qty(p.quantity), interpolation: { escapeValue: false } })
+            }
             error={
               has('quantityMissing')
                 ? t('dispQuantityMissing', 'Enter the quantity.')
@@ -424,6 +499,11 @@ function PrescriptionSheet({
             }
             disabled={saving}
           />
+          {left !== undefined && Number(draft.quantity) > left ? (
+            <Alert level="warning" role="status" title={t('dispMoreThanLeft', 'This is more than ordered.')}>
+              {t('dispMoreThanLeftNext', 'Left to dispense, refills included: {{qty}}. Check the quantity.', { qty: qty({ value: left, unit: p.quantity?.unit }), interpolation: { escapeValue: false } })}
+            </Alert>
+          ) : null}
           {has('noUnits') ? (
             <Alert level="warning" role="alert" title={t('dispNoUnits', "This order has no quantity units, so it can't be dispensed on the phone.")}>
               {t('dispNoUnitsNext', 'Ask the prescriber to set the quantity units, or use the full dispensing app.')}
@@ -505,6 +585,44 @@ function PrescriptionSheet({
         <div className={editStyles.form}>
           <AllergyLine allergies={allergies} status={allergyStatus} />
           {wait && !saving && !statusPending ? <RowWaitNotice wait={wait} onRetry={onRetryList} /> : null}
+          {missing && mode === 'view' ? (
+            <Alert
+              level="warning"
+              role="status"
+              title={unfinished(missing.code)}
+            >
+              {can.dispense || can.pause || can.close
+                ? t('dispUnfinishedNext', 'The prescription still has its old status. Tap Update status to finish.')
+                : t('dispUnfinishedAsk', 'The prescription still has its old status. Ask a pharmacist to finish it.')}
+            </Alert>
+          ) : null}
+          {changed && !saving ? (
+            <IntoView>
+              <Alert level="warning" role="alert" title={t('dispChanged', 'This prescription was changed on another phone. Nothing was dispensed now. This is how it is now.')} />
+            </IntoView>
+          ) : null}
+          {mine?.state === 'asking' && !wait && mode === 'view' && can.dispense && canDispense(p) ? (
+            <p className={kitStyles.small} style={{ margin: 0 }} role="status">
+              {t('dispChecking', 'Checking for changes…')}
+            </p>
+          ) : null}
+          {mine?.state === 'failed' && online && !wait && !missing && can.dispense && canDispense(p) ? (
+            <Alert
+              level="warning"
+              role="status"
+              title={t('dispNotChecked', 'Could not check if this prescription was changed on another phone. Check it before you dispense.')}
+              actions={
+                <Button variant="secondary" size="sm" onClick={() => void askNow(item!)}>
+                  {t('tryAgain', 'Try again')}
+                </Button>
+              }
+            />
+          ) : null}
+          {p.status !== 'closed' && fullySupplied(p) && !missing ? (
+            <Alert level="info" role="status" title={t('dispAllGiven', 'The whole quantity is dispensed.')}>
+              {t('dispAllGivenNext', 'For more, the patient needs a new prescription.')}
+            </Alert>
+          ) : null}
           {ack && !wait && canDispense(p) && (mode === 'view' || mode === 'dispense') ? (
             <DispenseAckWarning feature={ack.feature} orderUuid={p.uuid} name={p.drug} online={online} patient={{ uuid: p.patientUuid, name: p.patientName }} />
           ) : null}
@@ -546,6 +664,8 @@ export interface DispensingViewProps {
   /** L-12: false in limited mode (no patient screens), so the sheet has no "Open patient". */
   canOpenPatient?: boolean;
   now?: Date;
+  /** BUG-0542: the prescription as the server has it now; absent = the row is taken as it is. */
+  readNow?: (p: Prescription) => Promise<Prescription>;
   /** TASK-0066: pharmacist verification (Acknowledge) + the Dispense warning; absent = feature off. */
   ack?: DispenseAck;
 }
@@ -555,7 +675,7 @@ export interface DispensingViewProps {
  * To dispense → Dispense (quantity in the order's units, optional substitution) → Dispensed; Pause / Close with a
  * reason. Allergies are on every prescription sheet. One write per confirm tap.
  */
-export function DispensingView({ worklist, days, online, can, hooks, valueSets, onDispense, onStatusChange, onRetryStatus, canOpenPatient = true, now, ack }: DispensingViewProps) {
+export function DispensingView({ worklist, days, online, can, hooks, valueSets, onDispense, onStatusChange, onRetryStatus, canOpenPatient = true, now, ack, readNow }: DispensingViewProps) {
   const { t } = useTranslation();
   const none = useNone(); // BUG-0496
   const statusWord = useDispenseStatusWord();
@@ -611,8 +731,9 @@ export function DispensingView({ worklist, days, online, can, hooks, valueSets, 
               end={formatClinicalDateTime(r.authored, t, now)}
               endSub={qty(r.quantity) || undefined}
               extra={
-                r.priority === 'stat' || waitOf(r.uuid) ? (
+                r.priority === 'stat' || waitOf(r.uuid) || missingStatus(r) ? (
                   <>
+                    {!waitOf(r.uuid) && missingStatus(r) ? <AlertBadge level="warning">{t('dispUnfinished', 'Not finished')}</AlertBadge> : null}
                     {r.priority === 'stat' ? <AlertBadge level="warning">{t('stat', 'STAT')}</AlertBadge> : null}
                     {waitOf(r.uuid) && worklist.behind !== false ? <RowWaitBadge wait={waitOf(r.uuid)!} /> : null}
                   </>
@@ -669,6 +790,7 @@ export function DispensingView({ worklist, days, online, can, hooks, valueSets, 
         ack={ack}
         wait={open ? waitOf(open.uuid) : undefined}
         onRetryList={worklist.retry}
+        readNow={readNow}
       />
     </AppShell>
   );
@@ -707,7 +829,9 @@ export default function DispensingScreen() {
     revalidate(p.patientUuid, ALLERGIES_STAY);
   };
   const failed = (p: Prescription, e: unknown): never => {
-    if (e instanceof FulfillerStatusNotSaved) {
+    if (e instanceof RxChanged) {
+      worklist.retry(); // not sent
+    } else if (e instanceof FulfillerStatusNotSaved) {
       saved(p); // the event is saved; only the order's status is still to do
     } else if (e instanceof ClientUuidError && e.unchecked) {
       // BUG-0451: the reply was lost and the prescription's dispenses could not be read either
@@ -757,8 +881,11 @@ export default function DispensingScreen() {
       valueSets={{ ...DEFAULT_VALUE_SETS, ...(config.dispensing?.valueSets ?? {}) }}
       canOpenPatient={access.allowed('/patient/x/summary')}
       ack={ackFeature.on ? { feature: ackFeature, pending: pharmAck ? pendingRx.data?.ids : undefined } : undefined}
+      readNow={(p) => readPrescription(p, days)}
       onDispense={async (p, d, say) => {
-        const res = await saveDispense(p, d, who).catch((e) => failed(p, e));
+        const res = await stillAsShown(p, days)
+          .then(() => saveDispense(p, d, who))
+          .catch((e) => failed(p, e));
         told(p, res, done('dispense'), say);
       }}
       onStatusChange={async (p, kind, reason, say) => {

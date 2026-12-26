@@ -18,8 +18,8 @@ session sends the cookie and no credentials, so the server uses the User cached 
   B cosigners/default = doctor (lastUsed).
   control (known, not a pass/fail): A's own GET /session userProperties = the sign-in copy (shows the test really ran on
   a stale session copy).
-Cleanup (always): sessions signed out, encounters + visits voided, pending rows deleted by uuid, nurse lastCosigner
-restored, midlevel agenticmrs.defaultSupervisor CLEARED. Synthea patients only. Credentials / cookies go on curl's stdin
+Cleanup (always): sessions signed out, encounters + visits voided, open requests withdrawn by the sender
+(rows kept, nothing deleted by SQL), nurse lastCosigner put back over REST, midlevel agenticmrs.defaultSupervisor CLEARED. Synthea patients only. Credentials / cookies go on curl's stdin
 config, never printed. Exit 0 only if every non-known row passed.
 """
 import datetime, json, subprocess, sys, uuid
@@ -149,7 +149,7 @@ def rec(who, path, step, code, expect, data=None, check=None, known=False):
     return passed
 
 
-created = {'visit': [], 'encounter': [], 'pending': []}
+created = {'visit': [], 'encounter': [], 'pending': {}}
 sessions = []
 
 
@@ -195,7 +195,7 @@ def submit(sess, cosigner, patient, visit, step):
                      {'uuid': pu, 'cosigner': cosigner, 'note': TAG, 'basket': basket(patient, visit, sess.provider)})
     rec(sess.name, 'PENDING_ORDER_SUBMIT', step, c, 'ok', d, (isinstance(d, dict) and d.get('status') == 'PENDING', short(d)))
     if 200 <= c < 300:
-        created['pending'].append(pu)
+        created['pending'][pu] = sess.login
         return pu
     return None
 
@@ -321,6 +321,31 @@ LAST_BEFORE = {}
 NURSE_USER = MID_USER = None
 
 
+def put_property(uid, key, value):
+    """User property back to its value from before the run, over REST (the POST replaces the whole map, so the rest is sent along)."""
+    c, d = call('GET', f'user/{uid}?v=custom:(userProperties)')
+    props = (d or {}).get('userProperties') if isinstance(d, dict) else None
+    if c != 200 or props is None:
+        print('  property', key, 'not read', c)
+        return False
+    if props.get(key) != value:
+        props = {k: v for k, v in props.items() if k != key}
+        if value is not None:
+            props[key] = value
+        print('  property', key, 'put back', call('POST', f'user/{uid}', {'userProperties': props})[0])
+        c, d = call('GET', f'user/{uid}?v=custom:(userProperties)')
+        props = (d or {}).get('userProperties') or {}
+    return props.get(key) == value
+
+
+def withdraw_open():
+    """Requests of this run that are still open: withdrawn by their sender. Cosigned, withdrawn and already re-sent ones stay as they are (kept, never deleted)."""
+    for pu, who in created['pending'].items():
+        _, d = call('GET', f'agenticmrs/pendingorder/{pu}', auth=A(who))
+        if isinstance(d, dict) and d.get('status') in ('PENDING', 'RETURNED'):
+            print('  pending', pu, d['status'], 'withdraw', call('POST', f'agenticmrs/pendingorder/{pu}/withdraw', {'reason': 'BUG-0311 clean-up'}, auth=A(who))[0])
+
+
 def cleanup():
     print('--- cleanup (admin)')
     for s in sessions:
@@ -336,25 +361,17 @@ def cleanup():
             print('  encounter (visit)', x['uuid'], call('DELETE', f"encounter/{x['uuid']}?reason=BUG-0311%20smoke")[0])
         print('  visit', v, call('DELETE', f'visit/{v}?reason=BUG-0311%20smoke')[0])
     ids = lambda xs: ','.join("'%s'" % x for x in xs if all(ch in '0123456789abcdef-' for ch in x))
-    if created['pending']:
-        p = ids(created['pending'])
-        sql(f"update agenticmrs_pending_order set previous_pending_order_id = null where uuid in ({p});"
-            f"delete e from agenticmrs_pending_order_event e join agenticmrs_pending_order o on o.pending_order_id = e.pending_order_id where o.uuid in ({p});"
-            f"delete from agenticmrs_pending_order where uuid in ({p});")
-    for uid, before in LAST_BEFORE.items():
-        sql(f"delete up from user_property up join users u on u.user_id = up.user_id where u.uuid = '{uid}' and up.property = '{LAST_KEY}';")
-        if before is not None and all(ch in '0123456789abcdef-' for ch in before):
-            sql(f"insert into user_property (user_id, property, property_value) select user_id, '{LAST_KEY}', '{before}' from users where uuid = '{uid}';")
+    withdraw_open()
+    restored = {uid: put_property(uid, LAST_KEY, before) for uid, before in LAST_BEFORE.items()}
     c, d = call('POST', 'agenticmrs/me/supervisor', {'supervisor': None}, auth=A('midlevel'))
     print('  midlevel me/supervisor cleared', c, short(d))
     mu = MID_USER or ''
-    left = sql(f"select (select count(*) from agenticmrs_pending_order where uuid in ({ids(created['pending']) or 'null'})),"
+    left = sql(f"select (select count(*) from agenticmrs_pending_order p where p.status in ('PENDING','RETURNED') and p.uuid in ({ids(created['pending']) or 'null'}) and not exists (select 1 from agenticmrs_pending_order n where n.previous_pending_order_id = p.pending_order_id)),"
                f"(select count(*) from encounter where voided = 0 and uuid in ({ids(created['encounter']) or 'null'})),"
                f"(select count(*) from visit where voided = 0 and uuid in ({ids(created['visit']) or 'null'})),"
                f"(select count(*) from user_property up join users u on u.user_id = up.user_id where u.uuid = '{mu}'"
                f" and up.property = '{SUP_KEY}' and up.property_value <> '');").split()
-    restored = {uid: prop(uid, LAST_KEY) == before for uid, before in LAST_BEFORE.items()}
-    print('  left after cleanup (pending rows, open encounters, open visits, midlevel supervisor set):', left,
+    print('  left after cleanup (open requests, open encounters, open visits, midlevel supervisor set):', left,
           '| nurse lastCosigner restored:', restored)
     return left, all(restored.values())
 

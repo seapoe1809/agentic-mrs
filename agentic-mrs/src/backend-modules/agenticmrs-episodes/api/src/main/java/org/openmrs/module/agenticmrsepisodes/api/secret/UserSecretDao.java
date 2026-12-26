@@ -53,6 +53,52 @@ public class UserSecretDao {
 		});
 	}
 
+	/**
+	 * BUG-0525: the caller's transaction waits here for any other key write of the same user. The unique key (user, kind)
+	 * alone would not do: two first inserts would leave one with an error.
+	 */
+	public void lockUser(final int userId) {
+		sessionFactory.getCurrentSession().doWork(c -> {
+			try (PreparedStatement ps = c.prepareStatement("select user_id from users where user_id = ? for update")) {
+				ps.setInt(1, userId);
+				try (ResultSet rs = ps.executeQuery()) {
+					if (!rs.next()) {
+						throw new java.sql.SQLException("no such user");
+					}
+				}
+			}
+		});
+	}
+
+	/** Like {@link #get}, but always the last committed value, whatever this transaction read before. */
+	public String getForUpdate(final int userId, final String kind) {
+		return sessionFactory.getCurrentSession().doReturningWork(c -> {
+			try (PreparedStatement ps = c.prepareStatement(GET_SQL + " for update")) {
+				ps.setInt(1, userId);
+				ps.setString(2, kind);
+				try (ResultSet rs = ps.executeQuery()) {
+					return rs.next() ? rs.getString(1) : null;
+				}
+			}
+		});
+	}
+
+	/** Reads the provider and its attributes from the database again. */
+	public void refresh(org.openmrs.Provider p) {
+		sessionFactory.getCurrentSession().refresh(p);
+	}
+
+	static final String BY_ATTRIBUTE_HQL = "from Provider p where p.retired = false and exists (select a.id from"
+	        + " ProviderAttribute a where a.provider = p and a.voided = false and a.attributeType.uuid = :type"
+	        + " and a.valueReference in (:values))";
+
+	/** Active providers with one of these attribute values. One query. */
+	@SuppressWarnings("unchecked")
+	public java.util.List<org.openmrs.Provider> getProvidersByAttribute(String typeUuid, java.util.Collection<String> values) {
+		return sessionFactory.getCurrentSession().createQuery(BY_ATTRIBUTE_HQL).setParameter("type", typeUuid)
+		        .setParameterList("values", values).list();
+	}
+
 	/** The stored user_property copy of the Nostr key (DB state, not the session's map), or null. */
 	public String getUserPropertyCopy(final int userId) {
 		return sessionFactory.getCurrentSession().doReturningWork(c -> {

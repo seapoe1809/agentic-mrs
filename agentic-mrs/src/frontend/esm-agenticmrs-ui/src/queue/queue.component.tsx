@@ -68,7 +68,7 @@ import { useAppAccess } from '../shell/app-access';
 import { SendToQueueSheet, useSendToQueue } from './send-to-queue.component';
 import { ManageQueuesLink } from './manage-queues-link.component';
 import { ADD_TO_QUEUE_GUESS, AddToQueueSkeletonBody, NoVisitPart, addToQueueShape } from './add-to-queue-skeleton.component';
-import { QueueVitalsLine, queueVitalsWords, useLargeText } from './queue-row-facts';
+import { QueueVitalsFailed, QueueVitalsLine, queueVitalsFailedWords, queueVitalsWords, useLargeText } from './queue-row-facts';
 
 // Queue (W-10, docs/design/screens/queue.md): one queue at a time; "With staff" then "Waiting" in the backend's
 // order. Call in / Done per row (one tap, the row names the patient); "Call next" asks first because the app
@@ -93,8 +93,10 @@ export interface QueueViewProps {
   onDone: (e: QueueEntryRow, say?: SaveSpot['toast']) => Promise<void>;
   /** TASK-0041 #6/#7: after Call in (row or Call next) open the patient's chart. Config queue.openChartOnCallIn. */
   openChartOnCallIn?: boolean;
-  /** TASK-0041 #11: vitals taken today per patient uuid (undefined = still loading / failed: the line is not shown). */
+  /** TASK-0041 #11: vitals taken today per patient uuid (undefined = still loading: the line is not shown). */
   vitals?: Record<string, QueueVitalsFact>;
+  /** BUG-0556: the read of the vitals failed: every row says so. */
+  vitalsFailed?: boolean;
   /** TASK-0041 #11: signed-in user (Mine = entries this user called in) and names of who called patients in. */
   me?: string;
   staffNames?: Record<string, string>;
@@ -122,6 +124,7 @@ export function QueueView({
   sendTo,
   openChartOnCallIn = false,
   vitals,
+  vitalsFailed,
   me,
   staffNames,
   focusNext = false,
@@ -312,10 +315,10 @@ export function QueueView({
                         <>
                           {priorityBadge(e.priority)}
                           {waitBadge(e)}
-                          {vitals ? <QueueVitalsLine fact={vitals[e.patient.uuid]} t={t} /> : null}
+                          {vitals ? <QueueVitalsLine fact={vitals[e.patient.uuid]} t={t} /> : vitalsFailed ? <QueueVitalsFailed t={t} /> : null}
                         </>
                       }
-                      spokenExtra={vitals ? queueVitalsWords(vitals[e.patient.uuid], t).spoken : undefined}
+                      spokenExtra={vitals ? queueVitalsWords(vitals[e.patient.uuid], t, none.say).spoken : vitalsFailed ? queueVitalsFailedWords(t) : undefined}
                       trailing={
                         showButton('queue.done') || (sendTo && list.length > 1 && showButton('queue.callIn')) ? (
                           <>
@@ -366,10 +369,10 @@ export function QueueView({
                         <>
                           {priorityBadge(e.priority)}
                           {waitBadge(e)}
-                          {vitals ? <QueueVitalsLine fact={vitals[e.patient.uuid]} t={t} /> : null}
+                          {vitals ? <QueueVitalsLine fact={vitals[e.patient.uuid]} t={t} /> : vitalsFailed ? <QueueVitalsFailed t={t} /> : null}
                         </>
                       }
-                      spokenExtra={vitals ? queueVitalsWords(vitals[e.patient.uuid], t).spoken : undefined}
+                      spokenExtra={vitals ? queueVitalsWords(vitals[e.patient.uuid], t, none.say).spoken : vitalsFailed ? queueVitalsFailedWords(t) : undefined}
                       trailing={
                         canCallIn && showButton('queue.callIn') ? (
                           <Button
@@ -525,6 +528,7 @@ export default function QueueScreen() {
         locationName={location?.display}
         openChartOnCallIn={config.queue?.openChartOnCallIn ?? true}
         vitals={queueVitals.data}
+        vitalsFailed={Boolean(queueVitals.error)}
         me={me}
         staffNames={staffNames.data}
         focusNext={Boolean(routeState?.nextPatient)}

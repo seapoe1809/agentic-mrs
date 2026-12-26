@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { useNone } from '../hooks/useNone';
 import { perOpening } from '../hooks/per-opening';
 import { LeaveButton } from './leave-button.component';
 import { NotConfirmed } from './not-confirmed.component';
@@ -218,6 +219,7 @@ function EndVisitSheetBody({
   onEnd: () => Promise<void>;
 }) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const errText = useWriteErrorText();
   const config = useConfig<AgenticConfig>();
   const navigate = useNavigate();
@@ -315,7 +317,7 @@ function EndVisitSheetBody({
       id: 'prescription',
       label: t('finishPrescription', 'Prescription'),
       done: c ? c.prescriptions > 0 : undefined,
-      doneText: t('finishMedsN', '{{n}} medicines', { n: c?.prescriptions ?? 0 }),
+      doneText: t('finishMedsN', '{{count}} medicines', { count: c?.prescriptions ?? 0, defaultValue_one: '{{count}} medicine' }),
       action: t('finishPrescribe', 'Prescribe'),
       path: show('order.new') ? `${base}/orders/new` : undefined,
     },
@@ -381,7 +383,7 @@ function EndVisitSheetBody({
                 ) : null}
               </span>
               <span style={{ ...finishCell, visibility: 'visible' }}>
-                {i.done === undefined ? (
+                {i.done === undefined || (i.done === false && none.unsure) ? (
                   <span className={kitStyles.small}>{checklist.error || appointments.error ? t('finishNotChecked', 'Not checked') : t('finishChecking', 'Checking…')}</span>
                 ) : i.done ? (
                   <AlertBadge level="success">{i.doneText || t('finishSaved', 'Saved')}</AlertBadge>

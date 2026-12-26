@@ -8,6 +8,7 @@
 import React, { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import { type TFunction } from 'i18next';
+import { useNone } from '../hooks/useNone';
 import { RowWaitBadge } from '../components/row-wait.component';
 import { useEnded } from '../resources/list-currency';
 import { perOpening } from '../hooks/per-opening';
@@ -165,6 +166,7 @@ export function GuardianBlock({
   onRecordConsent,
 }: GuardianBlockProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const words = consentWords(t);
   const [unlinking, setUnlinking] = useState<Guardian | null>(null);
   const ended = useEnded(readAt); // BUG-0478
@@ -239,7 +241,7 @@ export function GuardianBlock({
           {cfg.consent.scopes.map((s) => {
             const rec = consent.data![s.id];
             const scope = words.scope(s);
-            const decision = rec ? words.decision(cfg.consent.decisions.find((d) => d.id === rec.decisionId)!) : t('consentNotRecorded', 'Not recorded');
+            const decision = rec ? words.decision(cfg.consent.decisions.find((d) => d.id === rec.decisionId)!) : none.say(t('consentNotRecorded', 'Not recorded'));
             return (
               <ListRow
                 key={s.id}

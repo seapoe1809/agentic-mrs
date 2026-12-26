@@ -454,12 +454,18 @@ describe('H8 ordering off: no order can be started, a referral still can', () =>
     await waitFor(() => expect(onSaveReferral).toHaveBeenCalledTimes(1));
   });
 
-  it('no Refer tab: not mentioned. Status unknown or allowed: Review order as before', () => {
+  it('no Refer tab: not mentioned. Status unknown or allowed: Review order as soon as something is chosen', async () => {
     const { view } = newOrder({ ordering });
     expect(screen.getByTestId('ordering-blocked')).not.toHaveTextContent('Refer');
     view.unmount();
     newOrder({ ordering: { status: undefined, retry: jest.fn() } });
     expect(screen.queryByTestId('ordering-blocked')).toBeNull();
+    // nothing chosen: off, and a screen reader hears why
+    expect(screen.getByRole('button', { name: 'Review order' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Review order' })).toHaveAccessibleDescription('Choose what to order first.');
+    await userEvent.type(screen.getByLabelText('Search tests'), 'complete');
+    await userEvent.click(screen.getByRole('radio', { name: /Complete blood count/ }));
+    expect(screen.queryByText('Choose what to order first.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Review order' })).toBeEnabled();
   });
 });

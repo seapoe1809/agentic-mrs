@@ -41,7 +41,8 @@ import {
   numberText,
   NewerVersionError,
   replacedReason,
-  retireTemplate,
+  olderActive,
+  retireWithOlder,
   saveTemplate,
   summaryLine,
   TemplateNameInUseError,
@@ -158,7 +159,8 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
   const checked = effective
     ? checkTemplateForm(effective, cfg, active, { editing: editing?.uuid, otherConceptUuid })
     : { errors: {}, nameTaken: false };
-  const check = checked;
+  // BUG-0528: once the new version is saved, the "other template" with this name is that version: nothing is left to check
+  const check = retryRetire ? { errors: {} as typeof checked.errors, nameTaken: false } : checked;
   if (check.errors.name === 'nameInUse' && lostName !== undefined && sameTemplateName(lostName, shownName)) {
     delete check.errors.name; // perhaps my own save without an answer: Save reads the server and says so
   }
@@ -240,8 +242,8 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
   });
   const oldLeft = (unsure?: boolean) =>
     unsure
-      ? t('otOldNotConfirmed', 'The new version is saved. The server did not answer about the old one, so clinicians may see both. Tap Retry: it checks first.')
-      : t('otOldStillActive', 'The new version is saved, but the old one is still active. Clinicians see both until it is retired.');
+      ? t('otOldNotConfirmed', 'The new version is saved. The server did not answer about the old one, so it may still be active. Tap Retry: it checks first.')
+      : t('otOldStillActive', 'The new version is saved, but the old one is still active. The order form on the phone offers only the new one. Retire the old one too.');
 
   const save = async () => {
     setShowErrors(true);
@@ -259,7 +261,7 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
           typed: `${shownName}\n${kindWord(effective.kind)}: ${[effective.drug?.display ?? effective.test?.display, summaryLine(effective, cfg, words)].filter(Boolean).join(' · ')}`,
           tell: (e) =>
             e instanceof OldVersionLeft
-              ? { state: 'partly', detail: t('otOldLeftDetail', 'The new version is saved, but the old one may still be active. Clinicians may see both. Retire the old one at the top of the list.') }
+              ? { state: 'partly', detail: t('otOldLeftDetail', 'The new version is saved, but the old one may still be active. Retire the old one at the top of the list.') }
               : e instanceof TemplateNameInUseError
                 ? { detail: t('otErrNameInUse', 'Another template already has this name. Choose a different name.') }
                 : e instanceof NewerVersionError
@@ -285,7 +287,7 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
         },
       );
     } catch (e) {
-      if (isNotConfirmed(e)) {
+      if (isNotConfirmed(e) || e instanceof NewerVersionError) {
         onSaved(); // the list may have it: load it again
       }
       if (!here() && !(e instanceof OldVersionLeft)) {
@@ -307,7 +309,7 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
     setBusy(true);
     try {
       await atSpot({ ...templateSpot(editing.name), what: t('otSpotOld', 'Old version of "{{name}}"', { name: editing.name, interpolation: { escapeValue: false } }) }, async (spot) => {
-        await retireTemplate(api, editing.uuid, replacedReason(retryRetire.newUuid));
+        await retireWithOlder(api, editing.uuid, olderActive(active, editing), replacedReason(retryRetire.newUuid));
         onSaved();
         spot.toast(t('otOldRetired', 'Old version retired.'));
         spot.leave(onClose);
@@ -621,8 +623,8 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
               {t('otIntro', 'A template fills in the order form in one tap. The clinician still checks every field, reviews and signs.')}
             </p>
           ) : null}
-          {body}
-          {form ? (
+          {retryRetire ? null : body}
+          {form && !retryRetire ? (
             <Field
               label={t('otName', 'Template name')}
               value={shownName}

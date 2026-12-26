@@ -9,10 +9,10 @@
   python3 -I docker/seed/rotate_nostr_dev.py --check  login[,login...]     (counts / hashes only, changes nothing)
   python3 -I docker/seed/rotate_nostr_dev.py --yes    login[,login...]
 
-The phone's own path, signed in AS each login (episodes >= 1.8.3): POST agenticmrs/me/userproperty {key: nsec, value}
+The phone's own path, signed in AS each login (episodes >= 1.8.3): POST agenticmrs/me/userproperty {key: nsec, value, replace: true}
 (stored in agenticmrs_user_secret), then POST agenticmrs/me/npub (the login's own provider(s), so colleagues encrypt to
 the new key), then the dev key file docker/data/nostr/dev-keys.json (chmod 600) gets the same entry, so a later
-`make seed-nostr` keeps the new key instead of writing the old one back. Checks after: GET me/messaging-key = new key and
+`seed_nostr.py --logins` never writes the old one back. Checks after: GET me/messaging-key = new key and
 the provider attribute = the new npub, compared by sha256 only. No key, password or npub is ever printed.
 Passwords: `admin` = AGENTICMRS_PASSWORD (dev default); everyone else = the persona password (tests/e2e/.personas.local or
 AGENTICMRS_DEV_PERSONA_PASSWORD). Refuses with AGENTICMRS_ENV=production.
@@ -90,11 +90,8 @@ def main():
             continue
         sk = sn.new_secret_hex()
         nsec, npub = sn.bech32_encode("nsec", sk), sn.bech32_encode("npub", sn.pubkey_hex(sk))
-        st1, r1 = call(login, pw, "POST", "agenticmrs/me/userproperty", {"key": sn.USER_PROP, "value": nsec})
+        st1, r1 = call(login, pw, "POST", "agenticmrs/me/userproperty", {"key": sn.USER_PROP, "value": nsec, "replace": True})
         st2, r2 = call(login, pw, "POST", "agenticmrs/me/npub", {"npub": npub, "attributeType": sn.NOSTR_ATTR_UUID}) if provs else (0, None)
-        for p in provs:
-            keys[p["uuid"]] = {"identifier": p.get("identifier"), "npub": npub, "nsec": nsec}
-        sn.save_keys(keys)
         st3, mk2 = call(login, pw, "GET", "agenticmrs/me/messaging-key")
         got = (mk2 or {}).get("nsec")
         listed = [npub_of(p) for p in own_providers(login, pw)]
@@ -102,6 +99,10 @@ def main():
         ok = (st1 == 200 and (st2 == 200 or not provs) and st3 == 200 and sha(got) == sha(nsec) and sha(got) != old_sha
               and all(sha(n) == sha(npub) for n in listed) and sha(derived) == sha(npub))
         bad += not ok
+        if st3 == 200 and sha(got) == sha(nsec):  # only a key the server really holds goes into the dev key file
+            for p in provs:
+                keys[p["uuid"]] = {"identifier": p.get("identifier"), "npub": npub, "nsec": nsec}
+            sn.save_keys(keys)
         print(f"  {'OK  ' if ok else 'FAIL'} userproperty {st1}, npub {st2} (updated {(r2 or {}).get('updated')}), messaging-key {st3}: "
               f"new sha256 {sha(got)[:12]}… = posted {sha(got) == sha(nsec)}, differs from old {sha(got) != old_sha}, "
               f"provider npub = new {all(sha(n) == sha(npub) for n in listed)}, npub derived from the served key = new {sha(derived) == sha(npub)}")

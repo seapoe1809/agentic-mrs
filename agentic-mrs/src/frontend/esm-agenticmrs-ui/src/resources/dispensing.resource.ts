@@ -203,9 +203,50 @@ export function dispenseStatus(
   return { status: 'toDispense' };
 }
 
-/** A dispense is possible while the order is still active (not cancelled/completed/expired/closed). */
+/** BUG-0542: the ordered quantity, with its refills, has all been given (a substitute is counted in the order's units). */
+export function fullySupplied(p: Pick<Prescription, 'quantity' | 'refills' | 'dispensed'>): boolean {
+  const ordered = (p.quantity?.value ?? 0) * (1 + (p.refills ?? 0));
+  return ordered > 0 && p.dispensed >= ordered - 1e-6;
+}
+
+const tidy = (n: number) => Math.round(n * 1e6) / 1e6; // 0.1 + 0.2 = 0.3
+/** Everything ordered, refills included, less what was given. Undefined = no ordered quantity. */
+export function leftToSupply(p: Pick<Prescription, 'quantity' | 'refills' | 'dispensed'>): number | undefined {
+  const q = p.quantity?.value ?? 0;
+  return q > 0 ? Math.max(0, tidy(q * (1 + (p.refills ?? 0)) - p.dispensed)) : undefined;
+}
+/** BUG-0570: what the dispense step starts with: the rest of the fill that was begun, else one whole fill. */
+export function suggestedQuantity(p: Pick<Prescription, 'quantity' | 'refills' | 'dispensed'>): number | undefined {
+  const q = p.quantity?.value;
+  if (q === undefined || q <= 0) {
+    return q;
+  }
+  const begun = tidy(p.dispensed - q * Math.floor(tidy(p.dispensed / q)));
+  return tidy(q - begun);
+}
+
+/** A dispense is possible while the order is still active (not cancelled/completed/expired/closed) and not all given. */
 export function canDispense(p: Prescription): boolean {
-  return p.status !== 'closed' && p.orderStatus !== 'completed';
+  return p.status !== 'closed' && p.orderStatus !== 'completed' && !fullySupplied(p);
+}
+
+/**
+ * BUG-0510: a dispense, pause or close is two writes: the event, then the prescription's own status. When the page goes
+ * away between them the second is never sent, and nobody was told. The newest event says what the status must be (the
+ * desktop app keeps the same rule), so the phone sees it on the next open and can send the missing step. Undefined =
+ * nothing is missing, or it cannot be told (two different events in the same second).
+ */
+export function missingStatus(p: Pick<Prescription, 'dispenses' | 'fulfillerStatus' | 'orderStatus' | 'closedWhy'>): { code: 'ON_HOLD' | 'DECLINED' | null } | undefined {
+  const [last, before] = p.dispenses;
+  if (!last?.when || (before?.when === last.when && before.status !== last.status) || p.orderStatus === 'completed' || p.closedWhy === 'cancelled' || p.closedWhy === 'expired') {
+    return undefined;
+  }
+  const now = p.fulfillerStatus;
+  if (last.status === 'on-hold' || last.status === 'declined') {
+    const code = last.status === 'on-hold' ? 'ON_HOLD' : 'DECLINED';
+    return now === code || now === 'COMPLETED' ? undefined : { code };
+  }
+  return last.status === 'completed' && (now === 'ON_HOLD' || now === 'DECLINED') ? { code: null } : undefined;
 }
 
 export function mapPrescriptions(resources: Array<Resource>, expiryDays: number, now = new Date()): Array<Prescription> {
@@ -495,18 +536,47 @@ export const LOOK_AGAIN_MS = 2000;
 const sameEvent = (e: { status?: string; when?: string; quantity?: Quantity }, x: Try) =>
   e.status === x.status && Math.abs(Date.parse(e.when ?? '') - x.at) < 1500 && (x.quantity === undefined || e.quantity?.value === x.quantity);
 
-/** The prescription's own dispense events, as desktop reads them. */
-async function findTry(p: Prescription, wanted: Array<Try>): Promise<Try | undefined> {
+/** The prescription and its own dispense events, as desktop reads them. */
+async function readRx(p: Prescription): Promise<Array<Resource>> {
   const by = p.encounterUuid ? `encounter=${p.encounterUuid}` : `_id=${p.uuid}`;
+  const bundle = await readFresh<{ entry?: Array<{ resource?: Resource }> }>(`${fhirBaseUrl}/MedicationRequest?${by}&_revinclude=MedicationDispense:prescription&_count=100`);
+  const resources = (bundle?.entry ?? []).map((x) => x.resource).filter(Boolean) as Array<Resource>;
+  if (!resources.some((r) => r.resourceType === 'MedicationRequest' && r.id === p.uuid)) {
+    throw new Error('the prescription is not in the answer'); // it proves nothing about its dispenses
+  }
+  return resources;
+}
+
+/** BUG-0542: this prescription as the server has it now: the row may be from before another phone closed or gave it. */
+export async function readPrescription(p: Prescription, days: number): Promise<Prescription> {
+  return mapPrescriptions(await within(readRx(p), SECOND_STEP_MS), days).find((x) => x.uuid === p.uuid)!;
+}
+
+/** Something was dispensed, paused, closed or stopped between these two readings. */
+export const rxChanged = (a: Prescription, b: Prescription) =>
+  a.status !== b.status || a.orderStatus !== b.orderStatus || (a.fulfillerStatus ?? null) !== (b.fulfillerStatus ?? null) || a.dispenses.length !== b.dispenses.length || a.dispensed !== b.dispensed;
+
+/** Not sent: it was changed on another phone since it was shown. `now` = how it is. */
+export class RxChanged extends Error {
+  constructor(public now: Prescription) {
+    super('prescription changed meanwhile');
+  }
+}
+
+/** BUG-0542: asked once more right before a dispense is sent. No answer: it is sent, as before (SEC-1951). */
+export async function stillAsShown(p: Prescription, days: number): Promise<void> {
+  if (tries.get(p.uuid)?.length) {
+    return; // an earlier try is open: `saveDispense` looks for it itself
+  }
+  const now = await readPrescription(p, days).catch(() => undefined);
+  if (now && rxChanged(p, now)) {
+    throw new RxChanged(now);
+  }
+}
+
+async function findTry(p: Prescription, wanted: Array<Try>): Promise<Try | undefined> {
   const read = async () => {
-    const bundle = await within(
-      readFresh<{ entry?: Array<{ resource?: Resource }> }>(`${fhirBaseUrl}/MedicationRequest?${by}&_revinclude=MedicationDispense:prescription&_count=100`),
-      SETTLE_MS,
-    );
-    const resources = (bundle?.entry ?? []).map((x) => x.resource).filter(Boolean) as Array<Resource>;
-    if (!resources.some((r) => r.resourceType === 'MedicationRequest' && r.id === p.uuid)) {
-      throw new Error('the prescription is not in the answer'); // it proves nothing about its dispenses
-    }
+    const resources = await within(readRx(p), SETTLE_MS);
     const events = (resources.filter((r) => r.resourceType === 'MedicationDispense') as Array<FhirMedicationDispense>)
       .filter((d) => d.authorizingPrescription?.some((a) => idOf(a.reference) === p.uuid))
       .map((d) => ({ status: d.status, when: d.whenHandedOver, quantity: d.quantity }));

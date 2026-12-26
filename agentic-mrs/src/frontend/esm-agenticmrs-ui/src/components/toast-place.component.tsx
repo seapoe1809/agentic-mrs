@@ -31,6 +31,30 @@ function bottomTaken(): number {
 }
 
 /**
+ * BUG-0516: a toast never lies on a text field of the open sheet. It then goes over the sheet, on the dimmed page, or, when
+ * the sheet leaves no room there, over the field.
+ */
+function bottomFor(box: HTMLElement): number {
+  const usual = bottomTaken() + GAP;
+  const vh = window.innerHeight;
+  const height = box.getBoundingClientRect().height;
+  const sheets = document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]');
+  const sheet = sheets[sheets.length - 1];
+  if (!sheet || !height) {
+    return usual;
+  }
+  const covered = Array.from(sheet.querySelectorAll('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]), select'))
+    .map((x) => x.getBoundingClientRect())
+    .filter((r) => r.height > 0 && r.top < vh - usual && r.bottom > vh - usual - height);
+  if (!covered.length) {
+    return usual;
+  }
+  const over = vh - sheet.getBoundingClientRect().top + GAP;
+  const overField = vh - Math.min(...covered.map((r) => r.top)) + GAP;
+  return [over, overField].find((b) => b + height + GAP <= vh) ?? usual;
+}
+
+/**
  * BUG-0445 / BUG-0450: toasts sit low, above the buttons. At the top they covered the patient's name in the docked
  * header (or in a sheet's head) for up to 8 seconds. Measured while a toast is shown, as a sheet can open or close.
  */
@@ -42,7 +66,7 @@ export default function ToastPlace() {
       return undefined;
     }
     let id: ReturnType<typeof setInterval> | undefined;
-    const place = () => el.style.setProperty('--toast-bottom', `${Math.round(bottomTaken() + GAP)}px`);
+    const place = () => el.style.setProperty('--toast-bottom', `${Math.round(bottomFor(el))}px`);
     const check = () => {
       const shown = Boolean(el.firstElementChild?.childElementCount);
       if (shown) {

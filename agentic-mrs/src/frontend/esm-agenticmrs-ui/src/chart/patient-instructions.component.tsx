@@ -28,6 +28,7 @@ import { formatAge, formatDisplayDate } from '../utils/format';
 import { useAllergyStatus, type AllergyStatus } from '../resources/allergies.resource';
 import {
   HI_AS_NEEDED,
+  HI_GAPS,
   HI_SUMMARY,
   type PatientLang,
   type PatientPrintOptions,
@@ -271,7 +272,64 @@ export function useRxLines(patientUuid: string, enabled: boolean, lang: PatientL
 export const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 
+/**
+ * BUG-0545: a paper says plainly which part did not load (or is older than a save); it never leaves it out in silence.
+ * `…Some`: there is a list, but it may not be all. English defaults: safety text, also when a caller passes no words.
+ */
+export const PAPER_GAPS = {
+  allergies: 'Allergies did not load. Tell the doctor or pharmacist about any allergy.',
+  allergiesSome: 'There may be more allergies: the list did not load completely.',
+  diagnoses: 'The diagnoses did not load, so they are not on this paper.',
+  nextVisit: 'The next visit did not load. Ask us for the date.',
+  regNo: 'did not load',
+  medicines: 'Medicines did not load. Do not use this paper as the medicine list.',
+  medicinesSome: 'Some medicines may be missing or changed. Do not use this paper as the medicine list.',
+  howToTake: 'How to take the medicines did not load. Ask the doctor or pharmacist before you go.',
+  course: 'The saved course in hospital did not load.',
+  record: 'The newest entries of this visit did not load. Something may be missing on this paper.',
+};
+export type PaperGap = keyof typeof PAPER_GAPS;
+/** `loading` = the answer is still to come: said on the paper, not on the screen (it would only flash there). */
+export type PaperGaps = Partial<Record<PaperGap, 'failed' | 'loading'>>;
+type PaperRead = { data?: unknown; error?: unknown; updating?: boolean; isLoading?: boolean };
+
+/** Which gap this read leaves: nothing of it (`gone`), or a part of it (`some`); {} = loaded and current. */
+export function gapOf(r: PaperRead, gone: PaperGap, some: PaperGap = gone): PaperGaps {
+  if (r.data === undefined) {
+    return { [gone]: r.error ? 'failed' : 'loading' };
+  }
+  return r.error || r.updating ? { [some]: r.error ? 'failed' : 'loading' } : {};
+}
+/** The preview on the phone: what is still loading is not said yet. */
+export const gapsOnScreen = (g: PaperGaps | undefined): PaperGaps => Object.fromEntries(Object.entries(g ?? {}).filter(([, v]) => v === 'failed'));
+type GapWords = { gaps?: Record<PaperGap, string> };
+export const gapText = (w: GapWords, k: PaperGap) => w.gaps?.[k] ?? PAPER_GAPS[k];
+/** The sentences for these parts of the paper that did not load. */
+export const gapLines = (g: PaperGaps | undefined, w: GapWords, keys: Array<PaperGap>) => keys.filter((k) => g?.[k]).map((k) => gapText(w, k));
+
+/** The registration number of a prescriber did not load: said on the phone too, so that Try again can be tapped. */
+export const regNoGapLine = (list: Array<RxPrescriber> | undefined, w: GapWords & { regNo?: string }): Array<string> =>
+  list?.some((p) => p.notLoaded) ? [`${w.regNo ?? 'Reg. No.'}: ${gapText(w, 'regNo')}`] : [];
+
+export function usePaperGapWords(): Record<PaperGap, string> {
+  const { t } = useTranslation();
+  return {
+    allergies: t('gapAllergies', PAPER_GAPS.allergies),
+    allergiesSome: t('gapAllergiesSome', PAPER_GAPS.allergiesSome),
+    diagnoses: t('gapDiagnoses', PAPER_GAPS.diagnoses),
+    nextVisit: t('gapNextVisit', PAPER_GAPS.nextVisit),
+    regNo: t('gapRegNo', PAPER_GAPS.regNo),
+    medicines: t('gapMedicines', PAPER_GAPS.medicines),
+    medicinesSome: t('gapMedicinesSome', PAPER_GAPS.medicinesSome),
+    howToTake: t('gapHowToTake', PAPER_GAPS.howToTake),
+    course: t('gapCourse', PAPER_GAPS.course),
+    record: t('gapRecord', PAPER_GAPS.record),
+  };
+}
+
 export interface RxHeader {
+  /** BUG-0545: parts of the paper that did not load. */
+  gaps?: PaperGaps;
   clinic?: string;
   patientName: string;
   patientId?: string;
@@ -314,6 +372,8 @@ export interface RxPrescriber {
   qualification?: string;
   registration?: string;
   authority?: string;
+  /** BUG-0545: the provider record did not load, so nobody knows whether there is a registration number. */
+  notLoaded?: boolean;
 }
 
 /**
@@ -335,7 +395,7 @@ export function rxPrescribers(
     }
     seen.add(key);
     const rec = l.prescriberUuid ? records?.[l.prescriberUuid] : undefined;
-    out.push({ ...(l.prescriberUuid ? { uuid: l.prescriberUuid } : {}), ...rec, name: rec?.name || l.prescriber });
+    out.push({ ...(l.prescriberUuid ? { uuid: l.prescriberUuid } : {}), ...rec, name: rec?.name || l.prescriber, ...(records && l.prescriberUuid && !rec ? { notLoaded: true } : {}) });
   }
   return out.length ? out : fallback?.name ? [fallback] : [];
 }
@@ -348,6 +408,9 @@ function blockOf(l: Pick<RxLine, 'prescriber' | 'prescriberUuid'>, blocks: Array
 
 /** Everything a printed Indian prescription needs that is missing (for the clinician's hint; empty = complete). */
 export function rxMissing(h: RxHeader): Array<'qualification' | 'registration'> {
+  if (h.prescriber?.notLoaded) {
+    return []; // BUG-0545: not loaded is not "not set"
+  }
   return [
     !h.prescriber?.qualification ? ('qualification' as const) : null,
     !h.prescriber?.registration ? ('registration' as const) : null,
@@ -359,7 +422,8 @@ export type RxWords = Record<
   'title' | 'allergies' | 'noAllergies' | 'total' | 'prescriber' | 'keep' | 'signature',
   string
 > &
-  Partial<Record<'regNo' | 'diagnosis' | 'nextVisit' | 'date' | 'printedBy' | 'allergiesUnknown', string>>;
+  Partial<Record<'regNo' | 'diagnosis' | 'nextVisit' | 'date' | 'printedBy' | 'allergiesUnknown', string>> &
+  GapWords;
 
 /** English default when the caller passes no "not checked" words (safety text: never fall back to "no allergies"). */
 export const ALLERGIES_UNKNOWN_EN = 'Allergies: not checked yet. Tell the doctor or pharmacist about any allergy.';
@@ -369,11 +433,14 @@ export const ALLERGIES_UNKNOWN_EN = 'Allergies: not checked yet. Tell the doctor
  * was recorded (status 'none'); else "not checked yet" (unknown, or the status didn't load).
  */
 export function allergyLine(
-  h: Pick<RxHeader, 'allergies' | 'allergyStatus'>,
-  w: { allergies: string; noAllergies: string; allergiesUnknown?: string },
+  h: Pick<RxHeader, 'allergies' | 'allergyStatus' | 'gaps'>,
+  w: { allergies: string; noAllergies: string; allergiesUnknown?: string } & GapWords,
 ): string {
   if (h.allergies.length) {
-    return `${w.allergies}: ${h.allergies.join(', ')}`;
+    return [`${w.allergies}: ${h.allergies.join(', ')}`, ...gapLines(h.gaps, w, ['allergiesSome'])].join('. ');
+  }
+  if (h.gaps?.allergies) {
+    return gapText(w, 'allergies');
   }
   return h.allergyStatus === 'none' ? w.noAllergies : (w.allergiesUnknown ?? ALLERGIES_UNKNOWN_EN);
 }
@@ -394,7 +461,7 @@ export function rxPrintHtml(h: RxHeader, lines: Array<RxLine>, words: RxWords, o
   };
   const docBlock = (pr: RxPrescriber | undefined) =>
     pr?.name
-      ? `<p class="d"><b>${esc(pr.name)}</b>${pr.qualification ? `, ${esc(pr.qualification)}` : ''}</p>${pr.registration ? `<p class="m">${esc(words.regNo ?? 'Reg. No.')}: ${esc(pr.registration)}${pr.authority ? ` (${esc(pr.authority)})` : ''}</p>` : ''}`
+      ? `<p class="d"><b>${esc(pr.name)}</b>${pr.qualification ? `, ${esc(pr.qualification)}` : ''}</p>${pr.registration || pr.notLoaded ? `<p class="m">${esc(words.regNo ?? 'Reg. No.')}: ${esc(pr.registration ?? gapText(words, 'regNo'))}${pr.authority ? ` (${esc(pr.authority)})` : ''}</p>` : ''}`
       : '';
   const sign = (pr: RxPrescriber | undefined) =>
     `<p class="s">${esc(words.signature)}${pr?.name ? `<br>${esc(pr.name)}` : ''}</p>`;
@@ -410,6 +477,7 @@ export function rxPrintHtml(h: RxHeader, lines: Array<RxLine>, words: RxWords, o
         })
         .join('')
     : `<ol>${lines.map(line).join('')}</ol>`;
+  const gap = (keys: Array<PaperGap>) => gapLines(h.gaps, words, keys).map((l) => `<p class="p"><b>${esc(l)}</b></p>`).join('');
   const printed = h.printedBy?.name
     ? `<p class="m">${esc(words.printedBy ?? 'Printed by')} ${esc(h.printedBy.name)}, ${esc(h.printedBy.date)}</p>`
     : '';
@@ -421,34 +489,36 @@ ol{list-style:none;padding:0;margin:0}li{border-bottom:1px solid #999;padding:8p
 .n{font-weight:700;margin:0}.i{font-size:17px;margin:4px 0}.m{margin:0;font-size:13px}footer{margin-top:16px;font-size:13px}
 .s{margin-top:28px;border-top:1px solid #000;width:60%;padding-top:4px}${la.extraCss}
 </style></head><body><header>${h.clinic ? `<p class="c">${esc(h.clinic)}</p>` : ''}${several ? '' : docBlock(blocks[0])}<h1>${esc(words.title)}</h1>
-<p class="p"><b>${esc(h.patientName)}</b>${h.patientId ? ` · ${esc(h.patientId)}` : ''}${h.ageSex ? ` · ${esc(h.ageSex)}` : ''}</p><p class="p">${words.date ? `${esc(words.date)}: ` : ''}${esc(h.date)}</p>${h.diagnoses?.length ? `<p class="p">${esc(words.diagnosis ?? 'For')}: ${esc(h.diagnoses.join(', '))}</p>` : ''}</header>
+<p class="p"><b>${esc(h.patientName)}</b>${h.patientId ? ` · ${esc(h.patientId)}` : ''}${h.ageSex ? ` · ${esc(h.ageSex)}` : ''}</p><p class="p">${words.date ? `${esc(words.date)}: ` : ''}${esc(h.date)}</p>${h.diagnoses?.length ? `<p class="p">${esc(words.diagnosis ?? 'For')}: ${esc(h.diagnoses.join(', '))}</p>` : ''}${gap(['diagnoses'])}</header>
 <p class="a">${esc(allergyLine(h, words))}</p>
-${body}${h.nextVisit ? `<p class="p"><b>${esc(words.nextVisit ?? 'Next visit')}: ${esc(h.nextVisit)}</b></p>` : ''}${several ? '' : sign(blocks[0])}<footer>${esc(words.keep)}${printed}</footer></body></html>`;
+${gap(['medicinesSome'])}${body}${h.nextVisit ? `<p class="p"><b>${esc(words.nextVisit ?? 'Next visit')}: ${esc(h.nextVisit)}</b></p>` : ''}${gap(['nextVisit'])}${several ? '' : sign(blocks[0])}<footer>${esc(words.keep)}${printed}</footer></body></html>`;
 }
 
 /** Plain text for the phone's share sheet (WhatsApp / SMS): same lines as the print. */
 export function rxShareText(
   h: RxHeader,
   lines: Array<RxLine>,
-  words: { title: string; allergies: string; noAllergies: string; allergiesUnknown?: string; total: string; nextVisit?: string; regNo?: string },
+  words: { title: string; allergies: string; noAllergies: string; allergiesUnknown?: string; total: string; nextVisit?: string; regNo?: string } & GapWords,
 ): string {
   return [
     `${words.title} - ${h.patientName}${h.clinic ? ` (${h.clinic})` : ''}`,
     h.date,
     allergyLine(h, words),
+    ...gapLines(h.gaps, words, ['medicinesSome']),
     '',
     ...lines.map((l, i) => {
       const nm = rxNameParts(l);
       return `${i + 1}. ${nm.generic}${nm.product ? ` (${nm.product})` : ''}\n${l.instruction}${l.total ? `\n${words.total}: ${l.total}` : ''}`;
     }),
     ...(h.nextVisit ? ['', `${words.nextVisit ?? 'Next visit'}: ${h.nextVisit}`] : []),
+    ...gapLines(h.gaps, words, ['nextVisit']),
     ...(() => {
       const blocks = h.prescribers?.length ? h.prescribers : h.prescriber?.name ? [h.prescriber] : [];
       return blocks.length
         ? [
             '',
             ...blocks.map((pr) =>
-              [pr.name, pr.qualification, pr.registration ? `${words.regNo ?? 'Reg. No.'} ${pr.registration}` : ''].filter(Boolean).join(', '),
+              [pr.name, pr.qualification, pr.registration || pr.notLoaded ? `${words.regNo ?? 'Reg. No.'} ${pr.registration ?? gapText(words, 'regNo')}` : ''].filter(Boolean).join(', '),
             ),
           ]
         : [];
@@ -524,7 +594,7 @@ const PROVIDER_REP = 'custom:(person:(display),attributes:(attributeType:(uuid),
 export function useOrdererRecords(uuids: Array<string>, enabled: boolean) {
   const config = useConfig<AgenticConfig>();
   const key = enabled && uuids.length ? ['amrs-rx-orderers', ...[...uuids].sort()] : null;
-  const { data, isLoading } = useSWR<Record<string, RxPrescriber | undefined>>(
+  const { data, isLoading, mutate } = useSWR<Record<string, RxPrescriber | undefined>>(
     key,
     async (k: Array<string>) => {
       const ids = k.slice(1);
@@ -539,7 +609,7 @@ export function useOrdererRecords(uuids: Array<string>, enabled: boolean) {
     },
     { shouldRetryOnError: false },
   );
-  return { data, isLoading: Boolean(key) && isLoading };
+  return { data, isLoading: Boolean(key) && isLoading, retry: () => void mutate() };
 }
 
 function usePrescriber(providerUuid: string | undefined, enabled: boolean) {
@@ -566,6 +636,10 @@ function useVisitDiagnoses(visitUuid: string | undefined) {
     mapVisitDiagnoses,
   );
 }
+
+/** An empty list is known only together with its status ("none known" or "never asked"). */
+export const allergyGap = (list: PaperRead & { data?: Array<unknown> }, status: PaperRead): PaperGaps =>
+  list.data?.length ? gapOf(list, 'allergies', 'allergiesSome') : { ...gapOf(status, 'allergies'), ...gapOf(list, 'allergies') };
 
 function allergyWords(list: Array<AllergyItem> | undefined): Array<string> {
   return (list ?? []).map((a) => a.allergen);
@@ -603,12 +677,19 @@ export function useRxHeader(patientUuid: string, patient: BannerPatient | undefi
     ...(prescriber.data
       ? { prescriber: prescriber.data }
       : session?.user?.person?.display
-        ? { prescriber: { name: session.user.person.display } }
+        ? { prescriber: { name: session.user.person.display, ...(session.currentProvider?.uuid ? { notLoaded: true } : {}) } }
         : {}),
     ...(diagnoses.data?.length ? { diagnoses: diagnoses.data } : {}),
     ...(next ? { nextVisit: formatDisplayDate(next.start) } : {}),
+    gaps: {
+      ...allergyGap(allergies, allergyStatus),
+      // no active visit = no diagnoses of this visit; the visit itself not loaded = nobody knows
+      ...(visit.data === null ? {} : gapOf(visit.data ? diagnoses : visit, 'diagnoses')),
+      ...gapOf(appts, 'nextVisit'),
+    },
   };
-  return { header, allergies, prescriber };
+  const retryGaps = () => [allergies, allergyStatus, visit, diagnoses, appts, prescriber].forEach((r) => (r.error ? r.retry() : undefined));
+  return { header, allergies, allergyStatus, prescriber, retryGaps };
 }
 
 // ---------------- TASK-0039 #17: referral letter ----------------
@@ -619,6 +700,8 @@ export interface ReferralLetter {
   urgency: 'routine' | 'urgent' | 'emergency';
   summary?: string;
   medicines?: Array<string>;
+  /** BUG-0545: `medicines` did not load, or not all of it. */
+  gaps?: PaperGaps;
 }
 
 const URGENCY_WORD: Record<ReferralLetter['urgency'], string> = {
@@ -628,17 +711,21 @@ const URGENCY_WORD: Record<ReferralLetter['urgency'], string> = {
 };
 
 /** The letter as stored (visit note text): plain lines, the record's language. */
-export function referralNoteText(r: ReferralLetter, h: Pick<RxHeader, 'diagnoses' | 'allergies' | 'allergyStatus'>): string {
+export function referralNoteText(r: ReferralLetter, h: Pick<RxHeader, 'diagnoses' | 'allergies' | 'allergyStatus' | 'gaps'>): string {
+  const gap = { ...h.gaps, ...r.gaps };
   return [
     'Referral letter',
     `To: ${r.to.trim()}`,
     `Urgency: ${URGENCY_WORD[r.urgency]}`,
     `Reason for referral: ${r.reason.trim()}`,
     h.diagnoses?.length ? `Diagnoses: ${h.diagnoses.join(', ')}` : '',
+    ...gapLines(gap, {}, ['diagnoses']),
     r.summary?.trim() ? `Clinical summary: ${r.summary.trim()}` : '',
     r.medicines?.length ? `Current medicines: ${r.medicines.join('; ')}` : '',
+    ...gapLines(gap, {}, ['medicines', 'medicinesSome']),
     // BUG-0351: "no known allergies" only when that was recorded; else (nobody asked, or not loaded) say it is open
     `Allergies: ${h.allergies.length ? h.allergies.join(', ') : h.allergyStatus === 'none' ? 'no known allergies' : 'not recorded or not confirmed. Ask the patient.'}`,
+    ...gapLines(gap, {}, ['allergiesSome']),
   ]
     .filter(Boolean)
     .join('\n');
@@ -663,18 +750,20 @@ export function referralPrintHtml(
     | 'regNo'
     | 'date',
     string
-  >,
+  > &
+    GapWords,
 ): string {
   const pr = h.prescriber;
+  const gap = (keys: Array<PaperGap>) => gapLines({ ...h.gaps, ...r.gaps }, words, keys).map((l) => `<p class="p"><b>${esc(l)}</b></p>`).join('');
   const row = (k: string, v?: string) => (v ? `<p class="p"><b>${esc(k)}:</b> ${esc(v)}</p>` : '');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(words.title)} - ${esc(h.patientName)}</title><style>
 @page{size:A4;margin:16mm}body{font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;color:#000;background:#fff;margin:0}
 h1{font-size:20px;margin:10px 0 6px}header{border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:10px}.c{font-weight:700;font-size:16px;margin:0}
 .p{margin:4px 0}.a{border:2px solid #000;padding:6px 8px;margin:10px 0;font-weight:700}.s{margin-top:36px;border-top:1px solid #000;width:60%;padding-top:4px}
-</style></head><body><header>${h.clinic ? `<p class="c">${esc(h.clinic)}</p>` : ''}${pr?.name ? `<p class="p"><b>${esc(pr.name)}</b>${pr.qualification ? `, ${esc(pr.qualification)}` : ''}</p>` : ''}${pr?.registration ? `<p class="p">${esc(words.regNo)}: ${esc(pr.registration)}${pr.authority ? ` (${esc(pr.authority)})` : ''}</p>` : ''}<p class="p">${esc(words.date)}: ${esc(h.date)}</p></header>
+</style></head><body><header>${h.clinic ? `<p class="c">${esc(h.clinic)}</p>` : ''}${pr?.name ? `<p class="p"><b>${esc(pr.name)}</b>${pr.qualification ? `, ${esc(pr.qualification)}` : ''}</p>` : ''}${pr?.registration || pr?.notLoaded ? `<p class="p">${esc(words.regNo)}: ${esc(pr.registration ?? gapText(words, 'regNo'))}${pr.authority ? ` (${esc(pr.authority)})` : ''}</p>` : ''}<p class="p">${esc(words.date)}: ${esc(h.date)}</p></header>
 <h1>${esc(words.title)}</h1>${row(words.to, r.to.trim())}${row(words.urgency, URGENCY_WORD[r.urgency])}
 <p class="p"><b>${esc(h.patientName)}</b>${h.patientId ? ` · ${esc(h.patientId)}` : ''}${h.ageSex ? ` · ${esc(h.ageSex)}` : ''}</p>
-${row(words.reason, r.reason.trim())}${row(words.diagnoses, h.diagnoses?.join(', '))}${row(words.summary, r.summary?.trim())}${row(words.medicines, r.medicines?.join('; '))}
+${row(words.reason, r.reason.trim())}${row(words.diagnoses, h.diagnoses?.join(', '))}${gap(['diagnoses'])}${row(words.summary, r.summary?.trim())}${row(words.medicines, r.medicines?.join('; '))}${gap(['medicines', 'medicinesSome'])}
 <p class="a">${esc(allergyLine(h, words))}</p>
 <p class="s">${esc(words.signature)}${pr?.name ? `<br>${esc(pr.name)}` : ''}</p></body></html>`;
 }
@@ -699,7 +788,8 @@ export function PatientInstructionsSheet({
   // TASK-0044 #7: language + large print for the patient copy (this page load only)
   const [popts, setPopts] = usePatientPrintOptions();
   const lines = useRxLines(patientUuid, open, popts.lang);
-  const { header: baseHeader, allergies, prescriber } = useRxHeader(patientUuid, patient, open);
+  const { header: baseHeader, allergies, prescriber, retryGaps } = useRxHeader(patientUuid, patient, open);
+  const gapWords = usePaperGapWords();
   const frame = useRef<HTMLIFrameElement | null>(null);
   // TASK-0041 #1: the orderers head the prescription; the signed-in user (if not one of them) is only "Printed by".
   const ordererUuids = useMemo(
@@ -714,6 +804,7 @@ export function PatientInstructionsSheet({
   const header: RxHeader = {
     ...baseHeader,
     prescribers,
+    gaps: { ...baseHeader.gaps, ...(lines.data ? gapOf(lines, 'medicinesSome') : {}) },
     ...(me && !iAmOnlyPrescriber ? { printedBy: { name: me, date: baseHeader.date } } : {}),
   };
   // The missing-qualification hint only makes sense for the prescriber(s) once their records are in.
@@ -740,11 +831,13 @@ export function PatientInstructionsSheet({
     nextVisit: t('rxNextVisit', 'Next visit'),
     date: t('rxDate', 'Date'),
     printedBy: t('rxPrintedBy', 'Printed by'),
+    gaps: gapWords,
   };
   const words = popts.lang === 'hi' ? rxWordsHindi(english) : english;
   // BUG-0071 (WCAG 3.1.2): the patient's words carry their language, so TalkBack / VoiceOver read Hindi with a Hindi voice
   const lang = popts.lang;
   const ready = Boolean(lines.data?.length) && !records.isLoading;
+  const said = gapLines(gapsOnScreen(header.gaps), words, ['allergies', 'allergiesSome', 'diagnoses', 'medicinesSome', 'nextVisit']).concat(regNoGapLine(prescribers, words));
   const print = () => {
     frame.current = printHtml(rxPrintHtml(header, lines.data ?? [], words, popts));
   };
@@ -859,9 +952,10 @@ export function PatientInstructionsSheet({
             }
           />
         ) : null}
+        {ready && said.length ? <PaperGapNote lines={said} lang={lang} onRetry={() => (retryGaps(), lines.error ? lines.retry() : undefined, prescribers.some((x) => x.notLoaded) ? records.retry() : undefined)} /> : null}
         {allergies.data?.length ? (
           <Alert level="warning" title={<span lang={lang}>{allergyLine(header, words)}</span>} />
-        ) : allergies.data ? (
+        ) : allergies.data && !header.gaps?.allergies ? (
           <p className={kitStyles.small} data-testid="rx-allergy-line" lang={lang}>
             {allergyLine(header, words)}
           </p>
@@ -912,6 +1006,30 @@ export function PatientInstructionsSheet({
   );
 }
 
+/** BUG-0545: on the phone, before printing: what the paper will say did not load. */
+export function PaperGapNote({ lines, lang, onRetry }: { lines: Array<string>; lang?: PatientLang; onRetry: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Alert
+      level="warning"
+      role="status"
+      data-testid="paper-gaps"
+      title={t('paperGapsTitle', 'Not everything loaded. The paper will say so:')}
+      actions={
+        <Button variant="secondary" size="sm" onClick={onRetry}>
+          {t('tryAgain', 'Try again')}
+        </Button>
+      }
+    >
+      {lines.map((l) => (
+        <p key={l} lang={lang} style={{ margin: 0 }}>
+          {l}
+        </p>
+      ))}
+    </Alert>
+  );
+}
+
 /** TASK-0044 #7: the Hindi words of the Rx page (draft, patient-language.ts); English words fill anything missing. */
 export function rxWordsHindi<W extends RxWords>(en: W): W {
   return {
@@ -929,6 +1047,7 @@ export function rxWordsHindi<W extends RxWords>(en: W): W {
     nextVisit: HI_SUMMARY.rxNextVisit,
     date: HI_SUMMARY.rxDate,
     printedBy: HI_SUMMARY.rxPrintedBy,
+    gaps: { ...en.gaps, ...HI_GAPS } as Record<PaperGap, string>,
   };
 }
 

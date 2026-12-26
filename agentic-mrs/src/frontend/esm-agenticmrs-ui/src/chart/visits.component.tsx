@@ -7,6 +7,7 @@
  */
 import React, { useCallback, useState } from 'react';
 import dayjs from 'dayjs';
+import { useNone } from '../hooks/useNone';
 import { useCurrentSWRInfinite } from '../resources/list-currency';
 import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import { useNavigate } from 'react-router-dom';
@@ -298,6 +299,7 @@ export function VisitsView({
   now,
 }: VisitsViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const [openEnc, setOpenEnc] = useState<EncounterRow | null>(null);
   const [openNote, setOpenNote] = useState<{ text: string; when: string } | null>(null);
   const [details, setDetails] = useState<Record<string, boolean>>({});
@@ -346,7 +348,7 @@ export function VisitsView({
             ? s.diagnoses
                 .map((d) => [d.name, d.primary ? t('primaryWord', 'primary') : '', d.confirmed ? '' : t('provisionalWord', 'provisional')].filter(Boolean).join(', '))
                 .join(' · ')
-            : t('noDiagnosesRecorded', 'None recorded')}
+            : none.say(t('noDiagnosesRecorded', 'None recorded'))}
         </p>
         {preview ? (
           <p className={styles.lbLine} data-testid="visit-note-preview">
@@ -397,7 +399,7 @@ export function VisitsView({
               aria-expanded={showEncounters}
               onClick={() => setDetails((x) => ({ ...x, [v.uuid]: !showEncounters }))}
             >
-              {showEncounters ? t('hideDetails', 'Hide details') : t('detailsN', 'Details ({{n}} encounters)', { n: v.encounters.length })}
+              {showEncounters ? t('hideDetails', 'Hide details') : t('detailsN', 'Details ({{count}} encounters)', { count: v.encounters.length, defaultValue_one: 'Details ({{count}} encounter)' })}
             </Button>
           ) : null}
           {!showEncounters ? null : v.encounters.length ? (
