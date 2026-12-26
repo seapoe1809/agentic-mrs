@@ -215,7 +215,7 @@ describe('BUG-0104: care plan sheet after its own lost-reply save', () => {
     await userEvent.click(await screen.findByRole('radio', { name: 'General care plan' }));
     await userEvent.type(screen.getByLabelText('Goal 1'), 'Test goal');
     await userEvent.click(screen.getByRole('button', { name: 'Save care plan' }));
-    expect(await screen.findByText('Care plan not saved. The server did not respond. Your entries are kept. Try again.')).toBeInTheDocument();
+    expect(await screen.findByText('The server did not answer, so this may already be saved. Your entries are kept. Tap the button again: it checks first and never saves twice.')).toBeInTheDocument();
     // the re-read list now holds the plan this sheet made: it is not "another active plan"
     expect(screen.queryByText(/already has an active plan of this type/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Already active since/)).not.toBeInTheDocument();
@@ -247,7 +247,7 @@ describe('BUG-0104: Start episode after its own lost-reply start', () => {
     const { rerender } = render(<EpisodeSheet {...base} episodes={ok([])} onStart={onStart} pendingUuid={MINE} />);
     await userEvent.type(await screen.findByLabelText('Name (optional)'), 'Zzvc episode 1');
     await userEvent.click(screen.getByRole('button', { name: 'Start episode' }));
-    expect(await screen.findByText('Not saved. The server did not respond. Try again.')).toBeInTheDocument();
+    expect(await screen.findByText('The server did not answer, so this may already be saved. Your entries are kept. Tap the button again: it checks first and never saves twice.')).toBeInTheDocument();
     // the summary re-reads: the episode this form started is now open on the server
     rerender(<EpisodeSheet {...base} episodes={ok([mine])} onStart={onStart} pendingUuid={MINE} />);
     await settle();

@@ -19,7 +19,7 @@ $col: 560px;
   bottom: calc(var(--safe-b) + 8px);
   padding: 8px;
   border-radius: var(--r-xl);
-  @include t.amrs-glass(true);
+  @include t.amrs-glass;
 }
 
 .note {

@@ -8,9 +8,15 @@
 import React, { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import { type TFunction } from 'i18next';
+import { RowWaitBadge } from '../components/row-wait.component';
+import { useEnded } from '../resources/list-currency';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useTranslation } from '../utils/i18n';
 import { Alert, AlertBadge, type AlertLevel } from '../components/alert.component';
-import { SectionError } from '../components/section.component';
+import { NoneText, SectionError } from '../components/section.component';
 import { Avatar, Button, kitStyles } from '../kit/primitives.component';
 import { ChoiceList, Field, List, ListRow, SkeletonList } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
@@ -39,7 +45,7 @@ import chartStyles from './patient-chart.scss';
 // link one (an existing person, or a new name + phone), and the consent they gave per scope. Every write is one
 // explicit Save tap. Consent is a record only: it never blocks care or saving (DPDP s.7(d); SEC-1192).
 
-type SaveState = 'idle' | 'saving' | 'failed' | 'forbidden' | 'conflict';
+type SaveState = 'idle' | 'saving' | 'failed' | 'unknown' | 'forbidden' | 'conflict';
 
 const fmtDate = (iso: string) => (iso && dayjs(iso).isValid() ? dayjs(iso).format('D MMM YYYY') : '');
 
@@ -47,7 +53,8 @@ function SaveErrors({ state, online, t }: { state: SaveState; online: boolean; t
   return (
     <>
       {!online ? <p className={kitStyles.small}>{t('guardianOffline', 'Offline. Connect to save.')}</p> : null}
-      {state === 'failed' ? <Alert level="critical" role="alert" title={t('guardianSaveFailed', 'Not saved. The server did not respond. Try again.')} /> : null}
+      {state === 'unknown' ? <NotConfirmed /> : null}
+        {state === 'failed' ? <Alert level="critical" role="alert" title={t('guardianSaveFailed', 'Not saved. The server did not respond. Try again.')} /> : null}
       {state === 'forbidden' ? (
         <Alert level="critical" role="alert" title={t('guardianForbidden', "You don't have access to change this. Ask your clinic admin.")} />
       ) : null}
@@ -73,7 +80,7 @@ async function run(setState: (s: SaveState) => void, fn: () => Promise<void>, on
     if (isSaveConflict(e)) {
       onConflict?.();
     }
-    setState(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : 'failed');
+    setState(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : isNotConfirmed(e) ? 'unknown' : 'failed');
     return false;
   }
 }
@@ -135,6 +142,8 @@ export interface GuardianBlockProps {
   canUnlink: boolean;
   onOpen: (personUuid: string) => void;
   onAddGuardian: () => void;
+  /** `readAt` of the family list the guardians come from. */
+  readAt?: number;
   onUnlink: (g: Guardian, reason: UnlinkReason) => Promise<void>;
   onSavePhone: (g: Guardian, phone: string) => Promise<void>;
   onRecordConsent: (input: ConsentInput, uuid: string) => Promise<void>;
@@ -150,6 +159,7 @@ export function GuardianBlock({
   canUnlink,
   onOpen,
   onAddGuardian,
+  readAt,
   onUnlink,
   onSavePhone,
   onRecordConsent,
@@ -157,6 +167,7 @@ export function GuardianBlock({
   const { t } = useTranslation();
   const words = consentWords(t);
   const [unlinking, setUnlinking] = useState<Guardian | null>(null);
+  const ended = useEnded(readAt); // BUG-0478
   const [phoneFor, setPhoneFor] = useState<Guardian | null>(null);
   const [scopeId, setScopeId] = useState<string | null>(null);
   const draft = cfg.status === 'draft';
@@ -173,10 +184,10 @@ export function GuardianBlock({
       </p>
       {!guardians.length ? (
         <p className={kitStyles.small} style={{ margin: 0 }}>
-          {t('noGuardianLinked', '{{name}} is under {{age}}. No parent or guardian is linked yet: link one to call them and record consent.', {
+          <NoneText>{t('noGuardianLinked', '{{name}} is under {{age}}. No parent or guardian is linked yet: link one to call them and record consent.', {
             name: childName,
             age: cfg.childUnderYears,
-          })}
+          })}</NoneText>
         </p>
       ) : (
         <List label={t('guardianBlockTitle', 'Parent or guardian')}>
@@ -198,7 +209,9 @@ export function GuardianBlock({
                       {g.phone ? t('changePhone', 'Change phone') : t('addPhone', 'Add phone')}
                     </Button>
                   ) : null}
-                  {canUnlink ? (
+                  {ended(g.relationshipUuid) ? (
+                    <RowWaitBadge wait="saved" />
+                  ) : canUnlink ? (
                     <Button size="sm" variant="ghost" disabled={!online} onClick={() => setUnlinking(g)} aria-label={t('unlinkName', 'Unlink {{name}}', { name: g.person.name })}>
                       {t('unlink', 'Unlink')}
                     </Button>
@@ -268,7 +281,7 @@ export function GuardianBlock({
 
 // ---------------- unlink: confirm + reason ----------------
 
-export function UnlinkGuardianSheet({
+function UnlinkGuardianSheetBody({
   guardian,
   childName,
   online,
@@ -296,9 +309,9 @@ export function UnlinkGuardianSheet({
       title={t('unlinkQ', 'Unlink {{name}}?', { name: guardian?.person.name ?? '' })}
       footer={
         <>
-          <Button onClick={onClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={onClose}>
             {t('keepLink', 'Keep link')}
-          </Button>
+          </LeaveButton>
           <Button
             variant="danger"
             disabled={saving || !online || !reason}
@@ -337,9 +350,12 @@ export function UnlinkGuardianSheet({
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const UnlinkGuardianSheet = perOpening(UnlinkGuardianSheetBody, (p) => ({ open: Boolean(p.guardian), item: p.guardian?.relationshipUuid }));
+
 // ---------------- phone ----------------
 
-export function GuardianPhoneSheet({
+function GuardianPhoneSheetBody({
   guardian,
   online,
   onClose,
@@ -366,9 +382,9 @@ export function GuardianPhoneSheet({
       title={t('guardianPhoneTitle', 'Phone for {{name}}', { name: guardian?.person.name ?? '' })}
       footer={
         <>
-          <Button onClick={onClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button
             variant="primary"
             disabled={saving || !online || !valid || phone.trim() === (guardian?.phone?.value ?? '')}
@@ -401,6 +417,9 @@ export function GuardianPhoneSheet({
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const GuardianPhoneSheet = perOpening(GuardianPhoneSheetBody, (p) => ({ open: Boolean(p.guardian), item: p.guardian?.relationshipUuid }));
+
 // ---------------- link a guardian ----------------
 
 export interface LinkGuardianSheetProps {
@@ -420,7 +439,7 @@ export interface LinkGuardianSheetProps {
 }
 
 /** Find a person (or add name + phone) -> Guardian or Parent -> Save (one tap). */
-export function LinkGuardianSheet({ open, onClose, childName, childUuid, cfg, online, linked, useSearch, onCreatePerson, onLink }: LinkGuardianSheetProps) {
+function LinkGuardianSheetBody({ open, onClose, childName, childUuid, cfg, online, linked, useSearch, onCreatePerson, onLink }: LinkGuardianSheetProps) {
   const { t } = useTranslation();
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<PersonPick | null>(null);
@@ -499,9 +518,9 @@ export function LinkGuardianSheet({ open, onClose, childName, childUuid, cfg, on
       title={creating ? t('addGuardianTitle', 'Add a parent or guardian') : t('linkGuardianTitle', 'Link a parent or guardian')}
       footer={
         <>
-          <Button onClick={back ? () => (picked ? setPicked(null) : setCreating(false)) : guard.requestClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={guard.requestClose} onClick={back ? () => (picked ? setPicked(null) : setCreating(false)) : guard.requestClose}>
             {back ? t('back', 'Back') : t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           {picked || creating ? (
             <Button variant="primary" onClick={save} disabled={saving || !type || !online}>
               {saving ? t('saving', 'Saving…') : t('save', 'Save')}
@@ -596,9 +615,12 @@ export function LinkGuardianSheet({ open, onClose, childName, childUuid, cfg, on
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const LinkGuardianSheet = perOpening(LinkGuardianSheetBody, (p) => ({ open: p.open }));
+
 // ---------------- record consent for one scope ----------------
 
-export function ConsentSheet({
+function ConsentSheetBody({
   scopeId,
   cfg,
   current,
@@ -655,9 +677,9 @@ export function ConsentSheet({
       title={t('consentSheetTitle', 'Consent: {{scope}}', { scope: scope ? words.scope(scope) : '' })}
       footer={
         <>
-          <Button onClick={guard.requestClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={guard.requestClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           {guardians.length ? (
             <Button
               variant="primary"
@@ -698,7 +720,7 @@ export function ConsentSheet({
               {current.note ? ` · “${current.note}”` : ''}
             </>
           ) : (
-            t('consentNoneYet', 'Nothing recorded yet.')
+            <NoneText>{t('consentNoneYet', 'Nothing recorded yet.')}</NoneText>
           )}
         </p>
         {!guardians.length ? (
@@ -752,3 +774,6 @@ export function ConsentSheet({
     </>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const ConsentSheet = perOpening(ConsentSheetBody, (p) => ({ open: Boolean(p.scopeId), item: p.scopeId ?? undefined }));

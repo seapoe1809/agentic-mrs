@@ -5,9 +5,14 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { LeaveButton } from '../components/leave-button.component';
+import { type SaveSpot, useSaveSpot } from '../hooks/useSaveSpot';
+import { keyMentions } from '../resources/revalidate';
+import { markRowSaved, rowKey, rowWait, useEnded, useMarkNotCurrent, useWriteClock } from '../resources/list-currency';
+import { RowWaitBadge } from '../components/row-wait.component';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
-import useSWR from 'swr';
+import { useCurrentSWR } from '../resources/list-currency';
 import { useConfig } from '@openmrs/esm-framework';
 import { useTranslation } from '../utils/i18n';
 import { openmrsFetch, usePatientByUuid, useSession } from '../utils/server-text';
@@ -15,7 +20,7 @@ import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge, type AlertLevel } from '../components/alert.component';
 import { EmptyLine, SectionError } from '../components/section.component';
 import { ChipButton, ChipChoices } from '../components/chip-pick.component';
-import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
+import { type BannerPatient, displayIdentifier, displayName } from '../components/patient-banner-compact.component';
 import { MarStaleNotice } from '../components/mar-lists.component';
 import { NoActiveVisit, useVisitStart } from '../components/visit-sheets.component';
 import { Field, List, ListRow, Section, SkeletonList, TextAreaField } from '../kit/collections.component';
@@ -30,7 +35,7 @@ import { useAllergyStatus } from '../resources/allergies.resource';
 import { type AllergyHit, allergyHits, normaliseAllergyClasses } from '../utils/allergy-match';
 import { formatClinicalDateTime, formatDisplayDate, formatWait } from '../utils/format';
 import { httpStatus, serverMessage } from '../utils/errors';
-import { isNotSaved, isSaveConflict } from '../utils/client-uuid';
+import { ClientUuidError, isNotSaved, isSaveConflict } from '../utils/client-uuid';
 import { useClientUuid } from '../hooks/useClientUuid';
 import { prepareLabelPhoto } from '../utils/image';
 import { PaediatricWeightLine, paediatricDoseInfo, useLatestWeight, weightAge, weightWhen } from './paediatric-dose.component';
@@ -106,7 +111,41 @@ import {
 
 const named = (name: string) => ({ name, interpolation: { escapeValue: false } });
 const noEsc = { interpolation: { escapeValue: false } };
+/** A measured weight, to the gram (as before BUG-0407): a stored 14.399999618 reads 14.4. Doses are never rounded. */
+const weightKg = (kg: number) => formatNumber(Math.round(kg * 1000) / 1000);
 const hhmm = (iso?: string | Date | null) => (iso ? dayjs(iso).format('HH:mm') : '');
+
+/**
+ * H6: a dose time with its day when that is not today: "14:30", "Yesterday 14:30", "Tomorrow 00:00", "21 Dec 14:30". Same
+ * clock and timezone as every other time here (the phone's). `inSentence`: "yesterday 14:30" ("Late: due yesterday …").
+ * Words only: which doses are due, late or missed is decided elsewhere.
+ */
+export function dueTime(iso: string | undefined | null, t: ReturnType<typeof useTranslation>['t'], now: Date, inSentence = false): string {
+  if (!iso || !dayjs(iso).isValid()) {
+    return '';
+  }
+  const d = dayjs(iso);
+  const time = d.format('HH:mm');
+  const today = dayjs(now).startOf('day');
+  if (d.isSame(today, 'day')) {
+    return time;
+  }
+  if (d.isSame(today.subtract(1, 'day'), 'day')) {
+    return inSentence ? t('marYesterdayTime', 'yesterday {{time}}', { time }) : t('yesterdayAt', 'Yesterday {{time}}', { time });
+  }
+  if (d.isSame(today.add(1, 'day'), 'day')) {
+    return inSentence ? t('marTomorrowTime', 'tomorrow {{time}}', { time }) : t('marTomorrowAt', 'Tomorrow {{time}}', { time });
+  }
+  return `${d.format(d.year() === today.year() ? 'D MMM' : 'D MMM YYYY')} ${time}`;
+}
+
+/** H6: the window's other end: its time alone when it is on the due day, else with its own day ("today 00:30"). */
+function windowTime(iso: string | undefined | null, due: string, t: ReturnType<typeof useTranslation>['t'], now: Date): string {
+  if (!iso || dayjs(iso).isSame(dayjs(due), 'day')) {
+    return hhmm(iso);
+  }
+  return dayjs(iso).isSame(dayjs(now), 'day') ? t('marTodayTime', 'today {{time}}', { time: hhmm(iso) }) : dueTime(iso, t, now, true);
+}
 
 // ---------------- the feature ----------------
 
@@ -225,9 +264,9 @@ function useOtherOrderLine() {
 function useEarlierSlotLine() {
   const { t } = useTranslation();
   // BUG-0361: + the slot's own (earlier) order dose when the server names it (1.7.8); never the renewed order's dose
-  return (slot: MarSlot) =>
+  return (slot: MarSlot, now: Date) =>
     [
-      hhmm(slot.scheduled),
+      dueTime(slot.scheduled, t, now),
       slot.notRecorded ? t('marNotRecorded', 'Not recorded') : slot.status === 'overdue' ? t('marOverdue', 'Overdue') : '',
       t('marEarlierOrder', 'earlier order'),
       slotDoseText(slot) ?? '',
@@ -366,6 +405,7 @@ export function SafetyStrip({
     allergyNode = (
       <Alert level="critical" role="status" word={t('allergyAlert', 'Allergy alert')} title={t('allergiesShort', 'Allergies: {{list}}', { list: list.map((a) => a.allergen).join(', '), ...noEsc })}>
         {detail || undefined}
+        {allergies.updating ? <span style={{ display: 'block' }}>{t('allergiesStillLoading', 'Allergies are still loading. There may be more than these.')}</span> : null}
       </Alert>
     );
   } else if (notRecorded) {
@@ -409,14 +449,14 @@ export function SafetyStrip({
             role="status"
             title={t('marOldWeight', 'Weight {{kg}} kg · {{count}} days old ({{date}}). Weigh the child before weight-based doses.', {
               defaultValue_one: 'Weight {{kg}} kg · {{count}} day old ({{date}}). Weigh the child before weight-based doses.',
-              kg: formatNumber(w.kg),
+              kg: weightKg(w.kg),
               count: age.ageDays,
               date: formatDisplayDate(w.at),
             })}
           />
         ) : w && age ? (
           <p className={kitStyles.small} style={{ margin: 0 }}>
-            <b>{t('paedsWeight', 'Weight {{kg}} kg', { kg: formatNumber(w.kg) })}</b> · {weightWhen(t, w.at, age.ageDays)}
+            <b>{t('paedsWeight', 'Weight {{kg}} kg', { kg: weightKg(w.kg) })}</b> · {weightWhen(t, w.at, age.ageDays)}
           </p>
         ) : weight.error ? (
           // a failed read is not "no weight recorded"
@@ -524,14 +564,26 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
   const name = patient ? displayName(patient) : '';
   const recordReady = feature.canRecord && online && Boolean(visit?.uuid);
   const nextEntry = saved ? nextDue(groups, saved.entryKey) : undefined;
+  const ended = useEnded(due.readAt); // BUG-0478
   const correctable = (r: MarRecord) => {
+    if (ended(r.uuid)) {
+      return false;
+    }
     const own = Boolean(myName && r.by && r.by === myName);
     const recent = r.actual ? now.getTime() - Date.parse(r.actual) <= OWN_CORRECTION_HOURS * 3600_000 : false;
     return feature.canRecord && online && marCorrectAllowed(user, own && recent);
   };
 
+  // BUG-0445: marked first, so this reload is asked after the write; the ward's counts and the history are old too
+  const markOld = useMarkNotCurrent();
+  const reload = () => {
+    markOld((key) => keyMentions(key, '/mar'));
+    due.retry();
+  };
+  useWriteClock();
+  const waitOf = (e: DueEntry) => rowWait(rowKey.dose(e.key), due.readAt);
   const undo = async (uuid: string, drug: string, at: string) => {
-    if (undoing) {
+    if (undoing || ended(uuid)) {
       return;
     }
     setUndoing(true);
@@ -540,21 +592,25 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
       if (res.kind === 'done') {
         forgetMyDose(uuid);
         setSaved((s) => (s?.uuid === uuid ? null : s));
-        due.retry();
+        reload();
         showToast(t('marUndone', 'Undone. {{drug}} at {{time}} is back on the due list.', { drug, time: hhmm(at), ...noEsc }), 'info');
       } else {
-        showToast(t('marUndoFailed', "Couldn't undo, so the record is still saved. Use Entered in error from the dose history."), 'warning', 8000);
+        if (res.kind === 'unknown') {
+          reload(); // BUG-0477: it may be undone
+        }
+        showToast(res.kind === 'unknown' ? t('undoNotConfirmed', 'Undo not confirmed. The server did not answer. Check the list, then try again.') : t('marUndoFailed', "Couldn't undo, so the record is still saved. Use Entered in error from the dose history."), 'warning', 8000);
       }
     } finally {
       setUndoing(false);
     }
   };
 
-  const onSaved = (n: SavedNote) => {
+  const onSaved = (n: SavedNote, say: SaveSpot['toast'] = showToast) => {
     rememberMyDose(n.uuid);
+    markRowSaved(rowKey.dose(n.entryKey)); // BUG-0447: the same dose is not offered again from the old list
     setSaved(n);
     setListNote(null);
-    due.retry();
+    reload();
     const time = hhmm(n.at);
     const labelWords =
       n.label === 'match'
@@ -570,7 +626,7 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
         : n.outcome === 'held'
           ? t('marRecordedHeld', 'Recorded: {{drug}} held ({{reason}}).', { drug: n.drug, reason: n.reason ?? '', ...noEsc })
           : t('marRecordedNotGiven', 'Recorded: {{drug}} not given ({{reason}}).', { drug: n.drug, reason: n.reason ?? '', ...noEsc });
-    showToast(text, 'success', undefined, {
+    say(text, 'success', undefined, {
       label: t('undo', 'Undo'),
       ariaLabel: t('marUndoNamed', 'Undo: {{drug}} at {{time}}', { drug: n.drug, time, ...noEsc }),
       onAction: () => void undo(n.uuid, n.drug, n.at),
@@ -593,7 +649,7 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
           title={drug}
           subtitle={[
             recordLine(r, now),
-            r.scheduled ? t('marDueAt', 'due {{time}}', { time: hhmm(r.scheduled) }) : '',
+            r.scheduled ? t('marDueAt', 'due {{time}}', { time: dueTime(r.scheduled, t, now, true) }) : '',
             isEarlierOrderRecord(item, r) ? t('marEarlierOrder', 'earlier order') : '',
           ]
             .filter(Boolean)
@@ -602,7 +658,9 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
           ariaLabel={t('marHistoryOf', 'Dose history: {{drug}}. {{line}}', { drug, line: recordLine(r, now), ...noEsc })}
           trailing={
             // tap budget 2026-12-24: Entered in error is on the row next to Undo (no detour through the dose history)
-            (left > 0 && online) || correctable(r) ? (
+            ended(r.uuid) ? (
+              <RowWaitBadge wait="saved" />
+            ) : (left > 0 && online) || correctable(r) ? (
               <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {left > 0 && online ? (
                   <Button
@@ -652,10 +710,11 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
           : t('marNotGivenYet', 'Not given yet')
         : undefined;
     const prnBlocked = item.kind === 'PRN' && (Boolean(prn?.limitReached) || Boolean(nextAllowed));
-    const canAct = recordReady && g !== 'later';
-    const when = e.slot ? hhmm(e.slot.scheduled) : undefined;
+    const wait = waitOf(e);
+    const canAct = recordReady && g !== 'later' && !wait;
+    const when = e.slot ? dueTime(e.slot.scheduled, t, now) : undefined;
     // BUG-0360: a missed slot of the earlier order, carried onto the renewed order: "14:30 · Not recorded · earlier order"
-    const carried = carriedSlot ? earlierSlotLine(e.slot!) : undefined;
+    const carried = carriedSlot ? earlierSlotLine(e.slot!, now) : undefined;
     const spoken = { drug, ...noEsc };
     return (
       <ListRow
@@ -685,7 +744,7 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
         ariaLabel={[
           drug,
           line,
-          when ? t('marDueAt', 'due {{time}}', { time: when }) : '',
+          e.slot ? t('marDueAt', 'due {{time}}', { time: dueTime(e.slot.scheduled, t, now, true) }) : '',
           carried ? t('marEarlierOrder', 'earlier order') : '',
           carried ? (slotDoseText(e.slot) ?? '') : '',
           item.highAlert ? t('marHighAlert', 'High alert') : '',
@@ -712,6 +771,8 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
                 </>
               )}
             </span>
+          ) : wait && due.behind !== false ? (
+            <RowWaitBadge wait={wait} />
           ) : undefined
         }
       />
@@ -720,7 +781,7 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
 
   let body: React.ReactNode;
   if (due.availability === 'forbidden') {
-    body = <EmptyLine>{t('notForRole', 'Not available for your role.')}</EmptyLine>;
+    body = <EmptyLine always>{t('notForRole', 'Not available for your role.')}</EmptyLine>;
   } else if (due.error && !data) {
     body = <SectionError blocking message={t('marFailed', "Medicines due didn't load. Try again.")} onRetry={due.retry} error={due.error} />;
   } else if (!data) {
@@ -773,7 +834,7 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
       ) : null}
       {online ? <MarStaleNotice read={due} /> : null}
       {data && !data.configured ? (
-        <Alert level="info" role="status" title={t('marNotConfigured', 'Recording doses is not set up on this server yet. Ask your admin.')}>
+        <Alert level="info" role="status" title={t('marNotConfigured', 'Recording doses is not set up on this server yet. Ask your system administrator.')}>
           {data.results.length ? undefined : t('marNotConfiguredBody', "Doses due can't be shown here. See All medicines for the active orders.")}
         </Alert>
       ) : null}
@@ -837,6 +898,9 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
         patientError={byUuid.error}
         visit={visit}
         allergies={allergies.data}
+        allergiesUpdating={allergies.updating}
+        allergiesFailed={Boolean(allergies.error)}
+        onReloadAllergies={allergies.retry}
         allergyHitsOf={(item) => allergyHits([item.drug?.display ?? undefined, item.concept?.display ?? undefined], allergies.data, allergyClasses)}
         otherOrderOf={(item) => ({ dose: givenOnOtherOrder(item, data), warned: otherOrderWarning(item.warnings) })}
         mode2nd={data?.secondCheckMode}
@@ -847,7 +911,7 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
         onSaved={onSaved}
         onListNote={(text) => {
           setListNote({ level: 'critical', text });
-          due.retry();
+          reload();
         }}
         now={fixedNow}
       />
@@ -867,10 +931,11 @@ export function MedicinesDue({ patientUuid, patient: chartPatient, visit, featur
         target={correcting}
         onClose={() => setCorrecting(null)}
         online={online}
-        onDone={(drug) => {
+        patientUuid={patientUuid}
+        onDone={(drug, toast) => {
           setCorrecting(null);
-          due.retry();
-          showToast(t('marMarkedInError', 'Marked as entered in error: {{drug}}. The record stays in the history.', { drug, ...noEsc }), 'info');
+          reload();
+          toast(t('marMarkedInError', 'Marked as entered in error: {{drug}}. The record stays in the history.', { drug, ...noEsc }), 'info');
         }}
       />
     </div>
@@ -918,6 +983,10 @@ export interface DoseSheetProps {
   patientError?: unknown;
   visit?: ActiveVisit | null;
   allergies?: Array<AllergyItem>;
+  /** BUG-0445: the list is older than a change made on this phone. */
+  allergiesUpdating?: boolean;
+  allergiesFailed?: boolean;
+  onReloadAllergies?: () => void;
   allergyHitsOf: (item: MarItem) => Array<AllergyHit>;
   /** BUG-0352: a dose of this medicine on an earlier / other order, and the server's warning (display only). */
   otherOrderOf?: (item: MarItem) => { dose?: OtherOrderDose; warned: boolean };
@@ -926,7 +995,7 @@ export interface DoseSheetProps {
   gatewayBase?: string;
   online: boolean;
   locationUuid?: string;
-  onSaved: (n: SavedNote) => void;
+  onSaved: (n: SavedNote, say?: SaveSpot['toast']) => void;
   onListNote: (text: string) => void;
   now?: Date;
 }
@@ -975,6 +1044,9 @@ function DoseSheetBody({
   patientError,
   visit,
   allergies,
+  allergiesUpdating,
+  allergiesFailed,
+  onReloadAllergies,
   allergyHitsOf,
   otherOrderOf,
   mode2nd,
@@ -987,6 +1059,7 @@ function DoseSheetBody({
   now: fixedNow,
 }: DoseSheetProps) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const words = useChoiceWords();
   const otherOrderWords = useOtherOrderWords();
   const earlierSlotLine = useEarlierSlotLine();
@@ -1100,6 +1173,8 @@ function DoseSheetBody({
   const skipText = skipKey === 'other' ? labelNote.trim() : skipKey ? (words.labelSkip[skipKey] ?? '') : '';
   const tokenless = labelState.s === 'read' && !labelState.json;
   const patientName = patient ? displayName(patient) : '';
+  const patientId = patient ? displayIdentifier(patient.identifier?.find((i) => i.use === 'official') ?? patient.identifier?.[0]) : '';
+  const patientLine = identityShown ? [patientName, patientId].filter(Boolean).join(' · ') : '';
 
   // what is missing, in the order of the sheet (the line above Save names the first)
   const missing: Array<string> = [];
@@ -1168,7 +1243,7 @@ function DoseSheetBody({
     missing.push(t('marResolveUnreadable', 'Retake the photo, or add why you give it without the label check.'));
   }
   if (second === 'required_for_high_alert') {
-    missing.push(t('marSecondCheckNotOnPhone', "A second check is required, and this phone can't record one yet. Ask your admin to set the second check to the label photo."));
+    missing.push(t('marSecondCheckNotOnPhone', "A second check is required, and this phone can't record one yet. Ask your system administrator to set the second check to the label photo."));
   }
 
   const draft = (checkedNow: boolean): DoseDraft => {
@@ -1282,6 +1357,15 @@ function DoseSheetBody({
     const d = draft(checkedNow);
     try {
       const body = buildDoseBody({ uuid, patientUuid, visitUuid: visit!.uuid, locationUuid, draft: d });
+      await atSpot(
+        {
+          item: `dose:${entry.key}`,
+          what: `${given ? t('marGiven', 'Given') : mode === 'held' ? t('marHeld', 'Held') : t('marNotGiven', 'Not given')}: ${drug}`,
+          record: `/patient/${encodeURIComponent(patientUuid)}/medicines?view=due`,
+          typed: note,
+          tell: (e) => ({ detail: marRefusal(e)?.message ?? undefined }),
+        },
+        async (spot) => {
       const res = await saveDose(body);
       renew();
       const notCounted = given ? labelNotCounted(res.record) : undefined;
@@ -1301,11 +1385,13 @@ function DoseSheetBody({
         ...(notCounted ? { labelNotCounted: notCounted } : {}),
         ...(otherOrder ? { otherOrder } : {}),
         ...(onEarlier ? { earlierOrder: true } : {}),
-      });
+      }, spot.toast);
       if (res.outcome === 'already-saved') {
-        showToast(t('marSavedFirstTry', 'Recorded. It reached the server the first time.'), 'info');
+        spot.toast(t('marSavedFirstTry', 'Recorded. It reached the server the first time.'), 'info');
       }
-      onClose();
+      spot.leave(onClose); // BUG-0450: never closes a sheet opened meanwhile for another dose or patient
+        },
+      );
     } catch (e) {
       if (isNotSaved(e)) {
         setProblem({ kind: 'unknown' }); // the same uuid on Try again: it cannot be recorded twice
@@ -1416,19 +1502,25 @@ function DoseSheetBody({
     <Sheet
       open
       onClose={onClose}
-      kicker={drug}
+      // H4: name + ID stay on screen with the medicine while the sheet scrolls (right patient, right medicine)
+      kicker={
+        <span data-testid="mar-sheet-who" style={{ display: 'block', overflowWrap: 'anywhere', font: '600 var(--fs-sm) / 1.3 var(--font-sans)', letterSpacing: 0, textTransform: 'none', color: 'var(--ink)', marginBottom: 4 }}>
+          {[patientLine, drug].filter(Boolean).join(' · ')}
+        </span>
+      }
       title={title}
       footer={
-        <div style={{ display: 'grid', gap: 8, width: '100%' }}>
+        // the whole footer row (the sheet's footer has two columns; in one of them "Save: given" broke over two lines)
+        <div style={{ display: 'grid', gap: 8, gridColumn: '1 / -1' }}>
           {missing.length ? (
             <p className={kitStyles.small} role="status" data-testid="mar-save-reason" style={{ margin: 0 }}>
               {missing[0]}
             </p>
           ) : null}
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <Button onClick={onClose} disabled={busy}>
+            <LeaveButton saving={busy} onLeave={onClose}>
               {t('cancel', 'Cancel')}
-            </Button>
+            </LeaveButton>
             <Button variant="primary" onClick={() => void save()} disabled={busy || missing.length > 0} aria-label={spokenSave}>
               {busy ? t('saving', 'Saving…') : problem?.kind === 'unknown' ? t('tryAgain', 'Try again') : saveWord}
             </Button>
@@ -1436,7 +1528,8 @@ function DoseSheetBody({
         </div>
       }
     >
-      <div style={{ display: 'grid', gap: 12 }} data-testid="dose-sheet">
+      {/* BUG-0424: a long one-word name (or medicine) wraps inside the sheet, never runs off its edge */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12, overflowWrap: 'break-word' }} data-testid="dose-sheet">
         {allergyStop ? (
           <Alert
             level="critical"
@@ -1478,6 +1571,17 @@ function DoseSheetBody({
           )}
         </section>
         {/* 2. allergies (the soft stop sits right under them) */}
+        {allergiesFailed ? (
+          <SectionError message={t('marAllergiesFailed', "Allergies didn't load. Try again before you give a medicine.")} onRetry={() => onReloadAllergies?.()} />
+        ) : !allergies ? (
+          <p className={kitStyles.small} role="status" style={{ margin: 0 }}>
+            <b>{t('marAllergiesNotYet', 'Allergies are still loading. Ask the patient before you give this medicine.')}</b>
+          </p>
+        ) : allergiesUpdating ? (
+          <p className={kitStyles.small} role="status" style={{ margin: 0 }}>
+            {t('allergiesStillLoading', 'Allergies are still loading. There may be more than these.')}
+          </p>
+        ) : null}
         {allergies?.length ? (
           <p className={kitStyles.small} style={{ margin: 0 }}>
             <b>{t('allergiesShort', 'Allergies: {{list}}', { list: allergies.map((a) => a.allergen).join(', '), ...noEsc })}</b>
@@ -1514,7 +1618,7 @@ function DoseSheetBody({
           </p>
           {carried && entry.slot ? (
             <p className={kitStyles.small} style={{ margin: 0 }} data-testid="mar-sheet-earlier-slot">
-              {earlierSlotLine(entry.slot)}
+              {earlierSlotLine(entry.slot, now)}
             </p>
           ) : null}
           {item.dateActivated && now.getTime() - Date.parse(item.dateActivated) < 24 * 3600_000 ? (
@@ -1553,7 +1657,7 @@ function DoseSheetBody({
           <Alert
             level="critical"
             role="alert"
-            title={t('marEarlierDoseMissing', "The list doesn't show the earlier order's dose, so this dose can't be saved here. Record it as Not given and ask the prescriber, or ask your admin.")}
+            title={t('marEarlierDoseMissing', "The list doesn't show the earlier order's dose, so this dose can't be saved here. Record it as Not given and ask the prescriber, or ask your clinic admin.")}
             data-testid="mar-earlier-dose-error"
           />
         ) : null}
@@ -1609,10 +1713,16 @@ function DoseSheetBody({
           {entry.slot && given && timing ? (
             <p className={kitStyles.small} style={{ margin: 0 }} data-testid="mar-timing">
               {timing === 'late'
-                ? t('marLateLine', 'Late: due {{due}}, window closed {{end}}', { due: hhmm(entry.slot.scheduled), end: hhmm(entry.slot.windowEnd) })
+                ? t('marLateLine', 'Late: due {{due}}, window closed {{end}}', {
+                    due: dueTime(entry.slot.scheduled, t, now, true),
+                    end: windowTime(entry.slot.windowEnd, entry.slot.scheduled, t, now),
+                  })
                 : timing === 'early'
-                  ? t('marEarlyLine', 'Early: due {{due}}, window opens {{start}}', { due: hhmm(entry.slot.scheduled), start: hhmm(entry.slot.windowStart) })
-                  : t('marOnTimeLine', 'On time (due {{due}})', { due: hhmm(entry.slot.scheduled) })}
+                  ? t('marEarlyLine', 'Early: due {{due}}, window opens {{start}}', {
+                      due: dueTime(entry.slot.scheduled, t, now, true),
+                      start: windowTime(entry.slot.windowStart, entry.slot.scheduled, t, now),
+                    })
+                  : t('marOnTimeLine', 'On time (due {{due}})', { due: dueTime(entry.slot.scheduled, t, now, true) })}
             </p>
           ) : null}
           {needTiming ? (
@@ -2005,7 +2115,7 @@ export function DoseHistorySheet({
   // phone whose clock is a bit ahead, is in the period. Not rounded: each opening is its own read, never an old answer.
   const until = useMemo(() => new Date(Date.now() + HISTORY_AHEAD_MS), [item]); // eslint-disable-line react-hooks/exhaustive-deps
   const url = item ? marHistoryUrl(path, patientUuid, until) : null;
-  const { data, error, mutate } = useSWR(url, (u: string) => openmrsFetch(u).then((r) => mapPatientDue(r?.data)), { shouldRetryOnError: false });
+  const { data, error, mutate } = useCurrentSWR(url, (u: string) => openmrsFetch(u).then((r) => mapPatientDue(r?.data)), { shouldRetryOnError: false });
   const mine = data?.results.find((i) => i.order === item?.order);
   const records = [...(mine?.records ?? [])].sort((a, b) => (b.actual ?? '').localeCompare(a.actual ?? ''));
   const missed = (mine?.slots ?? []).filter((s) => s.notRecorded);
@@ -2055,6 +2165,7 @@ export function DoseHistorySheet({
 }
 
 export function EnteredInErrorSheet({
+  patientUuid,
   target,
   onClose,
   online,
@@ -2063,8 +2174,12 @@ export function EnteredInErrorSheet({
   target: { item: MarItem; record: MarRecord } | null;
   onClose: () => void;
   online: boolean;
-  onDone: (drug: string) => void;
+  onDone: (drug: string, toast: SaveSpot['toast']) => void;
+  patientUuid?: string;
 }) {
+  const atSpot = useSaveSpot(patientUuid);
+  const now = useRef(target);
+  now.current = target;
   const { t } = useTranslation();
   const words = useChoiceWords();
   const recordLine = useRecordLine();
@@ -2103,18 +2218,25 @@ export function EnteredInErrorSheet({
     setProblem(null);
     // stored text (plain English on purpose: the desktop shows it as is); "was it given" keeps a real double dose visible
     const actuallyText = given ? ` Dose actually given: ${actually === 'yes' ? 'yes' : actually === 'no' ? 'no' : 'not sure'}.` : '';
-    const res = await voidDose(target.record.uuid, `Entered in error: ${whyText}.${actuallyText}`);
+    const mark = target;
+    const res = await atSpot({ item: `in-error:${target.record.uuid}`, what: `${t('marInErrorTitle', 'Entered in error?')} ${drugName(target.item)}`, record: patientUuid ? `/patient/${encodeURIComponent(patientUuid)}/medicines?view=due` : undefined, typed: whyText }, async (spot) => {
+      const r = await voidDose(mark.record.uuid, `Entered in error: ${whyText}.${actuallyText}`);
+      if (r.kind === 'done') {
+        forgetMyDose(mark.record.uuid);
+        onDone(drugName(mark.item), spot.toast);
+      } else if (!spot.here()) {
+        throw new ClientUuidError('not-saved', r.kind === 'unknown');
+      }
+      return r;
+    }, () => now.current === mark).catch(() => undefined);
     setBusy(false);
-    if (res.kind === 'done') {
-      forgetMyDose(target.record.uuid);
-      onDone(drugName(target.item));
-    } else {
+    if (res && res.kind !== 'done' && now.current === mark) {
       setProblem(
         res.kind === 'forbidden'
           ? t('marCorrectForbidden', "You can't mark this record. Only the person who recorded it (within 24 hours) or someone allowed to correct dose records can.")
           : res.kind === 'refused' && res.message
             ? res.message
-            : t('marCorrectFailed', 'Not marked. The server did not answer. Try again.'),
+            : t('marCorrectNotConfirmed', 'Not confirmed. The server did not answer, so the record may already be marked. Check Given and recorded, then try again.'),
       );
     }
   };
@@ -2145,15 +2267,15 @@ export function EnteredInErrorSheet({
                 {busy && answered === k ? t('saving', 'Saving…') : word}
               </Button>
             ))}
-            <Button onClick={onClose} disabled={busy}>
+            <LeaveButton saving={busy} onLeave={onClose}>
               {t('cancel', 'Cancel')}
-            </Button>
+            </LeaveButton>
           </div>
         ) : (
           <>
-            <Button onClick={onClose} disabled={busy}>
+            <LeaveButton saving={busy} onLeave={onClose}>
               {t('cancel', 'Cancel')}
-            </Button>
+            </LeaveButton>
             <Button variant="danger" onClick={() => void confirm()} disabled={busy || !ready}>
               {busy ? t('saving', 'Saving…') : t('marConfirmInError', 'Mark as entered in error')}
             </Button>

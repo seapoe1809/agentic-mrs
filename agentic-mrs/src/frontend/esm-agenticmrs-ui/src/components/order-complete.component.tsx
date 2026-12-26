@@ -7,6 +7,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSWRConfig } from 'swr';
+import { useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { useConfig } from '@openmrs/esm-framework';
 import { useSession } from '../utils/server-text';
@@ -14,9 +15,9 @@ import type { AgenticConfig } from '../config-schema';
 import { Alert } from './alert.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { showToast } from '../kit/overlays.component';
-import { keyMentions, useRevalidate } from '../resources/revalidate';
+import { isOrderListKey, keyMentions, useRevalidate } from '../resources/revalidate';
 import { formatClinicalDateTime } from '../utils/format';
-import { newClientUuid } from '../utils/client-uuid';
+import { ClientUuidError, newClientUuid } from '../utils/client-uuid';
 import {
   type CompleteAvailability,
   type CompleteCode,
@@ -99,6 +100,7 @@ export function OrderCompleteControl({ feature, orderUuid, name, fulfillerStatus
   const completedRow = fulfillerStatus === 'COMPLETED';
   const loaded = useOrderCompletion(feature.path, orderUuid, feature.on && completedRow, feature.me);
   const inFlight = useRef(false);
+  const atSpot = useSaveSpot();
   /** The client uuid of a tap whose outcome is unknown: Try again sends the SAME uuid (the server dedupes). */
   const pendingUuid = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -113,7 +115,7 @@ export function OrderCompleteControl({ feature, orderUuid, name, fulfillerStatus
   const named = { name, interpolation: { escapeValue: false } };
 
   const refresh = useCallback(() => {
-    void revalidate((key) => keyMentions(key, '/order?') || keyMentions(key, `/order/${orderUuid}`));
+    void revalidate((key) => isOrderListKey(key) || keyMentions(key, '/order/'));
   }, [revalidate, orderUuid]);
   /** Keep the server's answer as the row's latest step, so the reloaded row shows it at once. */
   const remember = useCallback(
@@ -189,13 +191,14 @@ export function OrderCompleteControl({ feature, orderUuid, name, fulfillerStatus
     }
     pendingUuid.current = clientUuid;
     try {
+      await atSpot({ item: `done:${orderUuid}`, what: t('markDoneNamed', 'Mark {{name}} done', named) }, async (spot) => {
       const res: CompleteOutcome = await markOrderDone(feature.path, orderUuid, clientUuid);
       if (res.kind === 'saved') {
         pendingUuid.current = null;
         remember(res.completion);
         refresh();
         const ev = doneEvent(res.completion);
-        showToast(
+        spot.toast(
           t('orderDoneSaved', 'Marked done. Saved with your name and the time.'),
           'success',
           undefined,
@@ -215,12 +218,18 @@ export function OrderCompleteControl({ feature, orderUuid, name, fulfillerStatus
           refresh(); // the row is probably stale (stopped, changed, done by someone else): reload it
         }
         setNote(res.kind === 'refused' ? { kind: 'refused', ...(res.code ? { code: res.code } : {}) } : { kind: res.kind });
+        if (!spot.here()) {
+          throw new ClientUuidError('not-saved', res.kind === 'unknown'); // said by the spot, with the patient's name
+        }
       }
+      });
+    } catch {
+      // the user had left: it is on screen for them (left saves)
     } finally {
       inFlight.current = false;
       setBusy(false);
     }
-  }, [online, feature.path, orderUuid, remember, refresh, t, named]);
+  }, [online, feature.path, orderUuid, remember, refresh, t, named, atSpot]);
 
   if (!feature.on) {
     return null;

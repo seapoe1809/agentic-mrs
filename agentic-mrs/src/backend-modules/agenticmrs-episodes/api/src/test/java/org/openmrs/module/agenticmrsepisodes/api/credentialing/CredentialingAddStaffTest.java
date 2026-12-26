@@ -92,6 +92,8 @@ public class CredentialingAddStaffTest {
 
 	RuntimeException createUserFails;
 
+	int locks;
+
 	Role roleInsideTheBlock;
 
 	String identifierTakenInsideTheBlock;
@@ -275,6 +277,19 @@ public class CredentialingAddStaffTest {
 				finally {
 					inSystem = false;
 				}
+			}
+
+			@Override
+			protected void lockStaffAdds() {
+				assertTrue("BUG-0438: locked inside the block", inSystem);
+				assertEquals("BUG-0438: locked before any write", 0, persons.size());
+				locks++;
+			}
+
+			@Override
+			protected int maxUserId() {
+				assertTrue("BUG-0438: read under the lock", locks > 0);
+				return 186;
 			}
 
 			@Override
@@ -725,5 +740,15 @@ public class CredentialingAddStaffTest {
 		catch (APIAuthenticationException e) {
 			assertEquals("no", e.getMessage());
 		}
+	}
+
+	/** BUG-0438: own number range ("S..."), a used id is skipped. */
+	@Test
+	public void bug0438_systemId_isOutsideCoresRange_andSkipsAUsedOne() {
+		locks = 1;
+		String first = service.newSystemId();
+		assertTrue(first, first.matches("S187-[0-9]"));
+		takenUsernames.add(first);
+		assertTrue(service.newSystemId().matches("S188-[0-9]"));
 	}
 }

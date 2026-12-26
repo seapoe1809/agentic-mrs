@@ -7,19 +7,25 @@
  */
 package org.openmrs.module.agenticmrsepisodes.api.db;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.hibernate.Query;
+import org.openmrs.Concept;
+import org.openmrs.DrugOrder;
 import org.openmrs.Location;
 import org.openmrs.Order;
 import org.openmrs.Person;
 import org.openmrs.Provider;
 import org.openmrs.User;
 import org.openmrs.api.db.hibernate.DbSessionFactory;
+import org.openmrs.api.db.hibernate.HibernateUtil;
 import org.openmrs.module.agenticmrsepisodes.OrderAck;
 
 /** Hibernate DAO for agenticmrs_order_ack and the pending-order reads (TASK-0065). HQL only; every value is bound. */
@@ -85,6 +91,48 @@ public class OrderAckDao {
 			q.setMaxResults(limit);
 		}
 		return q.list();
+	}
+
+	/**
+	 * Loads what the list shows of the page's drug orders (drug, dose units, route, frequency, duration units and the
+	 * names of those concepts) in two statements for the whole page, instead of one or more per order (TASK-0089 H7). The
+	 * orders are already in the session, so their references are filled in place; nothing is changed or returned.
+	 */
+	@SuppressWarnings("unchecked")
+	public void fetchDosing(List<Order> page) {
+		List<Integer> ids = new ArrayList<Integer>();
+		for (Order o : page) {
+			if (HibernateUtil.getRealObjectFromProxy(o) instanceof DrugOrder) {
+				ids.add(o.getOrderId());
+			}
+		}
+		if (ids.isEmpty()) {
+			return;
+		}
+		List<DrugOrder> orders = sessionFactory.getCurrentSession().createQuery(DOSING_HQL).setParameterList("ids", ids)
+		        .list();
+		Set<Integer> concepts = new HashSet<Integer>();
+		for (DrugOrder d : orders) {
+			addId(concepts, d.getDoseUnits());
+			addId(concepts, d.getRoute());
+			addId(concepts, d.getDurationUnits());
+			addId(concepts, d.getFrequency() == null ? null : d.getFrequency().getConcept());
+		}
+		if (!concepts.isEmpty()) {
+			sessionFactory.getCurrentSession().createQuery(CONCEPT_NAMES_HQL).setParameterList("ids", concepts).list();
+		}
+	}
+
+	static final String DOSING_HQL = "select d from DrugOrder d left join fetch d.drug left join fetch d.doseUnits"
+	        + " left join fetch d.route left join fetch d.durationUnits left join fetch d.frequency f"
+	        + " left join fetch f.concept where d.orderId in (:ids)";
+
+	static final String CONCEPT_NAMES_HQL = "select distinct c from Concept c left join fetch c.names where c.conceptId in (:ids)";
+
+	private static void addId(Set<Integer> ids, Concept c) {
+		if (c != null) {
+			ids.add(c.getConceptId());
+		}
 	}
 
 	public long countPending(String scope, Collection<String> javaClassNames, Collection<String> extraOrderTypeUuids,

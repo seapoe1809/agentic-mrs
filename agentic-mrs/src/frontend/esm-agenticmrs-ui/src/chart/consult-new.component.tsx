@@ -8,6 +8,10 @@
 import React, { useCallback, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
+import { LeaveButton } from '../components/leave-button.component';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { isNotConfirmed } from '../utils/settle';
 import { useTranslation } from '../utils/i18n';
 import { usePatient } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
@@ -78,7 +82,7 @@ export interface ConsultRequestViewProps {
   onDone: () => void;
 }
 
-type SendError = 'refused' | 'forbidden' | 'failed' | 'conflict' | null;
+type SendError = 'refused' | 'forbidden' | 'failed' | 'unknown' | 'conflict' | null;
 
 export function ConsultRequestView({ patientUuid, patient, patientLoading, path, services, visit, online, urgencyConfig, onSend, onDone }: ConsultRequestViewProps) {
   const { t } = useTranslation();
@@ -99,6 +103,7 @@ export function ConsultRequestView({ patientUuid, patient, patientLoading, path,
   const [tried, setTried] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<SendError>(null);
+  const atSpot = useSaveSpot(patientUuid);
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
   const [discard, setDiscard] = useState(false);
   const inFlight = useRef(false);
@@ -133,6 +138,16 @@ export function ConsultRequestView({ patientUuid, patient, patientLoading, path,
     inFlight.current = true;
     setSending(true);
     try {
+      await atSpot(
+        {
+          what: t('consultRequestTitle', 'Request a consult'),
+          patientName: name,
+          form: `/patient/${encodeURIComponent(patientUuid)}/consults/new`,
+          record: listPath,
+          typed: [targetName, question.trim(), context.trim()].filter(Boolean).join('\n'),
+          tell: (e) => (httpStatus(e) === 400 ? { detail: consultErrorText(e) } : undefined),
+        },
+        async (spot) => {
       const res = await onSend(
         {
           ...(mode === 'service' ? { service: chosenService!.uuid } : { consultant: colleague!.uuid }),
@@ -143,12 +158,14 @@ export function ConsultRequestView({ patientUuid, patient, patientLoading, path,
         },
         targetName ?? '',
       );
-      showToast(
+      spot.toast(
         res.already
           ? t('consultSentAlready', 'Consult request sent to {{name}}. It reached the server the first time.', { name: targetName, interpolation: { escapeValue: false } })
           : t('consultSentToast', 'Consult request sent to {{name}}.', { name: targetName, interpolation: { escapeValue: false } }),
       );
-      onDone();
+      spot.leave(onDone);
+        },
+      );
     } catch (e) {
       const s = httpStatus(e);
       if (s === 400) {
@@ -159,7 +176,7 @@ export function ConsultRequestView({ patientUuid, patient, patientLoading, path,
       } else if (isSaveConflict(e)) {
         setSendError('conflict');
       } else {
-        setSendError(isNotSaved(e) || s === undefined || s >= 500 ? 'failed' : 'refused');
+        setSendError(isNotConfirmed(e) ? 'unknown' : isNotSaved(e) || s === undefined || s >= 500 ? 'failed' : 'refused');
       }
     } finally {
       inFlight.current = false;
@@ -174,9 +191,9 @@ export function ConsultRequestView({ patientUuid, patient, patientLoading, path,
       back={{ label: t('backToConsults', 'Back to consults'), to: -1 as const, fallback: listPath, ...(typed && !sending ? { onBack: () => setDiscard(true) } : {}) }}
       actionBar={
         <BottomActionBar note={note} noteLevel="warning">
-          <Button variant="ghost" onClick={() => (typed ? setDiscard(true) : exitForm(navigate, listPath))} disabled={sending}>
+          <LeaveButton variant="ghost" saving={sending} onLeave={() => exitForm(navigate, listPath)} onClick={typed ? () => setDiscard(true) : undefined}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={() => void send()} disabled={sending || !online}>
             {sending ? t('sending', 'Sending…') : t('consultSend', 'Send consult request')}
           </Button>
@@ -301,7 +318,9 @@ export function ConsultRequestView({ patientUuid, patient, patientLoading, path,
         </p>
       ) : null}
 
-      {sendError ? (
+      {sendError === 'unknown' ? (
+        <NotConfirmed safeAgain />
+      ) : sendError ? (
         <Alert
           level="critical"
           role="alert"
@@ -399,7 +418,8 @@ export default function ConsultRequestScreen({ patientUuid }: { patientUuid: str
           verify: (u) => fetchConsult(feature.path, u),
           sameRecord: (r) => r?.patient?.uuid === patientUuid,
         });
-        await revalidate((key) => keyMentions(key, '/consult')).catch(() => undefined);
+        // BUG-0415: in the background; the patient's old consult list is emptied, so the list opened next loads the new one
+        revalidate((key) => keyMentions(key, '/consult'), { outdated: (key) => keyMentions(key, `patient=${patientUuid}`) });
         return { already: res.outcome === 'already-saved' };
       }}
       onDone={() => exitForm(navigate, patientConsultsPath(patientUuid))}

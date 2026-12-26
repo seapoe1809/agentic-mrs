@@ -195,7 +195,7 @@ async function signInUi(app: App, user: string, pass: string) {
 async function askAssistant(app: App, text: string) {
   const { page } = app;
   const resp = page.waitForResponse((r) => r.url().includes('/agenticmrs-ai/v1/assist') && r.request().method() === 'POST', { timeout: 90_000 });
-  await page.getByLabel('Ask the assistant').fill(text);
+  await page.getByRole('textbox', { name: 'Ask the assistant' }).fill(text);
   await app.tap(page.getByRole('button', { name: 'Send', exact: true }));
   const r = await resp;
   await page.getByRole('status', { name: 'Thinking…' }).waitFor({ state: 'detached', timeout: 90_000 }).catch(() => undefined);
@@ -364,7 +364,7 @@ test.describe('clinician day @clinician-day', () => {
       // TASK-0022 layout: bottom bar Summary · Vitals · Results · [Assistant] · Orders · Notes; Bill only in the menu.
       const bar = await app.patientNav().locator('a, button').evaluateAll((els) => els.map((e) => (e.getAttribute('aria-label') ?? e.textContent ?? '').trim()));
       row.notes.push(`bottom bar: ${bar.join(' · ')}`);
-      expect(bar).toEqual(['Summary', 'Vitals', 'Results', 'Assistant', 'Orders', 'Notes']);
+      expect(bar).toEqual(['Summary', 'Vitals', 'Results', 'Ask the assistant', 'Orders', 'Notes']);
     });
     await step(app, '2c edit phone then restore', undefined, async (row) => {
       const before = await adminJson<{ attributes: Array<{ value: string; attributeType: { display: string } }> }>(api, `${REST}/person/${patient.uuid}?v=custom:(attributes:(value,attributeType:(display)))`);
@@ -842,7 +842,7 @@ test.describe('clinician day @clinician-day', () => {
           expect(href, 'no body, no clinical text').not.toMatch(/body=|potassium|Shamika|10005A4/i);
           expect(decodeURIComponent(href)).not.toContain(patient.name.split(' ')[0]);
         } else {
-          row.notes.push('Email: "No email on file" for Test Clinician B (seed-nostr gives providers a synthetic email)');
+          row.notes.push('Email: no Email link for Test Clinician B (seed-nostr gives providers a synthetic email)');
           expect.soft(await email.count(), 'Email link for B').toBeGreaterThan(0);
         }
         await shot(page, '07c-thread-A', row);

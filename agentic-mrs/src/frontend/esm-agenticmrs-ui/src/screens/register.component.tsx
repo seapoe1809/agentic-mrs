@@ -7,6 +7,10 @@
  */
 import React, { useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
+import { LeaveButton } from '../components/leave-button.component';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
@@ -41,7 +45,7 @@ import { httpStatus } from '../utils/errors';
 import { isSaveConflict, saveOnce } from '../utils/client-uuid';
 import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { verifyPatient } from '../resources/verify.resource';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, isPatientRecordKey, useRevalidatePatient } from '../resources/revalidate';
 
 type DobMode = 'date' | 'age';
 
@@ -99,7 +103,7 @@ export function RegisterView({
   const [country, setCountry] = useState('');
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<'failed' | 'forbidden' | 'conflict' | null>(null);
+  const [saveError, setSaveError] = useState<'failed' | 'unknown' | 'forbidden' | 'conflict' | null>(null);
   const possible = matches(edit ? '' : given, edit ? '' : family);
 
   const today = dayjs(now).format('YYYY-MM-DD');
@@ -151,7 +155,7 @@ export function RegisterView({
         address: { address1, cityVillage: city, stateProvince: state, country },
       });
     } catch (err) {
-      setSaveError(httpStatus(err) === 403 ? 'forbidden' : isSaveConflict(err) ? 'conflict' : 'failed');
+      setSaveError(httpStatus(err) === 403 ? 'forbidden' : isSaveConflict(err) ? 'conflict' : isNotConfirmed(err) ? 'unknown' : 'failed');
       setSaving(false);
     }
   };
@@ -198,7 +202,7 @@ export function RegisterView({
         role="alert"
         title={t('noAutoId', "Registration isn't set up on this server: no automatic patient ID.")}
       >
-        {t('noAutoIdNext', 'Ask your system admin to turn on automatic IDs, or register the patient on a computer.')}
+        {t('noAutoIdNext', 'Ask your clinic admin to turn on automatic IDs, or register the patient on a computer.')}
       </Alert>
     );
   } else {
@@ -375,9 +379,9 @@ export function RegisterView({
       }
       actionBar={
         <BottomActionBar note={reason} noteLevel="info">
-          <Button variant="ghost" onClick={() => exitFormTo(navigate, backTo)} disabled={saving}>
+          <LeaveButton variant="ghost" saving={saving} onLeave={() => exitFormTo(navigate, backTo)}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={submit} disabled={saving || !ready || (!entered && !touched)}>
             {saving
               ? edit
@@ -390,7 +394,9 @@ export function RegisterView({
         </BottomActionBar>
       }
     >
-      {saveError ? (
+      {saveError === 'unknown' ? (
+            <NotConfirmed safeAgain />
+          ) : saveError ? (
         <Alert
           level="critical"
           role="alert"
@@ -429,6 +435,7 @@ export function RegisterView({
 
 export default function RegisterScreen() {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(undefined); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const session = useSession();
   const online = useOnline();
@@ -468,7 +475,8 @@ export default function RegisterScreen() {
       maxAgeYears={config.registration?.maxAgeYears ?? 140}
       initialName={params.get('name') ?? undefined}
       matches={usePossibleMatches}
-      onRegister={async (input) => {
+      onRegister={(input) =>
+        atSpot({ what: t('leftRegister', 'Registration'), patientName: `${input.givenName} ${input.familyName}`.trim(), form: '/register', record: '/patients', typed: [input.givenName, input.middleName, input.familyName, input.sex, input.birthdate, input.phone, ...Object.values(input.address ?? {})].filter(Boolean).join('\n') }, async (spot) => {
         const edited = uuids.editedSinceFirstTry(input);
         reservedId.current ??= await reserveIdentifier(auto.data!);
         const identifier = reservedId.current;
@@ -511,14 +519,14 @@ export default function RegisterScreen() {
         // since, only the first version is on the server: say so; the summary below is that saved record
         // BUG-0099: an unedited retry that found the first save says so (copy guide §3.1) and keeps the ID in view
         if (result.outcome === 'already-saved' && !edited) {
-          showToast(
+          spot.toast(
             t('registeredFirstTry', 'Saved. It reached the server the first time. ID {{id}}', {
               id: p.identifier,
               interpolation: { escapeValue: false },
             }),
           );
         } else {
-          outcome.announce(
+          outcome.on(spot).announce(
             result.outcome === 'already-saved' && edited ? 'already-saved' : 'saved',
             edited,
             t('patientRegistered', 'Patient registered: {{id}}', {
@@ -528,8 +536,8 @@ export default function RegisterScreen() {
           );
         }
         // BUG-0075: replace the register form's entry, so Back never reopens an empty form (a duplicate registration)
-        navigate(`/patient/${p.uuid}/summary`, { replace: true });
-      }}
+        spot.leave(() => navigate(`/patient/${p.uuid}/summary`, { replace: true }));
+      })}
     />
   );
 }
@@ -537,6 +545,7 @@ export default function RegisterScreen() {
 /** Edit name, sex and birth (TASK-0026 P2b; desktop "Edit patient details"). Only what changed is saved. */
 export function EditPatientScreen({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const online = useOnline();
   const navigate = useNavigate();
@@ -597,13 +606,14 @@ export function EditPatientScreen({ patientUuid }: { patientUuid: string }) {
       hasLocation
       maxAgeYears={config.registration?.maxAgeYears ?? 140}
       matches={NO_MATCHES}
-      onRegister={async (input) => {
+      onRegister={(input) =>
+        atSpot({ what: t('editPatientDetails', 'Edit patient details'), form: `/patient/${encodeURIComponent(patientUuid)}/edit`, record: summary, typed: [input.givenName, input.middleName, input.familyName, input.sex, input.birthdate, input.phone].filter(Boolean).join('\n') }, async (spot) => {
         const writes = await updatePersonDetails(details.data!, input);
-        void revalidate(patientUuid);
-        showToast(writes ? t('patientDetailsSaved', 'Patient details saved.') : t('noChanges', 'No changes to save.'));
+        revalidate(patientUuid, { outdated: isPatientRecordKey, ...ALLERGIES_STAY }); // the name may be new: never the old one in the banner
+        spot.toast(writes ? t('patientDetailsSaved', 'Patient details saved.') : t('noChanges', 'No changes to save.'));
         // BUG-0075: step back over the edit form's entry (Back must not reopen the form)
-        exitFormTo(navigate, summary);
-      }}
+        spot.leave(() => exitFormTo(navigate, summary));
+      })}
     />
   );
 }

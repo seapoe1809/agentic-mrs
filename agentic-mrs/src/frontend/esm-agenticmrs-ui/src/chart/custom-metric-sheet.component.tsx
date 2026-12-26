@@ -6,6 +6,10 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useState } from 'react';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { type SaveError, toSaveError } from '../patient-summary/edit-common';
+import { NotConfirmed } from '../components/not-confirmed.component';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
 import { Field, SwitchRow } from '../kit/collections.component';
@@ -28,7 +32,7 @@ const numOrUndef = (s: string) => {
  * TASK-0030 admin "New metric" (custom vitals): name, unit, optional normal range, decimals -> ONE Create tap makes
  * a numeric concept in the custom-metrics set (server REST). Then it can be recorded like any vital.
  */
-export function NewMetricSheet({
+function NewMetricSheetBody({
   open,
   onClose,
   existing,
@@ -49,7 +53,7 @@ export function NewMetricSheet({
   const [decimals, setDecimals] = useState(true);
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ kind: 'forbidden' | 'failed'; detail?: string } | null>(null);
+  const [error, setError] = useState<SaveError | null>(null);
   // BUG-0023: the server already has a concept with this name (checked before sending); cleared when the name changes
   const [takenName, setTakenName] = useState<string | null>(null);
 
@@ -88,7 +92,7 @@ export function NewMetricSheet({
       if (e instanceof MetricNameTakenError) {
         setTakenName(e.metricName);
       } else {
-        setError({ kind: httpStatus(e) === 403 ? 'forbidden' : 'failed', detail: serverMessage(e) });
+        setError(toSaveError(e));
       }
     } finally {
       setBusy(false);
@@ -102,9 +106,9 @@ export function NewMetricSheet({
       title={t('newMetric', 'New custom metric')}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <LeaveButton saving={busy} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={create} disabled={busy || !online}>
             {busy ? t('creating', 'Creating…') : t('createMetric', 'Create metric')}
           </Button>
@@ -161,13 +165,15 @@ export function NewMetricSheet({
           {t('metricNote', 'Creates the metric for every patient. Values outside the normal range are shown as High or Low.')}
         </p>
         {!online ? <p className={kitStyles.small}>{t('offlineMetric', 'Offline. Connect to create a metric.')}</p> : null}
-        {error ? (
+        {error?.kind === 'unknown' ? (
+          <NotConfirmed />
+        ) : error ? (
           <Alert
             level="critical"
             role="alert"
             title={
               error.kind === 'forbidden'
-                ? t('noMetricAccess', "You don't have access to add metrics. Ask your system admin.")
+                ? t('noMetricAccess', "You don't have access to add metrics. Ask your clinic admin.")
                 : t('metricNotCreated', 'Metric not created. Try again.')
             }
           >
@@ -178,3 +184,6 @@ export function NewMetricSheet({
     </Sheet>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const NewMetricSheet = perOpening(NewMetricSheetBody, (p) => ({ open: p.open }));

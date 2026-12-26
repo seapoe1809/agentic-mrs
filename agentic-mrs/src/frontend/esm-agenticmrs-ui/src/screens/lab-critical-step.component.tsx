@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { type SaveSpot, useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { Button, kitStyles } from '../kit/primitives.component';
@@ -124,7 +125,7 @@ export function LabCriticalStep({
   criticals: Array<CriticalEntry>;
   online: boolean;
   onClose: () => void;
-  onRecord: (r: LabRequest, input: CriticalNotificationInput) => Promise<void>;
+  onRecord: (r: LabRequest, input: CriticalNotificationInput, say?: SaveSpot['toast']) => Promise<void>;
   /** Absent = no Message button (e.g. messages off). */
   onMessage?: (r: LabRequest) => void;
   /** Served config `criticalNotification`; null = not set up (nothing can be recorded, the sheet says so). */
@@ -136,6 +137,9 @@ export function LabCriticalStep({
   again?: boolean;
 }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(undefined); // BUG-0450
+  const shown = useRef<string | undefined>(undefined);
+  shown.current = request?.uuid;
   const words = useCriticalWords();
   const methodLabel = useMethodLabel();
   const cfg = notification;
@@ -200,9 +204,18 @@ export function LabCriticalStep({
     setSaving(true);
     setError(null);
     try {
-      await onRecord(request, { person: who.trim(), methodUuid: chosen.uuid, readBack: verbal && readBack, note: note.trim() || undefined, at });
-      onClose();
+      await atSpot(
+        { item: `told:${request.uuid}`, what: t('leftCriticalTold', 'Critical value told'), patientUuid: request.patientUuid, patientName: request.patientName, record: '/lab', typed: [who.trim(), note.trim()].filter(Boolean).join('\n') },
+        async (spot) => {
+      await onRecord(request, { person: who.trim(), methodUuid: chosen.uuid, readBack: verbal && readBack, note: note.trim() || undefined, at }, spot.toast);
+      spot.leave(onClose);
+        },
+        () => shown.current === request.uuid,
+      );
     } catch (e) {
+      if (shown.current !== request.uuid) {
+        return;
+      }
       setError(toSaveError(e));
       notices.retry(); // a retry first checks whether this one was stored after all
     } finally {
@@ -284,7 +297,7 @@ export function LabCriticalStep({
           ) : null}
           {!cfg ? (
             <Alert level="warning" role="status" title={t('labNotifyNotSetUp', "Recording who you told isn't set up on this system.")}>
-              {t('labNotifyNotSetUpNext', 'Tell them now anyway. Ask your system admin to set up "critical result notification".')}
+              {t('labNotifyNotSetUpNext', 'Tell them now anyway. Ask your system administrator to set up "critical result notification".')}
             </Alert>
           ) : (
             <>
@@ -358,6 +371,7 @@ export function LabCriticalStep({
           )}
           {!online ? <OfflineNote text={t('offlineLab', 'Offline. Connect to update lab requests.')} /> : null}
           <SaveErrorAlert
+            safeAgain
             // BUG-0131: once the re-read shows the first record, no "Not saved" line (it flipped to "told someone else")
             error={savedAfterAll ? null : error}
             forbidden={t('noLabAccess', "You don't have access to update lab requests. Ask your clinic admin if you need it.")}

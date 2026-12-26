@@ -300,7 +300,9 @@ describe('BUG-0361 due row: a carried slot shows its own order dose, never the n
     const calls = serve((url) => (isDueUrl(url) ? due([item({ slots: [CARRIED_177] })]) : undefined));
     view();
     const line = await screen.findByTestId('mar-earlier-slot-line');
-    expect(line).toHaveTextContent(new RegExp(`^${hhmm(CARRIED_177.scheduled)} · Not recorded · earlier order$`));
+    // H6 (TASK-0089): a slot that was due yesterday says so; that depends on when this test runs
+    const day = new Date(CARRIED_177.scheduled).toDateString() === new Date(NOW).toDateString() ? '' : 'Yesterday ';
+    expect(line).toHaveTextContent(new RegExp(`^${day}${hhmm(CARRIED_177.scheduled)} · Not recorded · earlier order$`));
     expect(screen.queryByText(/2 Tablet/)).toBeNull();
     expect(historyButton()).not.toHaveAccessibleName(expect.stringContaining('2 Tablet'));
     expect(orderReads(calls)).toHaveLength(0);

@@ -7,11 +7,12 @@
  */
 import { useCallback } from 'react';
 import useSWR from 'swr';
-import useSWRInfinite from 'swr/infinite';
+import { useCurrentSWRInfinite } from './list-currency';
 import { openmrsFetch } from '../utils/server-text';
 import { httpStatus, serverMessage } from '../utils/errors';
 import { unknownOutcome } from '../utils/client-uuid';
 import type { AckScopeKey } from '../shell/persona-policy';
+import { type RawDosing, shortName } from './orders.resource';
 import { ackBase } from './results.resource';
 import { useTrackedSWR } from './use-tracked-swr';
 
@@ -281,18 +282,41 @@ export interface PendingOrder {
   /** The patient's identifier when the display reads "ID - Name". */
   patientId?: string;
   location?: string;
+  /** A drug order (any server version says so). */
+  isDrug?: boolean;
+  /** How the drug was ordered; undefined = the server (module older than 1.9.6) does not send it. */
+  dosing?: AckDosing;
 }
 
-interface RawPendingOrder {
+/** What was ordered, in the server's own words. Never worked out, never partly filled (TASK-0089 H7). */
+export interface AckDosing {
+  /** Complete structured dosing only: amount, unit, route and frequency are all there and it is not a free-text order. */
+  structured?: { dose: string; route: string; frequency: string; duration?: string };
+  /** The prescriber's text; it is the dosing when `structured` is missing. */
+  text?: string;
+  /** Another instruction on the order, not already in `text`. */
+  note?: string;
+  asNeeded: boolean;
+  asNeededFor?: string;
+  /** The drug product ("Acetaminophen 325 mg"), when the first line does not already say it. */
+  product?: string;
+}
+
+interface RawPendingOrder extends RawDosing {
   uuid: string;
   display?: string;
   orderNumber?: string;
   orderType?: { display?: string } | null;
   urgency?: string;
   dateActivated?: string;
-  instructions?: string;
   concept?: { display?: string } | null;
-  orderer?: { display?: string } | null;
+  orderer?: { display?: string; person?: { display?: string } | null } | null;
+  /** REST type name: "drugorder", "testorder", ... */
+  type?: string;
+  // module 1.9.6, drug orders only (null = not given; absent = older module)
+  drug?: { display?: string } | null;
+  drugNonCoded?: string | null;
+  dosingType?: string | null;
   encounter?: { location?: { display?: string } | null } | null;
   patient?: { uuid?: string; display?: string } | null;
 }
@@ -312,23 +336,77 @@ function splitPatient(display: string | undefined): { id?: string; name: string 
   return m ? { id: m[1], name: m[2] } : { name: d };
 }
 
-/** "Dr Kim - Clinician" (provider display) -> "Dr Kim". */
-const providerName = (d: string | undefined) => (d ?? '').replace(/\s+-\s+.*$/, '').trim() || undefined;
+/**
+ * The orderer's name: the person's (module 1.9.6), else from the provider display, which is "IDENTIFIER - Name" on the
+ * server ("AMRS-DR-0001 - Test Doctor-One" -> "Test Doctor-One"); "Dr Kim - Clinician" -> "Dr Kim".
+ */
+function ordererName(o: RawPendingOrder['orderer']): string | undefined {
+  const person = o?.person?.display?.trim();
+  if (person) {
+    return person;
+  }
+  const d = (o?.display ?? '').trim();
+  const m = /^(?:\S+\s+)?-\s+(.+)$/.exec(d);
+  return (m ? m[1] : d.replace(/\s+-\s+.*$/, '')).trim() || undefined;
+}
+
+/** 0.5 -> "0.5", 650.0 -> "650", 0.0625 -> "0.0625": the stored amount, not rounded to fewer places. */
+function amount(n: number | null | undefined): string {
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 12 }) : '';
+}
+
+/** "Once daily" -> "once daily"; "IV" and "BID" stay as they are. */
+const lowerWord = (s: string | undefined | null) => (s ?? '').trim().replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
+const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, '');
+
+function ackDosing(o: RawPendingOrder, name: string): AckDosing {
+  const n = amount(o.dose);
+  const unit = shortName(o.doseUnits) ?? o.doseUnits?.display?.trim();
+  const route = lowerWord(o.route?.display);
+  const frequency = lowerWord(o.frequency?.display);
+  const freeText = /FreeText/.test(o.dosingType ?? '');
+  const days = amount(o.duration);
+  const daysUnit = lowerWord(o.durationUnits?.display);
+  const structured =
+    !freeText && n && unit && route && frequency
+      ? {
+          dose: `${n} ${unit}`,
+          route,
+          frequency,
+          ...(days && daysUnit ? { duration: `${days} ${days === '1' ? daysUnit.replace(/^([a-z]+)s$/, '$1') : daysUnit}` } : {}),
+        }
+      : undefined;
+  const texts = [o.dosingInstructions, o.instructions].map((s) => (s ?? '').trim()).filter((s, i, all) => s && all.indexOf(s) === i);
+  const product = o.drug?.display?.trim();
+  const said = [name, structured ? `${name} ${structured.dose}` : ''].map(squash);
+  return {
+    ...(structured ? { structured } : {}),
+    ...(texts[0] ? { text: texts[0] } : {}),
+    ...(texts[1] ? { note: texts[1] } : {}),
+    asNeeded: Boolean(o.asNeeded),
+    ...(o.asNeeded && o.asNeededCondition?.trim() ? { asNeededFor: o.asNeededCondition.trim() } : {}),
+    ...(product && !said.includes(squash(product)) ? { product } : {}),
+  };
+}
 
 export function mapPendingOrder(o: RawPendingOrder): PendingOrder {
   const p = splitPatient(o.patient?.display);
+  const name = o.drugNonCoded?.trim() || o.concept?.display || o.instructions || o.display || o.orderNumber || '';
+  const sendsDosing = o.dose !== undefined;
   return {
     uuid: o.uuid,
     number: o.orderNumber,
-    name: o.concept?.display || o.instructions || o.display || o.orderNumber || '',
+    name,
     orderType: o.orderType?.display,
     urgency: o.urgency,
     activated: o.dateActivated,
-    orderer: providerName(o.orderer?.display),
+    orderer: ordererName(o.orderer),
     patientUuid: o.patient?.uuid ?? '',
     patientName: p.name,
     patientId: p.id,
     location: o.encounter?.location?.display,
+    isDrug: sendsDosing || o.type === 'drugorder',
+    ...(sendsDosing ? { dosing: ackDosing(o, name) } : {}),
   };
 }
 
@@ -349,7 +427,7 @@ export interface PendingOrders {
  * `enabled` false (no scope, nurse without a work location, feature hidden) = nothing is asked.
  */
 export function usePendingOrderAcks(path: string | undefined, scope: AckScopeKey | undefined, location: string | undefined, enabled: boolean): PendingOrders {
-  const { data, error, isLoading, isValidating, size, setSize, mutate } = useSWRInfinite<RawPendingPage, Error>(
+  const { data, error, isLoading, isValidating, size, setSize, mutate } = useCurrentSWRInfinite<RawPendingPage, Error>(
     (index, prev: RawPendingPage | null) => {
       if (!enabled || !scope || (scope === 'nurse' && !location)) {
         return null;

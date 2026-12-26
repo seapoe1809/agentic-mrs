@@ -16,6 +16,7 @@ import { kitStyles } from '../kit/primitives.component';
 import { useTrackedSWR } from '../resources/use-tracked-swr';
 import { type Bundle, type FhirObservation, entries } from '../resources/fhir-types';
 import { formatDisplayDate } from '../utils/format';
+import { formatAmount } from '../utils/amount';
 
 // TASK-0044 #8: ordering a medicine for a child shows the latest weight, how old it is, and the dose per kg. ARITHMETIC
 // ONLY: dose ÷ weight, no range, no limit, no advice (paediatric dose rules are clinical content, Lane B / DEFERRED).
@@ -70,7 +71,8 @@ export function massUnit(display: string | undefined): string | undefined {
   return MASS.find(([rx]) => rx.test(d))?.[1];
 }
 
-const round = (n: number) => (n >= 10 ? Math.round(n * 10) / 10 : Math.round(n * 100) / 100);
+/** BUG-0408: below 0.1 two decimals leave one figure or none (0.0045 read "0"), so two significant figures. Never an exponent. */
+const round = (n: number) => formatAmount(n >= 10 ? Math.round(n * 10) / 10 : n >= 0.1 ? Math.round(n * 100) / 100 : Number(n.toPrecision(2)));
 
 export function paediatricDoseInfo(a: {
   birthDate?: string;
@@ -89,7 +91,7 @@ export function paediatricDoseInfo(a: {
   }
   const { ageDays, old } = weightAge({ at: a.weight.at, birthDate: a.birthDate, limits: a.limits, now: a.now });
   const unit = massUnit(a.doseUnit);
-  const perKg = unit && typeof a.dose === 'number' && a.dose > 0 ? `${round(a.dose / a.weight.kg)} ${unit}/kg` : undefined;
+  const perKg = unit && typeof a.dose === 'number' && Number.isFinite(a.dose) && a.dose > 0 ? `${round(a.dose / a.weight.kg)} ${unit}/kg` : undefined;
   return {
     child: true,
     weight: a.weight,

@@ -6,11 +6,14 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useConfig } from '@openmrs/esm-framework';
+import { markRowSaved, rowKey } from '../resources/list-currency';
+import { useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { type VisitType, startVisit, useRefreshVisits, useVisitTypes } from '../resources/visit.resource';
+import { type VisitType, isVisitKey, startVisit, useVisitTypes } from '../resources/visit.resource';
+import { ALLERGIES_STAY, keyMentions, useRevalidate, useRevalidateWithin } from '../resources/revalidate';
 import { isSaveConflict, saveOnce } from '../utils/client-uuid';
 import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { ownedBy, verifyVisit } from '../resources/verify.resource';
@@ -39,11 +42,13 @@ export function unlessDeceased(p: unknown, visitStart: VisitStartProps): VisitSt
 /** Container wiring for the sheet: visit types, config default, session location, the POST, a toast. */
 export function useVisitStart(patientUuid: string): VisitStartProps {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const session = useSession();
   const visitTypes = useVisitTypes();
   const location = session?.sessionLocation;
-  const refresh = useRefreshVisits();
+  const revalidate = useRevalidate();
+  const revalidateWithin = useRevalidateWithin();
   // TASK-0052 (ADR 0014): one visit uuid per "Start visit" intent, the same on every retry; new after a confirmed start
   const [visitUuid, renewUuid, uuids] = useClientUuid(patientUuid);
   const outcome = useSaveOutcomeCopy();
@@ -52,6 +57,7 @@ export function useVisitStart(patientUuid: string): VisitStartProps {
     defaultVisitTypeUuid: config.visit?.defaultVisitTypeUuid,
     locationName: location?.display,
     onStart: async (visitTypeUuid) => {
+      await atSpot({ what: t('startVisit', 'Start visit') }, async (spot) => {
       // the start time is "now" on each try, so only the picked type and place count as an edit
       const edited = uuids.editedSinceFirstTry({ visitTypeUuid, location: location?.uuid });
       let result: Awaited<ReturnType<typeof saveOnce>>;
@@ -69,8 +75,13 @@ export function useVisitStart(patientUuid: string): VisitStartProps {
         throw e;
       }
       renewUuid();
-      await refresh(patientUuid);
-      outcome.announce(result.outcome, edited, t('visitStartedToast', 'Visit started.'));
+      markRowSaved(rowKey.visitOf(patientUuid)); // BUG-0478: not started again from the old "no visit"
+      outcome.on(spot).announce(result.outcome, edited, t('visitStartedToast', 'Visit started.'));
+      // BUG-0415: the next save needs this visit: the sheet waits for the visit reads only, never longer than the limit
+      const visitRead = (key: unknown) => keyMentions(key, '/visit?');
+      revalidate((key) => !visitRead(key) && isVisitKey(key, patientUuid), ALLERGIES_STAY);
+      await revalidateWithin(visitRead);
+      });
     },
   };
 }

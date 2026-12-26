@@ -6,9 +6,16 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useRef, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useTranslation } from '../utils/i18n';
+import { usePatientByUuid } from '../utils/server-text';
 import { Alert } from '../components/alert.component';
 import { ChipChoices } from '../components/chip-pick.component';
+import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
 import { CosignerPicker } from '../components/cosigner-picker.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { Field } from '../kit/collections.component';
@@ -29,6 +36,8 @@ export interface RequestStopSheetProps {
   title?: string;
   line?: string;
   online: boolean;
+  /** Uuid of the order to stop. */
+  item?: string;
   /** Why it cannot be sent now (no visit, no provider record). */
   blocked?: string;
   path?: string;
@@ -40,7 +49,7 @@ export interface RequestStopSheetProps {
   onStale?: () => void;
 }
 
-export function RequestStopSheet({ open, title, line, online, blocked, path, visitUuid, onClose, onSend, onStale }: RequestStopSheetProps) {
+function RequestStopSheetBody({ open, title, line, online, blocked, path, visitUuid, onClose, onSend, onStale }: RequestStopSheetProps) {
   const { t } = useTranslation();
   const [key, setKey] = useState<StopReasonKey | undefined>(undefined);
   const [other, setOther] = useState('');
@@ -57,9 +66,15 @@ export function RequestStopSheet({ open, title, line, online, blocked, path, vis
     other: t('other', 'Other'),
   };
   const reason = key === 'other' ? other.trim() : key ? words[key] : '';
+  // BUG-0420: which patient, as on Return, Withdraw and Give dose. The sheet opens on this patient's chart only (Orders,
+  // Medicines, Summary), whose route names the patient; the read is the chart's own cached one.
+  const { patientUuid } = useParams();
+  const { patient } = usePatientByUuid(open ? patientUuid : undefined);
+  const patientName = patient ? displayName(patient as BannerPatient) : '';
   const offline = !online ? t('offlineStopRequest', 'Offline. Connect to send a stop request.') : undefined;
   const note = offline ?? blocked;
 
+  const [unsure, setUnsure] = useState(false); // the reply was lost and nothing could be read back
   const reset = () => {
     setKey(undefined);
     setOther('');
@@ -67,10 +82,9 @@ export function RequestStopSheet({ open, title, line, online, blocked, path, vis
     setError(null);
   };
   const close = () => {
-    if (inFlight.current) {
-      return;
+    if (!inFlight.current) {
+      reset(); // BUG-0475: closed while sending: this order opened again still says "Sending…"
     }
-    reset();
     onClose();
   };
   const send = async () => {
@@ -90,6 +104,7 @@ export function RequestStopSheet({ open, title, line, online, blocked, path, vis
       reset();
       onClose();
     } catch (e) {
+      setUnsure(isNotConfirmed(e));
       const err = stopRequestError(e);
       setError(err);
       if (err.kind === 'notActive') {
@@ -122,11 +137,12 @@ export function RequestStopSheet({ open, title, line, online, blocked, path, vis
       open={open}
       onClose={close}
       title={t('requestStop', 'Request stop')}
+      kicker={patientName || undefined}
       footer={
         <>
-          <Button onClick={close} disabled={busy}>
+          <LeaveButton saving={busy} onLeave={close}>
             {t('keepOrder', 'Keep order')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={() => void send()} disabled={busy || Boolean(note)}>
             {busy ? t('sendingCosign', 'Sending…') : t('sendForCosign', 'Send for cosign')}
           </Button>
@@ -174,9 +190,12 @@ export function RequestStopSheet({ open, title, line, online, blocked, path, vis
             />
           </div>
           {note ? <Alert level="warning" role="status" title={note} /> : null}
-          {errorTitle ? <Alert level="critical" role="alert" title={errorTitle} /> : null}
+          {errorTitle && unsure ? <NotConfirmed safeAgain /> : errorTitle ? <Alert level="critical" role="alert" title={errorTitle} /> : null}
         </div>
       ) : null}
     </Sheet>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const RequestStopSheet = perOpening(RequestStopSheetBody, (p) => ({ open: p.open, item: p.item }));

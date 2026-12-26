@@ -5,19 +5,26 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { LeaveButton } from '../components/leave-button.component';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
+import { newClientUuid } from '../utils/client-uuid';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { useSession } from '../utils/server-text';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
 import { DoseCheckNotice } from '../components/dose-check.component';
+import { useDiscardGuard } from '../components/discard-guard.component';
 import { SectionError } from '../components/section.component';
 import { ChipButton, ChipChoices, ChipPick } from '../components/chip-pick.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { ChoiceList, Field, Segmented, SkeletonList, SwitchRow } from '../kit/collections.component';
-import { Sheet, showToast } from '../kit/overlays.component';
+import { Sheet } from '../kit/overlays.component';
 import { isPermissionDenied } from '../utils/errors';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import type { CodedOption, DrugItem, LabTest, OrderEntryConfig, Urgency } from '../resources/orders.resource';
-import { type OrderDefaults, drugPrefill, resolveOption, resolveOptions, strengthTypedAsCount } from '../resources/order-defaults';
+import { type OrderDefaults, doseNotice, drugPrefill, resolveOption, resolveOptions } from '../resources/order-defaults';
 import {
   NAME_MAX,
   type OrderTemplate,
@@ -32,18 +39,44 @@ import {
   emptyTemplateForm,
   formFromTemplate,
   numberText,
+  NewerVersionError,
   replacedReason,
+  retireTemplate,
   saveTemplate,
+  summaryLine,
   TemplateNameInUseError,
+  sameTemplateName,
   suggestedName,
 } from '../resources/order-templates.resource';
 import styles from './order-templates.scss';
 
 type Loaded<T> = Pick<TrackedResult<T>, 'data' | 'error' | 'retry'>;
 
+/** A template that was not saved after its sheet was closed: opened again with everything that was entered. */
+export interface KeptTemplate {
+  id: string;
+  /** Who entered it: nobody else can open it. */
+  by?: string;
+  editing?: OrderTemplate;
+  form: TemplateForm;
+  nameTouched: boolean;
+}
+/** In memory only, until it is saved, discarded or the page is loaded again. A template holds no patient data. */
+const kept = new Map<string, KeptTemplate>();
+export const keptTemplate = (id: string | null, by: string | undefined) => {
+  const k = id ? kept.get(id) : undefined;
+  return k && k.by === by ? k : undefined;
+};
+const HOME = '/settings/order-templates';
+
+/** The new version is saved and the old one is not retired, after the user has left the sheet. */
+class OldVersionLeft extends Error {}
+
 export interface TemplateFormSheetProps {
   /** Edit = a new version of this template (the old one is retired after the save). Absent = New. */
   editing?: OrderTemplate;
+  /** Entries of a save that failed after its sheet was closed. */
+  draft?: KeptTemplate;
   /** Active templates (a name another active template has is refused, BUG-0386). */
   active: Array<OrderTemplate>;
   orderConfig: Loaded<OrderEntryConfig>;
@@ -85,29 +118,50 @@ const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u0300-\
  * checks only; Save = one POST (Edit: + one retire of the old version). Nothing here orders anything.
  */
 export function TemplateFormSheet(props: TemplateFormSheetProps) {
-  const { editing, active, orderConfig, labTests, useDrugs, otherConceptUuid, orderDefaults, api, online, onClose, onSaved } = props;
+  const { editing, draft, active, orderConfig, labTests, useDrugs, otherConceptUuid, orderDefaults, api, online, onClose, onSaved } = props;
   const { t } = useTranslation();
   const words = useSummaryWords();
   const kindWord = useKindWord();
   const cfg = orderConfig.data;
-  const [form, setForm] = useState<TemplateForm | null>(() => (editing ? formFromTemplate(editing, cfg) : null));
+  const [start] = useState<TemplateForm | null>(() => (editing ? formFromTemplate(editing, cfg) : null));
+  const [form, setForm] = useState<TemplateForm | null>(draft?.form ?? start);
   const [nameTouched, setNameTouched] = useState(() =>
-    editing ? editing.name !== suggestedName(formFromTemplate(editing, cfg), cfg, words) : false,
+    draft ? draft.nameTouched : editing ? editing.name !== suggestedName(formFromTemplate(editing, cfg), cfg, words) : false,
   );
   const [query, setQuery] = useState('');
   const [durOther, setDurOther] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [saveError, setSaveError] = useState<'forbidden' | 'nameInUse' | 'failed' | null>(null);
-  /** Edit saved but the old version is still active: Retry the retire (idempotent). */
-  const [retryRetire, setRetryRetire] = useState<{ newUuid: string } | null>(null);
+  const [saveError, setSaveError] = useState<'forbidden' | 'nameInUse' | 'newer' | 'unknown' | 'failed' | null>(null);
+  /** Edit saved but the old version is still active (`unsure`: that could not be read): Retry looks first, then retires it. */
+  const [retryRetire, setRetryRetire] = useState<{ newUuid: string; unsure?: boolean } | null>(null);
+  const atSpot = useSaveSpot();
+  const me = useSession()?.user?.uuid;
+  /** One opening of the form (and what is opened again from it): a lost create is looked for under it. */
+  const [tryId] = useState(() => draft?.id ?? newClientUuid());
+  /** The name sent in a try without an answer: if a template has it now, it may be this one, so Save looks. */
+  const [lostName, setLostName] = useState<string | undefined>(undefined);
+  // H9: ask before the entries are dropped, only when the form differs from how it started (a kind chip or a search
+  // alone is nothing to lose). Once the new version is saved (only the old one's retire is left) there is nothing to ask.
+  const dirty = Boolean(form) && !retryRetire && JSON.stringify(form) !== JSON.stringify(start ?? emptyTemplateForm(form!.kind));
+  const guard = useDiscardGuard(dirty, () => {
+    kept.delete(tryId); // nothing entered, or thrown away on purpose
+    onClose();
+  });
+  // BUG-0475: while it saves the sheet closes at once and asks nothing: if it is not saved, the entries are kept (`kept`)
+  // and the message at the top of every screen opens them again
+  const requestClose = () => (dirty && !busy ? guard.requestClose() : onClose());
   const drugs = useDrugs(form?.kind === 'drug' && !form.drug ? query : '');
 
   const shownName = form ? (nameTouched ? form.name : suggestedName(form, cfg, words)) : '';
   const effective: TemplateForm | null = form ? { ...form, name: shownName } : null;
-  const check = effective
+  const checked = effective
     ? checkTemplateForm(effective, cfg, active, { editing: editing?.uuid, otherConceptUuid })
     : { errors: {}, nameTaken: false };
+  const check = checked;
+  if (check.errors.name === 'nameInUse' && lostName !== undefined && sameTemplateName(lostName, shownName)) {
+    delete check.errors.name; // perhaps my own save without an answer: Save reads the server and says so
+  }
   const errorText = (e: TemplateFormError | undefined): string | undefined => {
     // BUG-0386: a name in use is said as soon as it is typed (it was a live warning before)
     if (!e || (!showErrors && e !== 'nameInUse')) {
@@ -117,7 +171,7 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
       productRequired: t('otErrProduct', 'Choose the medicine.'),
       testRequired: t('otErrTest', 'Choose the test.'),
       textRequired: t('otErrText', 'Type the order words.'),
-      otherNotSetUp: t('otErrOtherSetup', 'Other orders are not set up on this server. Ask your system admin.'),
+      otherNotSetUp: t('otErrOtherSetup', 'Other orders are not set up on this server. Ask your system administrator.'),
       doseRequired: t('otErrDose', 'Type the dose.'),
       doseInvalid: t('otErrDoseNumber', 'Type a number above 0, for example 500 or 0.5.'),
       doseUnitsRequired: t('otErrUnit', 'Choose the unit.'),
@@ -136,14 +190,26 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
 
   const set = <K extends keyof TemplateForm>(k: K) => (v: TemplateForm[K]) => setForm((p) => (p ? { ...p, [k]: v } : p));
 
-  const chooseKind = (k: TemplateKind) => {
-    if (form?.kind === k) {
+  // BUG-0431: another kind starts an empty form, so it asks first, by the same rule and in the same words as closing (H9)
+  const nextKind = useRef<TemplateKind | null>(null);
+  const kindGuard = useDiscardGuard(dirty, () => {
+    if (!nextKind.current) {
       return;
     }
-    setForm(emptyTemplateForm(k));
+    setForm(emptyTemplateForm(nextKind.current));
+    setNameTouched(false);
     setQuery('');
     setShowErrors(false);
+    setSaveError(null);
     setDurOther(false);
+  });
+  const chooseKind = (k: TemplateKind) => {
+    // a save on its way: the entries being saved stay on screen
+    if (form?.kind === k || busy) {
+      return;
+    }
+    nextKind.current = k;
+    kindGuard.requestClose();
   };
 
   const pickDrug = (d: DrugItem | null) => {
@@ -166,6 +232,17 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
     setQuery('');
   };
 
+  const templateSpot = (name: string) => ({
+    what: t('otSpotWhat', 'Order template "{{name}}"', { name, interpolation: { escapeValue: false } }),
+    noPatient: true,
+    item: `order-template|${editing?.uuid ?? tryId}`,
+    record: HOME,
+  });
+  const oldLeft = (unsure?: boolean) =>
+    unsure
+      ? t('otOldNotConfirmed', 'The new version is saved. The server did not answer about the old one, so clinicians may see both. Tap Retry: it checks first.')
+      : t('otOldStillActive', 'The new version is saved, but the old one is still active. Clinicians see both until it is retired.');
+
   const save = async () => {
     setShowErrors(true);
     if (!effective || busy || !online || Object.keys(check.errors).length) {
@@ -173,17 +250,51 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
     }
     setBusy(true);
     setSaveError(null);
+    let here = () => true;
     try {
-      const r = await saveTemplate(api, { form: effective, cfg, otherConceptUuid, words }, editing);
-      onSaved();
-      if (!r.oldRetired) {
-        setRetryRetire({ newUuid: r.uuid });
-        return;
-      }
-      showToast(t('otSaved', 'Template saved. Clinicians see it when they order.'));
-      onClose();
+      await atSpot(
+        {
+          ...templateSpot(shownName),
+          form: `${HOME}?draft=${encodeURIComponent(tryId)}`,
+          typed: `${shownName}\n${kindWord(effective.kind)}: ${[effective.drug?.display ?? effective.test?.display, summaryLine(effective, cfg, words)].filter(Boolean).join(' · ')}`,
+          tell: (e) =>
+            e instanceof OldVersionLeft
+              ? { state: 'partly', detail: t('otOldLeftDetail', 'The new version is saved, but the old one may still be active. Clinicians may see both. Retire the old one at the top of the list.') }
+              : e instanceof TemplateNameInUseError
+                ? { detail: t('otErrNameInUse', 'Another template already has this name. Choose a different name.') }
+                : e instanceof NewerVersionError
+                  ? { detail: t('otNewerExists', 'A newer version of this template is already saved. Nothing was changed now. Open the newer one from the list to change it.') }
+                  : undefined,
+        },
+        async (spot) => {
+          here = spot.here;
+          const r = await saveTemplate(api, { form: effective, cfg, otherConceptUuid, words, tryId }, editing);
+          kept.delete(tryId);
+          onSaved();
+          if (!r.oldRetired) {
+            if (!spot.here()) {
+              throw new OldVersionLeft();
+            }
+            setRetryRetire({ newUuid: r.uuid, unsure: r.unsure });
+            return;
+          }
+          if (spot.here()) {
+            spot.toast(r.found ? t('savedFirstTry', 'Saved. It reached the server the first time.') : t('otSaved', 'Template saved. Clinicians see it when they order.'));
+          }
+          spot.leave(onClose);
+        },
+      );
     } catch (e) {
-      setSaveError(isPermissionDenied(e) ? 'forbidden' : e instanceof TemplateNameInUseError ? 'nameInUse' : 'failed');
+      if (isNotConfirmed(e)) {
+        onSaved(); // the list may have it: load it again
+      }
+      if (!here() && !(e instanceof OldVersionLeft)) {
+        kept.set(tryId, { id: tryId, by: me, editing, form: effective, nameTouched });
+      }
+      setLostName(isNotConfirmed(e) ? shownName : undefined);
+      setSaveError(
+        isPermissionDenied(e) ? 'forbidden' : e instanceof TemplateNameInUseError ? 'nameInUse' : e instanceof NewerVersionError ? 'newer' : isNotConfirmed(e) ? 'unknown' : 'failed',
+      );
     } finally {
       setBusy(false);
     }
@@ -195,12 +306,14 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
     }
     setBusy(true);
     try {
-      await api.retire(editing.uuid, replacedReason(retryRetire.newUuid));
-      onSaved();
-      showToast(t('otOldRetired', 'Old version retired.'));
-      onClose();
-    } catch {
-      showToast(t('otRetireFailed', "The template wasn't retired. Check your connection and try again."), 'warning');
+      await atSpot({ ...templateSpot(editing.name), what: t('otSpotOld', 'Old version of "{{name}}"', { name: editing.name, interpolation: { escapeValue: false } }) }, async (spot) => {
+        await retireTemplate(api, editing.uuid, replacedReason(retryRetire.newUuid));
+        onSaved();
+        spot.toast(t('otOldRetired', 'Old version retired.'));
+        spot.leave(onClose);
+      });
+    } catch (e) {
+      setRetryRetire({ ...retryRetire, unsure: isNotConfirmed(e) });
     } finally {
       setBusy(false);
     }
@@ -283,7 +396,7 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
             {/* BUG-0397 (draft rule): "500 Tablet" of a 500 mg tablet; never blocks Save */}
             <DoseCheckNotice
               key={form.drug?.uuid}
-              check={strengthTypedAsCount(form.drug, cleanNumber(form.dose), form.doseUnits, cfg.doseUnits)}
+              check={doseNotice(form.drug, cleanNumber(form.dose), form.doseUnits, cfg.doseUnits, orderDefaults)}
               dose={cleanNumber(form.dose)}
               unitUuid={form.doseUnits}
               hasQuantity={form.quantity.trim() !== ''}
@@ -437,7 +550,7 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
     body = (
       <>
         {!otherConceptUuid ? (
-          <Alert level="warning" role="status" title={t('otErrOtherSetup', 'Other orders are not set up on this server. Ask your system admin.')} />
+          <Alert level="warning" role="status" title={t('otErrOtherSetup', 'Other orders are not set up on this server. Ask your system administrator.')} />
         ) : null}
         <Field
           label={t('otOrderWords', 'Order words')}
@@ -454,94 +567,102 @@ export function TemplateFormSheet(props: TemplateFormSheetProps) {
   }
 
   return (
-    <Sheet
-      open
-      onClose={onClose}
-      kicker={editing ? kindWord(editing.kind) : undefined}
-      title={editing ? t('otEditTitle', 'Edit template') : t('otNewTitle', 'New template')}
-      ready={Boolean(cfg) || Boolean(orderConfig.error)}
-      footer={
-        retryRetire ? (
-          <Button block onClick={onClose} disabled={busy}>
-            {t('close', 'Close')}
-          </Button>
-        ) : (
-          <>
-            <Button onClick={onClose} disabled={busy}>
-              {t('cancel', 'Cancel')}
-            </Button>
-            <Button variant="primary" onClick={save} disabled={busy || !form || !online}>
-              {busy ? t('saving', 'Saving…') : t('otSave', 'Save template')}
-            </Button>
-          </>
-        )
-      }
-    >
-      <div className={styles.form}>
-        {retryRetire ? (
-          <Alert
-            level="warning"
-            role="alert"
-            title={t('otOldStillActive', 'The new version is saved, but the old one is still active. Clinicians see both until it is retired.')}
-            actions={
-              <Button variant="secondary" size="sm" onClick={retry} disabled={busy}>
-                {t('retry', 'Retry')}
+    <>
+      <Sheet
+        open
+        onClose={requestClose}
+        kicker={editing ? kindWord(editing.kind) : undefined}
+        title={editing ? t('otEditTitle', 'Edit template') : t('otNewTitle', 'New template')}
+        ready={Boolean(cfg) || Boolean(orderConfig.error)}
+        footer={
+          retryRetire ? (
+            <LeaveButton block saving={busy} onLeave={requestClose}>
+              {t('close', 'Close')}
+            </LeaveButton>
+          ) : (
+            <>
+              <LeaveButton saving={busy} onLeave={requestClose}>
+                {t('cancel', 'Cancel')}
+              </LeaveButton>
+              <Button variant="primary" onClick={save} disabled={busy || !form || !online}>
+                {busy ? t('saving', 'Saving…') : t('otSave', 'Save template')}
               </Button>
-            }
-          />
-        ) : null}
-        {!editing ? (
-          <ChipChoices<TemplateKind>
-            label={t('otWhatFor', 'What is it for?')}
-            value={form?.kind}
-            onChange={chooseKind}
-            options={[
-              { key: 'drug', label: t('otKindDrug', 'Medicine') },
-              { key: 'lab', label: t('otKindLab', 'Test') },
-              { key: 'other', label: t('otKindOther', 'Other') },
-            ]}
-          />
-        ) : null}
-        {!form ? (
-          <p className={kitStyles.small}>
-            {t('otIntro', 'A template fills in the order form in one tap. The clinician still checks every field, reviews and signs.')}
-          </p>
-        ) : null}
-        {body}
-        {form ? (
-          <Field
-            label={t('otName', 'Template name')}
-            value={shownName}
-            maxLength={NAME_MAX}
-            onChange={(e) => {
-              setNameTouched(true);
-              set('name')(e.target.value);
-            }}
-            error={err('name')}
-            hint={nameTouched ? undefined : t('otNameHint', 'Filled in from the content. Clinicians see this on the chip.')}
-          />
-        ) : null}
-        {showErrors && Object.keys(check.errors).length ? (
-          <p className={kitStyles.small} role="status">
-            {t('otFixFields', 'Check the fields marked above.')}
-          </p>
-        ) : null}
-        {saveError ? (
-          <Alert
-            level="critical"
-            role="alert"
-            title={
-              saveError === 'forbidden'
-                ? t('otForbidden', 'Only a system administrator can manage order templates.')
-                : saveError === 'nameInUse'
-                  ? t('otErrNameInUse', 'Another template already has this name. Choose a different name.')
-                  : t('otSaveFailed', "The template wasn't saved. Check your connection and try again.")
-            }
-          />
-        ) : null}
-        {!online ? <Alert level="info" role="status" title={t('otOffline', 'Offline. Connect to add or change templates.')} /> : null}
-      </div>
-    </Sheet>
+            </>
+          )
+        }
+      >
+        <div className={styles.form}>
+          {retryRetire ? (
+            <Alert
+              level="warning"
+              role="alert"
+              title={oldLeft(retryRetire.unsure)}
+              actions={
+                <Button variant="secondary" size="sm" onClick={retry} disabled={busy}>
+                  {t('retry', 'Retry')}
+                </Button>
+              }
+            />
+          ) : null}
+          {!editing ? (
+            <ChipChoices<TemplateKind>
+              label={t('otWhatFor', 'What is it for?')}
+              value={form?.kind}
+              onChange={chooseKind}
+              options={[
+                { key: 'drug', label: t('otKindDrug', 'Medicine') },
+                { key: 'lab', label: t('otKindLab', 'Test') },
+                { key: 'other', label: t('otKindOther', 'Other') },
+              ]}
+            />
+          ) : null}
+          {!form ? (
+            <p className={kitStyles.small}>
+              {t('otIntro', 'A template fills in the order form in one tap. The clinician still checks every field, reviews and signs.')}
+            </p>
+          ) : null}
+          {body}
+          {form ? (
+            <Field
+              label={t('otName', 'Template name')}
+              value={shownName}
+              maxLength={NAME_MAX}
+              onChange={(e) => {
+                setNameTouched(true);
+                set('name')(e.target.value);
+              }}
+              error={err('name')}
+              hint={nameTouched ? undefined : t('otNameHint', 'Filled in from the content. Clinicians see this on the chip.')}
+            />
+          ) : null}
+          {showErrors && Object.keys(check.errors).length ? (
+            <p className={kitStyles.small} role="status">
+              {t('otFixFields', 'Check the fields marked above.')}
+            </p>
+          ) : null}
+          {saveError === 'unknown' ? (
+            <NotConfirmed safeAgain />
+          ) : saveError ? (
+            <Alert
+              level="critical"
+              role="alert"
+              title={
+                saveError === 'forbidden'
+                  ? t('otForbidden', 'Only a clinic admin can manage order templates.')
+                  : saveError === 'nameInUse'
+                    ? t('otErrNameInUse', 'Another template already has this name. Choose a different name.')
+                    : saveError === 'newer'
+                    ? t('otNewerExists', 'A newer version of this template is already saved. Nothing was changed now. Open the newer one from the list to change it.')
+                    : t('otSaveFailed', "The template wasn't saved. Check your connection and try again.")
+              }
+            />
+          ) : null}
+          {!online ? <Alert level="info" role="status" title={t('otOffline', 'Offline. Connect to add or change templates.')} /> : null}
+        </div>
+      </Sheet>
+      {guard.prompt}
+      {kindGuard.prompt}
+    </>
   );
 }
 

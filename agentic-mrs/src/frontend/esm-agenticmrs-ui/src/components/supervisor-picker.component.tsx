@@ -6,6 +6,8 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { isNotConfirmed } from '../utils/settle';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from './alert.component';
 import { Button, Card, kitStyles } from '../kit/primitives.component';
@@ -170,6 +172,7 @@ export function SupervisorChooser({ feature, online, context, onDone, save = sav
   const [error, setError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
   const inFlight = useRef(false);
+  const atSpot = useSaveSpot();
   const changed = Boolean(value && value.uuid !== saved?.uuid);
 
   const commit = async () => {
@@ -184,14 +187,16 @@ export function SupervisorChooser({ feature, online, context, onDone, save = sav
     setBusy(true);
     setError(null);
     try {
+      await atSpot({ what: `${t('supervisorLabel', 'Supervising doctor')}: ${value.name}`, noPatient: true }, async (spot) => {
       const next = await save(feature.path, value.uuid);
       feature.update(next);
-      showToast(t('supervisorSavedToast', 'Supervising doctor: {{name}}. Your orders and notes record them.', named(next.supervisor?.name ?? value.name)));
-      onDone?.(next);
+      spot.toast(t('supervisorSavedToast', 'Supervising doctor: {{name}}. Your orders and notes record them.', named(next.supervisor?.name ?? value.name)));
+      spot.leave(() => onDone?.(next)); // BUG-0475: "Not now" already went on
+      });
     } catch (e) {
       setError(
         supervisorSaveErrorText(e) ??
-          t('supervisorSaveFailed', "Not saved. The server did not respond. Check your connection and try again."),
+          (isNotConfirmed(e) ? t('supervisorNotConfirmed', 'Not confirmed. The server did not answer. Your choice is kept: tap Save again.') : t('supervisorSaveFailed', "Not saved. The server did not respond. Check your connection and try again.")),
       );
     } finally {
       inFlight.current = false;
@@ -241,7 +246,7 @@ export function SupervisorChooser({ feature, online, context, onDone, save = sav
             </Button>
           ) : null}
           {context === 'signin' && !saved ? (
-            <Button variant="ghost" block onClick={() => onDone?.(null)} disabled={busy}>
+            <Button variant="ghost" block onClick={() => onDone?.(null)}>
               {t('notNow', 'Not now')}
             </Button>
           ) : null}

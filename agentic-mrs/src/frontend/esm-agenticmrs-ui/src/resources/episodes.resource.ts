@@ -7,8 +7,9 @@
  */
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
+import { readFresh, saveAndSettle } from '../utils/settle';
 import { useTrackedSWR } from './use-tracked-swr';
-import { patientEnrolmentsUrl } from './programs.resource';
+import { endedOnce, patientEnrolmentsUrl } from './programs.resource';
 import { saveOnce } from '../utils/client-uuid';
 import { ownedBy, verifyEnrolment } from './verify.resource';
 
@@ -143,8 +144,15 @@ export async function startEpisode(args: { patientUuid: string; cfg: PatientChar
   return res.data as { uuid: string };
 }
 
-export const changeEpisodeStart = (uuid: string, date: string) => post(`${restBaseUrl}/programenrollment/${uuid}`, { dateEnrolled: date });
-export const endEnrollment = (uuid: string, date: string) => post(`${restBaseUrl}/programenrollment/${uuid}`, { dateCompleted: date });
+export const changeEpisodeStart = (uuid: string, date: string) =>
+  saveAndSettle({
+    key: `enrolment-start|${uuid}`,
+    post: () => post(`${restBaseUrl}/programenrollment/${uuid}`, { dateEnrolled: date }),
+    read: () => readFresh<{ dateEnrolled?: string }>(`${restBaseUrl}/programenrollment/${uuid}?v=custom:(uuid,dateEnrolled)`),
+    done: (e) => e?.dateEnrolled?.slice(0, 10) === date.slice(0, 10),
+  });
+export const endEnrollment = (uuid: string, date: string) =>
+  endedOnce(uuid, () => post(`${restBaseUrl}/programenrollment/${uuid}`, { dateCompleted: date }));
 
 /** Add a care plan (one POST /programenrollment with description + goals). Called only from the Save tap. */
 export async function addCarePlan(args: { patientUuid: string; cfg: PatientChartCfg; programUuid: string; date: string; locationUuid?: string; description?: string; goals: Array<string>; uuid?: string }) {

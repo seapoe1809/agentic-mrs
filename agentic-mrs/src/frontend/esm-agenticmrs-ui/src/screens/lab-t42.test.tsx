@@ -212,7 +212,7 @@ describe('TASK-0042 #2: critical value at the bench', () => {
   });
 
   it('Message opens messages for this patient; record failure keeps the step with a retry line', async () => {
-    const onRecordCritical = jest.fn(() => Promise.reject(new Error('down')));
+    const onRecordCritical = jest.fn(() => Promise.reject({ response: { status: 500 } }));
     const { props } = setup({ onRecordCritical });
     await enterFromTodo('2.1');
     const step = await screen.findByRole('dialog', { name: 'Critical result' });

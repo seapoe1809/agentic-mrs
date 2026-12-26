@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useState } from 'react';
+import { useNone } from '../hooks/useNone';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
@@ -73,6 +74,7 @@ export function VitalsHistoryView({
   now,
 }: VitalsHistoryViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const flagWord = useFlagWord();
   const [params, setParams] = useSearchParams();
   const label: Record<HistoryKey, string> = {
@@ -204,7 +206,7 @@ export function VitalsHistoryView({
           label={t('chooseVital', 'Choose a vital')}
           value={selected}
           onChange={choose}
-          options={chipKeys.map((k) => ({ key: k, label: label[k], count: data[k]?.length ?? 0 }))}
+          options={chipKeys.map((k) => ({ key: k, label: label[k], count: none.count(data[k]?.length ?? 0) }))}
           wrap
           after={
             empty.length ? (
@@ -214,7 +216,7 @@ export function VitalsHistoryView({
             ) : undefined
           }
         />
-        <Section title={longLabel[selected]} meta={t('readingsCount', '{{count}} readings', { defaultValue_one: '{{count}} reading', count: rows.length })}>
+        <Section title={longLabel[selected]} meta={none.count(rows.length) === undefined ? undefined : t('readingsCount', '{{count}} readings', { defaultValue_one: '{{count}} reading', count: rows.length })}>
           {rows.length ? (
             <>
               <Card style={{ display: 'grid', gap: 6 }}>

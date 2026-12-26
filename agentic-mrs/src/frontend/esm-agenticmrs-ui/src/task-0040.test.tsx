@@ -473,7 +473,7 @@ describe('Send to… prefilled by the assistant: destination word, priority only
     expect(within(sheet).getByTestId('send-to-assist')).toHaveTextContent('Filled in by the assistant');
     expect(onSend).not.toHaveBeenCalled();
     await userEvent.click(within(sheet).getByRole('button', { name: 'Send to Outpatient Consultation' }));
-    expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ queue: con, priorityUuid: 'p-u' }));
+    expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ queue: con, priorityUuid: 'p-u' }), expect.any(Function));
   });
 });
 

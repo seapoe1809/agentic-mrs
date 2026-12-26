@@ -12,14 +12,16 @@ import { Alert } from '../components/alert.component';
 import { useDiscardGuard } from '../components/discard-guard.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { Field, TextAreaField } from '../kit/collections.component';
-import { Sheet, showToast } from '../kit/overlays.component';
+import { Sheet } from '../kit/overlays.component';
 import { newClientUuid } from '../utils/client-uuid';
+import { isNotConfirmed } from '../utils/settle';
 import {
   type Application,
   type ApplicationBody,
   type CheckIssue,
   type CredConfig,
   type CredGroup,
+  type CredWritten,
   type Credential,
   type CredentialBody,
   type ExtractOutcome,
@@ -47,7 +49,10 @@ import {
   uploadDocument,
   voidRecord,
 } from '../resources/credentialing.resource';
-import { SelectField, issueText, useCredT } from './shared.component';
+import { ChipChoices } from '../components/chip-pick.component';
+import type { SaveSpot } from '../hooks/useSaveSpot';
+import { SelectField, dateText, issueText, useCredT } from './shared.component';
+import { PartlySaved, staffPage, typedLines, useSavingNow, useStaffSave } from './staff-save';
 import styles from './credentialing.scss';
 
 // TASK-0077 add / edit sheets (docs/design/screens/credentialing.md §4-5). One rule for all of them: nothing is
@@ -78,7 +83,10 @@ export const credApi = (gatewayBaseUrl?: string): CredApi => ({
 type T = ReturnType<typeof useCredT>;
 
 /** Why a write could not run, as one of the phone's own codes (BUG-0396: never a text, so no server text can slip in). */
-function refusalCode(e: unknown): string {
+export function refusalCode(e: unknown): string {
+  if (isNotConfirmed(e)) {
+    return '_unsure';
+  }
   switch (e instanceof CredError ? e.kind : undefined) {
     case 'forbidden':
       return '_forbidden';
@@ -94,8 +102,14 @@ function refusalCode(e: unknown): string {
 }
 const refusalText = (e: unknown, t: T): string => issueText({ code: refusalCode(e) }, t);
 
+type DocFailed = 'no' | 'unsure' | 'signIn';
+const docFailure = (e: unknown): DocFailed => (isNotConfirmed(e) ? 'unsure' : e instanceof CredError && e.kind === 'signIn' ? 'signIn' : 'no');
+
 /** The record saved but its file did not upload. BUG-0385: a 401 says why (the sign-in sheet opens with the same words). */
-function savedNoDocText(why: true | 'signIn', t: T): string {
+function savedNoDocText(why: DocFailed, t: T): string {
+  if (why === 'unsure') {
+    return t('credSavedDocUnsure', 'Saved. The document is not confirmed: the server did not answer. Look under Documents before you add it again.');
+  }
   return why === 'signIn'
     ? t('credSavedNoDocSignIn', "Saved. The document didn't upload because your sign-in ended. Sign in, then add it again from Documents.")
     : t('credSavedNoDoc', "Saved. The document didn't upload: add it again from Documents.");
@@ -105,9 +119,24 @@ function savedNoDocText(why: true | 'signIn', t: T): string {
 const issuesOf = (e: unknown): Array<CheckIssue> =>
   e instanceof CredError && e.kind === 'invalid' && e.issues.length ? e.issues : [{ code: refusalCode(e) }];
 
-/** One list of what is wrong (errors) or worth a look (warnings), in plain words. */
-export function IssueList({ errors, warnings }: { errors: Array<CheckIssue>; warnings: Array<Warning> }) {
+/**
+ * BUG-0434: a save stopped by something that is not in the form (no connection, signed out, no access, the record is
+ * gone). There is nothing to fix in the fields, so only the line next to Save says it (`SaveRefusedNote`).
+ */
+const NOT_THE_FORM = ['_failed', '_unsure', '_signIn', '_forbidden', '_notFound'];
+
+/** After a lost reply "What you entered is not saved" could be untrue: the question before closing says so. */
+export const unsureCloseCopy = (t: T) => ({
+  title: t('credUnsureCloseQ', 'Close without checking?'),
+  body: t('credUnsureCloseNote', 'The server did not answer, so this may already be saved. Look at the list before you enter it again.'),
+  leave: t('close', 'Close'),
+  leaveSpoken: t('credUnsureCloseSpoken', 'Close without checking'),
+});
+
+/** One list of what is wrong in the form (errors) or worth a look (warnings), in plain words. */
+export function IssueList({ errors: all, warnings }: { errors: Array<CheckIssue>; warnings: Array<Warning> }) {
   const t = useCredT();
+  const errors = all.filter((i) => !NOT_THE_FORM.includes(i.code));
   return (
     <>
       {errors.length ? (
@@ -141,9 +170,13 @@ export function SaveRefusedNote({ errors }: { errors: Array<CheckIssue> }) {
   return (
     <p className={styles.saveRefused} role="alert" data-testid="save-refused">
       <span aria-hidden="true">⚠ </span>
-      {errors.length === 1
-        ? t('credNotSavedOne', 'Not saved. {{issue}}', { issue: issueText(errors[0], t) })
-        : t('credNotSavedMany', 'Not saved. Fix the {{count}} problems listed at the top, then press Save.', { count: errors.length })}
+      {errors.length > 1
+        ? t('credNotSavedMany', 'Not saved. Fix the {{count}} problems listed at the top, then press Save.', { count: errors.length })
+        : errors[0].code === '_unsure'
+          ? issueText(errors[0], t)
+          : errors[0].code === '_failed'
+          ? t('credNotSavedConnection', 'Not saved. Check the connection and try again.')
+          : t('credNotSavedOne', 'Not saved. {{issue}}', { issue: issueText(errors[0], t) })}
     </p>
   );
 }
@@ -236,39 +269,80 @@ export function VoidSheet({
   what,
   api,
   onDone,
+  onGone = onClose,
+  providerUuid = '',
+  providerName = '',
 }: {
   open: boolean;
   onClose: () => void;
   kind: VoidKind;
   uuid: string;
   what: string;
+  /** Whose record it is: named in the message when the user has left before the answer. */
+  providerUuid?: string;
+  providerName?: string;
+  /** Removed: close the sheet under this one too. Without it, this one. */
+  onGone?: () => void;
   api: Pick<CredApi, 'voidRecord'>;
-  onDone: () => void;
+  onDone: (written?: CredWritten) => void;
 }) {
   const t = useCredT();
-  const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [pick, setPick] = useState<string | undefined>(undefined);
+  const [other, setOther] = useState('');
+  const [sending, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const save = useStaffSave(providerName, staffPage(providerUuid));
+  const busy = useSavingNow()(uuid) || sending; // also a save of this record whose sheet was closed
+  // closed while it was being removed: the result is then told by a message
+  const shown = useRef({ open, uuid });
+  shown.current = { open, uuid };
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  // H22: the words on the chip are what is saved and shown in History; "Other" saves the typed words, never "Other"
+  const reasons = [t('credVoidByMistake', 'Added by mistake'), t('credVoidWrongPerson', 'Wrong person'), t('credVoidDuplicate', 'Duplicate')];
+  const reason = pick === 'other' ? other.trim() : (pick ?? '');
   useEffect(() => {
     if (open) {
-      setReason('');
+      setBusy(false);
+      setPick(undefined);
+      setOther('');
       setErr(null);
     }
   }, [open]);
   const go = async () => {
-    if (!reason.trim() || busy) {
+    if (!reason || busy) {
       return;
     }
     setBusy(true);
     setErr(null);
+    const stillOpen = () => shown.current.open && shown.current.uuid === uuid;
     try {
-      await api.voidRecord(kind, uuid, reason);
-      showToast(t('credVoided', 'Removed. It stays in the audit history.'));
-      onDone();
+      await save(
+        { key: uuid, what: t('credVoidWhat', 'Remove {{what}}', { what }) },
+        async (spot) => {
+          await api.voidRecord(kind, uuid, reason);
+          onDone({ removed: { kind, uuid } });
+          spot.toast(spot.here() ? t('credVoided', 'Removed. It stays in the audit history.') : t('credVoidedWhat', '{{what}} is removed. It stays in the audit history.', { what }));
+          // also when only this sheet was closed meanwhile: the one under it shows a record that is gone
+          if (alive.current && shown.current.uuid === uuid) {
+            onGone();
+          }
+        },
+        stillOpen,
+      );
     } catch (e) {
-      setErr(refusalText(e, t));
+      if (stillOpen()) {
+        setErr(refusalText(e, t));
+      }
     } finally {
-      setBusy(false);
+      if (stillOpen()) {
+        setBusy(false);
+      }
     }
   };
   return (
@@ -278,20 +352,40 @@ export function VoidSheet({
       title={t('credVoidQ', 'Remove {{what}}?', { what })}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
-            {t('cancel', 'Cancel')}
+          <Button onClick={onClose}>
+            {busy ? t('close', 'Close') : t('cancel', 'Cancel')}
           </Button>
-          <Button variant="danger" onClick={go} disabled={busy || !reason.trim()}>
+          <Button variant="danger" onClick={go} disabled={busy || !reason}>
             {busy ? t('saving', 'Saving…') : t('credVoid', 'Remove')}
           </Button>
         </>
       }
     >
       <p className={kitStyles.small}>{t('credVoidNote', 'It is hidden from lists but kept with the reason, for the audit history. Nothing is deleted.')}</p>
-      <TextAreaField label={t('credVoidReason', 'Reason')} value={reason} maxLength={255} onChange={(e) => setReason(e.target.value)} disabled={busy} />
+      <ChipChoices<string>
+        label={t('credVoidReason', 'Reason')}
+        options={[...reasons.map((r) => ({ key: r, label: r })), { key: 'other', label: t('other', 'Other') }]}
+        value={pick}
+        onChange={(k) => {
+          if (!busy) {
+            setPick(k);
+            setErr(null);
+          }
+        }}
+      />
+      {pick === 'other' ? <TextAreaField label={t('otOtherReason', 'Other reason')} value={other} maxLength={255} rows={2} onChange={(e) => setOther(e.target.value)} disabled={busy} /> : null}
       {err ? <Alert level="critical" role="alert" title={err} /> : null}
     </Sheet>
   );
+}
+
+/** After the record is saved: the words, and closing the sheet. A user who left is told what is still to do, until closed. */
+function finishSaved(spot: SaveSpot, docFailed: DocFailed | null, what: string, onClose: () => void, t: T) {
+  if (docFailed && !spot.here()) {
+    throw new PartlySaved(savedNoDocText(docFailed, t));
+  }
+  spot.toast(docFailed ? savedNoDocText(docFailed, t) : spot.here() ? t('credSaved', 'Saved.') : t('leftSaved', '{{what}} saved.', { what }), docFailed ? 'warning' : 'success');
+  spot.leave(onClose);
 }
 
 // ---------------------------------------------------------------- credential sheet
@@ -326,6 +420,9 @@ const blankForm = (c: Credential | undefined, type: string): CredForm => ({
   notes: c?.notes ?? '',
 });
 
+/** H14: what the last document put in a field, and what was there before it (typed or saved by a person). */
+type Filled = Partial<Record<FormKey, { was: unknown; now: unknown }>>;
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Suggestion state: what the AI put in each field, and how sure it was. */
@@ -357,6 +454,19 @@ export function suggestionFrom(reply: ExtractReply, current: CredForm, config: C
     confidence[formKey] = reply.confidence[k] ?? 0;
   });
   return { values, confidence, reply, holderName: reply.fields.holder_name?.trim() || undefined, typeAs: type };
+}
+
+/**
+ * H14: remember the value each suggestion replaces. A second document over an untouched suggestion keeps the person's
+ * own earlier value, not the first document's. Pure, exported for tests.
+ */
+export function rememberReplaced(prev: Filled, current: CredForm, values: Suggestion['values']): Filled {
+  const out: Filled = { ...prev };
+  (Object.keys(values) as Array<FormKey>).forEach((k) => {
+    const p = prev[k];
+    out[k] = { was: p && same(p.now, current[k]) ? p.was : current[k], now: values[k] };
+  });
+  return out;
 }
 
 /** The suggestions the admin kept unchanged at Save (field names of the extraction record). Empty = not accepted. */
@@ -421,7 +531,8 @@ export interface CredentialSheetProps {
   /** Reading the document with AI (gateway features.credentialExtract). */
   extractFeature: 'on' | 'off' | 'checking';
   api: CredApi;
-  onSaved: () => void;
+  /** `written`: the server's answers, so the page can show them at once (BUG-0462). */
+  onSaved: (written?: CredWritten) => void;
   /** Editing: "History" opens the record's change list over this sheet (episodes 1.8.2). */
   onShowHistory?: (c: Credential) => void;
 }
@@ -446,17 +557,24 @@ function CredentialSheetBody({ onClose, providerUuid, providerName, config, exis
   const [file, setFile] = useState<File | null>(null);
   const [reading, setReading] = useState<'idle' | 'reading' | 'read' | 'unreadable' | 'unavailable'>('idle');
   const [suggest, setSuggest] = useState<Suggestion | null>(null);
+  const [filled, setFilled] = useState<Filled>({});
+  // what is on screen now: the read takes up to a minute and the admin may type meanwhile
+  const formNow = useRef(form);
+  formNow.current = form;
   const [errors, setErrors] = useState<Array<CheckIssue>>([]);
   const [warnings, setWarnings] = useState<Array<Warning>>([]);
   const [warnedFor, setWarnedFor] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
+  const [unsure, setUnsure] = useState(false); // an earlier tap may have saved it
+  const atRecord = useStaffSave(providerName, staffPage(providerUuid));
+  const busy = useSavingNow()(uuid) || sending; // also a removal of this record that was not answered yet
   const [voiding, setVoiding] = useState(false);
   const readCtl = useRef<AbortController | null>(null);
   useEffect(() => () => readCtl.current?.abort(), []);
 
   const ty = config.types.find((x) => x.id === form.type);
   const dirty = Boolean(file) || !same(form, initial);
-  const guard = useDiscardGuard(dirty && !busy, onClose);
+  const guard = useDiscardGuard(dirty && !busy, onClose, unsure ? unsureCloseCopy(t) : undefined);
   const set = <K extends FormKey>(k: K, v: CredForm[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
     setWarnedFor(null);
@@ -465,12 +583,13 @@ function CredentialSheetBody({ onClose, providerUuid, providerName, config, exis
 
   const runCheck = async (f: CredForm, holderName?: string) => {
     try {
-      const r = await api.check({ ...bodyFrom(f, config, providerUuid, false), provider: providerUuid, ...(editing ? { uuid } : {}), ...(holderName ? { holderName } : {}) });
+      const r = await api.check({ ...bodyFrom(f, config, providerUuid, false), provider: providerUuid, ...(editing || unsure ? { uuid } : {}), ...(holderName ? { holderName } : {}) });
       setErrors(r.errors);
       setWarnings(r.warnings);
       return r;
     } catch (e) {
-      setErrors(issuesOf(e));
+      // the check saves nothing: no answer to it is "not saved", unless an earlier tap may have saved it
+      setErrors(!unsure && isNotConfirmed(e) ? [{ code: '_failed' }] : issuesOf(e));
       setWarnings([]);
       return null;
     }
@@ -499,14 +618,67 @@ function CredentialSheetBody({ onClose, providerUuid, providerName, config, exis
       setReading('unreadable');
       return;
     }
-    const s = suggestionFrom(out.reply, form, config);
-    const next = { ...form, ...(s.values as Partial<CredForm>) };
+    const current = formNow.current;
+    const s = suggestionFrom(out.reply, current, config);
+    const next = { ...current, ...(s.values as Partial<CredForm>) };
+    setFilled((p) => rememberReplaced(p, current, s.values));
     setForm(next);
     setSuggest(s);
     setReading('read');
     setWarnedFor(null);
     // the deterministic checks (DEA / NPI / dates / holder name) on the pre-filled values; saves nothing
     await runCheck(next, s.holderName);
+  };
+
+  // H14: the earlier value of a field the document changed, while the document's value is still in it
+  const replaced = (k: FormKey): unknown => {
+    const f = filled[k];
+    const blank = !f || f.was === '' || (Array.isArray(f.was) && !f.was.length);
+    return !blank && same(f.now, form[k]) && !same(f.was, f.now) ? f.was : undefined;
+  };
+  const wasWords = (k: FormKey): string => {
+    const v = replaced(k);
+    return Array.isArray(v)
+      ? v.join(', ')
+      : k === 'type'
+        ? (config.types.find((x) => x.id === v)?.label ?? String(v))
+        : k === 'issuedOn' || k === 'expiresOn'
+          ? dateText(String(v)) || String(v)
+          : String(v);
+  };
+  /** Puts back that one field only; what the check said about the document's value goes with it (Save checks again). */
+  const undo = <K extends FormKey>(k: K) => {
+    const was = replaced(k);
+    if (was === undefined) {
+      return;
+    }
+    set(k, was as CredForm[K]);
+    setFilled(({ [k]: _gone, ...rest }) => rest as Filled);
+    setErrors((l) => l.filter((e) => e.field !== k));
+    setWarnings((l) => l.filter((w) => w.field !== k));
+  };
+  const undoOf = (k: FormKey, label: string) => {
+    if (replaced(k) === undefined) {
+      return undefined;
+    }
+    return (
+      <div className={styles.undo}>
+        {fieldHint(k).className ? null : <small className={kitStyles.small}>{t('credWas', 'Was {{old}}.', { old: wasWords(k) })}</small>}
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          aria-label={t('credUndoField', 'Undo {{field}}', { field: label })}
+          onClick={(e) => {
+            // the button goes away: keep the focus in the sheet, without opening the keyboard
+            e.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+            undo(k);
+          }}
+        >
+          {t('undo', 'Undo')}
+        </Button>
+      </div>
+    );
   };
 
   const fieldHint = (k: FormKey, hint?: React.ReactNode): { hint?: React.ReactNode; className?: string } => {
@@ -516,7 +688,14 @@ function CredentialSheetBody({ onClose, providerUuid, providerName, config, exis
     }
     const low = (suggest.confidence[k] ?? 0) < LOW_CONFIDENCE;
     return {
-      hint: low ? t('credSuggestedLow', 'Suggested, not sure — check it carefully') : t('credSuggested', 'Suggested — check it'),
+      hint:
+        replaced(k) !== undefined
+          ? low
+            ? t('credSuggestedLowWas', 'Suggested, not sure — check it carefully. Was {{old}}.', { old: wasWords(k) })
+            : t('credSuggestedWas', 'Suggested. Was {{old}}.', { old: wasWords(k) })
+          : low
+            ? t('credSuggestedLow', 'Suggested, not sure — check it carefully')
+            : t('credSuggested', 'Suggested — check it'),
       className: low ? styles.lowConfidence : styles.suggested,
     };
   };
@@ -551,24 +730,34 @@ function CredentialSheetBody({ onClose, providerUuid, providerName, config, exis
         return;
       }
       const body = bodyFrom(form, config, providerUuid, editing);
-      const saved = await api.saveCredential(editing ? body : { ...body, uuid }, editing ? uuid : undefined);
-      const credUuid = saved?.uuid ?? uuid;
-      let docFailed: false | true | 'signIn' = false;
-      if (file) {
-        try {
-          const doc = await api.upload({ provider: providerUuid, file, owner: { kind: 'credential', uuid: credUuid }, title: ty?.label });
-          const kept = keptSuggestion(suggest, form);
-          if (kept && doc?.uuid) {
-            // accepted: true ONLY here, from the Save tap, and only with the suggestions the admin kept
-            await api.saveExtraction(doc.uuid, { engine: suggest?.reply.engine, model: suggest?.reply.model, sha256: suggest?.reply.sha256, ...kept }).catch(() => undefined);
+      const what = ty?.label ?? t('credCredential', 'Credential');
+      await atRecord(
+        { key: uuid, what, typed: typedLines([what, form.number, form.issuingAuthority, form.jurisdiction, dateText(form.issuedOn), dateText(form.expiresOn), form.notes]) },
+        async (spot) => {
+          const saved = await api.saveCredential(editing ? body : { ...body, uuid }, editing ? uuid : undefined);
+          const credUuid = saved?.uuid ?? uuid;
+          let docFailed: DocFailed | null = null;
+          let storedDoc: CredWritten['document'];
+          if (file) {
+            try {
+              const doc = await api.upload({ provider: providerUuid, file, owner: { kind: 'credential', uuid: credUuid }, title: ty?.label });
+              storedDoc = doc;
+              const kept = keptSuggestion(suggest, form);
+              if (kept && doc?.uuid) {
+                // accepted: true ONLY here, from the Save tap, and only with the suggestions the admin kept
+                const read = await api.saveExtraction(doc.uuid, { engine: suggest?.reply.engine, model: suggest?.reply.model, sha256: suggest?.reply.sha256, ...kept }).catch(() => undefined);
+                storedDoc = read?.uuid ? read : doc;
+              }
+            } catch (e) {
+              docFailed = docFailure(e);
+            }
           }
-        } catch (e) {
-          docFailed = e instanceof CredError && e.kind === 'signIn' ? 'signIn' : true;
-        }
-      }
-      showToast(docFailed ? savedNoDocText(docFailed, t) : t('credSaved', 'Saved.'), docFailed ? 'warning' : 'success');
-      onSaved();
+          onSaved({ credential: saved ?? {}, document: storedDoc });
+          finishSaved(spot, docFailed, what, onClose, t);
+        },
+      );
     } catch (e) {
+      setUnsure((u) => u || isNotConfirmed(e));
       setErrors(issuesOf(e));
     } finally {
       setBusy(false);
@@ -596,8 +785,8 @@ function CredentialSheetBody({ onClose, providerUuid, providerName, config, exis
         kicker={providerName}
         footer={
           <>
-            <Button onClick={guard.requestClose} disabled={busy}>
-              {t('cancel', 'Cancel')}
+            <Button onClick={guard.requestClose}>
+              {busy ? t('close', 'Close') : t('cancel', 'Cancel')}
             </Button>
             <Button variant="primary" onClick={save} disabled={busy || reading === 'reading' || !config.configured}>
               {busy ? t('saving', 'Saving…') : warnedNow ? t('credSaveAnyway', 'Save anyway') : t('save', 'Save')}
@@ -653,6 +842,7 @@ function CredentialSheetBody({ onClose, providerUuid, providerName, config, exis
               disabled={busy || editing}
               error={errorFor('type')}
               hint={fieldHint('type').hint}
+              below={undoOf('type', t('credType', 'Type'))}
             />
           </div>
           <Field
@@ -665,6 +855,7 @@ function CredentialSheetBody({ onClose, providerUuid, providerName, config, exis
             onChange={(e) => set('number', e.target.value)}
             disabled={busy}
             error={errorFor('number')}
+            below={undoOf('number', numberLabel)}
             {...fieldHint('number', ty?.numberRequired === false ? t('credOptional', 'Optional') : undefined)}
           />
           <Field
@@ -673,6 +864,7 @@ function CredentialSheetBody({ onClose, providerUuid, providerName, config, exis
             maxLength={160}
             onChange={(e) => set('issuingAuthority', e.target.value)}
             disabled={busy}
+            below={undoOf('issuingAuthority', t('credAuthority', 'Issued by'))}
             {...fieldHint('issuingAuthority', t('credAuthorityHint', 'e.g. State medical board, NMC'))}
           />
           {ty?.jurisdiction !== 'none' ? (
@@ -683,13 +875,14 @@ function CredentialSheetBody({ onClose, providerUuid, providerName, config, exis
               onChange={(e) => set('jurisdiction', e.target.value)}
               disabled={busy}
               error={errorFor('jurisdiction')}
+              below={undoOf('jurisdiction', t('credJurisdiction', 'State or country'))}
               {...fieldHint('jurisdiction', ty?.jurisdiction === 'optional' ? t('credOptional', 'Optional') : undefined)}
             />
           ) : null}
           <div className={styles.twoCol}>
-            <Field label={t('credIssuedOn', 'Issued on')} type="date" value={form.issuedOn} max={today} onChange={(e) => set('issuedOn', e.target.value)} disabled={busy} error={errorFor('issuedOn')} {...fieldHint('issuedOn', printedHint('issued_on'))} />
+            <Field label={t('credIssuedOn', 'Issued on')} type="date" value={form.issuedOn} max={today} onChange={(e) => set('issuedOn', e.target.value)} disabled={busy} error={errorFor('issuedOn')} below={undoOf('issuedOn', t('credIssuedOn', 'Issued on'))} {...fieldHint('issuedOn', printedHint('issued_on'))} />
             {ty?.expires !== 'none' ? (
-              <Field label={t('credExpiresOn', 'Expires on')} type="date" value={form.expiresOn} onChange={(e) => set('expiresOn', e.target.value)} disabled={busy} error={errorFor('expiresOn')} {...fieldHint('expiresOn', printedHint('expires_on'))} />
+              <Field label={t('credExpiresOn', 'Expires on')} type="date" value={form.expiresOn} onChange={(e) => set('expiresOn', e.target.value)} disabled={busy} error={errorFor('expiresOn')} below={undoOf('expiresOn', t('credExpiresOn', 'Expires on'))} {...fieldHint('expiresOn', printedHint('expires_on'))} />
             ) : null}
           </div>
           {ty?.schedules ? (
@@ -715,6 +908,7 @@ function CredentialSheetBody({ onClose, providerUuid, providerName, config, exis
                 })}
               </div>
               {errorFor('deaSchedules') ? <span className={classNames(kitStyles.hint, kitStyles.hintError)}>{errorFor('deaSchedules')}</span> : fieldHint('deaSchedules').hint ? <span className={kitStyles.hint}>{fieldHint('deaSchedules').hint}</span> : null}
+              {undoOf('deaSchedules', t('credSchedules', 'Schedules'))}
             </fieldset>
           ) : null}
           <SelectField
@@ -750,7 +944,7 @@ function CredentialSheetBody({ onClose, providerUuid, providerName, config, exis
       </Sheet>
       {guard.prompt}
       {existing ? (
-        <VoidSheet open={voiding} onClose={() => setVoiding(false)} kind="credential" uuid={existing.uuid} what={existing.typeLabel ?? ty?.label ?? ''} api={api} onDone={onSaved} />
+        <VoidSheet open={voiding} onClose={() => setVoiding(false)} kind="credential" uuid={existing.uuid} what={existing.typeLabel ?? ty?.label ?? ''} api={api} providerUuid={providerUuid} providerName={providerName} onDone={onSaved} onGone={onClose} />
       ) : null}
     </>
   );
@@ -787,7 +981,8 @@ export interface ApplicationSheetProps {
   config: CredConfig;
   existing?: Application;
   api: CredApi;
-  onSaved: () => void;
+  /** `written`: the server's answers, so the page can show them at once (BUG-0462). */
+  onSaved: (written?: CredWritten) => void;
 }
 
 export function ApplicationSheet(props: ApplicationSheetProps) {
@@ -811,9 +1006,12 @@ function ApplicationSheetBody({ onClose, providerUuid, providerName, config, exi
   const [f, setF] = useState(init);
   const [file, setFile] = useState<File | null>(null);
   const [errors, setErrors] = useState<Array<CheckIssue>>([]);
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
+  const [unsure, setUnsure] = useState(false);
   const [voiding, setVoiding] = useState(false);
-  const guard = useDiscardGuard((Boolean(file) || !same(f, initial)) && !busy, onClose);
+  const atRecord = useStaffSave(providerName, staffPage(providerUuid));
+  const busy = useSavingNow()(uuid) || sending; // also a removal of this record that was not answered yet
+  const guard = useDiscardGuard((Boolean(file) || !same(f, initial)) && !busy, onClose, unsure ? unsureCloseCopy(t) : undefined);
   const set = (k: keyof typeof init, v: string) => setF((x) => ({ ...x, [k]: v }));
   const v = (s: string) => (s.trim() ? s.trim() : editing ? null : undefined);
 
@@ -840,16 +1038,26 @@ function ApplicationSheetBody({ onClose, providerUuid, providerName, config, exi
           notes: v(f.notes),
         }).filter(([, x]) => x !== undefined),
       );
-      const saved = await api.saveApplication(body, editing ? uuid : undefined);
-      let docFailed: false | true | 'signIn' = false;
-      if (file) {
-        await api.upload({ provider: providerUuid, file, owner: { kind: 'application', uuid: saved?.uuid ?? uuid } }).catch((e) => {
-          docFailed = e instanceof CredError && e.kind === 'signIn' ? 'signIn' : true;
-        });
-      }
-      showToast(docFailed ? savedNoDocText(docFailed, t) : t('credSaved', 'Saved.'), docFailed ? 'warning' : 'success');
-      onSaved();
+      const what = config.applicationKinds.find((k) => k.id === f.kind)?.label ?? t('credAppWhat', 'Application');
+      await atRecord(
+        { key: uuid, what, typed: typedLines([what, f.organisation, statusWord(f.status, t), dateText(f.submittedOn), dateText(f.decisionOn), dateText(f.nextDueOn), f.notes]) },
+        async (spot) => {
+          const saved = await api.saveApplication(body, editing ? uuid : undefined);
+          let docFailed: DocFailed | null = null;
+          let storedDoc: CredWritten['document'];
+          if (file) {
+            try {
+              storedDoc = await api.upload({ provider: providerUuid, file, owner: { kind: 'application', uuid: saved?.uuid ?? uuid } });
+            } catch (e) {
+              docFailed = docFailure(e);
+            }
+          }
+          onSaved({ application: saved ?? {}, document: storedDoc });
+          finishSaved(spot, docFailed, what, onClose, t);
+        },
+      );
     } catch (e) {
+      setUnsure((u) => u || isNotConfirmed(e));
       setErrors(issuesOf(e));
     } finally {
       setBusy(false);
@@ -865,12 +1073,13 @@ function ApplicationSheetBody({ onClose, providerUuid, providerName, config, exi
         kicker={providerName}
         footer={
           <>
-            <Button onClick={guard.requestClose} disabled={busy}>
-              {t('cancel', 'Cancel')}
+            <Button onClick={guard.requestClose}>
+              {busy ? t('close', 'Close') : t('cancel', 'Cancel')}
             </Button>
             <Button variant="primary" onClick={save} disabled={busy || !config.configured}>
               {busy ? t('saving', 'Saving…') : t('save', 'Save')}
             </Button>
+            {errors.length && !busy ? <SaveRefusedNote errors={errors} /> : null}
           </>
         }
       >
@@ -901,7 +1110,7 @@ function ApplicationSheetBody({ onClose, providerUuid, providerName, config, exi
         </div>
       </Sheet>
       {guard.prompt}
-      {existing ? <VoidSheet open={voiding} onClose={() => setVoiding(false)} kind="application" uuid={existing.uuid} what={existing.kindLabel ?? t('credApplication', 'application')} api={api} onDone={onSaved} /> : null}
+      {existing ? <VoidSheet open={voiding} onClose={() => setVoiding(false)} kind="application" uuid={existing.uuid} what={existing.kindLabel ?? t('credApplication', 'application')} api={api} providerUuid={providerUuid} providerName={providerName} onDone={onSaved} onGone={onClose} /> : null}
     </>
   );
 }
@@ -916,7 +1125,8 @@ export interface ReferenceSheetProps {
   config: CredConfig;
   existing?: Reference;
   api: CredApi;
-  onSaved: () => void;
+  /** `written`: the server's answers, so the page can show them at once (BUG-0462). */
+  onSaved: (written?: CredWritten) => void;
 }
 
 export function ReferenceSheet(props: ReferenceSheetProps) {
@@ -940,9 +1150,12 @@ function ReferenceSheetBody({ onClose, providerUuid, providerName, config, exist
   const [initial] = useState(init);
   const [f, setF] = useState(init);
   const [errors, setErrors] = useState<Array<CheckIssue>>([]);
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
+  const [unsure, setUnsure] = useState(false);
   const [voiding, setVoiding] = useState(false);
-  const guard = useDiscardGuard(!same(f, initial) && !busy, onClose);
+  const atRecord = useStaffSave(providerName, staffPage(providerUuid));
+  const busy = useSavingNow()(uuid) || sending; // also a removal of this record that was not answered yet
+  const guard = useDiscardGuard(!same(f, initial) && !busy, onClose, unsure ? unsureCloseCopy(t) : undefined);
   const set = (k: keyof typeof init, v: string) => setF((x) => ({ ...x, [k]: v }));
   const emailBad = f.refereeEmail.trim() !== '' && !EMAIL.test(f.refereeEmail.trim());
   const v = (s: string) => (s.trim() ? s.trim() : editing ? null : undefined);
@@ -969,10 +1182,14 @@ function ReferenceSheetBody({ onClose, providerUuid, providerName, config, exist
           notes: v(f.notes),
         }).filter(([, x]) => x !== undefined),
       );
-      await api.saveReference(body, editing ? uuid : undefined);
-      showToast(t('credSaved', 'Saved.'));
-      onSaved();
+      const what = t('credRefLetterFrom', 'Reference from {{name}}', { name: f.refereeName.trim() });
+      await atRecord({ key: uuid, what, typed: typedLines([f.refereeName, f.refereeRole, f.refereeEmail, f.refereePhone, f.relationship, f.notes]) }, async (spot) => {
+        const saved = await api.saveReference(body, editing ? uuid : undefined);
+        onSaved({ reference: saved ?? {} });
+        finishSaved(spot, null, what, onClose, t);
+      });
     } catch (e) {
+      setUnsure((u) => u || isNotConfirmed(e));
       setErrors(issuesOf(e));
     } finally {
       setBusy(false);
@@ -988,17 +1205,18 @@ function ReferenceSheetBody({ onClose, providerUuid, providerName, config, exist
         kicker={providerName}
         footer={
           <>
-            <Button onClick={guard.requestClose} disabled={busy}>
-              {t('cancel', 'Cancel')}
+            <Button onClick={guard.requestClose}>
+              {busy ? t('close', 'Close') : t('cancel', 'Cancel')}
             </Button>
             <Button variant="primary" onClick={save} disabled={busy || !config.configured}>
               {busy ? t('saving', 'Saving…') : t('save', 'Save')}
             </Button>
+            {errors.length && !busy ? <SaveRefusedNote errors={errors} /> : null}
           </>
         }
       >
         <div className={styles.form}>
-          <IssueList errors={errors.filter((e) => e.field !== 'refereeEmail')} warnings={[]} />
+          <IssueList errors={errors} warnings={[]} />
           <Field label={t('credRefName', 'Referee name')} value={f.refereeName} maxLength={120} autoComplete="off" onChange={(e) => set('refereeName', e.target.value)} disabled={busy} />
           <Field label={t('credRefRole', 'Role and organisation')} value={f.refereeRole} maxLength={160} onChange={(e) => set('refereeRole', e.target.value)} disabled={busy} hint={t('credRefRoleHint', 'e.g. Head of Surgery, City Hospital')} />
           <Field
@@ -1024,7 +1242,7 @@ function ReferenceSheetBody({ onClose, providerUuid, providerName, config, exist
         </div>
       </Sheet>
       {guard.prompt}
-      {existing ? <VoidSheet open={voiding} onClose={() => setVoiding(false)} kind="reference" uuid={existing.uuid} what={t('credRefFrom', 'the reference from {{name}}', { name: existing.refereeName })} api={api} onDone={onSaved} /> : null}
+      {existing ? <VoidSheet open={voiding} onClose={() => setVoiding(false)} kind="reference" uuid={existing.uuid} what={t('credRefFrom', 'the reference from {{name}}', { name: existing.refereeName })} api={api} providerUuid={providerUuid} providerName={providerName} onDone={onSaved} onGone={onClose} /> : null}
     </>
   );
 }

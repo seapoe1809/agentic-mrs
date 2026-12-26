@@ -268,6 +268,14 @@ public interface CredentialingService extends OpenmrsService {
 	Ordering getOrdering(Provider provider);
 
 	/**
+	 * BUG-0435: the persona key ({@link StaffAccounts#PERSONAS}) of the staff member's login, or null when it can't be
+	 * told for certain: no active login, several active logins, several roles, or a role that is not a persona role.
+	 */
+	@Transactional(readOnly = true)
+	@Authorized(PRIV_VIEW)
+	String getPersona(Provider provider);
+
+	/**
 	 * TASK-0085: the signed-in user's own ordering state plus licence / DEA notices (never blocking). Any signed-in
 	 * user; only their own provider record(s) are read.
 	 */

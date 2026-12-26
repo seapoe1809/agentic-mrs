@@ -155,7 +155,22 @@ describe('Wards and beds (TASK-0026 P8)', () => {
     expect(within(sheet).getByText('Outpatient Clinic')).toBeInTheDocument();
     await userEvent.dblClick(within(sheet).getByRole('button', { name: 'Admit to Ward 1' }));
     expect(props.onAdmit).toHaveBeenCalledTimes(1);
-    expect(props.onAdmit).toHaveBeenCalledWith(expect.objectContaining({ patientUuid: 'p3' }));
+    expect(props.onAdmit).toHaveBeenCalledWith(expect.objectContaining({ patientUuid: 'p3' }), expect.any(Function));
+  });
+
+  it('discharge saved, bed perhaps still taken: the next step says so and frees it in one tap', async () => {
+    const onFreeBed = jest.fn().mockResolvedValue(undefined);
+    setup({ onDischarge: jest.fn().mockResolvedValue('bed-not-freed'), onFreeBed });
+    await userEvent.click(screen.getByRole('button', { name: 'Open Asha Example' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Asha Example' })).getByRole('button', { name: 'Discharge' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Asha Example' })).getByRole('button', { name: 'Confirm discharge' }));
+    const next = await screen.findByRole('dialog', { name: 'Asha Example discharged' });
+    expect(within(next).getByText('Bed 2 may still be marked taken.')).toBeInTheDocument();
+    expect(within(next).queryByText(/Bed 2 is free/)).toBeNull();
+    await userEvent.click(within(next).getByRole('button', { name: 'Free bed 2' }));
+    expect(onFreeBed).toHaveBeenCalledTimes(1);
+    expect(await within(next).findByText(/Bed 2 is free/)).toBeInTheDocument();
+    expect(within(next).queryByRole('button', { name: 'Free bed 2' })).toBeNull();
   });
 
   it('discharge asks first, frees the bed, one write; transfer needs a ward, then one write', async () => {
@@ -167,7 +182,7 @@ describe('Wards and beds (TASK-0026 P8)', () => {
     expect(props.onDischarge).not.toHaveBeenCalled();
     await userEvent.dblClick(within(sheet).getByRole('button', { name: 'Confirm discharge' }));
     expect(props.onDischarge).toHaveBeenCalledTimes(1);
-    expect(props.onDischarge).toHaveBeenCalledWith(expect.objectContaining({ patientUuid: 'p1' }), expect.objectContaining({ id: 2 }));
+    expect(props.onDischarge).toHaveBeenCalledWith(expect.objectContaining({ patientUuid: 'p1' }), expect.objectContaining({ id: 2 }), expect.any(Function));
 
     await userEvent.click(screen.getByRole('button', { name: 'Open Asha Example' }));
     sheet = screen.getByRole('dialog', { name: 'Asha Example' });
@@ -177,7 +192,7 @@ describe('Wards and beds (TASK-0026 P8)', () => {
     expect(within(sheet).queryByRole('radio', { name: 'Ward 1' })).not.toBeInTheDocument(); // not to itself
     await userEvent.click(within(sheet).getByRole('radio', { name: 'Ward 2' }));
     await userEvent.click(within(sheet).getByRole('button', { name: 'Request transfer' }));
-    expect(props.onTransfer).toHaveBeenCalledWith(expect.objectContaining({ patientUuid: 'p1' }), expect.objectContaining({ uuid: 'w2' }));
+    expect(props.onTransfer).toHaveBeenCalledWith(expect.objectContaining({ patientUuid: 'p1' }), expect.objectContaining({ uuid: 'w2' }), expect.any(Function));
   });
 
   it('a pending transfer cannot be requested twice; persona 0 or missing server metadata hides writes', async () => {

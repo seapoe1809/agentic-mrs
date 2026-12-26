@@ -147,7 +147,7 @@ describe('Register patient (TASK-0026 P2)', () => {
     r.unmount();
     const onRegister = jest
       .fn()
-      .mockRejectedValueOnce(new Error('500'))
+      .mockRejectedValueOnce({ response: { status: 500 } })
       .mockRejectedValueOnce({ response: { status: 403 } });
     setup({ initialName: 'A B', onRegister });
     await userEvent.click(screen.getByRole('radio', { name: 'Male' }));

@@ -6,9 +6,9 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useCallback, useState } from 'react';
-import useSWR from 'swr';
 import { fetchClaimingEarly } from './early-fetch';
-import type { TrackedResult } from './use-tracked-swr';
+import { readAt, useCurrentSWR } from './list-currency';
+import { type TrackedResult, emptyAndBehind } from './use-tracked-swr';
 
 // Paging for every list (TASK-0015 W-01/W-02, docs/schema/connections.md F-2). The server silently stops a REST list
 // at 50 rows (no &limit=) or 100 (with it) and a FHIR search at _count=100; more rows come only through the
@@ -141,7 +141,7 @@ export function usePagedSWR<R, T>(
   map: (items: Array<R>) => T,
 ): PagedResult<T> {
   const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
-  const { data, error, isLoading, mutate } = useSWR<{ items: Array<R>; page: PageInfo }, Error>(
+  const { data, error, isLoading, mutate, updating, behind } = useCurrentSWR<{ items: Array<R>; page: PageInfo }, Error>(
     url ? pagedKey(kind, maxPages, url) : null,
     () => (kind === 'fhir' ? fetchFhirPages<R>(url!, maxPages) : fetchRestPages<R>(url!, maxPages)),
     { onSuccess: () => setSavedAt(new Date()), shouldRetryOnError: false },
@@ -149,12 +149,17 @@ export function usePagedSWR<R, T>(
   const retry = useCallback(() => {
     mutate();
   }, [mutate]);
+  const mapped = data ? map(data.items) : undefined;
+  const unknown = emptyAndBehind(behind, mapped);
   return {
-    data: data ? map(data.items) : undefined,
+    data: unknown ? undefined : mapped,
     page: data?.page,
     error,
-    isLoading: Boolean(url) && isLoading,
+    isLoading: Boolean(url) && (isLoading || (unknown && !error)),
     savedAt,
     retry,
+    updating,
+    behind,
+    readAt: readAt(data),
   };
 }

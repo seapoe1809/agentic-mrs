@@ -63,7 +63,7 @@ describe('AppShell', () => {
   it('account menu: dark mode switch and settings link', async () => {
     renderInApp(<AppShell title="Today">x</AppShell>);
     await userEvent.click(screen.getByRole('button', { name: 'Account menu, Nurse Sample' }));
-    await userEvent.click(screen.getByRole('switch', { name: 'Dark mode' }));
+    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Dark mode' }));
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
     expect(readTheme()).toBe('dark');
   });

@@ -6,7 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useState } from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Avatar, Button, Tile, initials, toneFor } from './primitives.component';
 import { ColumnBars, ProgressBar, Sparkline, sparkPath } from './charts.component';
@@ -117,6 +117,30 @@ describe('kit collections', () => {
 });
 
 describe('kit overlays', () => {
+  it('BUG-0475 Escape after the focus fell back to the page (a button that went off): closes the top sheet only', () => {
+    const under = jest.fn();
+    const Two = () => {
+      const [on, setOn] = useState(true);
+      return (
+        <>
+          <Sheet open onClose={under} title="Under">
+            <button type="button">u</button>
+          </Sheet>
+          <Sheet open={on} onClose={() => setOn(false)} title="Top">
+            <button type="button">t</button>
+          </Sheet>
+        </>
+      );
+    };
+    render(<Two />);
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Top' })).toBeNull();
+    expect(under).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(under).toHaveBeenCalledTimes(1);
+  });
+
   it('Sheet: modal dialog, Escape and close button close it, page behind is inert', async () => {
     const onClose = jest.fn();
     render(

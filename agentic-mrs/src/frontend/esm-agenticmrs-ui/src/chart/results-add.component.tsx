@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { LeaveButton } from '../components/leave-button.component';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
 import { SectionError } from '../components/section.component';
@@ -189,6 +190,7 @@ export function UploadResultSheet({
   const [preview, setPreview] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const open = mode !== null;
+  const turn = useRef(0); // each opening of the sheet
   // a photo is an image; a PDF is a PDF (the server's allowed types narrow both)
   const modeRules: AttachmentRules = {
     ...rules,
@@ -196,6 +198,7 @@ export function UploadResultSheet({
   };
 
   useEffect(() => {
+    turn.current += 1;
     if (!open) {
       setFile(null);
       setWhat('');
@@ -231,11 +234,16 @@ export function UploadResultSheet({
       return;
     }
     setState('uploading');
+    const mine = turn.current;
     try {
       await onUpload(file, what.trim());
-      onClose();
+      if (turn.current === mine) {
+        onClose(); // BUG-0450: not a sheet opened again meanwhile
+      }
     } catch (e) {
-      setState(uploadFailure(e));
+      if (turn.current === mine) {
+        setState(uploadFailure(e));
+      }
     }
   };
   const mb = Math.round(rules.maxBytes / 1048576);
@@ -253,9 +261,9 @@ export function UploadResultSheet({
       title={mode === 'pdf' ? t('resultPdfTitle', 'Upload a result PDF') : t('resultPhotoTitle', 'Photo of a result')}
       footer={
         <>
-          <Button onClick={onClose} disabled={state === 'uploading'}>
+          <LeaveButton saving={state === 'uploading'} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={upload} disabled={!online || state === 'uploading' || state === 'preparing' || !file}>
             {state === 'uploading' ? t('uploading', 'Uploading…') : t('upload', 'Upload')}
           </Button>

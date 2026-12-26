@@ -14,6 +14,7 @@ import React from 'react';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { openmrsFetch, useConfig, usePatient, useSession } from '@openmrs/esm-framework';
+import { resetCurrencyForTests } from './resources/list-currency';
 import { renderInApp } from './test-utils/render';
 import { testConfig } from './test-utils/fixtures';
 import { showToast } from './kit/overlays.component';
@@ -54,6 +55,7 @@ describe('conditionsOutcome', () => {
 describe('Medicines screen Stop: the toast follows the save outcome', () => {
   beforeEach(() => {
     toast.mockClear();
+    resetCurrencyForTests();
     stop.mockReset();
     (openmrsFetch as jest.Mock).mockReset();
     // TASK-0074: the MAR due list answers 404 here, as on a server without episodes 1.7.0 (no Due segment)

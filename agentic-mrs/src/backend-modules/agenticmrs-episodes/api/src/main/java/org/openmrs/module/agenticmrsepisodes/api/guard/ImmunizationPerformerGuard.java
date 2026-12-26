@@ -171,7 +171,7 @@ public class ImmunizationPerformerGuard extends StaticMethodMatcherPointcutAdvis
 				} else if (e.getProvidersByRole(role).isEmpty()) {
 					return Plan.reject("BUG-0047: visit " + visitUuid + " already has Immunizations encounter " + e.getUuid()
 					        + " without a '" + role.getName() + "' provider; fhir2 would reuse it and the immunization could "
-					        + "not be read back. Ask an administrator to repair it; nothing was saved.");
+					        + "not be read back. Ask your clinic admin to repair it; nothing was saved.");
 				}
 			}
 			return plan;

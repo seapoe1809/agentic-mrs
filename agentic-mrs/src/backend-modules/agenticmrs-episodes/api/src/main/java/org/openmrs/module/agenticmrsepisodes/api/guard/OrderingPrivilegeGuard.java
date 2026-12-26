@@ -159,10 +159,10 @@ public class OrderingPrivilegeGuard implements MethodInterceptor {
 		        || SupervisorService.ROLE_NAME.equals(r.getName()));
 	}
 
-	/** The plain reason for a blocked state; always says it was an administrator. */
+	/** The plain reason for a blocked state; says "your clinic": a clinic admin or a credentialer did it. */
 	public static String because(String state) {
-		return CredentialChecks.STATE_DEACTIVATED.equals(state) ? "an administrator deactivated this provider record"
-		        : "an administrator marked them not credentialed for ordering";
+		return CredentialChecks.STATE_DEACTIVATED.equals(state) ? "your clinic deactivated this provider record"
+		        : "your clinic marked them not credentialed for ordering";
 	}
 
 	public static String name(Provider p) {

@@ -202,6 +202,29 @@ public class CredentialingDao {
 		return n != null && n.longValue() > 0;
 	}
 
+	static final String STAFF_ADD_LOCK_SQL = "select property from global_property where property = :p for update";
+
+	static final String MAX_USER_ID_HQL = "select max(u.userId) from User u";
+
+	/**
+	 * BUG-0438: one add-staff transaction at a time, on every server node that shares this database: a row lock on the
+	 * module's credentialing setting, held until the transaction ends. users.system_id, users.username and
+	 * provider.identifier have no unique key in core, so "check, then insert" is only safe one after the other. Must be
+	 * the first statement of the transaction: the checks after it then see what the previous holder committed.
+	 *
+	 * @return false when the row does not exist (nothing is locked then)
+	 */
+	public boolean lockStaffAdds() {
+		return !sessionFactory.getCurrentSession().createSQLQuery(STAFF_ADD_LOCK_SQL)
+		        .setParameter("p", CredentialingConfig.GP).list().isEmpty();
+	}
+
+	/** The highest user id, 0 when there is none. */
+	public int getMaxUserId() {
+		Number n = (Number) q(MAX_USER_ID_HQL).uniqueResult();
+		return n == null ? 0 : n.intValue();
+	}
+
 	@SuppressWarnings("unchecked")
 	public List<org.openmrs.User> getUsersOfPerson(org.openmrs.Person person) {
 		return q(USERS_OF_PERSON_HQL).setParameter("p", person).list();

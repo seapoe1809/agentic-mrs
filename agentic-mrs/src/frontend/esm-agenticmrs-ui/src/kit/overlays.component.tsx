@@ -5,7 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from '../utils/i18n';
 import classNames from 'classnames';
@@ -13,7 +13,9 @@ import { CheckmarkFilled, Close, InformationFilled, WarningAltFilled, WarningFil
 import type { AlertLevel } from '../components/alert.component';
 import { Button } from './primitives.component';
 import { SkeletonList } from './collections.component';
+import { MenuContext } from './menu-context';
 import { nextOverlayOrder, registerBackClose } from '../hooks/useLeaveGuard';
+import { raiseTapShield } from './tap-shield';
 import styles from './kit.scss';
 
 // ======================= bottom sheet =======================
@@ -80,6 +82,21 @@ export function useBackCloses(open: boolean, onClose: () => void): void {
 }
 
 /**
+ * BUG-0461: a second tap within the double-tap time never reaches what an opening or closing overlay puts under the
+ * finger. A layout effect, so it is there before the browser can deliver the next tap; its cleanup also runs when the
+ * overlay is unmounted without being closed. Covers every way to close, as it follows `open`, not the button.
+ */
+function useTapShield(open: boolean): void {
+  useLayoutEffect(() => {
+    if (!open) {
+      return;
+    }
+    raiseTapShield();
+    return raiseTapShield;
+  }, [open]);
+}
+
+/**
  * BUG-0024: while a sheet or drawer is open the page behind is inert, so the O3 page container (#omrs-apps-container)
  * was a scroll region with no focusable content (axe serious "scrollable-region-focusable"). Stop it scrolling while
  * a modal is open (a counter covers nested sheets); its scroll position is kept and restored on close.
@@ -141,6 +158,73 @@ function takeFocusHandoff(): { el: HTMLElement | null } | null {
   return h;
 }
 
+/** H4: the body never gets smaller than this many rem (or its content); below it the whole sheet scrolls instead. */
+const DOCKED_BODY_MIN_REM = 7;
+
+/**
+ * H4 (TASK-0089): a natural-height sheet whose content is taller than the sheet keeps its title and footer in place and
+ * scrolls only the body. Returns whether the body scrolls now; a sheet that fits is left exactly as it was. When there is
+ * hardly any room between title and footer (very large text, a low viewport), the body keeps a minimum height and the
+ * sheet itself scrolls, so nothing becomes unreachable.
+ */
+function useDockedWhenLong(on: boolean, sheetRef: React.RefObject<HTMLElement>, bodyRef: React.RefObject<HTMLElement>): boolean {
+  const [scrolls, setScrolls] = useState(false);
+  const now = useRef(false);
+  const measure = useCallback(() => {
+    const sheet = sheetRef.current;
+    const el = bodyRef.current;
+    if (!sheet || !el) {
+      return;
+    }
+    const min = DOCKED_BODY_MIN_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+    let next = true;
+    if (now.current && el.scrollHeight > el.clientHeight + 8) {
+      // still scrolling: do not touch the scroll position (the user may be mid-swipe)
+      el.style.minHeight = `${Math.min(el.scrollHeight, min)}px`;
+    } else {
+      // the height the body wants, then the height it gets
+      const at = [sheet.scrollTop, el.scrollTop];
+      el.style.minHeight = '0px';
+      el.style.flexShrink = '0';
+      const natural = el.getBoundingClientRect().height;
+      el.style.minHeight = `${Math.min(natural, min)}px`;
+      el.style.flexShrink = '';
+      next = natural - el.getBoundingClientRect().height > 0.25; // fractions of a pixel are rounding
+      sheet.scrollTop = at[0];
+      el.scrollTop = at[1];
+    }
+    now.current = next;
+    setScrolls(next);
+  }, [sheetRef, bodyRef]);
+  // after every render of the sheet, before paint: no frame with the footer in the wrong place
+  useLayoutEffect(() => {
+    if (on) {
+      measure();
+    } else {
+      now.current = false;
+      setScrolls(false);
+    }
+  });
+  // content that changes by itself (a list lands, a field opens), text size, rotation
+  useEffect(() => {
+    if (!on || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const ro = new ResizeObserver(measure);
+    [sheetRef.current, bodyRef.current].forEach((el) => el && ro.observe(el));
+    // a body already at its full height does not change size when more is added to it
+    const mo = new MutationObserver(measure);
+    if (bodyRef.current) {
+      mo.observe(bodyRef.current, { childList: true, subtree: true, characterData: true });
+    }
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, [on, measure, sheetRef, bodyRef]);
+  return on && scrolls;
+}
+
 /**
  * Bottom sheet (Smoother .sheet): glass, drag the head down to close, Escape closes, focus moves in and
  * back. Rendered in a portal so it sits above the tab bar. The page behind is inert while open.
@@ -148,6 +232,7 @@ function takeFocusHandoff(): { el: HTMLElement | null } | null {
 export function Sheet({ open, onClose, title, kicker, lead, children, footer, full, bodyRef, placeholder, routed, ready }: SheetProps) {
   const { t } = useTranslation();
   useBackCloses(open && !routed && !placeholder, onClose);
+  useTapShield(open);
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const drag = useRef<{ y: number; t: number; id: number } | null>(null);
@@ -169,6 +254,22 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
   if (open && ready !== false) {
     arrived.current = true;
   }
+  // H4: every other sheet docks its title and footer as soon as its content is taller than the sheet
+  const natural = !full && !held.current;
+  const body = useRef<HTMLDivElement | null>(null);
+  const setBody = useCallback(
+    (el: HTMLDivElement | null) => {
+      body.current = el;
+      if (typeof bodyRef === 'function') {
+        bodyRef(el);
+      } else if (bodyRef) {
+        (bodyRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
+      }
+    },
+    [bodyRef],
+  );
+  const long = useDockedWhenLong(open && natural, ref, body);
+  const bodyScrolls = full || held.current || long;
 
   useEffect(() => {
     if (!open) {
@@ -213,6 +314,28 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
     };
   }, [open, placeholder]);
 
+  // BUG-0475: the button that was tapped goes off while it saves, and the browser then drops the focus to the page: Escape
+  // from there belongs to the sheet on top. (From inside a sheet: onKeyDown below.)
+  const closeNow = useRef(onClose);
+  closeNow.current = onClose;
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || (e.target !== document.body && e.target !== document.documentElement)) {
+        return;
+      }
+      const top = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]')).pop();
+      if (top && top === ref.current) {
+        e.preventDefault(); // the sheet under this one hears the same key press
+        closeNow.current();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
+
   const onPointerDown = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) {
       return;
@@ -255,6 +378,7 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
         className={classNames(styles.sheet, styles.glassStrong, dragging ? styles.sheetDragging : styles.sheetSettling, {
           [styles.sheetFull]: full,
           [styles.sheetHeld]: held.current,
+          [styles.sheetNatural]: natural,
           [styles.still]: still.current,
         })}
         data-held={held.current ? 'true' : undefined}
@@ -290,11 +414,11 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
           // BUG-0191: a held sheet draws its body anew once, when its content arrives (old rows go, new rows come:
           // nothing that stays on screen moves)
           key={held.current ? (arrived.current ? 'arrived' : 'waiting') : 'body'}
-          ref={bodyRef}
+          ref={setBody}
           // BUG-0200: a held sheet's body scrolls on its own too (between the title and the docked footer)
-          className={classNames(styles.stack, { [styles.sheetBody]: full || held.current })}
-          data-scroll-body={full || held.current ? 'true' : undefined}
-          {...(full || held.current ? { role: 'region', 'aria-labelledby': titleId, tabIndex: 0 } : {})}
+          className={classNames(styles.stack, { [styles.sheetBody]: full || held.current, [styles.sheetBodyLong]: long })}
+          data-scroll-body={bodyScrolls ? 'true' : undefined}
+          {...(bodyScrolls ? { role: 'region', 'aria-labelledby': titleId, tabIndex: 0 } : {})}
           {...(placeholder ? { 'aria-busy': true } : {})}
         >
           {children}
@@ -305,8 +429,8 @@ export function Sheet({ open, onClose, title, kicker, lead, children, footer, fu
           ) : (
             // BUG-0200: in a held sheet the footer is the last flex child, docked under the scrolling body
             <div
-              className={classNames(styles.grid2, { [styles.sheetHeldFoot]: held.current })}
-              style={held.current ? undefined : { marginTop: 16 }}
+              className={classNames(styles.grid2, { [styles.sheetHeldFoot]: held.current, [styles.sheetLongFoot]: long })}
+              style={held.current || long ? undefined : { marginTop: 16 }}
               data-sheet-foot="true"
             >
               {footer}
@@ -432,6 +556,7 @@ export function Drawer({ open, onClose, label, header, children, footer }: Drawe
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useBackCloses(open, onClose);
+  useTapShield(open);
 
   useEffect(() => {
     if (!open) {
@@ -524,6 +649,8 @@ export function Drawer({ open, onClose, label, header, children, footer }: Drawe
 
 // ======================= glass popover menu =======================
 
+const MENU_ITEMS = '[role="menu"] button, [role="menu"] a, [role="menu"] [role="menuitem"]';
+
 /** Popover menu (Smoother .menu, solid surface: BUG-0401) anchored to a trigger. Arrow keys move, Escape closes and returns focus. */
 export function GlassMenu({
   trigger,
@@ -549,7 +676,7 @@ export function GlassMenu({
       }
     };
     document.addEventListener('pointerdown', onDown);
-    const first = wrap.current?.querySelector<HTMLElement>('[role="menu"] button, [role="menu"] a');
+    const first = wrap.current?.querySelector<HTMLElement>(MENU_ITEMS);
     const tid = window.setTimeout(() => first?.focus(), 30);
     return () => {
       document.removeEventListener('pointerdown', onDown);
@@ -558,7 +685,7 @@ export function GlassMenu({
   }, [open]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    const items = Array.from(wrap.current?.querySelectorAll<HTMLElement>('[role="menu"] button, [role="menu"] a') ?? []);
+    const items = Array.from(wrap.current?.querySelectorAll<HTMLElement>(MENU_ITEMS) ?? []);
     const i = items.indexOf(document.activeElement as HTMLElement);
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -577,7 +704,7 @@ export function GlassMenu({
       {trigger({ onClick: () => setOpen((o) => !o), 'aria-expanded': open, 'aria-haspopup': 'menu', 'aria-controls': id })}
       {open ? (
         <div id={id} role="menu" aria-label={label} className={styles.menu}>
-          {children(close)}
+          <MenuContext.Provider value>{children(close)}</MenuContext.Provider>
         </div>
       ) : null}
     </div>
@@ -592,10 +719,14 @@ export function MenuItem({ children, onClick, role = 'menuitem' }: { children: R
   );
 }
 
-/** Plain, non-interactive line in a glass menu: says why an item is not there (BUG-0044). Not focusable. */
+/**
+ * Plain, non-interactive line in a glass menu: says why an item is not there (BUG-0044). BUG-0405: a menu may not hold a
+ * note, so it is a disabled menuitem: not a tab stop and does nothing, but the arrow keys reach it, so a screen reader
+ * reads it like the rest of the menu.
+ */
 export function MenuNote({ children }: { children: React.ReactNode }) {
   return (
-    <p className={styles.menuNote} role="note">
+    <p className={styles.menuNote} role="menuitem" aria-disabled="true" tabIndex={-1}>
       {children}
     </p>
   );

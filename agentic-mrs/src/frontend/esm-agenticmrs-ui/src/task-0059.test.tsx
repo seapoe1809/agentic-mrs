@@ -180,7 +180,7 @@ describe('TASK-0059 Manage queues screen', () => {
     expect(screen.getByRole('button', { name: 'Add the first queue' })).toBeInTheDocument();
     unmount();
     renderView({ can: { create: false, edit: false, retire: false } });
-    expect(screen.getByText("You don't have access to manage queues. Ask your system admin.")).toBeInTheDocument();
+    expect(screen.getByText("You don't have access to manage queues. Ask your clinic admin.")).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Edit|Add queue/ })).not.toBeInTheDocument();
   });
 

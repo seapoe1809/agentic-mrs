@@ -7,6 +7,8 @@
  */
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
+import { currentCount } from '../hooks/useNone';
+import { useNone } from '../hooks/useNone';
 import { useTranslation } from '../utils/i18n';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { EmptyLine, EmptyNote, Section as SummarySection, SectionError } from '../components/section.component';
@@ -66,6 +68,7 @@ export function ConsultListBody({
 /** Tasks: "Consults for me" (emergency first, then urgent, then oldest) for a consultant. Nothing when the side is off. */
 export function ConsultsForMeSection({ feature, now }: { feature: ConsultFeature; now?: Date }) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const navigate = useNavigate();
   if (!feature.canRespond) {
     return null;
@@ -74,7 +77,7 @@ export function ConsultsForMeSection({ feature, now }: { feature: ConsultFeature
   const rows = feature.inbox.data ? byUrgency(feature.inbox.data.rows) : undefined;
   return (
     <div id="amrs-consults">
-      <Section title={t('consultsForMe', 'Consults for me')} meta={total !== undefined ? String(total) : undefined}>
+      <Section title={t('consultsForMe', 'Consults for me')} meta={none.count(total)}>
         <ConsultListBody
           list={feature.inbox}
           rows={rows}
@@ -111,6 +114,7 @@ export function mineOrder(rows: Array<ConsultItem>, now?: Date): Array<ConsultIt
 /** Tasks: "My consult requests" for a requester: answers and declines first, then the open ones. */
 export function MyConsultRequestsSection({ feature, now }: { feature: ConsultFeature; now?: Date }) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const navigate = useNavigate();
   if (!feature.canRequest) {
     return null;
@@ -118,7 +122,7 @@ export function MyConsultRequestsSection({ feature, now }: { feature: ConsultFea
   const rows = feature.mine.data ? mineOrder(feature.mine.data.rows, now) : undefined;
   return (
     <div id="amrs-consults-mine">
-      <Section title={t('myConsultRequests', 'My consult requests')} meta={rows ? String(rows.length) : undefined}>
+      <Section title={t('myConsultRequests', 'My consult requests')} meta={none.count(rows?.length)}>
         <ConsultListBody
           list={feature.mine}
           rows={rows}
@@ -189,14 +193,14 @@ export function ConsultTiles({ feature, now }: { feature: ConsultFeature; now?: 
   const tiles: Array<React.ReactNode> = [];
   if (feature.canRespond) {
     const rows = feature.inbox.data?.rows ?? [];
-    const n = feature.inbox.data?.total;
+    const n = currentCount(feature.inbox, feature.inbox.data?.total);
     const emergency = rows.filter((r) => r.urgency === 'EMERGENCY').length;
     const urgent = rows.filter((r) => r.urgency === 'URGENT').length;
     tiles.push(
       <Tile
         key="for-me"
         label={t('consultsForMe', 'Consults for me')}
-        value={feature.inbox.error ? dash : (n ?? dash)}
+        value={n ?? dash}
         tone="var(--olive)"
         critical={emergency > 0}
         aside={
@@ -227,16 +231,16 @@ export function ConsultTiles({ feature, now }: { feature: ConsultFeature; now?: 
   if (feature.canRequest) {
     const rows = feature.mine.data?.rows ?? [];
     const news = consultNews(rows, now).length;
-    const open = rows.filter(isOpen).length;
+    const open = currentCount(feature.mine, feature.mine.data ? rows.filter(isOpen).length : undefined) ?? dash;
     tiles.push(
       <Tile
         key="mine"
         label={t('myConsultRequests', 'My consult requests')}
-        value={feature.mine.error ? dash : feature.mine.data ? open : dash}
+        value={open}
         tone="var(--sage)"
         aside={news ? <AlertBadge level="info">{t('consultNNews', '{{count}} answered or declined', { count: news })}</AlertBadge> : undefined}
         onClick={() => navigate('/tasks#consults-mine')}
-        ariaLabel={t('consultMineTile', 'My consult requests: {{open}} open, {{news}} answered or declined. Open tasks.', { open: feature.mine.data ? open : dash, news })}
+        ariaLabel={t('consultMineTile', 'My consult requests: {{open}} open, {{news}} answered or declined. Open tasks.', { open, news })}
       >
         <span className={kitStyles.small}>{t('consultMineTileSub', 'Open, waiting for an answer')}</span>
       </Tile>,

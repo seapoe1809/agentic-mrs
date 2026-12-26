@@ -5,7 +5,11 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { renewAfter } from '../utils/client-uuid';
+import { isNotConfirmed } from '../utils/settle';
+import { useNone } from '../hooks/useNone';
+import { LeaveButton } from '../components/leave-button.component';
+import { type Say, useSheetSave } from '../hooks/useSheetSave';
+import { ClientUuidError, renewAfter } from '../utils/client-uuid';
 import { useKeyedClientUuids, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
@@ -24,7 +28,10 @@ import { Sheet, showToast } from '../kit/overlays.component';
 import { useOnline } from '../hooks/useOnline';
 import AppShell from '../shell/app-shell.component';
 import { useShowButton } from '../shell/buttons';
-import { keyMentions, useRevalidate } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
+import { type RowWait, markRowSaved, rowKey, rowWait, useWriteClock } from '../resources/list-currency';
+import { RowWaitBadge, RowWaitNotice } from '../components/row-wait.component';
+import { TookTooLong } from '../utils/within';
 import {
   type AdtConfig,
   type Bed,
@@ -32,6 +39,7 @@ import {
   type Ward,
   type WardRequest,
   BedNotFreed,
+  freeBed,
   adtSupport,
   admit,
   dayOfStay,
@@ -62,7 +70,7 @@ import { formatClinicalDateTime, formatDisplayDate } from '../utils/format';
 import editStyles from '../patient-summary/summary-edit.scss';
 import chartStyles from '../chart/chart.scss';
 
-type Loaded<T> = { data?: T; error?: Error; isLoading: boolean; retry: () => void };
+type Loaded<T> = { data?: T; error?: Error; isLoading: boolean; retry: () => void; updating?: boolean; behind?: boolean; readAt?: number };
 
 const name = (x: { patientName: string; patientId?: string }) => [x.patientName, x.patientId].filter(Boolean).join(' · ');
 const chartPath = (uuid: string, seg: string) => `/patient/${encodeURIComponent(uuid)}/${seg}`;
@@ -85,7 +93,7 @@ export function WardsView({ wards, inpatients, requests, onOpen }: WardsViewProp
   } else if (!wards.data) {
     body = <SkeletonList rows={4} label={t('loadingWards', 'Loading wards')} />;
   } else if (!wards.data.length) {
-    body = <EmptyLine>{t('wardsEmpty', 'No wards are set up. Ask your system admin to tag the inpatient locations "Admission Location".')}</EmptyLine>;
+    body = <EmptyLine always>{t('wardsEmpty', 'No wards are set up. Ask your clinic admin to tag the inpatient locations "Admission Location".')}</EmptyLine>;
   } else {
     body = (
       <List label={t('wards', 'Wards')}>
@@ -213,29 +221,9 @@ export const useDischargeChecks: DischargeChecksHook = (p, enabled) => {
   };
 };
 
-function useRun(online: boolean, onDone: () => void) {
-  const busy = useRef(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<SaveError | null>(null);
-  const run = async (write: () => Promise<void>) => {
-    if (busy.current || !online) {
-      return;
-    }
-    busy.current = true;
-    setSaving(true);
-    setError(null);
-    try {
-      await write();
-      onDone();
-    } catch (e) {
-      setError(toSaveError(e));
-    } finally {
-      busy.current = false;
-      setSaving(false);
-    }
-  };
-  return { run, saving, error, setError };
-}
+const wardItem = (key: string | undefined, x: { patientUuid: string; patientName: string } | null) => (key && x ? { key, patientUuid: x.patientUuid, patientName: x.patientName } : undefined);
+/** The ward that is open now, for "Open" in a message shown on another screen. */
+const wardHere = () => /\/ward(\/[^/?]+)?/.exec(window.location.pathname)?.[0] ?? '/ward';
 
 function Facts({ rows }: { rows: Array<[string, React.ReactNode | undefined]> }) {
   return (
@@ -252,10 +240,10 @@ function Facts({ rows }: { rows: Array<[string, React.ReactNode | undefined]> })
   );
 }
 
-function RequestSheet({ ward, item, onClose, online, canAdmit, onAdmit }: { ward?: Ward; item: WardRequest | null; onClose: () => void; online: boolean; canAdmit: boolean; onAdmit: (r: WardRequest) => Promise<void> }) {
+function RequestSheet({ ward, item, onClose, online, canAdmit, onAdmit, wait, onRetryList }: { wait?: RowWait; onRetryList: () => void; ward?: Ward; item: WardRequest | null; onClose: () => void; online: boolean; canAdmit: boolean; onAdmit: (r: WardRequest, say?: Say) => Promise<void> }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { run, saving, error, setError } = useRun(online, onClose);
+  const { run, saving, error, setError } = useSheetSave(wardItem(item?.key, item), online, wardHere(), onClose);
   useEffect(() => setError(null), [item?.key, setError]);
   const r = item;
   return (
@@ -265,8 +253,8 @@ function RequestSheet({ ward, item, onClose, online, canAdmit, onAdmit }: { ward
       title={r?.type === 'TRANSFER' ? t('wardTransferRequest', 'Transfer request') : t('wardAdmissionRequest', 'Admission request')}
       kicker={r ? name(r) : undefined}
       footer={
-        r && canAdmit ? (
-          <Button variant="primary" onClick={() => run(() => onAdmit(r))} disabled={saving || !online || !r.visitUuid}>
+        r && canAdmit && (!wait || saving) ? (
+          <Button variant="primary" onClick={() => run(t('leftAdmit', 'Admit'), (say) => onAdmit(r, say))} disabled={saving || !online || !r.visitUuid}>
             {saving ? t('saving', 'Saving…') : t('wardAdmitTo', 'Admit to {{ward}}', { ward: ward?.name ?? '', interpolation: { escapeValue: false } })}
           </Button>
         ) : null
@@ -274,6 +262,7 @@ function RequestSheet({ ward, item, onClose, online, canAdmit, onAdmit }: { ward
     >
       {r ? (
         <div className={editStyles.form}>
+          {wait && !saving ? <RowWaitNotice wait={wait} onRetry={onRetryList} /> : null}
           <Facts
             rows={[
               [t('wardRequestFrom', 'From'), r.fromName],
@@ -291,7 +280,8 @@ function RequestSheet({ ward, item, onClose, online, canAdmit, onAdmit }: { ward
           </Button>
           {!online ? <OfflineNote text={t('offlineWard', 'Offline. Connect to admit, transfer or discharge.')} /> : null}
           <SaveErrorAlert
-            error={error}
+            safeAgain
+            error={wait === 'unsure' ? null : error}
             forbidden={t('noWardAccess', "You don't have access to admit, transfer or discharge. Ask your clinic admin if you need it.")}
             failed={t('wardNotSaved', 'Not saved. Try again.')}
           />
@@ -452,7 +442,12 @@ function PatientSheet({
   roundFacts,
   dischargeChecks,
   now,
+  wait,
+  onRetryList,
 }: {
+  /** BUG-0447: this patient's last move is saved and the list is still the old one: no Transfer or Discharge. */
+  wait?: RowWait;
+  onRetryList: () => void;
   ward?: Ward;
   item: Inpatient | null;
   bed?: Bed;
@@ -460,9 +455,11 @@ function PatientSheet({
   onClose: () => void;
   online: boolean;
   can: Can;
-  onTransfer: (p: Inpatient, to: Ward) => Promise<void>;
-  onDischarge: (p: Inpatient, bed?: Bed) => Promise<void>;
-  onDischarged: (p: Inpatient, bed?: Bed) => void;
+  onTransfer: (p: Inpatient, to: Ward, say?: Say) => Promise<void>;
+  /** Resolves to 'bed-not-freed' when the discharge is saved but the bed is (or may be) still marked taken. */
+  onDischarge: (p: Inpatient, bed?: Bed, say?: Say) => Promise<void | 'bed-not-freed'>;
+  /** `bedLeft`: the bed is, or may be, still marked taken. */
+  onDischarged: (p: Inpatient, bed: Bed | undefined, bedLeft: boolean) => void;
   roundFacts: RoundFactsHook;
   dischargeChecks: DischargeChecksHook;
   now?: Date;
@@ -473,7 +470,7 @@ function PatientSheet({
   const [to, setTo] = useState<string | undefined>(undefined);
   const [touched, setTouched] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
-  const { run, saving, error, setError } = useRun(online, onClose);
+  const { run, saving, error, setError } = useSheetSave(wardItem(item?.patientUuid, item), online, wardHere(), onClose);
   useEffect(() => {
     setMode('view');
     setTo(undefined);
@@ -482,6 +479,9 @@ function PatientSheet({
     // BUG-0101: the discharge summary belongs to this opening of the sheet; reopening never brings it back by itself
     setSummaryOpen(false);
   }, [item?.patientUuid, setError]);
+  const itemNow = useRef(item);
+  itemNow.current = item;
+  useEffect(() => () => void (itemNow.current = null), []);
   const p = item;
   const facts = roundFacts(p?.patientUuid ?? '', Boolean(p));
   const checks = dischargeChecks(p ?? ({ patientUuid: '', patientName: '' } as Inpatient), Boolean(p) && mode === 'discharge');
@@ -497,12 +497,14 @@ function PatientSheet({
   const today = now ?? new Date();
 
   let footer: React.ReactNode = null;
-  if (p && mode === 'transfer') {
+  if (wait && !saving) {
+    footer = null;
+  } else if (p && mode === 'transfer') {
     footer = (
       <>
-        <Button onClick={() => setMode('view')} disabled={saving}>
+        <LeaveButton saving={saving} onLeave={onClose} onClick={() => setMode('view')}>
           {t('back', 'Back')}
-        </Button>
+        </LeaveButton>
         <Button
           variant="primary"
           disabled={saving || !online}
@@ -510,7 +512,7 @@ function PatientSheet({
             setTouched(true);
             const w = otherWards.find((x) => x.uuid === to);
             if (w) {
-              run(() => onTransfer(p, w));
+              run(t('wardTransfer', 'Transfer'), (say) => onTransfer(p, w, say), { record: `/ward/${encodeURIComponent(w.uuid)}` }); // BUG-0480: "Open" shows the ward the patient is in now
             }
           }}
         >
@@ -521,15 +523,28 @@ function PatientSheet({
   } else if (p && mode === 'discharge') {
     footer = (
       <>
-        <Button onClick={() => setMode('view')} disabled={saving}>
+        <LeaveButton saving={saving} onLeave={onClose} onClick={() => setMode('view')}>
           {t('back', 'Back')}
-        </Button>
+        </LeaveButton>
         <Button
           variant="danger"
           onClick={() =>
-            run(async () => {
-              await onDischarge(p, bed);
-              onDischarged(p, bed);
+            run(t('leftDischarge', 'Discharge'), async (say) => {
+              // BUG-0448: the next step says "Bed X is free" only when the server freed it
+              const bedLeft = await onDischarge(p, bed, say);
+              // BUG-0450: the next step opens only when this patient's sheet is still the open one
+              const open = itemNow.current?.patientUuid === p.patientUuid;
+              if (open) {
+                onDischarged(p, bed, Boolean(bedLeft));
+              } else if (bedLeft) {
+                throw new BedLeft(); // told at the top of every screen until it is closed
+              }
+            }, {
+              record: `/patient/${encodeURIComponent(p.patientUuid)}/summary`,
+              tell: (e) =>
+                e instanceof BedLeft
+                  ? { state: 'partly', detail: t('wardBedLeftDetail', 'Discharged. Bed {{bed}} may still be marked taken. Check it in Bed management.', { bed: bed?.number ?? '', interpolation: { escapeValue: false } }) }
+                  : undefined,
             })
           }
           disabled={saving || !online}
@@ -560,6 +575,7 @@ function PatientSheet({
     <Sheet open={Boolean(p)} onClose={onClose} title={p?.patientName ?? ''} kicker={p?.patientId} footer={footer}>
       {p ? (
         <div className={editStyles.form}>
+          {wait && !saving ? <RowWaitNotice wait={wait} onRetry={onRetryList} /> : null}
           {mode !== 'transfer' ? <RoundFactsBlock facts={facts} now={now} /> : null}
           <Facts
             rows={[
@@ -606,7 +622,8 @@ function PatientSheet({
           ) : null}
           {!online ? <OfflineNote text={t('offlineWard', 'Offline. Connect to admit, transfer or discharge.')} /> : null}
           <SaveErrorAlert
-            error={error}
+            safeAgain
+            error={wait === 'unsure' ? null : error}
             forbidden={t('noWardAccess', "You don't have access to admit, transfer or discharge. Ask your clinic admin if you need it.")}
             failed={t('wardNotSaved', 'Not saved. Try again.')}
           />
@@ -625,6 +642,9 @@ function PatientSheet({
   );
 }
 
+/** Discharged after the user left the sheet, and the bed is (or may be) still marked taken. */
+class BedLeft extends Error {}
+
 /**
  * TASK-0042 #1: after "Confirm discharge" the clinician is not left at "the visit stays open": the next steps are right
  * here (Discharge summary, Finish visit = the same call as the chart's Finish visit). Nothing is written without a tap.
@@ -632,7 +652,9 @@ function PatientSheet({
 function DischargedSheet({
   item,
   ward,
-  bedNumber,
+  bed,
+  bedLeft,
+  onFreeBed,
   onClose,
   online,
   canFinish,
@@ -641,22 +663,31 @@ function DischargedSheet({
 }: {
   item: Inpatient | null;
   ward?: Ward;
-  bedNumber?: string;
+  bed?: Bed;
+  /** The discharge is saved; the bed is, or may be, still marked taken. */
+  bedLeft: boolean;
+  onFreeBed?: (p: Inpatient, bed: Bed, say?: Say) => Promise<void>;
   onClose: () => void;
   online: boolean;
   canFinish: boolean;
-  onFinishVisit: (p: Inpatient) => Promise<void>;
+  onFinishVisit: (p: Inpatient, say?: Say) => Promise<void>;
   now?: Date;
 }) {
   const { t } = useTranslation();
   const [finished, setFinished] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
-  const { run, saving, error, setError } = useRun(online, () => setFinished(true));
+  const { run, saving, error, setError } = useSheetSave(wardItem(item?.patientUuid, item), online, wardHere(), () => setFinished(true));
+  const [freed, setFreed] = useState(false);
+  const bedSave = useSheetSave(wardItem(item?.patientUuid, item), online, wardHere(), () => setFreed(true));
+  const setBedError = bedSave.setError;
+  const taken = bedLeft && !freed;
   useEffect(() => {
+    setFreed(false);
+    setBedError(null);
     setFinished(false);
     setError(null);
     setSummaryOpen(false);
-  }, [item?.patientUuid, setError]);
+  }, [item?.patientUuid, setError, setBedError]);
   const p = item;
   const today = now ?? new Date();
   return (
@@ -670,7 +701,7 @@ function DischargedSheet({
           <>
             <Button onClick={onClose}>{t('close', 'Close')}</Button>
             {canFinish && p.visitUuid && !finished ? (
-              <Button variant="primary" onClick={() => run(() => onFinishVisit(p))} disabled={saving || !online} data-testid="discharged-finish-visit">
+              <Button variant="primary" onClick={() => run(t('finishVisit', 'Finish visit'), (say) => onFinishVisit(p, say))} disabled={saving || !online} data-testid="discharged-finish-visit">
                 {saving ? t('saving', 'Saving…') : t('finishVisit', 'Finish visit')}
               </Button>
             ) : null}
@@ -684,8 +715,8 @@ function DischargedSheet({
             level="success"
             role="status"
             title={
-              bedNumber
-                ? t('wardDischargedBed', 'Discharged from {{ward}}. Bed {{bed}} is free.', { ward: ward?.name ?? '', bed: bedNumber, interpolation: { escapeValue: false } })
+              bed && !taken
+                ? t('wardDischargedBed', 'Discharged from {{ward}}. Bed {{bed}} is free.', { ward: ward?.name ?? '', bed: bed.number, interpolation: { escapeValue: false } })
                 : t('wardDischargedFrom', 'Discharged from {{ward}}.', { ward: ward?.name ?? '', interpolation: { escapeValue: false } })
             }
           >
@@ -695,13 +726,30 @@ function DischargedSheet({
                 ? t('wardVisitStillOpen', 'The visit is still open. Finish it when the patient leaves.')
                 : null}
           </Alert>
+          {taken && bed ? (
+            <Alert
+              level="warning"
+              role="status"
+              title={t('wardBedStillTaken', 'Bed {{bed}} may still be marked taken.', { bed: bed.number, interpolation: { escapeValue: false } })}
+              actions={
+                onFreeBed && bed.id !== undefined ? (
+                  <Button variant="moss" onClick={() => bedSave.run(t('wardFreeBed', 'Free bed {{bed}}', { bed: bed.number, interpolation: { escapeValue: false } }), (say) => onFreeBed(p, bed, say))} disabled={bedSave.saving || !online}>
+                    {bedSave.saving ? t('saving', 'Saving…') : t('wardFreeBed', 'Free bed {{bed}}', { bed: bed.number, interpolation: { escapeValue: false } })}
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : null}
+          <SaveErrorAlert
+            safeAgain error={bedSave.error} forbidden={t('noBedAccess', "You don't have access to free beds. Ask your clinic admin.")} failed={t('wardBedNotFreedYet', 'The bed was not freed. Try again.')} />
           {p.visitUuid ? (
             <Button variant="secondary" onClick={() => setSummaryOpen(true)} aria-haspopup="dialog" data-testid="discharged-summary">
               {t('vsDischargeTitle', 'Discharge summary')}
             </Button>
           ) : null}
           {!online ? <OfflineNote text={t('offlineWard', 'Offline. Connect to admit, transfer or discharge.')} /> : null}
-          <SaveErrorAlert error={error} forbidden={t('noVisitEndAccess', "You don't have access to finish visits.")} failed={t('wardVisitNotFinished', 'The visit was not finished. Try again.')} />
+          <SaveErrorAlert
+            safeAgain error={error} forbidden={t('noVisitEndAccess', "You don't have access to finish visits.")} failed={t('wardVisitNotFinished', 'The visit was not finished. Try again.')} />
           {p.visitUuid ? (
             <VisitSummarySheet
               open={summaryOpen}
@@ -740,11 +788,14 @@ export interface WardViewProps {
   config: Loaded<AdtConfig>;
   online: boolean;
   can: Can;
-  onAdmit: (r: WardRequest) => Promise<void>;
-  onTransfer: (p: Inpatient, to: Ward) => Promise<void>;
-  onDischarge: (p: Inpatient, bed?: Bed) => Promise<void>;
+  onAdmit: (r: WardRequest, say?: Say) => Promise<void>;
+  onTransfer: (p: Inpatient, to: Ward, say?: Say) => Promise<void>;
+  /** Resolves to 'bed-not-freed' when the discharge is saved but the bed is (or may be) still marked taken. */
+  onDischarge: (p: Inpatient, bed?: Bed, say?: Say) => Promise<void | 'bed-not-freed'>;
+  /** Frees the bed when the discharge was saved and its second step was not. */
+  onFreeBed?: (p: Inpatient, bed: Bed, say?: Say) => Promise<void>;
   /** TASK-0042 #1: Finish visit from the discharged step (same call as the chart's Finish visit). */
-  onFinishVisit?: (p: Inpatient) => Promise<void>;
+  onFinishVisit?: (p: Inpatient, say?: Say) => Promise<void>;
   /** TASK-0042 #8: per patient uuid; absent = not loaded (rows as before). */
   rowFacts?: Record<string, WardRowFact>;
   vitalsDueHours?: number;
@@ -771,6 +822,7 @@ export function WardView({
   onAdmit,
   onTransfer,
   onDischarge,
+  onFreeBed,
   onFinishVisit,
   rowFacts,
   vitalsDueHours = 8,
@@ -781,10 +833,11 @@ export function WardView({
   medicines,
 }: WardViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const [tab, setTab] = useState<Tab>('patients');
   const [openPatient, setOpenPatient] = useState<string | null>(openPatientUuid ?? null);
   const [openRequest, setOpenRequest] = useState<string | null>(null);
-  const [discharged, setDischarged] = useState<{ p: Inpatient; bed?: string } | null>(null);
+  const [discharged, setDischarged] = useState<{ p: Inpatient; bed?: Bed; bedLeft: boolean } | null>(null);
   const support = adtSupport(config.data);
   // BUG-0060: a ward with beds whose bed list hasn't loaded can't tell which bed to free, so discharge waits for it
   // (otherwise the patient would stay in the bed in Bed management). The beds notice below says why + Try again.
@@ -796,6 +849,12 @@ export function WardView({
   };
   const here = (inpatients.data ?? []).filter((p) => p.wardUuid === ward?.uuid);
   const waiting = (requests.data ?? []).filter((r) => r.toUuid === ward?.uuid);
+  useWriteClock();
+  const waitOf = (patientUuid: string, list: { readAt?: number }) => rowWait(rowKey.inpatient(patientUuid), list.readAt);
+  const waitBadge = (patientUuid: string, list: { readAt?: number; behind?: boolean }) => {
+    const w = list.behind === false ? undefined : waitOf(patientUuid, list);
+    return w ? <RowWaitBadge wait={w} /> : null;
+  };
   const bedOf = (patientUuid: string) => (beds.data ?? []).find((b) => b.patients.some((x) => x.uuid === patientUuid));
   const patient = here.find((p) => p.patientUuid === openPatient) ?? null;
   const request = waiting.find((r) => r.key === openRequest) ?? null;
@@ -807,8 +866,9 @@ export function WardView({
   if (tab === 'medicines' && medicines?.on) {
     body = <WardMedicines feature={medicines} wardName={ward?.name ?? ''} />;
   } else if (!ward && wards.data) {
-    body = <EmptyLine>{t('wardNotFound', 'This ward was not found. Go back to Wards and choose another.')}</EmptyLine>;
-  } else if (wards.error || failed.error) {
+    body = <EmptyLine always>{t('wardNotFound', 'This ward was not found. Go back to Wards and choose another.')}</EmptyLine>;
+  } else if (wards.error || (failed.error && !(failed.data && failed.updating))) {
+    // BUG-0447: after a save the rows stay, marked, also when their reload fails (the notice above has Try again)
     body = <SectionError blocking message={t('wardFailed', "The ward didn't load. Try again.")} onRetry={wards.error ? wards.retry : failed.retry} />;
   } else if (!ward || !failed.data) {
     body = <SkeletonList rows={4} label={t('loadingWard', 'Loading ward')} />;
@@ -826,8 +886,9 @@ export function WardView({
               subtitle={[p.patientId, bed ? t('wardBedN', 'Bed {{bed}}', { bed: bed.number, interpolation: { escapeValue: false } }) : undefined].filter(Boolean).join(' · ')}
               end={p.since ? formatClinicalDateTime(p.since, t, now) : undefined}
               extra={
-                p.request || w ? (
+                p.request || w || waitOf(p.patientUuid, inpatients) ? (
                   <>
+                    {waitBadge(p.patientUuid, inpatients)}
                     {w ? (
                       <span className={kitStyles.small} data-testid="ward-row-vitals">
                         {w.vitals}
@@ -869,6 +930,7 @@ export function WardView({
               .filter(Boolean)
               .join(' · ')}
             end={r.requested ? formatClinicalDateTime(r.requested, t, now) : undefined}
+            extra={waitBadge(r.patientUuid, requests) ?? undefined}
             onClick={() => setOpenRequest(r.key)}
             ariaLabel={t('openWardRequest', 'Open request for {{patient}}', { patient: r.patientName, interpolation: { escapeValue: false } })}
           />
@@ -889,17 +951,17 @@ export function WardView({
         ))}
       </List>
     ) : (
-      <EmptyLine>{t('wardNoBeds', 'No beds are set up for this ward. Patients are admitted to the ward without a bed.')}</EmptyLine>
+      <EmptyLine always>{t('wardNoBeds', 'No beds are set up for this ward. Patients are admitted to the ward without a bed.')}</EmptyLine>
     );
   }
 
   const tabs: Array<{ key: Tab; label: string; count?: number }> = [
-    { key: 'patients', label: t('wardPatients', 'Patients'), count: inpatients.data ? here.length : undefined },
+    { key: 'patients', label: t('wardPatients', 'Patients'), count: inpatients.data ? none.count(here.length) : undefined },
     ...(medicines?.on
       ? [{ key: 'medicines' as const, label: t('wardMedicines', 'Medicines'), count: medicines.list.data ? medicines.list.data.results.reduce((n, r) => n + dueNowCount(r.counts), 0) : undefined }]
       : []),
-    ...(rowFacts ? [{ key: 'needsVitals' as const, label: t('wardNeedsVitals', 'Needs vitals'), count: needsVitals.length }] : []),
-    { key: 'requests', label: t('wardRequests', 'Requests'), count: requests.data ? waiting.length : undefined },
+    ...(rowFacts ? [{ key: 'needsVitals' as const, label: t('wardNeedsVitals', 'Needs vitals'), count: none.count(needsVitals.length) }] : []),
+    { key: 'requests', label: t('wardRequests', 'Requests'), count: requests.data ? none.count(waiting.length) : undefined },
     ...(showBeds ? [{ key: 'beds' as const, label: t('wardBeds', 'Beds'), count: beds.data?.length }] : []),
   ];
 
@@ -921,22 +983,26 @@ export function WardView({
         can={allowed}
         onTransfer={onTransfer}
         onDischarge={onDischarge}
-        onDischarged={(p, bed) => setDischarged({ p, bed: bed?.number })}
+        onDischarged={(p, bed, bedLeft) => setDischarged({ p, bed, bedLeft })}
         roundFacts={roundFacts}
         dischargeChecks={dischargeChecks}
         now={now}
+        wait={patient ? waitOf(patient.patientUuid, inpatients) : undefined}
+        onRetryList={inpatients.retry}
       />
       <DischargedSheet
         item={discharged?.p ?? null}
         ward={ward}
-        bedNumber={discharged?.bed}
+        bed={discharged?.bed}
+        bedLeft={Boolean(discharged?.bedLeft)}
+        onFreeBed={onFreeBed}
         onClose={() => setDischarged(null)}
         online={online}
         canFinish={Boolean(can.finishVisit && onFinishVisit)}
         onFinishVisit={onFinishVisit ?? (() => Promise.resolve())}
         now={now}
       />
-      <RequestSheet ward={ward} item={request} onClose={() => setOpenRequest(null)} online={online} canAdmit={allowed.admit} onAdmit={onAdmit} />
+      <RequestSheet ward={ward} item={request} onClose={() => setOpenRequest(null)} online={online} canAdmit={allowed.admit} onAdmit={onAdmit} wait={request ? waitOf(request.patientUuid, requests) : undefined} onRetryList={requests.retry} />
     </AppShell>
   );
 }
@@ -988,7 +1054,7 @@ export function WardScreen() {
   const session = useSession();
   const online = useOnline();
   const show = useShowButton();
-  const revalidate = useRevalidate();
+  const revalidate = useRevalidatePatient();
   const config0 = useConfig<AgenticConfig>();
   const wards = useWards();
   const ward = wards.data?.find((w) => w.uuid === wardUuid);
@@ -1006,11 +1072,24 @@ export function WardScreen() {
   // TASK-0052 (ADR 0014): one encounter uuid per ADT tap target (request, patient + ward), the same on every retry
   const adtIds = useKeyedClientUuids(wardUuid);
   const outcome = useSaveOutcomeCopy();
-  const refresh = async (patientUuid: string, msg: string, level?: 'warning') => {
-    await revalidate((key) => keyMentions(key, '/emrapi/inpatient/') || keyMentions(key, '/admissionLocation') || keyMentions(key, patientUuid));
-    if (msg) {
-      showToast(msg, level);
+  // BUG-0415: the result is said at once (`say`) and nothing waits. BUG-0447: the patient's rows are locked until a ward
+  // list asked for after the save has answered, so nobody is admitted, moved or discharged twice from an old row
+  const refresh = (patientUuid: string, msg: string | 'first-try', toast: Say = showToast, level?: 'warning') => {
+    markRowSaved(rowKey.inpatient(patientUuid));
+    if (msg === 'first-try') {
+      outcome.on({ toast }).announce('already-saved', false, '');
+    } else {
+      toast(msg, level);
     }
+    revalidate(patientUuid, ALLERGIES_STAY);
+  };
+  /** Each move has its own client uuid and is read back after a lost reply. Still unknown = the row waits for the list. */
+  const unsure = (patientUuid: string, e: unknown): never => {
+    if (e instanceof ClientUuidError && (e.unchecked || e.kind === 'conflict')) {
+      markRowSaved(rowKey.inpatient(patientUuid), 'unsure');
+      revalidate(patientUuid, ALLERGIES_STAY);
+    }
+    throw e;
   };
   const c = config.data ?? {};
   return (
@@ -1028,27 +1107,25 @@ export function WardScreen() {
       medicines={medicines}
       vitalsDueHours={config0?.ward?.vitalsDueHours ?? 8}
       openPatientUuid={params.get('patient') ?? undefined}
-      onAdmit={async (r) => {
+      onAdmit={async (r, say) => {
         const key = `admit:${r.patientUuid}`;
-        const res = await renewAfter(() => adtIds.renew(key), admit(r, wardUuid!, c, who, (step) => adtIds.get(key, step)));
+        const res = await renewAfter(() => adtIds.renew(key), admit(r, wardUuid!, c, who, (step) => adtIds.get(key, step))).catch((e) => unsure(r.patientUuid, e));
         if (res === 'already-saved') {
-          await refresh(r.patientUuid, '');
-          outcome.announce(res, false, '');
+          refresh(r.patientUuid, 'first-try', say);
           return;
         }
-        await refresh(r.patientUuid, t('wardAdmittedToast', '{{name}} admitted to {{ward}}.', { name: r.patientName, ward: ward?.name ?? '', interpolation: { escapeValue: false } }));
+        refresh(r.patientUuid, t('wardAdmittedToast', '{{name}} admitted to {{ward}}.', { name: r.patientName, ward: ward?.name ?? '', interpolation: { escapeValue: false } }), say);
       }}
-      onTransfer={async (p, to) => {
+      onTransfer={async (p, to, say) => {
         const key = `transfer:${p.patientUuid}|${to.uuid}`;
-        const res = await renewAfter(() => adtIds.renew(key), requestTransfer(p, wardUuid!, to.uuid, c, who, (step) => adtIds.get(key, step)));
+        const res = await renewAfter(() => adtIds.renew(key), requestTransfer(p, wardUuid!, to.uuid, c, who, (step) => adtIds.get(key, step))).catch((e) => unsure(p.patientUuid, e));
         if (res === 'already-saved') {
-          await refresh(p.patientUuid, '');
-          outcome.announce(res, false, '');
+          refresh(p.patientUuid, 'first-try', say);
           return;
         }
-        await refresh(p.patientUuid, t('wardTransferToast', 'Transfer to {{ward}} requested.', { ward: to.name, interpolation: { escapeValue: false } }));
+        refresh(p.patientUuid, t('wardTransferToast', 'Transfer to {{ward}} requested.', { ward: to.name, interpolation: { escapeValue: false } }), say);
       }}
-      onDischarge={async (p, bed) => {
+      onDischarge={async (p, bed, say) => {
         const key = `discharge:${p.patientUuid}`;
         let res: Awaited<ReturnType<typeof discharge>>;
         try {
@@ -1056,23 +1133,35 @@ export function WardScreen() {
         } catch (e) {
           if (e instanceof BedNotFreed) {
             adtIds.renew(key); // the discharge is saved; only the bed is left
-            await refresh(p.patientUuid, t('wardBedNotFreed', 'Discharged. The bed is still marked taken: free it in Bed management.'), 'warning');
-            return;
+            refresh(
+              p.patientUuid,
+              isNotConfirmed(e.cause)
+                ? t('wardBedNotConfirmed', 'Discharged. The bed did not answer in time and may still be marked taken: check it in Bed management.')
+                : t('wardBedNotFreed', 'Discharged. The bed is still marked taken: free it in Bed management.'),
+              say,
+              'warning',
+            );
+            return 'bed-not-freed';
           }
-          throw e;
+          return unsure(p.patientUuid, e);
         }
         if (res === 'already-saved') {
           // BUG-0131: a retry that found the first discharge says so (copy guide §3.1), as Admit and Transfer
-          await refresh(p.patientUuid, '');
-          outcome.announce(res, false, '');
+          refresh(p.patientUuid, 'first-try', say);
           return;
         }
-        await refresh(p.patientUuid, t('wardDischargedToast', '{{name}} discharged.', { name: p.patientName, interpolation: { escapeValue: false } }));
+        refresh(p.patientUuid, t('wardDischargedToast', '{{name}} discharged.', { name: p.patientName, interpolation: { escapeValue: false } }), say);
       }}
-      onFinishVisit={async (p) => {
+      onFreeBed={async (p, bed, say = showToast) => {
+        await freeBed(bed.id!, p.patientUuid, wardUuid!);
+        beds.retry();
+        say(t('wardBedFreed', 'Bed {{bed}} is free.', { bed: bed.number, interpolation: { escapeValue: false } }));
+      }}
+      onFinishVisit={async (p, say = showToast) => {
         await endVisit(p.visitUuid!);
-        await revalidate((key) => keyMentions(key, p.patientUuid) || keyMentions(key, '/visit'));
-        showToast(t('visitEndedToast', 'Visit ended.'));
+        markRowSaved(rowKey.visit(p.visitUuid!));
+        revalidate(p.patientUuid, ALLERGIES_STAY);
+        say(t('visitEndedToast', 'Visit ended.'));
       }}
     />
   );

@@ -6,11 +6,14 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ScopedMutator, useSWRConfig } from 'swr';
 import { openmrsFetch } from '../utils/server-text';
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { httpStatus, isPermissionDenied, serverErrorCodes, serverMessage } from '../utils/errors';
 import { isSaveConflict } from '../utils/client-uuid';
+import { isNotConfirmed } from '../utils/settle';
 import { useTrackedSWR } from './use-tracked-swr';
+import { isOrderListKey, keyMentions, useRevalidate } from './revalidate';
 import type { BasketDraft, BasketItem, CodedOption, DrugItem, OrderEncounterPayload, OrderEntryConfig } from './orders.resource';
 import { newBasketId } from './orders.resource';
 import { type CosignAvailability, type Cosigner, PENDING_LIST_LIMIT, type RawCosigner, mapCosigner, pendingOrderBase } from './pending-order-urls';
@@ -158,8 +161,9 @@ export interface PendingOrderItem {
 /** "1000EUU - Asha Example" (REST patient display) -> id + name. */
 function splitPatient(display: string | undefined): { id?: string; name: string } {
   const d = (display ?? '').trim();
-  const m = /^(\S+)\s+-\s+(.+)$/.exec(d);
-  return m ? { id: m[1], name: m[2] } : { name: d };
+  // BUG-0406: a patient without a usable name is "1000EUU -" (or "1000EUU - "): an ID and no name
+  const m = /^(\S+)\s+-(?:\s+(.+))?$/.exec(d);
+  return m ? { id: m[1], name: m[2] ?? '' } : { name: d };
 }
 /** "Ada Okafor - Clinician" (provider display) -> "Ada Okafor". */
 const personName = (d: string | undefined) => (d ?? '').replace(/\s+-\s+.*$/, '').trim() || undefined;
@@ -174,6 +178,18 @@ export function splitReplaces(l: Pick<RawPendingLine, 'detail' | 'replaces'>): {
   const detail = (m ? raw.slice(0, m.index) : raw).trim() || undefined;
   const replaces = (typeof l.replaces === 'string' ? l.replaces.trim().replace(/^replaces\s+/i, '') : '') || m?.[1]?.trim() || undefined;
   return { ...(detail ? { detail } : {}), ...(replaces ? { replaces } : {}) };
+}
+
+/**
+ * BUG-0419: a returned request the sender has sent again stays RETURNED on the server. It is left out only when a newer
+ * request in the same list names it as the one it replaces (`previousPendingOrder`); never by comparing medicines. The
+ * list holds PENDING and RETURNED requests, so once the newer one is cosigned or withdrawn nothing here proves it.
+ * Episodes >= 1.9.8 leaves such a request out of the list and its total itself, whatever became of the newer one: then
+ * nothing is left out here and the total stays the server's. This check is for older servers.
+ */
+export function withoutResent(rows: Array<PendingOrderItem>): Array<PendingOrderItem> {
+  const replaced = new Set(rows.map((r) => r.previousPendingOrder).filter(Boolean));
+  return replaced.size ? rows.filter((r) => !(r.status === 'RETURNED' && replaced.has(r.uuid))) : rows;
 }
 
 // ---------------- TASK-0079: stop requests (a DISCONTINUE line, episodes module 1.9.0, TASK-0078 contract) ----------------
@@ -200,6 +216,13 @@ function stopParts(l: RawPendingLine): Pick<PendingLine, 'previousOrder' | 'reas
 
 /** Is this pending order a stop request (any line asks to stop an active order)? */
 export const isStopRequest = (row: Pick<PendingOrderItem, 'lines'>) => row.lines.some((l) => l.action === STOP_ACTION);
+
+/** TASK-0089 H2 / H18: what one request or a list of them asks for. No lines known = 'orders' (the words used before). */
+export type RequestMix = 'orders' | 'stops' | 'mixed';
+export function requestMix(rows: Array<Pick<PendingOrderItem, 'lines'>>): RequestMix {
+  const lines = rows.flatMap((r) => (r.lines.length ? r.lines.map((l) => l.action === STOP_ACTION) : [false]));
+  return !lines.includes(true) ? 'orders' : lines.includes(false) ? 'mixed' : 'stops';
+}
 
 export interface PendingStop {
   pendingUuid: string;
@@ -250,7 +273,8 @@ export function stopRequestBasket(payload: OrderEncounterPayload): OrderEncounte
   } as OrderEncounterPayload;
 }
 
-export type StopRequestErrorKind = 'duplicate' | 'notActive' | 'refused' | 'forbidden' | 'conflict' | 'failed';
+/** `notConfirmed`: the reply was lost and could not be checked, so the request may be there. Never "not sent". */
+export type StopRequestErrorKind = 'duplicate' | 'notActive' | 'refused' | 'forbidden' | 'conflict' | 'notConfirmed' | 'failed';
 export const STOP_ERROR_CODES = {
   invalid: 'agenticmrs.pendingOrder.invalid',
   duplicate: 'agenticmrs.pendingOrder.duplicateStopRequest',
@@ -272,7 +296,7 @@ export function stopRequestError(e: unknown): { kind: StopRequestErrorKind; deta
   if (isPermissionDenied(e)) {
     return { kind: 'forbidden' };
   }
-  return { kind: 'failed' };
+  return { kind: isNotConfirmed(e) ? 'notConfirmed' : 'failed' };
 }
 
 /** "1.9.0" >= "1.9.0" (numeric parts; a "-SNAPSHOT" or other suffix is ignored). Unknown = no. */
@@ -369,6 +393,66 @@ export const mapPendingPage = (raw: RawPendingPage | undefined): PendingList => 
   return { rows, total: typeof raw?.totalCount === 'number' ? raw.totalCount : rows.length };
 };
 
+// ---------------- after a write (BUG-0415) ----------------
+
+type RawPage = { data?: RawPendingPage } | undefined;
+
+/** One cached list page with the server's answer for one request put in, replaced or taken out. The same object = no change. */
+export function pageAfterWrite(url: string, page: RawPage, rep: Partial<RawPendingOrder> & { uuid: string }, mine: boolean): RawPage {
+  const rows = page?.data?.results;
+  if (!page || !rows) {
+    return page;
+  }
+  const q = new URLSearchParams(url.split('?')[1] ?? '');
+  const at = rows.findIndex((r) => r?.uuid === rep.uuid);
+  const wanted = (q.get('status') ?? '').split(',').includes((rep.status ?? '').toUpperCase());
+  const fits = wanted && (at >= 0 || (q.get('patient') ? q.get('patient') === rep.patient?.uuid : q.get('submitter') === 'me' && mine));
+  const total = typeof page.data!.totalCount === 'number' ? page.data!.totalCount : rows.length;
+  const put = (results: Array<RawPendingOrder>, totalCount: number) => ({ ...page, data: { ...page.data, results, totalCount } });
+  if (at >= 0 && !fits) {
+    return put(rows.filter((r) => r?.uuid !== rep.uuid), Math.max(0, total - 1));
+  }
+  if (!fits || !rep.lines?.length) {
+    return page; // not for this list, or nothing to show it with: the reload brings it
+  }
+  if (at >= 0) {
+    return put(rows.map((r, i) => (i === at ? { ...r, ...rep } : r)), total);
+  }
+  // sent again: the returned request it replaces goes, as in the list of a server >= 1.9.8 (BUG-0419)
+  const prev = typeof rep.previousPendingOrder === 'string' ? rep.previousPendingOrder : rep.previousPendingOrder?.uuid;
+  const kept = prev ? rows.filter((r) => !(r?.uuid === prev && r.status === 'RETURNED')) : rows;
+  return put([rep as RawPendingOrder, ...kept], total + 1 - (rows.length - kept.length));
+}
+
+/**
+ * After a confirmed send, cosign, return or withdraw: the server's answer goes into the cached lists at once (a decided
+ * request leaves the inbox, a sent one shows on the chart), so the next screen is right before any reload; then every
+ * pending-order read and the patient's data reload in the background. Nothing to await.
+ */
+export function usePendingOrderWritten() {
+  const { mutate, cache } = useSWRConfig();
+  const revalidate = useRevalidate();
+  return useCallback(
+    (
+      rep: Partial<RawPendingOrder> & { uuid: string },
+      /** `mine`: this user sent it. `ordersPlaced`: active orders changed, so the patient's order lists are emptied. */
+      opts: { patientUuid?: string; mine?: boolean; ordersPlaced?: boolean } = {},
+    ): void => {
+      const { patientUuid, mine = false, ordersPlaced = false } = opts;
+      for (const key of Array.from(cache.keys())) {
+        if (key.includes('/pendingorder?') && (cache.get(key) as { data?: unknown } | undefined)?.data !== undefined) {
+          void (mutate as ScopedMutator)(key, (cur: RawPage) => pageAfterWrite(key, cur, rep, mine), { revalidate: false });
+        }
+      }
+      revalidate(
+        (key) => keyMentions(key, '/pendingorder') || (Boolean(patientUuid) && keyMentions(key, patientUuid!)),
+        ordersPlaced ? { outdated: isOrderListKey } : undefined,
+      );
+    },
+    [mutate, cache, revalidate],
+  );
+}
+
 // ---------------- reads ----------------
 
 export function usePendingList(url: string | null) {
@@ -462,11 +546,73 @@ export function useCosignerSearch(
 
 // ---------------- writes ----------------
 
-/** The server's own words for a 400 (user-readable by contract), without the REST "[...]" wrapper. */
+/** A message key or class name ("Order.cannot.have.more.than.one", "org.openmrs.api.X: …"), not words for a person. */
+const isCodeText = (s: string) => /^[A-Za-z][\w-]*(\.[\w-]+)+[.:]?$/.test(s) || /(^|[\s:(\["'])[A-Za-z]\w*(\.[A-Za-z]\w*){2,}/.test(s);
+
+/**
+ * The server's own words for a 400, without the REST "[...]" wrapper. BUG-0417: never a raw code: when the message is a
+ * code, the server's `translatedMessage`; when that is one too, nothing (the caller has its plain fallback).
+ */
 export function pendingErrorText(e: unknown): string | undefined {
-  const m = serverMessage(e);
-  return m ? m.replace(/^\[(.*)\]$/s, '$1').trim() || undefined : undefined;
+  const translated = (e as { responseBody?: { error?: { translatedMessage?: unknown } } } | undefined)?.responseBody?.error?.translatedMessage;
+  const words = [serverMessage(e), typeof translated === 'string' ? serverMessage({ responseBody: { error: { message: translated } } }) : undefined];
+  return words.map((m) => m?.replace(/^\[(.*)\]$/s, '$1').trim()).find((m): m is string => Boolean(m) && !isCodeText(m!));
 }
+
+type T = (k: string, d: string, o?: Record<string, unknown>) => string;
+
+/**
+ * BUG-0417: why the server refused a sign, cosign, return or withdraw, in plain words with the next step. Known codes and
+ * sentences of core and the episodes module are mapped here; anything else = undefined (then the server's own words,
+ * pendingErrorText, or a plain fallback). The caller says first that it was NOT done.
+ */
+export function refusalWords(e: unknown, t: T): string | undefined {
+  const body = (e as { responseBody?: { error?: { message?: unknown; detail?: unknown } } } | undefined)?.responseBody?.error;
+  const said = [...serverErrorCodes(e), serverMessage(e, { raw: true }), body?.message, body?.detail].filter((x): x is string => typeof x === 'string');
+  const has = (re: RegExp) => said.some((x) => re.test(x));
+  if (has(/this order was cosigned and cannot/i)) {
+    return t('refusedWasCosigned', 'This request was cosigned already.');
+  }
+  if (has(/this order was returned and cannot/i)) {
+    return t('refusedWasReturned', 'This request was returned to the sender already.');
+  }
+  if (has(/this order was withdrawn and cannot/i)) {
+    return t('refusedWasWithdrawn', 'The sender withdrew this request.');
+  }
+  if (has(/already sent again and cannot be withdrawn/i)) {
+    return t('refusedWasResent', 'You sent this request again already. Open the new request from Tasks.');
+  }
+  if (has(/stop request cannot be edited/i)) {
+    return t('refusedStopEdit', "A stop request can't be edited. Cosign it as sent, or return it.");
+  }
+  if (has(/previousOrder is not active any more|Order\.cannot\.discontinue\.inactive|cannot\.stop\.inactive/i)) {
+    return t('refusedPreviousEnded', 'The order it changes or stops has ended already. Check the active orders first.');
+  }
+  if (has(/Order\.(care\.setting|class|type|orderable)\.doesnot\.match|previousOrder is (for a different|a different|another)/i)) {
+    return t('refusedPreviousOther', "It doesn't match the order it replaces. Make a new order instead.");
+  }
+  if (has(/DrugOrder\.error\.(dose|route|frequency|quantity|duration|numRefills|units|notAmong|instruction|dosing)/i)) {
+    return t('refusedDoseIncomplete', "The dose details are not complete or don't fit. Check the dose, unit, route, how often and quantity.");
+  }
+  if (has(/DrugOrder\.error\.drugIsRequired|Order\.concept\.required|Order\.type\.cannot\.determine/i)) {
+    return t('refusedNoItem', 'The server does not know this medicine or test. Choose it again from the list.');
+  }
+  if (has(/Order\.error\.(dateActivated|encounterDatetime|scheduledDate)|Encounter\.datetime|encountersCannotBe/i)) {
+    return t('refusedDates', "The time of the order doesn't fit the visit. Check the patient's visit, then try again.");
+  }
+  if (has(/a provider record is required/i)) {
+    return t('refusedNoProvider', 'Your account has no provider record. Ask your clinic admin.');
+  }
+  return undefined;
+}
+
+/** The request was decided meanwhile (someone else, or another phone): the screen reads it again. */
+export const isDecidedMeanwhile = (e: unknown) =>
+  httpStatus(e) === 400 && /this order was (\w+|already sent again) and cannot be/i.test(serverMessage(e, { raw: true }) ?? '');
+
+/** An older server (< 1.9.7) does not let the sender withdraw a request that was returned: 400 with these words. */
+export const isReturnedNotRemovable = (e: unknown) =>
+  httpStatus(e) === 400 && /this order was returned and cannot be withdrawn/i.test(serverMessage(e, { raw: true }) ?? '');
 
 export interface SubmitBody {
   uuid: string;

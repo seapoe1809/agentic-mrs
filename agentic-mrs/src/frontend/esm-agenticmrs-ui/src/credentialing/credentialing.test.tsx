@@ -252,12 +252,13 @@ describe('Credentialing home', () => {
     expect(lists[0]).toHaveAccessibleName('Due for renewal');
     const staff = within(screen.getByRole('list', { name: 'Staff' })).getAllByRole('button');
     expect(staff).toHaveLength(3);
-    expect(staff[0]).toHaveTextContent('Active');
+    expect(staff[0]).toHaveTextContent('Records active');
+    expect(staff[0]).not.toHaveTextContent('Licence active');
     expect(staff[0]).toHaveTextContent('Within 30 days');
     expect(staff[1]).toHaveTextContent('Expired');
     expect(staff[2]).toHaveTextContent('Pending');
     fireEvent.click(alertRows[1]);
-    expect(onOpen).toHaveBeenCalledWith('prov-0002');
+    expect(onOpen).toHaveBeenCalledWith('prov-0002', { kind: 'credential', uuid: 'a30' });
   });
 
   it('search filters by name or ID; no match says so', async () => {
@@ -316,7 +317,7 @@ describe('Staff detail', () => {
     const lic = within(screen.getByRole('list', { name: 'Licences' })).getByRole('button');
     expect(lic).toHaveTextContent('15 Jan 2027');
     expect(lic).toHaveTextContent('Expires in 22 days');
-    expect(lic).toHaveTextContent('Active');
+    expect(lic).toHaveTextContent('Licence active');
     expect(lic).toHaveTextContent('Within 30 days');
     const dea = within(screen.getByRole('list', { name: 'DEA and controlled substances' })).getByRole('button');
     expect(dea).toHaveTextContent('Expired 23 days ago');
@@ -667,9 +668,10 @@ describe('Documents: view / download (auth endpoint) / remove with a reason', ()
     await userEvent.click(screen.getByRole('button', { name: 'Remove document' }));
     const go = await screen.findByRole('button', { name: 'Remove' });
     expect(go).toBeDisabled();
-    await userEvent.type(screen.getByLabelText('Reason'), 'Uploaded to the wrong person');
+    // TASK-0089 H22: one tap on a reason, then Remove
+    await userEvent.click(within(screen.getByRole('group', { name: 'Reason' })).getByRole('button', { name: 'Wrong person' }));
     await userEvent.click(screen.getByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(voidRecord).toHaveBeenCalledWith('document', 'doc-img', 'Uploaded to the wrong person'));
+    await waitFor(() => expect(voidRecord).toHaveBeenCalledWith('document', 'doc-img', 'Wrong person'));
     expect(onVoided).toHaveBeenCalled();
     unmount();
     renderInApp(<DocumentSheet doc={doc} canManage={false} onClose={jest.fn()} api={{ voidRecord }} fetchBlob={jest.fn()} onVoided={jest.fn()} />);

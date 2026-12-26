@@ -23,5 +23,11 @@
     "duration_units": ["1072", "1073", "1074"],
     "dispensing_units": ["1513", "1608", "162263"]
   },
+  "large_count_notice": {
+    "status": "draft",
+    "description": "TASK-0089 (owner 2026-12-25): DRAFT, NOT CLINICALLY APPROVED. 'max_per_dose' is a best-guess starting value; a clinician must set the final one. The phone shows a notice when the dose unit is the medicine's own dosage form, that form is in 'forms', and the dose number is GREATER than 'max_per_dose' (10 = no notice, 11 = notice). It never blocks and changes nothing. It is not a maximum dose. 'forms' = whole items that are counted (CIEL code, or the server's exact unit name); never list liquids, puffs, drops, weight or volume units. A name the server does not list is skipped. Value missing, not a number, or not above 0 = this notice is off.",
+    "max_per_dose": 10,
+    "forms": ["1513", "1608", "Film coated tablet", "Dispersible tablet", "Lozenge", "Suppository", "Pessary", "Sachet", "Patch"]
+  },
   "order_sentences": []
 }

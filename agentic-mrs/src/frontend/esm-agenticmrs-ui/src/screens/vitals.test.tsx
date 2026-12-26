@@ -95,7 +95,7 @@ describe('Vitals capture', () => {
     expect(temp).toHaveAttribute('inputmode', 'decimal');
     expect(screen.getByLabelText('Pulse, bpm')).toBeInTheDocument();
     expect(screen.queryByText('DEG C')).not.toBeInTheDocument();
-    expect(screen.getByText('Allergies: Penicillin')).toBeInTheDocument();
+    expect(screen.getByText('Allergies: Penicillin (severe)')).toBeInTheDocument();
   });
 
   it('normal value: no badge; saves only when the human taps Save', async () => {
@@ -179,7 +179,7 @@ describe('Vitals capture', () => {
   it('W-08 start visit failed: the sheet stays open and says what to do; 403 says who to ask', async () => {
     const onStart = jest
       .fn()
-      .mockRejectedValueOnce(new Error('500'))
+      .mockRejectedValueOnce({ response: { status: 500 } })
       .mockRejectedValueOnce({ response: { status: 403 } });
     setup({
       visit: ok(null),
@@ -218,7 +218,7 @@ describe('Vitals capture', () => {
   });
 
   it('save failed: entries kept and the error says what to do', async () => {
-    setup({ onSave: jest.fn(() => Promise.reject(new Error('500'))) });
+    setup({ onSave: jest.fn(() => Promise.reject({ response: { status: 500 } })) });
     await userEvent.type(screen.getByLabelText('Pulse, bpm'), '15');
     await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
     expect(

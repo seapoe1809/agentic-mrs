@@ -38,7 +38,7 @@ Removed from the source: the Google Fonts `<link>` (fonts are self-hosted), `--r
 | Labels / placeholders | `--ink-3` | #6e5c4c | #a89783 | Uppercase labels, units in tiles, placeholders |
 | Decorative only | `--ink-4` | #a8998a | #6d5f52 | **Never text** (sheet handle, disabled icons) |
 | Wash | `--tint`, `--tint-2` | ink 5% / 9% | cream 5% / 9% | Zebra rows, hover, press |
-| Glass | `--glass-bg`, `--glass-bg-strong` | surface 62% / 82% | surface 58% / 82% | Header, patient banner, bottom action bar, tab bar; 18 px blur, falls back to strong when `backdrop-filter` is unsupported. Not inside another glass element: use `--surface` there (BUG-0401) |
+| Glass | `--glass-bg`, `--glass-bg-strong` | surface 62% / 92% | surface 58% / 92% | Header, patient banner, bottom action bar, tab bar; 18 px blur, falls back to strong when `backdrop-filter` is unsupported. Not inside another glass element: use `--surface` there (BUG-0401) |
 | Input edge | `--field-edge` | ink-3 85% | ink-3 85% | 1 px inset ring on fields |
 
 ### 1.2 Brand and action
@@ -104,7 +104,6 @@ composites translucent colours over `--bg`, and fails `npm test` (unit gate) if 
 | `--ink-2` | `--surface-2` | Neutral alert word, chip text | 4.5:1 | 6.52:1 | 8.92:1 |
 | `--ink` | `--surface-3` | Selected well text | 4.5:1 | 11.04:1 | 10.94:1 |
 | `--ink` | `--glass-bg-strong` | Text on glass bars (strong) | 4.5:1 | 14.89:1 | 14.50:1 |
-| `--ink` | `--glass-bg` | Text on glass header | 4.5:1 | 14.59:1 | 14.80:1 |
 | `--accent-ink` | `--bg` | Links on page | 4.5:1 | 5.59:1 | 7.86:1 |
 | `--accent-ink` | `--surface` | Links / ghost buttons on cards | 4.5:1 | 6.19:1 | 7.26:1 |
 | `--on-accent` | `--accent` | Primary button label | 4.5:1 | 4.95:1 | 6.81:1 |
@@ -252,7 +251,7 @@ Smoother motion tokens: `--dur-press` 90 ms, `--dur-fast` 150, `--dur` 260, `--d
 |---|---|
 | 0 Page | `--bg` + warm glow |
 | 1 Cards, tiles | `--surface`, `--sh-sm` (tiles `--sh-xs`) |
-| 2 Glass bars (header, banner, bottom bar) | `--glass-bg(-strong)` + 18 px blur + `--glass-hi` + `--sh-sm` |
+| 2 Glass bars (header, banner, bottom bar) | `--glass-bg-strong` (92 %: 4.5:1 over white and black, BUG-0497) + 18 px blur + `--glass-hi` + `--sh-sm` |
 | 3 Sheets, menus, modals, toasts | `--surface`, `--sh` / `--sh-lg`, `--scrim` behind sheets |
 
 ## 8. Dark mode

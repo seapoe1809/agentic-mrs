@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useId, useState } from 'react';
+import { currentCount } from '../hooks/useNone';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
 import classNames from 'classnames';
@@ -137,6 +138,9 @@ export default function NavDrawer() {
   const showButton = useShowButton();
   const cosign = useCosignFeature();
   const consults = useConsultFeature();
+  // BUG-0496: no number from a list that is older than a save, or did not load again
+  const cosignN = currentCount(cosign.inbox, cosign.inbox.data?.total);
+  const consultsN = currentCount(consults.inbox, consults.inbox.data?.total);
   const recent = useRecentPatients();
   const unread = useUnreadCount();
   const messaging = config?.messaging?.enabled !== false;
@@ -367,8 +371,8 @@ export default function NavDrawer() {
               <NavItem
                 label={t('cosignInbox', 'Awaiting cosign')}
                 sub={
-                  cosign.inbox.data
-                    ? t('cosignMenuN', '{{count}} waiting for you', { count: cosign.inbox.data.total })
+                  cosignN !== undefined
+                    ? t('cosignMenuN', '{{count}} waiting for you', { count: cosignN })
                     : t('cosignMenuSub', 'Nurse orders to cosign')
                 }
                 href={`${base}/cosign`}
@@ -380,7 +384,7 @@ export default function NavDrawer() {
             {consults.canRespond ? (
               <NavItem
                 label={t('consultsForMe', 'Consults for me')}
-                sub={consults.inbox.data ? t('consultMenuN', '{{count}} waiting for you', { count: consults.inbox.data.total }) : t('consultTileSub', 'Colleagues asking for your opinion')}
+                sub={consultsN !== undefined ? t('consultMenuN', '{{count}} waiting for you', { count: consultsN }) : t('consultTileSub', 'Colleagues asking for your opinion')}
                 href={`${base}/consults`}
                 current={pathname === '/consults' || pathname.startsWith('/consult/')}
                 onSelect={() => go('/consults')}

@@ -5,6 +5,11 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useSummaryLoadPhase } from './summary-load-phase';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
@@ -27,7 +32,7 @@ import {
 } from '../resources/patient-details.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { httpStatus } from '../utils/errors';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
 import { useShowButton } from '../shell/buttons';
 
 // Contact details on the summary (TASK-0020): phone + preferred address, edited in a sheet. Save = one human tap.
@@ -107,7 +112,7 @@ export function ContactSectionView({ contact, online, canEdit = true, savedAtSta
 }
 
 /** Edit phone + address (TASK-0020); also opened from the patient photo sheet (TASK-0029). Save = one human tap. */
-export function ContactEditSheet({
+function ContactEditSheetBody({
   open,
   onClose,
   contact: c,
@@ -125,7 +130,7 @@ export function ContactEditSheet({
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState<AddressValues>({});
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<'failed' | 'forbidden' | null>(null);
+  const [error, setError] = useState<'failed' | 'unknown' | 'forbidden' | null>(null);
   useEffect(() => {
     if (open) {
       setPhone(c?.phone ?? '');
@@ -154,7 +159,7 @@ export function ContactEditSheet({
       await onSave(c, { phone, address });
       onClose();
     } catch (e) {
-      setError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setError(httpStatus(e) === 403 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setSaving(false);
     }
@@ -167,9 +172,9 @@ export function ContactEditSheet({
         title={t('editContact', 'Edit contact details')}
         footer={
           <>
-            <Button onClick={onClose} disabled={saving}>
+            <LeaveButton saving={saving} onLeave={onClose}>
               {t('cancel', 'Cancel')}
-            </Button>
+            </LeaveButton>
             <Button variant="primary" onClick={submit} disabled={saving || !hasChange || Boolean(phoneError) || !online}>
               {saving ? t('saving', 'Saving…') : t('save', 'Save')}
             </Button>
@@ -182,7 +187,9 @@ export function ContactEditSheet({
             <Field key={f} label={label(f)} autoComplete="off" value={address[f] ?? ''} onChange={(e) => setAddress((p) => ({ ...p, [f]: e.target.value }))} maxLength={255} disabled={saving} />
           ))}
           {!online ? <Alert level="info" role="status" title={t('offlineContact', 'Offline. Connect to save contact details.')} /> : null}
-          {error ? (
+          {error === 'unknown' ? (
+            <NotConfirmed />
+          ) : error ? (
             <Alert
               level="critical"
               role="alert"
@@ -198,6 +205,9 @@ export function ContactEditSheet({
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const ContactEditSheet = perOpening(ContactEditSheetBody, (p) => ({ open: p.open }));
+
 /**
  * Contact details for one patient + the Save handler (summary section and the photo sheet share it).
  * TASK-0049: `load` false = don't read yet (summary below-the-fold step); Save always targets `patientUuid`.
@@ -206,13 +216,15 @@ export function usePatientContact(patientUuid: string, load = true) {
   const { t } = useTranslation();
   const config = useConfig<AgenticConfig>();
   const phoneType = config.patientDetails?.phoneAttributeTypeUuid ?? '';
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const contact = useContactDetails(load ? patientUuid : '', phoneType);
   const revalidate = useRevalidatePatient();
-  const onSave: ContactSectionViewProps['onSave'] = async (before, after) => {
+  const onSave: ContactSectionViewProps['onSave'] = (before, after) =>
+    atSpot({ what: t('leftContact', 'Contact details'), record: `/patient/${encodeURIComponent(patientUuid)}/summary`, typed: [after.phone, ...Object.values(after.address)].filter(Boolean).join('\n') }, async (spot) => {
     await saveContact(patientUuid, phoneType, before, contactDiff(before, after));
-    await revalidate(patientUuid); // BUG-0001
-    showToast(t('contactSaved', 'Contact details saved.'));
-  };
+    revalidate(patientUuid, ALLERGIES_STAY); // BUG-0001, in the background (BUG-0415)
+    spot.toast(t('contactSaved', 'Contact details saved.'));
+  });
   return { contact, onSave };
 }
 

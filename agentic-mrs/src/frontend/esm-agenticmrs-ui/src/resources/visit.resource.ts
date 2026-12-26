@@ -6,11 +6,12 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useCallback } from 'react';
-import { type ScopedMutator, useSWRConfig } from 'swr';
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
+import { readFresh, saveAndSettle } from '../utils/settle';
 import { omrsDate } from './today.resource';
 import { useTrackedSWR } from './use-tracked-swr';
+import { ALLERGIES_STAY, useRevalidate } from './revalidate';
 import dayjs from 'dayjs';
 
 // Start / end a visit from the phone (W-08, connections C-086/C-087). Same REST calls as the O3 visit form:
@@ -44,8 +45,8 @@ export function isVisitKey(key: unknown, patientUuid?: string): boolean {
  * this module (openmrsComponentDecorator): the global `mutate` from 'swr' targets a different cache.
  */
 export function useRefreshVisits() {
-  const { mutate } = useSWRConfig();
-  return useCallback((patientUuid?: string) => (mutate as ScopedMutator)((key) => isVisitKey(key, patientUuid)), [mutate]);
+  const revalidate = useRevalidate(); // BUG-0415: in the background, nothing to await
+  return useCallback((patientUuid?: string) => revalidate((key) => isVisitKey(key, patientUuid), ALLERGIES_STAY), [revalidate]);
 }
 
 export interface StartVisitArgs {
@@ -81,13 +82,18 @@ export async function startVisit(args: StartVisitArgs, signal?: AbortSignal) {
 
 /** Ends a visit (sets stopDatetime). Human tap + confirm only (W-08). */
 export async function endVisit(visitUuid: string, now: Date = new Date(), signal?: AbortSignal) {
-  const res = await openmrsFetch(`${restBaseUrl}/visit/${visitUuid}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: { stopDatetime: omrsDate(dayjs(now)) },
-    signal,
+  return saveAndSettle({
+    key: `visit-end|${visitUuid}`,
+    post: () =>
+      openmrsFetch(`${restBaseUrl}/visit/${visitUuid}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: { stopDatetime: omrsDate(dayjs(now)) },
+        signal,
+      }),
+    read: () => readFresh<{ stopDatetime?: string | null }>(`${restBaseUrl}/visit/${visitUuid}?v=custom:(uuid,stopDatetime)`),
+    done: (v) => Boolean(v?.stopDatetime),
   });
-  return res;
 }
 
 // ---------------- TASK-0041 #7: Finish visit checklist ----------------

@@ -113,15 +113,20 @@ describe("BUG-0396 the phone's own refusal words still read as before (they used
     const user = userEvent.setup();
     const { unmount } = renderInApp(<ApplicationSheet {...base} api={{} as CredApi} />);
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Choose what the application is for.');
+    // TASK-0089 H12: at the top AND next to Save
+    expect(screen.getAllByRole('alert')).toHaveLength(2);
+    screen.getAllByRole('alert').forEach((a) => expect(a).toHaveTextContent('Choose what the application is for.'));
+    expect(screen.getByTestId('save-refused')).toHaveTextContent('Not saved. Choose what the application is for.');
     unmount();
     renderInApp(<ReferenceSheet {...base} api={{} as CredApi} />);
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Enter the referee’s name.');
+    expect(screen.getAllByRole('alert')).toHaveLength(2);
+    expect(screen.getByTestId('save-refused')).toHaveTextContent('Not saved. Enter the referee’s name.');
   });
 
   it.each([
-    [new CredError('failed'), "Didn't save. Check the connection and try again."],
+    [new CredError('failed', [], 500), 'Check the connection and try again.'], // BUG-0475 item 3: a 500; without any answer it is "Not confirmed" (task-0089.test)
+    // BUG-0434: "Not saved." once, not "Not saved. Didn't save."
     [new CredError('forbidden'), 'Only a credentialing admin can change this.'],
     [new CredError('notFound'), 'This record was removed. Close and reload.'],
     [new CredError('signIn'), 'Sign in again, then press Save.'],
@@ -131,7 +136,8 @@ describe("BUG-0396 the phone's own refusal words still read as before (they used
     renderInApp(<ReferenceSheet {...base} api={{ saveReference: jest.fn().mockRejectedValue(error) } as unknown as CredApi} />);
     await user.type(screen.getByLabelText('Referee name'), 'Test Referee');
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(words);
+    expect(await screen.findByTestId('save-refused')).toHaveTextContent(`Not saved. ${words}`);
+    screen.getAllByRole('alert').forEach((a) => expect(a).toHaveTextContent(words));
   });
 });
 
@@ -152,7 +158,7 @@ describe('BUG-0396 Add staff member: a failed save is plain, in view and focused
     sheet(jest.fn().mockRejectedValue(new CredError('failed')));
     const user = await fillAndSave();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus());
-    expect(screen.getByRole('alert')).toHaveTextContent("Didn't save. Check the connection and try again.");
+    expect(screen.getByRole('alert')).toHaveTextContent('Not confirmed. The server did not answer, so they may already be added.'); // BUG-0475 item 3
     await user.click(screen.getByRole('button', { name: 'Add staff member' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveFocus());
     expect(scrolled).toHaveBeenCalledTimes(2);

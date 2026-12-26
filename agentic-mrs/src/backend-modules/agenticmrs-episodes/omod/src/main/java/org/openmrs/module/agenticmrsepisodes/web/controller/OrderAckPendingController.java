@@ -13,12 +13,15 @@ import java.util.List;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import org.openmrs.Concept;
+import org.openmrs.DrugOrder;
 import org.openmrs.Location;
 import org.openmrs.Order;
 import org.openmrs.api.APIAuthenticationException;
 import org.openmrs.api.APIException;
 import org.openmrs.api.ValidationException;
 import org.openmrs.api.context.Context;
+import org.openmrs.api.db.hibernate.HibernateUtil;
 import org.openmrs.module.agenticmrsepisodes.api.OrderAckService;
 import org.openmrs.module.agenticmrsepisodes.api.impl.OrderAckServiceImpl;
 import org.openmrs.module.webservices.rest.SimpleObject;
@@ -42,16 +45,26 @@ import org.springframework.web.bind.annotation.ResponseBody;
  * {@code {"scope","location","totalCount","startIndex","limit","results":[order rep]}}. Needs Get Orders and
  * AgenticMRS: Acknowledge Orders (403 without, 401 when not signed in). Read only: nothing is written.
  * <p>
+ * 1.9.6 (TASK-0089 H7): a drug order also carries its dosing exactly as stored (null when not given), so the list can
+ * show what is being acknowledged. Nothing is worked out here: the client decides how to word it.
+ * <p>
  * The literal path wins over the {resource}/{uuid} pattern of {@link AgenticmrsRestController}.
  */
 @Controller
 @RequestMapping(value = "/rest/" + RestConstants.VERSION_1 + "/agenticmrs/orderack/pending")
 public class OrderAckPendingController extends BaseRestController {
 
+	private static final String COMMON = "uuid,display,orderNumber,orderType:(uuid,display),action,urgency,dateActivated,"
+	        + "scheduledDate,instructions,concept:(uuid,display),orderer:(uuid,display,person:(display)),"
+	        + "encounter:(uuid,location:(uuid,display)),patient:(uuid,display)";
+
 	/** Fields every order type has (drug, test, referral): safe for one custom representation across types. */
-	static final String ORDER_REP = "(uuid,display,orderNumber,orderType:(uuid,display),action,urgency,dateActivated,"
-	        + "scheduledDate,instructions,concept:(uuid,display),orderer:(uuid,display),encounter:(uuid,location:(uuid,display)),"
-	        + "patient:(uuid,display))";
+	static final String ORDER_REP = "(" + COMMON + ")";
+
+	/** Drug orders only: other order types do not have these properties. Same shapes as GET /order. */
+	static final String DRUG_ORDER_REP = "(" + COMMON + ",drug:(uuid,display),drugNonCoded,dosingType,dose,"
+	        + "doseUnits:(uuid,display,names:(name,conceptNameType,locale,voided)),route:(uuid,display),"
+	        + "frequency:(uuid,display),duration,durationUnits:(uuid,display),asNeeded,asNeededCondition,dosingInstructions)";
 
 	static final int DEFAULT_LIMIT = 50;
 
@@ -114,7 +127,27 @@ public class OrderAckPendingController extends BaseRestController {
 	}
 
 	protected Object represent(Order order) {
-		return ConversionUtil.convertToRepresentation(order, new CustomRepresentation(ORDER_REP));
+		Order real = HibernateUtil.getRealObjectFromProxy(order);
+		String rep = repFor(real);
+		try {
+			return ConversionUtil.convertToRepresentation(real, new CustomRepresentation(rep));
+		}
+		catch (ConversionException e) {
+			if (!(real instanceof DrugOrder)) {
+				throw e;
+			}
+			// core's display text fails on a structured order with no unit, route or frequency (NullPointerException), and
+			// that one order would take the whole list down: same row, with the concept name as its display
+			SimpleObject row = (SimpleObject) ConversionUtil.convertToRepresentation(real,
+			    new CustomRepresentation(rep.replace("(uuid,display,orderNumber", "(uuid,orderNumber")));
+			Concept concept = real.getConcept();
+			row.put("display", concept == null || concept.getName() == null ? null : concept.getName().getName());
+			return row;
+		}
+	}
+
+	static String repFor(Order order) {
+		return order instanceof DrugOrder ? DRUG_ORDER_REP : ORDER_REP;
 	}
 
 	// ── error bodies: same envelope as AgenticmrsRestController (no stack trace, BUG-0021) ─────────────────────

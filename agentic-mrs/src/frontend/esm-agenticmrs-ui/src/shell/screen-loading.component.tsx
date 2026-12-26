@@ -168,7 +168,7 @@ function ScreenErrorView({ chunk, onRetry }: { chunk: boolean; onRetry: () => vo
         title={
           chunk
             ? t('screenNotOnPhone', "This screen isn't on this phone yet. Connect to the internet, then tap Try again.")
-            : t('screenFailed', 'This screen hit a problem. Tap Try again. If it happens again, go back and tell your admin.')
+            : t('screenFailed', 'This screen hit a problem. Tap Try again. If it happens again, go back and tell your clinic admin.')
         }
         actions={
           <>

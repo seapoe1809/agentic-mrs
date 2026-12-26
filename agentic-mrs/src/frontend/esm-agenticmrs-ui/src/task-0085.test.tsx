@@ -237,10 +237,11 @@ describe('TASK-0085b New order', () => {
     const onSign = newOrder({ ordering: feat(status({ canOrder: false, state: 'not_credentialed', reason: 'Privileges suspended by committee' })) });
     const banner = await screen.findByTestId('ordering-blocked');
     expect(banner).toHaveTextContent("You can't sign new orders");
-    expect(banner).toHaveTextContent('An administrator marked you not credentialed for ordering.');
+    expect(banner).toHaveTextContent('Your clinic marked you not credentialed for ordering.');
     expect(banner).toHaveTextContent('Reason: Privileges suspended by committee');
     expect(banner).toHaveTextContent('Stopping an order still works');
-    expect(banner).toHaveTextContent("An expired licence doesn't do this");
+    expect(banner).toHaveTextContent('To turn ordering back on, ask your clinic admin.');
+    expect(banner).not.toHaveTextContent(/licence|medical staff office/);
     const sign = screen.getByRole('button', { name: 'Sign order' });
     expect(sign).toBeDisabled();
     await userEvent.click(sign);
@@ -249,7 +250,7 @@ describe('TASK-0085b New order', () => {
 
   it('deactivated: its own words', async () => {
     newOrder({ ordering: feat(status({ canOrder: false, state: 'deactivated' })) });
-    expect(await screen.findByTestId('ordering-blocked')).toHaveTextContent('An administrator deactivated your provider record.');
+    expect(await screen.findByTestId('ordering-blocked')).toHaveTextContent('Your clinic deactivated your provider record.');
     expect(screen.getByRole('button', { name: 'Sign order' })).toBeDisabled();
   });
 
@@ -299,12 +300,12 @@ describe('TASK-0085b New order', () => {
 
   it('every code without server words still gets a plain message', async () => {
     const cases: Array<[string, NewOrderViewProps['reviewMode'], RegExp]> = [
-      ['providerNotCredentialed', 'sign', /^Order not signed\. An administrator marked you not credentialed for ordering\./],
-      ['providerDeactivated', 'sign', /^Order not signed\. An administrator deactivated your provider record\./],
+      ['providerNotCredentialed', 'sign', /^Order not signed\. Your clinic marked you not credentialed for ordering\./],
+      ['providerDeactivated', 'sign', /^Order not signed\. Your clinic deactivated your provider record\./],
       ['supervisorNotPrivileged', 'sign', /^Order not signed\. Your supervising doctor can't sign orders now/],
-      ['submitterNotPrivileged', 'send', /^Not sent\. An administrator turned off ordering for you\./],
+      ['submitterNotPrivileged', 'send', /^Not sent\. Your clinic turned off ordering for you\./],
       ['cosignerNotPrivileged', 'send', /^Not sent\. The cosigner you chose can't cosign orders now/],
-      ['cosignerNotPrivileged', 'cosign', /^Not cosigned\. An administrator turned off ordering for you\./],
+      ['cosignerNotPrivileged', 'cosign', /^Not cosigned\. Your clinic turned off ordering for you\./],
     ];
     fetchMock.mockImplementation(async (url: string) =>
       url.includes('/cosigners/default') ? { data: { cosigner: { uuid: 'prov-doc', display: 'Ada Okafor', familyName: 'Okafor', givenName: 'Ada', person: { uuid: 'pe-1', display: 'Ada Okafor' }, identifier: 'DOC-1', label: 'Doctor' }, source: 'visit' } } : { data: { results: [] } },
@@ -411,7 +412,7 @@ describe('TASK-0085b cosign screen', () => {
   it('a stop-only request can still be cosigned by a blocked doctor (stopping never adds risk)', async () => {
     const p = pending({ ordering: feat(status({ canOrder: false, state: 'deactivated' })) }, rep({ lines: [STOP] }));
     expect(screen.queryByTestId('ordering-blocked')).not.toBeInTheDocument();
-    const btn = screen.getByRole('button', { name: 'Cosign' });
+    const btn = screen.getByRole('button', { name: 'Cosign stop' });
     expect(btn).toBeEnabled();
     await userEvent.click(btn);
     await waitFor(() => expect(p.onCosign).toHaveBeenCalledTimes(1));
@@ -541,7 +542,8 @@ describe('TASK-0085b staff detail: Ordering card', () => {
     const sheet = await screen.findByRole('dialog', { name: 'Mark Test Doctor-Two not credentialed?' });
     expect(sheet).toHaveTextContent("Test Doctor-Two can't sign or send orders until you turn this back on. Expired licences don't do this.");
     expect(sheet).toHaveTextContent('Stopping an order still works.');
-    const confirm = within(sheet).getByRole('button', { name: 'Confirm' });
+    // TASK-0089 H26: the button names the action (was "Confirm")
+    const confirm = within(sheet).getByRole('button', { name: 'Mark not credentialed' });
     expect(confirm).toBeDisabled();
     await userEvent.click(within(sheet).getByRole('button', { name: 'Privileges suspended' }));
     await userEvent.click(confirm);
@@ -556,9 +558,9 @@ describe('TASK-0085b staff detail: Ordering card', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Mark credentialed' }));
     const sheet = await screen.findByRole('dialog', { name: 'Mark Test Doctor-Two credentialed?' });
     await userEvent.click(within(sheet).getByRole('button', { name: 'Other' }));
-    expect(within(sheet).getByRole('button', { name: 'Confirm' })).toBeDisabled();
+    expect(within(sheet).getByRole('button', { name: 'Mark credentialed' })).toBeDisabled();
     await userEvent.type(within(sheet).getByRole('textbox', { name: /Reason/ }), 'Committee approved 24 Dec');
-    await userEvent.click(within(sheet).getByRole('button', { name: 'Confirm' }));
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Mark credentialed' }));
     await waitFor(() => expect(api.setPrivileges).toHaveBeenCalledWith('prov-0002', 'credentialed', 'Committee approved 24 Dec'));
   });
 
@@ -569,7 +571,7 @@ describe('TASK-0085b staff detail: Ordering card', () => {
     const sheet = await screen.findByRole('dialog', { name: 'Deactivate Test Doctor-Two?' });
     expect(sheet).toHaveTextContent("Test Doctor-Two can't sign or send orders until you reactivate them.");
     await userEvent.click(within(sheet).getByRole('button', { name: 'Left the organisation' }));
-    await userEvent.click(within(sheet).getByRole('button', { name: 'Confirm' }));
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Deactivate' }));
     await waitFor(() => expect(api.deactivate).toHaveBeenCalledWith('prov-0002', 'Left the organisation'));
   });
 
@@ -580,8 +582,8 @@ describe('TASK-0085b staff detail: Ordering card', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Mark not credentialed' }));
     const sheet = await screen.findByRole('dialog');
     await userEvent.click(within(sheet).getByRole('button', { name: 'Under review' }));
-    await userEvent.click(within(sheet).getByRole('button', { name: 'Confirm' }));
-    expect(await within(sheet).findByText("You can't change your own provider record. Ask another administrator.")).toBeInTheDocument();
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Mark not credentialed' }));
+    expect(await within(sheet).findByText("You can't change your own provider record. Ask another clinic admin.")).toBeInTheDocument();
     expect(onChanged).not.toHaveBeenCalled();
   });
 
@@ -594,7 +596,7 @@ describe('TASK-0085b staff detail: Ordering card', () => {
     staff({ self: true });
     card = screen.getByTestId('ordering-card');
     expect(within(card).queryByRole('button', { name: /Mark|Deactivate/ })).not.toBeInTheDocument();
-    expect(card).toHaveTextContent('This is your own record. Another administrator must change it.');
+    expect(card).toHaveTextContent('This is your own record. Another clinic admin must change it.');
   });
 
   it('older server (no ordering block or not on): no card', () => {
@@ -654,24 +656,24 @@ describe('TASK-0085b Credentialing home: state chips + Inactive filter', () => {
   ];
   const alerts = ok({ counts: { expired: 0, d30: 0, d60: 0, d90: 0, total: 0 }, results: [] });
 
-  it('Active by default (deactivated left out), chips say Not credentialed; Inactive shows only deactivated', async () => {
+  it('Working here by default (deactivated left out), chips say Ordering off; Deactivated shows only deactivated', async () => {
     renderInApp(<CredentialingHomeView alerts={alerts} providers={ok(ROWS)} onOpen={jest.fn()} orderingOn />);
     const staffList = screen.getByRole('list', { name: 'Staff' });
     expect(within(staffList).getByText('Test Doctor-Two')).toBeInTheDocument();
     expect(within(staffList).getByText('Test Doctor-Three')).toBeInTheDocument();
     expect(within(staffList).queryByText('Test Nurse-Four')).not.toBeInTheDocument();
-    expect(within(staffList).getByText('Not credentialed')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Inactive' }));
+    expect(within(staffList).getByText('Ordering off')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Deactivated' }));
     const inactive = screen.getByRole('list', { name: 'Staff' });
     expect(within(inactive).getByText('Test Nurse-Four')).toBeInTheDocument();
     expect(within(inactive).getByText('Deactivated')).toBeInTheDocument();
     expect(within(inactive).queryByText('Test Doctor-Two')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Inactive' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Deactivated' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('older server: no filter, list as before', () => {
     renderInApp(<CredentialingHomeView alerts={alerts} providers={ok(ROWS.slice(0, 2))} onOpen={jest.fn()} />);
-    expect(screen.queryByRole('button', { name: 'Inactive' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Not credentialed')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deactivated' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Ordering off')).not.toBeInTheDocument();
   });
 });

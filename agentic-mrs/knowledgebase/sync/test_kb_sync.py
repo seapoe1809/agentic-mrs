@@ -576,5 +576,31 @@ class Credentialing(unittest.TestCase):
         self.assert_fails(self.TYPES, lambda d: d.__setitem__("recredentialing_months", 48), "recredentialing_months")
 
 
+class LargeCountNotice(unittest.TestCase):
+    """TASK-0089: a bad limit would silently switch the large-count dose notice off on the phone."""
+    F = "clinical/order-defaults.json"
+
+    def fails(self, change, word):
+        rc, errs = run_check(self.F, change)
+        self.assertNotEqual(rc, 0)
+        self.assertTrue(any(word in e for e in errs), errs)
+
+    def test_as_shipped(self):
+        self.assertEqual(run_check()[1], [])
+
+    def test_bad_limits(self):
+        for v in (0, -1, "10", None, True, float("nan"), float("inf")):
+            with self.subTest(v=v):
+                self.fails(lambda d: d["large_count_notice"].__setitem__("max_per_dose", v), "max_per_dose")
+
+    def test_bad_forms(self):
+        for v in ([], None, "Tablet", ["Tablet", " "]):
+            with self.subTest(v=v):
+                self.fails(lambda d: d["large_count_notice"].__setitem__("forms", v), "forms must list")
+
+    def test_absent_is_allowed(self):
+        self.assertEqual(run_check(self.F, lambda d: d.pop("large_count_notice"))[1], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { restBaseUrl } from '@openmrs/esm-framework';
+import { ending } from './list-currency';
 import { openmrsFetch } from '../utils/server-text';
 import { useTrackedSWR } from './use-tracked-swr';
 import type { CriticalItem } from './patient-summary.resource';
@@ -128,11 +129,11 @@ export async function acknowledgeCritical(
 ) {
   const created: Array<string> = [];
   for (const obs of obsIds) {
-    const res = await openmrsFetch<{ uuid?: string }>(`${ackBase(path)}/criticalresultack`, {
+    const res = await ending(obs, openmrsFetch<{ uuid?: string }>(`${ackBase(path)}/criticalresultack`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: { obs, action, ...(note?.trim() ? { note: note.trim().slice(0, 1024) } : {}) },
-    });
+    }));
     if (res?.data?.uuid) {
       created.push(res.data.uuid);
     }

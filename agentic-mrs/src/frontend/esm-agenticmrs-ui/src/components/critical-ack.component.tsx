@@ -5,7 +5,14 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useEffect, useState } from 'react';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from './leave-button.component';
+import { NotConfirmed } from './not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { useMarkNotCurrent } from '../resources/list-currency';
+import { keyMentions } from '../resources/revalidate';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from './alert.component';
 import { flagLevel, useFlagWord } from './clinical-value.component';
@@ -63,7 +70,7 @@ export interface AcknowledgeSheetProps {
   onUndoAcknowledge?: (ackUuids: Array<string>) => Promise<void>;
 }
 
-export function AcknowledgeSheet({
+function AcknowledgeSheetBody({
   target,
   onClose,
   criticalCodes,
@@ -79,7 +86,10 @@ export function AcknowledgeSheet({
   const [action, setAction] = useState<AckAction>('REVIEWED');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<false | 'unknown' | 'failed'>(false);
+  const atSpot = useSaveSpot();
+  const now = useRef(target);
+  now.current = target;
   useEffect(() => {
     if (target) {
       setAction('REVIEWED');
@@ -87,6 +97,12 @@ export function AcknowledgeSheet({
       setFailed(false);
     }
   }, [target]);
+  // BUG-0445: marked first, so the caller's reload is asked after the write; without an answer the list says it is old
+  const markOld = useMarkNotCurrent();
+  const changed = () => {
+    markOld((key) => keyMentions(key, '/criticalresult'));
+    onChanged?.();
+  };
   const confirm = async () => {
     if (!target || busy) {
       return;
@@ -94,16 +110,17 @@ export function AcknowledgeSheet({
     setBusy(true);
     setFailed(false);
     try {
+      await atSpot({ item: `ack:${target.obsIds.join()}`, what: t('ackLeft', 'Acknowledge critical result: {{name}}', { name: target.name, interpolation: { escapeValue: false } }), typed: note }, async (spot) => {
       const created = onAcknowledge
         ? await onAcknowledge(target, action, note)
         : await acknowledgeCritical(ackPath, target.obsIds, action, note);
-      onChanged?.();
+      changed();
       const testName = target.name;
       // BUG-0048: a wrong tap is undone from the toast for a few seconds (server: void, acknowledger only)
       const undo = async () => {
         try {
           await (onUndoAcknowledge ?? ((ids: Array<string>) => undoAcknowledgements(ackPath, ids)))(created || []);
-          onChanged?.();
+          changed();
           showToast(
             t('ackUndone', 'Acknowledgement undone. {{name}} is back in the critical results.', {
               name: testName,
@@ -111,16 +128,16 @@ export function AcknowledgeSheet({
             }),
             'info',
           );
-        } catch {
-          onChanged?.();
+        } catch (e) {
+          changed();
           showToast(
-            t('ackUndoFailed', "Couldn't undo, so the acknowledgement is still saved. Check the connection; an admin can undo it."),
+            isNotConfirmed(e) ? t('undoNotConfirmed', 'Undo not confirmed. The server did not answer. Check the list, then try again.') : t('ackUndoFailed', "Couldn't undo, so the acknowledgement is still saved. Check the connection. Only the person who acknowledged it can undo it."),
             'warning',
             6000,
           );
         }
       };
-      showToast(
+      spot.toast(
         t('ackSaved', 'Acknowledged. Saved with your name and the time.'),
         'success',
         undefined,
@@ -132,9 +149,12 @@ export function AcknowledgeSheet({
             }
           : undefined,
       );
-      onClose();
-    } catch {
-      setFailed(true);
+      spot.leave(onClose);
+      }, () => now.current === target);
+    } catch (e) {
+      if (now.current === target) {
+        setFailed(isNotConfirmed(e) ? 'unknown' : 'failed'); // the server keeps one per result and user: a retry is safe
+      }
     } finally {
       setBusy(false);
     }
@@ -147,9 +167,9 @@ export function AcknowledgeSheet({
       title={t('acknowledgeQ', 'Acknowledge this critical result?')}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <LeaveButton saving={busy} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={confirm} disabled={busy}>
             {busy ? t('saving', 'Saving…') : t('acknowledge', 'Acknowledge')}
           </Button>
@@ -186,7 +206,7 @@ export function AcknowledgeSheet({
               ? t('ackHintResults', 'Saved with your name and the time. The result stays here and leaves the safety alerts and the Today count.')
               : t('ackHint', 'Saved with your name and the time. The result leaves the safety alerts; it stays in Results.')}
           </p>
-          {failed ? (
+          {failed === 'unknown' ? <NotConfirmed safeAgain /> : failed ? (
             <Alert level="critical" role="alert" title={t('ackFailed', "Not acknowledged. The server didn't take it. Try again.")} />
           ) : null}
         </div>
@@ -194,3 +214,6 @@ export function AcknowledgeSheet({
     </Sheet>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const AcknowledgeSheet = perOpening(AcknowledgeSheetBody, (p) => ({ open: Boolean(p.target), item: p.target?.obsIds.join() }));

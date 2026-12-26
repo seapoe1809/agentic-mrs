@@ -238,7 +238,9 @@ describe('TASK-0079 resource: stop lines, the basket, the refusals, the version 
     expect(stopRequestError({ response: { status: 403 } }).kind).toBe('forbidden');
     expect(stopRequestError(new ClientUuidError('conflict')).kind).toBe('conflict');
     expect(stopRequestError(new ClientUuidError('not-saved')).kind).toBe('failed');
-    expect(stopRequestError(new TypeError('Failed to fetch')).kind).toBe('failed');
+    // BUG-0475 item 3: a lost reply is never "not sent"
+    expect(stopRequestError(new TypeError('Failed to fetch')).kind).toBe('notConfirmed');
+    expect(stopRequestError(new ClientUuidError('not-saved', true)).kind).toBe('notConfirmed');
   });
 
   it('versionAtLeast', () => {
@@ -547,7 +549,7 @@ describe('TASK-0079 Awaiting cosign (doctor / mid-level / admin): Stop lines', (
     expect(screen.getByText('Stop request. The order stays active until you cosign. Cosign stops it now, under your name.')).toBeInTheDocument();
     expect(screen.queryByText(/patient is allergic to/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Edit and cosign' })).toBeNull();
-    await userEvent.dblClick(screen.getByRole('button', { name: 'Cosign' }));
+    await userEvent.dblClick(screen.getByRole('button', { name: 'Cosign stop' }));
     await waitFor(() => expect(p.onDone).toHaveBeenCalled());
     expect(p.onCosign).toHaveBeenCalledTimes(1);
     expect(toast).toHaveBeenCalledWith('Cosigned. The order is stopped now, under your name.', 'success');
@@ -565,7 +567,7 @@ describe('TASK-0079 Awaiting cosign (doctor / mid-level / admin): Stop lines', (
 
   it('400 stopNotActive at cosign: plain words, still pending (Return stays)', async () => {
     view({ onCosign: jest.fn(() => Promise.reject(refusal('agenticmrs.pendingOrder.stopNotActive', 'Paracetamol 500 mg tablet ORD-12 is no longer active'))) });
-    await userEvent.click(screen.getByRole('button', { name: 'Cosign' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cosign stop' }));
     expect(await screen.findByText('Not done. The order is no longer active, so there is nothing to stop. Return the request to close it.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Return to Nia Nurse…' })).toBeEnabled();
   });

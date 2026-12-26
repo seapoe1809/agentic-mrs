@@ -277,10 +277,12 @@ describe('L-12 limited mode (TASK-0035): pharmacist on role Inventory Dispensing
     renderInApp(<AppShell title="Dispensing">x</AppShell>, '/dispensing');
     await userEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: /Account menu/ }));
     const menu = await screen.findByRole('menu', { name: 'Account menu' });
-    expect(within(menu).queryByRole('menuitem', { name: /Full system/ })).not.toBeInTheDocument();
-    expect(within(menu).getByRole('note')).toHaveTextContent(
-      'Full system needs a staff profile on your account. Ask your clinic admin.',
-    );
+    // BUG-0405: a menu may not hold a note, so the line is a disabled menuitem (the only item that names Full system)
+    const line = within(menu).getByRole('menuitem', { name: /Full system/ });
+    expect(line).toHaveTextContent('Full system needs a staff profile on your account. Ask your clinic admin.');
+    expect(line).toHaveAttribute('aria-disabled', 'true');
+    expect(line).toHaveAttribute('tabindex', '-1');
+    await userEvent.click(line);
     expect(within(menu).getByRole('menuitem', { name: 'Settings and account' })).toBeInTheDocument();
     expect(assign).not.toHaveBeenCalled();
     Object.defineProperty(window, 'location', { configurable: true, value: orig });

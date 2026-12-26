@@ -30,7 +30,7 @@ The button also needs the session privileges `AgenticMRS: Administer Medications
 write path `MAR_ADMINISTER`). **No role holds Administer Medications yet** (setup handoff), so recording is hidden live
 until roles are updated. Hidden entirely: `GET /agenticmrs/mar` answers 404 (module older than 1.7.0; remembered for the
 tab session, one request). `configured: false`: the list may show, recording is hidden ("Recording doses is not set up
-on this server yet. Ask your admin.").
+on this server yet. Ask your system administrator.").
 
 Undo / Entered in error (a void) are shown on the phone when the session holds `Edit Encounters`, `Edit Observations`,
 `Get Admission Locations`, `Get Beds` (core void + bedmanagement handler) and either `Administer Medications` (own

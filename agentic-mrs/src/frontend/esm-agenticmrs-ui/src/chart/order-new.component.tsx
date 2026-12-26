@@ -5,15 +5,22 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
+import { type SaveError, SaveErrorAlert, toSaveError } from '../patient-summary/edit-common';
+import { useSaveSpot } from '../hooks/useSaveSpot';
 import { useCardUuid } from '../assistant/card-uuid';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
 import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
+import { AllergyChip, AllergyNotice } from '../components/allergy-state.component';
+import { allergiesComplete, checkAllergiesLater } from '../components/late-allergy-check.component';
 import BottomActionBar from '../components/bottom-action-bar.component';
+import ActionBarWithError from '../components/action-bar-error.component';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
 import { SectionError } from '../components/section.component';
 import {
@@ -74,11 +81,12 @@ import {
 } from '../resources/patient-summary.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { httpStatus, isSupervisorRefusal, isAlreadyActiveOrder } from '../utils/errors';
-import { isSaveConflict, saveOnce } from '../utils/client-uuid';
+import { isSaveConflict, saveOnce, saveOnceAndRenew } from '../utils/client-uuid';
 import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { ownedBy, verifyEncounter } from '../resources/verify.resource';
-import { buildVisitNotePayload, saveVisitNote } from '../resources/notes.resource';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { buildVisitNotePayload, saveVisitNote, withNoteUuids } from '../resources/notes.resource';
+import { DecidedOtherwise, DecisionNotConfirmed, decideOnce, decisionText } from '../resources/decide-once';
+import { ALLERGIES_STAY, isAllergyKey, isNotesListKey, isOrderListKey, useRevalidatePatient } from '../resources/revalidate';
 import PatientHeader from '../screens/patient-header.component';
 import { useOrderBlocker } from './order-blocker';
 import { type OrderItem, useActiveOrders, usePatientLabResults } from '../resources/chart-lists.resource';
@@ -107,7 +115,7 @@ import { useConsultFeature } from '../components/consult.component';
 import { requestConsultPath } from '../screens/consult-lists.component';
 import { CosignerPicker } from '../components/cosigner-picker.component';
 import { type SupervisorFeature, useSupervisorFeature } from '../components/supervisor.component';
-import { SupervisorGate, useSupervisorBlockedText } from '../components/supervisor-picker.component';
+import { SupervisorChooser, SupervisorGate, useSupervisorBlockedText } from '../components/supervisor-picker.component';
 import {
   type Cosigner,
   NOTE_MAX,
@@ -115,11 +123,13 @@ import {
   cosignPendingOrder,
   fetchPendingOrder,
   pendingBasket,
+  type RawPendingOrder,
   pendingErrorText,
+  refusalWords,
   submitPendingOrder,
   usePendingOrder,
+  usePendingOrderWritten,
 } from '../resources/pending-order.resource';
-import { keyMentions, useRevalidate } from '../resources/revalidate';
 import { goUpTo } from '../hooks/useLeaveGuard';
 import { exitForm, useLeaveGuard } from '../hooks/useLeaveGuard';
 import { PaediatricWeightLine } from './paediatric-dose.component';
@@ -130,6 +140,7 @@ import {
   orderingBlockedText,
   orderingNoticeTail,
   orderingNoticeText,
+  orderingOffNote,
   orderingRefusal,
   orderingRefusalText,
   useOrderingStatus,
@@ -138,13 +149,13 @@ import {
   KB_ORDER_DEFAULTS,
   type OrderDefaults,
   type ResolvedSentence,
+  doseNotice,
   drugPrefill,
   durationDays,
   quantityAfterCorrection,
   resolveOption,
   resolveOptions,
   sentencesFor,
-  strengthTypedAsCount,
   useFrequencyPerDay,
   workedOutQuantity,
 } from '../resources/order-defaults';
@@ -215,13 +226,10 @@ const tidyLine = (detail: string, name: string) =>
 
 /** TASK-0070: what went wrong on Send for cosign (`sending`) or on Edit and cosign (copy guide 3.1: what, then what next). */
 function cosignErrorText(
-  e: { kind: 'failed' | 'forbidden' | 'refused' | 'duplicate' | 'conflict' | 'ordering'; detail?: string },
+  e: { kind: 'failed' | 'forbidden' | 'refused' | 'duplicate' | 'conflict' | 'unknown' | 'ordering'; detail?: string; text?: string },
   sending: boolean,
   t: (k: string, d: string, o?: Record<string, unknown>) => string,
 ): string {
-  if (e.kind === 'ordering' && e.detail) {
-    return e.detail; // TASK-0085: already the plain words for this code
-  }
   const detail = { detail: e.detail ?? '', interpolation: { escapeValue: false } };
   if (sending) {
     switch (e.kind) {
@@ -229,20 +237,23 @@ function cosignErrorText(
         return t('sendCosignForbidden', "You don't have access to send orders for cosign. Ask your clinic admin if you need it.");
       case 'conflict':
         return t('sendCosignConflict', 'Not sent. The server could not confirm it, so it was not sent again. Check Tasks, Sent for cosign, then tap Send to try once more.');
-      case 'refused':
       case 'duplicate':
+        return t('sendCosignDuplicate', 'Not sent. This medicine is already active for the patient. Edit it or remove it.');
+      case 'refused':
         return e.detail
           ? t('sendCosignRefused', 'Not sent. The server said: {{detail}}', detail)
           : t('sendCosignRefusedPlain', 'Not sent. The server refused it. Check the orders and the cosigning doctor, then try again.');
+      case 'unknown':
+        return t('sendCosignNotConfirmed', 'Not confirmed. The server did not answer, so this may already be sent. Your entries are kept. Tap Send again: it checks first and never sends twice.');
       default:
         return t('sendCosignFailed', 'Not sent. The server did not respond. Your entries are kept. Try again: it is sent once, so it is never sent twice.');
     }
   }
   switch (e.kind) {
     case 'forbidden':
-      return t('cosignForbidden', "You can't do this for this order. Only the doctor it was sent to (or an admin) can cosign or return it, and only the sender can withdraw it.");
+      return t('cosignForbidden', "You can't do this for this order. Only the doctor it was sent to (or a clinic admin) can cosign or return it, and only the sender can withdraw it.");
     case 'duplicate':
-      return t('cosignDuplicate', 'Not cosigned. The patient already has an active order for this. Change the order, or return it to the sender.');
+      return t('cosignDuplicate', 'Not cosigned. This medicine is already active for the patient. Edit it, or go back and return it.');
     case 'refused':
     case 'conflict':
       return e.detail
@@ -290,7 +301,8 @@ export interface NewOrderViewProps {
   /** Start on Lab test or Medicine (TASK-0022: "Add medicine" on the summary opens ?kind=drug); TASK-0039: or Referral. */
   initialKind?: 'lab' | 'drug' | 'referral';
   /** TASK-0039 #17: saves the referral letter (visit note) — the "Save referral" tap. Absent = no Referral tab. */
-  onSaveReferral?: (text: string) => Promise<void>;
+  /** `firstVersion`: a lost earlier try is what is on the server, without the later changes (BUG-0449). */
+  onSaveReferral?: (text: string) => Promise<{ firstVersion?: boolean } | void>;
   /** TASK-0072: the Refer tab offers "Request a consult" (inside this clinic) when this is given. */
   onRequestConsult?: () => void;
   /**
@@ -510,13 +522,14 @@ export function NewOrderView({
   const [otherText, setOtherText] = useState('');
   // TASK-0039 #17: referral letter
   const [ref, setRef] = useState<ReferralLetter>({ to: '', reason: '', urgency: 'routine', summary: '' });
-  const [refState, setRefState] = useState<'edit' | 'saving' | 'saved' | 'failed'>('edit');
+  const [refState, setRefState] = useState<'edit' | 'saving' | 'saved' | 'firstSaved' | 'unknown' | 'failed'>('edit');
+  const [refError, setRefError] = useState<SaveError | null>(null);
   const { header: rxHead } = useRxHeader(patientUuid, patient, kind === 'referral');
   // the screen's own allergy list (already loaded and shown on this screen) is the one the letter names
   const letterHead: typeof rxHead = {
     ...rxHead,
     allergies: (allergies.data ?? []).map((a) => a.allergen),
-    allergyStatus: allergies.data?.length ? 'list' : allergies.data && rxHead.allergyStatus === 'none' ? 'none' : 'unknown',
+    allergyStatus: allergies.data?.length ? 'list' : allergies.data && !allergies.updating && rxHead.allergyStatus === 'none' ? 'none' : 'unknown',
   };
   const [basket, setBasket] = useState<Array<BasketItem>>([]);
   /** Basket line being completed (an order-set medicine without its dose yet). */
@@ -528,11 +541,19 @@ export function NewOrderView({
     setSetPicks(new Set((pickedSet?.members ?? []).map((m) => m.uuid)));
   }, [pickedSet]);
   const [step, setStep] = useState<'edit' | 'review'>('edit');
+  // BUG-0416: Review and the form are two screens in one: each opens at its top (clear of the docked header), with the
+  // focus on its heading. Before, Review kept the form's scroll position and opened with its first lines out of sight.
+  const formHead = useRef<HTMLHeadingElement>(null);
+  const reviewHead = useRef<HTMLHeadingElement>(null);
+  const shownStep = useRef(step);
   const [showErrors, setShowErrors] = useState(false);
   const [signing, setSigning] = useState(false);
   const [signError, setSignError] = useState<{
-    kind: 'failed' | 'forbidden' | 'refused' | 'duplicate' | 'conflict' | 'ordering';
+    kind: 'failed' | 'forbidden' | 'refused' | 'duplicate' | 'conflict' | 'unknown' | 'ordering';
+    /** The server's own words (never a raw code). */
     detail?: string;
+    /** BUG-0417: the whole message, for a refusal this app knows. */
+    text?: string;
   } | null>(null);
   // TASK-0070: Send for cosign
   const [cosigner, setCosigner] = useState<Cosigner | null>(null);
@@ -568,6 +589,24 @@ export function NewOrderView({
       setFocusSearch(false);
     }
   });
+  // before the focus effect above, so a field that asks for the focus scrolls itself into view from the top
+  useLayoutEffect(() => {
+    if (shownStep.current !== step) {
+      window.scrollTo?.(0, 0);
+    }
+  }, [step]);
+  useEffect(() => {
+    if (shownStep.current === step) {
+      return;
+    }
+    shownStep.current = step;
+    setSignError(null); // a refusal belongs to the Review it was tapped on
+    // a field that has to be filled in (the dose, the quantity after a correction) keeps the focus it asked for
+    if (!focusDose && !focusQty && !focusSearch) {
+      (step === 'review' ? reviewHead : formHead).current?.focus({ preventScroll: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on a step change only
+  }, [step]);
   /** BUG-0078: the clinician typed the quantity (or it came with an old order): it is never worked out over them. */
   const [qtyTouched, setQtyTouched] = useState(false);
   /** BUG-0078: "Other" duration: the number + unit fields instead of the duration chips. */
@@ -1059,18 +1098,23 @@ export function NewOrderView({
   // TASK-0071: a mid-level signs (or cosigns) only with a supervising doctor; Send for cosign is not an encounter
   const supervisorText = useSupervisorBlockedText();
   const supervisorGated = Boolean(supervisor && !sending);
+  const signingSupervisor = supervisorGated && !supervisor!.blocked ? supervisor!.supervisor : null;
+  const [changeSupervisor, setChangeSupervisor] = useState(false);
   const supervisorNote = supervisorGated ? supervisorText(supervisor!) : undefined;
   // TASK-0085: an administrator turned ordering off for this user (never an expired licence: that is a note only)
   const orderingMode = sending ? 'send' : cosigning ? 'cosign' : 'sign';
   const orderingBlock = orderingBlockedText(ordering?.status, orderingMode, t);
   const orderingNotices = ordering?.status?.notices ?? [];
-  const reason = !online
+  // H8: ordering off comes first: connecting or starting a visit would not help
+  const reason = orderingBlock
+    ? orderingOffNote(t)
+    : !online
     ? sending
       ? t('offlineSendCosign', 'Offline. Connect to send for cosign.')
       : cosigning
         ? t('cosignOffline', 'Offline. Connect to cosign or return.')
         : t('offlineOrder', 'Offline. Connect to sign the order.')
-    : (blocked ?? supervisorNote ?? (orderingBlock ? `${orderingBlock.title}. ${orderingBlock.lines[0]}` : undefined));
+    : (blocked ?? supervisorNote);
   const ready = basket.filter((b) => b.draft).map((b) => b.draft!);
   const incomplete = basket.filter((b) => !b.draft);
   const n = basket.length;
@@ -1114,6 +1158,9 @@ export function NewOrderView({
     return true;
   };
   const review = () => {
+    if (orderingBlock) {
+      return; // H8: nothing in the basket could be signed or sent
+    }
     if (started || !n) {
       if (!addCurrent()) {
         return;
@@ -1146,7 +1193,7 @@ export function NewOrderView({
       .map((d) => d.uuid),
   );
   const doseCheckOf = (d: DrugItem | null, dose: number | undefined, unitUuid: string) =>
-    strengthTypedAsCount(d && drugFacts[d.uuid] ? drugFacts[d.uuid] : d, dose, unitUuid, cfg?.doseUnits);
+    doseNotice(d && drugFacts[d.uuid] ? drugFacts[d.uuid] : d, dose, unitUuid, cfg?.doseUnits, orderDefaults);
   const fixFormDose = (fix: DoseFix) => {
     const q = pos(f.quantity);
     const next = quantityAfterCorrection(
@@ -1228,6 +1275,18 @@ export function NewOrderView({
     try {
       const lines = basket.filter((b) => b.draft).map(withOverride);
       await (sending ? onSign(lines, { cosigner: cosigner ?? undefined, note: cosignNote }) : onSign(lines));
+      if (!allergiesComplete(allergies)) {
+        // BUG-0445: saved without a complete allergy check: it is made when the list answers, and a match is told then
+        checkAllergiesLater({
+          by: me,
+          step: reviewMode,
+          patientUuid,
+          patientName: name,
+          medicines: lines.flatMap((d) =>
+            d.kind === 'drug' ? [{ name: d.drug.display, names: [d.drug.display, d.drug.generic], seen: hitsOf(d.drug).map((h) => h.allergy.id) }] : [],
+          ),
+        });
+      }
     } catch (e) {
       // TASK-0085: refused because an administrator turned ordering off (for this user, the supervising doctor or the
       // chosen cosigner): plain words for that code, and the status is read again so the banner shows
@@ -1238,7 +1297,14 @@ export function NewOrderView({
         } else {
           ordering?.retry();
         }
-        setSignError({ kind: 'ordering', detail: orderingRefusalText(ordRefusal, orderingMode, t) });
+        setSignError({ kind: 'ordering', text: orderingRefusalText(ordRefusal, orderingMode, t) });
+        setSigning(false);
+        return;
+      }
+      // BUG-0446: the reply to Edit and cosign was lost and the request was read again
+      const decision = decisionText(e, 'cosign', t);
+      if (decision) {
+        setSignError({ kind: 'failed', text: decision });
         setSigning(false);
         return;
       }
@@ -1246,14 +1312,12 @@ export function NewOrderView({
       // TASK-0071: refused for the supervising doctor: the server's own words (globalErrors[0].message on /encounter,
       // error.message on /cosign), and the gate is asked again (the saved doctor may no longer be eligible)
       const supervisorRefused = isSupervisorRefusal(e);
-      const supervisorWords = supervisorRefused ? pendingErrorText(e) : undefined;
       if (supervisorRefused) {
         supervisor?.retry();
       }
-      // TASK-0070: the pending-order endpoint's 400 words are written for people ("the chosen cosigner cannot cosign …")
-      const detail =
-        supervisorWords ??
-        (sending || cosigning ? pendingErrorText(e) : (e as { responseBody?: { error?: { message?: string } } })?.responseBody?.error?.message);
+      // BUG-0417: codes and technical sentences the app knows, in plain words; else the server's own words
+      const known = status === 400 && !supervisorRefused ? refusalWords(e, t) : undefined;
+      const notDone = sending ? t('orderNotSent', 'Not sent.') : cosigning ? t('cosignNotCosigned', 'Not cosigned.') : t('orderNotSignedShort', 'Order not signed.');
       setSignError(
         status === 403
           ? { kind: 'forbidden' }
@@ -1262,22 +1326,14 @@ export function NewOrderView({
           : isAlreadyActiveOrder(e) // BUG-0355: 400 or 500; trying again cannot help
             ? { kind: 'duplicate' }
             : status === 400
-              ? { kind: 'refused', detail }
-              : { kind: 'failed' },
+              ? { kind: 'refused', detail: pendingErrorText(e), text: known ? `${notDone} ${known}` : undefined }
+              : { kind: isNotConfirmed(e) ? 'unknown' : 'failed' },
       );
       setSigning(false);
     }
   };
 
   const allergyList = allergies.data ?? [];
-  const severe = allergyList.filter((a) => a.severity === 'severe' || a.highCriticality);
-  const allergyBadge = allergyList.length ? (
-    <AlertBadge level={severe.length ? 'critical' : 'warning'}>
-      {t('allergiesShort', 'Allergies: {{list}}', {
-        list: (severe.length ? severe : allergyList).map((a) => a.allergen).join(', '),
-      })}
-    </AlertBadge>
-  ) : null;
 
   // TASK-0039 #1: drug–allergy check (same rule and list as the chart assistant). Flags, never blocks: signing a drug that
   // hits an allergy needs one explicit override reason per medicine.
@@ -1391,9 +1447,10 @@ export function NewOrderView({
   const count = n + (started && !completing ? 1 : 0);
   // TASK-0044 #2: an order basket, a started form or a typed referral is work; leaving (Cancel, back chevron, reload)
   // asks first. Nothing typed -> leave at once (0 extra taps).
-  const refTyped = kind === 'referral' && refState !== 'saved' && Boolean(ref.to.trim() || ref.reason.trim() || ref.summary?.trim());
+  const refTyped = kind === 'referral' && refState !== 'saved' && refState !== 'saving' && Boolean(ref.to.trim() || ref.reason.trim() || ref.summary?.trim());
   const unsaved = !signing && (n > 0 || started || refTyped);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const me = useSession()?.user?.uuid;
   const leave = () => (unsaved ? setConfirmLeave(true) : exitForm(navigate, listPath));
   // BUG-0068: the phone's back gesture / browser Back asks too
   const leaveGuard = useLeaveGuard(unsaved, { onBack: () => setConfirmLeave(true) });
@@ -1427,20 +1484,66 @@ export function NewOrderView({
     }
     setRefState('saving');
     try {
-      await onSaveReferral(referralNoteText(letter, letterHead));
-      setRefState('saved');
+      const res = await onSaveReferral(referralNoteText(letter, letterHead));
+      setRefState(res && res.firstVersion ? 'firstSaved' : 'saved');
       setShowErrors(false);
-    } catch {
-      setRefState('failed');
+    } catch (e) {
+      setRefState(isNotConfirmed(e) ? 'unknown' : 'failed');
+      setRefError(toSaveError(e));
     }
   };
+  // BUG-0417: the refusal sits right above the button that was tapped (docked, always in sight)
+  const signErrorText = !signError
+    ? undefined
+    : signError.text
+      ? signError.text
+      : sending || cosigning
+      ? cosignErrorText(signError, sending, t)
+      : signError.kind === 'forbidden'
+      ? t('noOrderAccess', "You don't have access to place orders. Ask your clinic admin if you need it.")
+      : signError.kind === 'conflict'
+        ? t(
+            'orderConflict',
+            'Order not signed. The server could not confirm it, so it was not sent again. Check Orders, then tap Sign to try once more.',
+          )
+      : signError.kind === 'duplicate'
+        ? refusedDrug?.order
+          ? t('orderDuplicateNamed', 'Order not signed. {{name}} is already an active order for this patient, so it can\'t be ordered again. Renew it or change its dose instead.', { name: refusedDrug.name })
+          : refusedDrug
+          ? t('orderTwiceInBasket', 'Order not signed. {{name}} is in this basket more than once. Keep one and remove the other.', { name: refusedDrug.name })
+          : t(
+            'orderDuplicate',
+            'Order not signed. The patient already has an active order for this. Renew or change the active order instead, or stop it first.',
+          )
+        : signError.kind === 'refused'
+          ? t('orderRefused', 'Order not signed. The server refused it: {{detail}}', {
+              detail: signError.detail ?? t('noDetail', 'no reason given'),
+            })
+          : signError.kind === 'unknown'
+          ? t('orderNotConfirmed', 'Not confirmed. The server did not answer, so the order may already be signed. Your entries are kept. Tap Sign again: it checks first and never orders twice.')
+          : t(
+              'orderNotSigned',
+              'Order not signed. The server did not respond. Your entries are kept. Try again.',
+            );
+  // only when nothing else in the basket would be lost by leaving for the active order
+  const signErrorActions =
+    !sending && !cosigning && refusedDrug?.order && onOpenExisting && n === 1 ? (
+      <>
+        <Button variant="moss" size="sm" onClick={() => onOpenExisting('renew', refusedDrug.order!.uuid)}>
+          {t('renew', 'Renew')}
+        </Button>
+        <Button variant="moss" size="sm" onClick={() => onOpenExisting('change', refusedDrug.order!.uuid)}>
+          {t('changeDose', 'Change dose')}
+        </Button>
+      </>
+    ) : undefined;
   const actionBar =
     kind === 'referral' && step === 'edit' ? (
       <BottomActionBar
         note={!online ? t('offlineReferral', 'Offline. Connect to save the referral.') : undefined}
         noteLevel="warning"
       >
-        {refState === 'saved' ? (
+        {refState === 'saved' || refState === 'firstSaved' ? (
           <>
             <Button variant="ghost" onClick={() => exitForm(navigate, listPath)}>
               {t('done', 'Done')}
@@ -1461,10 +1564,11 @@ export function NewOrderView({
         )}
       </BottomActionBar>
     ) : step === 'edit' ? (
-      <BottomActionBar note={reason} noteLevel={visit.data === null ? 'warning' : 'info'}>
+      <BottomActionBar note={reason} noteLevel={orderingBlock || visit.data === null ? 'warning' : 'info'}>
         {/* BUG-0078: with an order on the form, the docked secondary action puts it in the basket ("Add another");
             leaving stays on the back chevron (asks first). Review adds the form's order too, then shows them all. */}
-        {started ? (
+        {/* H8: ordering off = nothing to build: Cancel instead (it asks before anything typed is dropped) */}
+        {started && !orderingBlock ? (
           <Button variant="secondary" onClick={addAnother}>
             {completing ? t('saveToBasket', 'Save to basket') : t('addAnother', 'Add another')}
           </Button>
@@ -1473,12 +1577,14 @@ export function NewOrderView({
             {t('cancel', 'Cancel')}
           </Button>
         )}
-        <Button variant="primary" onClick={review}>
+        <Button variant="primary" onClick={review} disabled={Boolean(orderingBlock)}>
           {count > 1 ? t('reviewNOrders', 'Review {{count}} orders', { defaultValue_one: 'Review {{count}} order', count }) : t('reviewOrder', 'Review order')}
         </Button>
       </BottomActionBar>
     ) : (
-      <BottomActionBar
+      <ActionBarWithError
+        error={signErrorText}
+        errorActions={signErrorActions}
         note={
           reason ??
           (incomplete.length
@@ -1521,7 +1627,7 @@ export function NewOrderView({
                     : t('signOrder', 'Sign order')}
           </Button>
         ) : null}
-      </BottomActionBar>
+      </ActionBarWithError>
     );
 
   const asOther = (text: string) => (
@@ -1653,7 +1759,9 @@ export function NewOrderView({
     );
   } else if (kind === 'referral') {
     picker =
-      refState === 'saved' ? (
+      refState === 'firstSaved' ? (
+        <Alert level="warning" role="alert" title={t('firstVersionSaved', 'The first version was saved. Your later changes were not saved. Check it and add the changes if needed.')} />
+      ) : refState === 'saved' ? (
         <Alert level="success" role="status" title={t('referralSaved', 'Referral saved in this visit’s notes.')}>
           {t('referralSavedBody', 'Print it or save it as a PDF for the patient to take.')}
         </Alert>
@@ -1673,7 +1781,7 @@ export function NewOrderView({
             />
           ) : null}
           <Field
-            label={t('referralTo', 'Refer to')}
+            label={t('referTo', 'Refer to')}
             value={ref.to}
             onChange={(e) => setRef((r) => ({ ...r, to: e.target.value }))}
             maxLength={120}
@@ -1715,14 +1823,13 @@ export function NewOrderView({
               'History, findings, what was done. Diagnoses, medicines and allergies are added from the chart.',
             )}
           />
-          {refState === 'failed' ? (
-            <Alert
-              level="critical"
-              role="alert"
-              title={t(
-                'referralNotSaved',
-                "Referral not saved. The server didn't respond. Your entries are kept. Try again.",
-              )}
+          {refState === 'unknown' ? (
+            <NotConfirmed safeAgain />
+          ) : refState === 'failed' ? (
+            <SaveErrorAlert
+              error={refError}
+              forbidden={t('referralForbidden', "You don't have access to save referrals. Ask your clinic admin.")}
+              failed={t('referralNotSavedTry', 'Referral not saved. Your entries are kept. Try again.')}
             />
           ) : null}
         </>
@@ -1762,7 +1869,7 @@ export function NewOrderView({
       <SkeletonList rows={3} label={t('loadingOrderSets', 'Loading order sets')} />
     ) : !orderSets.data.length ? (
       <p className={kitStyles.small}>
-        {t('noOrderSets', 'No order sets are set up. Ask your system admin to add them, or order item by item.')}
+        {t('noOrderSets', 'No order sets are set up. Ask your clinic admin to add them, or order item by item.')}
       </p>
     ) : pickedSet ? (
       <div style={{ display: 'grid', gap: 10 }}>
@@ -2147,7 +2254,7 @@ export function NewOrderView({
       actionBar={actionBar}
     >
       <PatientHeader patientUuid={patientUuid} patient={patient} isLoading={patientLoading} visit={visit.data}>
-        {allergyBadge}
+        <AllergyChip patientUuid={patientUuid} allergies={allergies} />
       </PatientHeader>
 
       {orderingBlock ? (
@@ -2157,6 +2264,10 @@ export function NewOrderView({
               {l}
             </p>
           ))}
+          {/* the server blocks orders only: a referral letter (visit note) and a consult still work */}
+          {kinds.includes('referral') && kind !== 'referral' && step === 'edit' ? (
+            <p style={{ margin: '4px 0 0' }}>{t('orderingStillRefer', 'You can still refer the patient: tap Refer.')}</p>
+          ) : null}
         </Alert>
       ) : null}
       {orderingNotices.length ? (
@@ -2265,6 +2376,12 @@ export function NewOrderView({
 
       {step === 'edit' ? (
         <>
+          <h2 ref={formHead} tabIndex={-1} className={kitStyles.srOnly}>
+            {t('orderFormHeading', 'Order details')}
+          </h2>
+          {kind !== 'referral' ? (
+            <AllergyNotice patientUuid={patientUuid} allergies={allergies} before={cosigning ? 'cosign' : 'order'} onlyProblems />
+          ) : null}
           <Card className={styles.form}>
             {/* TASK-0067: one allowed tab (pharmacist: Medicines) = no tab row at all */}
             {kinds.length > 1 ? (
@@ -2413,26 +2530,43 @@ export function NewOrderView({
         </>
       ) : (
         <Card className={styles.form} aria-labelledby="order-review-title">
-          <h2 id="order-review-title" className={kitStyles.label}>
+          <h2 id="order-review-title" ref={reviewHead} tabIndex={-1} className={kitStyles.label}>
             {sending
               ? t('checkBeforeSending', 'Check before you send')
               : cosigning
                 ? t('checkBeforeCosigning', 'Check before you cosign')
                 : t('checkBeforeSigning', 'Check before you sign')}
           </h2>
-          {allergyList.length ? (
-            <Alert
-              level={severe.length ? 'critical' : 'warning'}
-              title={t('allergiesShort', 'Allergies: {{list}}', {
-                list: allergyList.map((a) => a.allergen).join(', '),
-              })}
-            />
-          ) : null}
+          <AllergyNotice patientUuid={patientUuid} allergies={allergies} before={cosigning ? 'cosign' : 'order'} />
           <dl className={styles.review}>
-            <dt>{t('patient', 'Patient')}</dt>
-            <dd>{name}</dd>
-            <dt>{t('visit', 'Visit')}</dt>
-            <dd>{visit.data?.type ?? '—'}</dd>
+            <div>
+              <dt>{t('patient', 'Patient')}</dt>
+              <dd>{name}</dd>
+            </div>
+            <div>
+              <dt>{t('visit', 'Visit')}</dt>
+              <dd>{visit.data?.type ?? '—'}</dd>
+            </div>
+            {signingSupervisor ? (
+              // H16: the doctor recorded on the order is said before the tap that records them
+              <div>
+                <dt>{t('supervisorLabel', 'Supervising doctor')}</dt>
+                <dd style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 12px' }} data-testid="review-supervisor">
+                  <span>{signingSupervisor.name}</span>
+                  {supervisor!.canChoose ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setChangeSupervisor(true)}
+                      disabled={signing}
+                      aria-label={t('supervisorChangeNamed', 'Change supervising doctor, now {{name}}', { name: signingSupervisor.name, interpolation: { escapeValue: false } })}
+                    >
+                      {t('change', 'Change')}
+                    </Button>
+                  ) : null}
+                </dd>
+              </div>
+            ) : null}
           </dl>
           {basket.map((b, i) => (
             <div key={b.id} className={styles.reviewItem}>
@@ -2548,10 +2682,10 @@ export function NewOrderView({
               {b.draft ? (
                 <dl className={styles.review}>
                   {rowsOf(b.draft).map(([k, v]) => (
-                    <React.Fragment key={k}>
+                    <div key={k}>
                       <dt>{k}</dt>
                       <dd>{v}</dd>
-                    </React.Fragment>
+                    </div>
                   ))}
                 </dl>
               ) : (
@@ -2602,57 +2736,21 @@ export function NewOrderView({
                     })
                   : t('signHint', 'Sign order places it now, under your name, in this visit.')}
           </p>
-          {signError ? (
-            <Alert
-              level="critical"
-              role="alert"
-              title={
-                signError.kind === 'ordering' && signError.detail
-                  ? signError.detail
-                  : sending || cosigning
-                  ? cosignErrorText(signError, sending, t)
-                  : signError.kind === 'forbidden'
-                  ? t('noOrderAccess', "You don't have access to place orders. Ask your clinic admin if you need it.")
-                  : signError.kind === 'conflict'
-                    ? t(
-                        'orderConflict',
-                        'Order not signed. The server could not confirm it, so it was not sent again. Check Orders, then tap Sign to try once more.',
-                      )
-                  : signError.kind === 'duplicate'
-                    ? refusedDrug?.order
-                      ? t('orderDuplicateNamed', 'Order not signed. {{name}} is already an active order for this patient, so it can\'t be ordered again. Renew it or change its dose instead.', { name: refusedDrug.name })
-                      : refusedDrug
-                      ? t('orderTwiceInBasket', 'Order not signed. {{name}} is in this basket more than once. Keep one and remove the other.', { name: refusedDrug.name })
-                      : t(
-                        'orderDuplicate',
-                        'Order not signed. The patient already has an active order for this. Renew or change the active order instead, or stop it first.',
-                      )
-                    : signError.kind === 'refused'
-                      ? t('orderRefused', 'Order not signed. The server refused it: {{detail}}', {
-                          detail: signError.detail ?? t('noDetail', 'no reason given'),
-                        })
-                      : t(
-                          'orderNotSigned',
-                          'Order not signed. The server did not respond. Your entries are kept. Try again.',
-                        )
-              }
-              actions={
-                // only when nothing else in the basket would be lost by leaving for the active order
-                !sending && !cosigning && refusedDrug?.order && onOpenExisting && n === 1 ? (
-                  <>
-                    <Button variant="moss" size="sm" onClick={() => onOpenExisting('renew', refusedDrug.order!.uuid)}>
-                      {t('renew', 'Renew')}
-                    </Button>
-                    <Button variant="moss" size="sm" onClick={() => onOpenExisting('change', refusedDrug.order!.uuid)}>
-                      {t('changeDose', 'Change dose')}
-                    </Button>
-                  </>
-                ) : undefined
-              }
-            />
-          ) : null}
         </Card>
       )}
+      {signingSupervisor ? (
+        <Sheet open={changeSupervisor} onClose={() => setChangeSupervisor(false)} title={t('supervisorWho', 'Who is supervising you today?')}>
+          <SupervisorChooser
+            feature={supervisor!}
+            online={online}
+            context="sheet"
+            onDone={() => {
+              setChangeSupervisor(false);
+              setSignError(null);
+            }}
+          />
+        </Sheet>
+      ) : null}
       <Sheet
         open={confirmLeave}
         onClose={() => {
@@ -2690,8 +2788,18 @@ export function NewOrderView({
   );
 }
 
+/** BUG-0450: the refusal in plain words, for a user who has left the form (the form itself says more). */
+function orderSaveWords(e: unknown, mode: 'sign' | 'send' | 'cosign' | undefined, t: ReturnType<typeof useTranslation>['t']) {
+  const ord = orderingRefusal(e);
+  const detail =
+    decisionText(e, 'cosign', t) ??
+    (ord ? orderingRefusalText(ord, mode === 'cosign' ? 'cosign' : 'sign', t) : isSupervisorRefusal(e) ? undefined : httpStatus(e) === 400 ? (refusalWords(e, t) ?? pendingErrorText(e)) : undefined);
+  return { state: e instanceof DecisionNotConfirmed ? ('not-confirmed' as const) : undefined, detail };
+}
+
 export default function NewOrderScreen({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   // TASK-0072: the Refer tab links to Request a consult (nothing until the consult module answers for this user)
   const consults = useConsultFeature({ lists: false });
@@ -2735,9 +2843,13 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
   // TASK-0052: the form restarts for a different item (renew / change / new assistant draft, another patient): new uuids
   // TASK-0052: opened from an assistant card = that card's uuid for the encounter (minted when the card was shown)
   const [encounterUuid, renewUuid, uuids] = useClientUuid(`${patientUuid}|${formKey}`, cardUuid);
+  // BUG-0449: the referral letter is a note of its own: its uuids stay the same on every try of this letter
+  const [letterUuid, renewLetter, letterIds] = useClientUuid(`${patientUuid}|${formKey}`);
   const outcome = useSaveOutcomeCopy();
   const orderConfig = useOrderEntryConfig();
-  const revalidateAny = useRevalidate();
+  const pendingWritten = usePendingOrderWritten();
+  // the request this form just cosigned or sent again: its new status is not a problem to show while the screen leaves
+  const finishedSeed = useRef<string | undefined>(undefined);
   // hooks the form needs, called before the early return below (same order on every render)
   const allergies = useAllergies(patientUuid);
   const labTests = useVisibleLabOrderables(config.orders?.labOrderablesConceptSetUuid);
@@ -2759,7 +2871,7 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
   const pending = usePendingOrder(cosign.path, seedUuid);
   const seedProblem: string | undefined = (() => {
     const p = pending.data;
-    if (!seedUuid || !p) {
+    if (!seedUuid || !p || finishedSeed.current === seedUuid) {
       return undefined;
     }
     if (p.patientUuid !== patientUuid) {
@@ -2767,7 +2879,7 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
     }
     if (reviewMode === 'cosign' && !canDecide(cosign, p)) {
       return p.status === 'PENDING'
-        ? t('cosignNotYours', 'This order was sent to {{name}}. Only they (or an admin) can cosign or return it.', {
+        ? t('cosignNotYours', 'This order was sent to {{name}}. Only they (or a clinic admin) can cosign or return it.', {
             name: p.cosignerName ?? t('cosignAnotherDoctor', 'another doctor'),
             interpolation: { escapeValue: false },
           })
@@ -2847,7 +2959,6 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
     reviewMode === 'cosign' && p?.visitUuid
       ? { ...visit, data: { uuid: p.visitUuid, type: visit.data?.uuid === p.visitUuid ? visit.data.type : t('cosignVisitOfRequest', 'Visit of the request') } }
       : visit;
-  const refreshCosign = () => revalidateAny((key) => keyMentions(key, '/pendingorder'));
   return (
     <NewOrderView
       key={`${formKey}|${reviewMode}|${seedUuid ?? ''}`}
@@ -2890,24 +3001,43 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
       onRequestConsult={consults.canRequest ? () => navigate(requestConsultPath(patientUuid)) : undefined}
       onSaveReferral={
         config.visitNote?.encounterTypeUuid
-          ? async (text) => {
+          ? (text) =>
+        atSpot({ what: t('referralTitle', 'Referral letter'), form: `/patient/${encodeURIComponent(patientUuid)}/orders/new?kind=referral`, record: `/patient/${encodeURIComponent(patientUuid)}/notes`, typed: text }, async (spot) => {
               // TASK-0039 #17: no referral order type in this distro: the letter is a visit note (one POST, this tap)
-              await saveVisitNote(
-                buildVisitNotePayload({
-                  patientUuid,
-                  visitUuid: visit.data!.uuid,
-                  text,
-                  cfg: config.visitNote,
-                  locationUuid: session?.sessionLocation?.uuid,
-                  providerUuid,
-                }),
-              );
-              await revalidate(patientUuid);
-            }
+              const payload = buildVisitNotePayload({
+                patientUuid,
+                visitUuid: visit.data!.uuid,
+                text,
+                cfg: config.visitNote,
+                locationUuid: session?.sessionLocation?.uuid,
+                providerUuid,
+              });
+              const edited = letterIds.editedSinceFirstTry(text);
+              const res = await saveOnceAndRenew(renewLetter, {
+                uuid: letterUuid,
+                post: () => saveVisitNote(withNoteUuids(payload, letterUuid, letterIds.child)),
+                verify: verifyEncounter,
+                sameRecord: ownedBy(patientUuid),
+              });
+              // BUG-0415: saved: said at once; the notes lists reload in the background
+              revalidate(patientUuid, { outdated: isNotesListKey, stillValid: isAllergyKey });
+              if (res.outcome === 'already-saved' && (!edited || !spot.here())) {
+                outcome.on(spot).announce(res.outcome, edited, '');
+              }
+              return { firstVersion: res.outcome === 'already-saved' && edited };
+            })
           : undefined
       }
       visitStart={unlessDeceased(patient, visitStart)}
-      onSign={async (orders, extra) => {
+      onSign={(orders, extra) =>
+        atSpot({
+          item: reviewMode === 'cosign' && seedUuid ? `pending:${seedUuid}` : 'orders',
+          what: reviewMode === 'cosign' ? t('leftCosign', 'Cosign') : reviewMode === 'send' ? t('leftSendCosign', 'Send for cosign') : t('leftOrder', 'Order'),
+          form: reviewMode === 'cosign' && seedUuid ? `/cosign/${encodeURIComponent(seedUuid)}` : `/patient/${encodeURIComponent(patientUuid)}/orders/new`,
+          record: reviewMode === 'cosign' && seedUuid ? `/cosign/${encodeURIComponent(seedUuid)}` : reviewMode === 'send' ? '/tasks' : `/patient/${encodeURIComponent(patientUuid)}/orders`,
+          typed: orders.map((o) => [basketLine(o).name, basketLine(o).detail].filter(Boolean).join(': ')).join('\n'),
+          tell: (e) => orderSaveWords(e, reviewMode, t),
+        }, async (spot) => {
         const ctx = {
           patientUuid,
           visitUuid: viewVisit.data!.uuid,
@@ -2924,10 +3054,31 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
         if (reviewMode === 'cosign' && seedUuid) {
           // TASK-0070 Edit and cosign: ONE POST /cosign with the edited basket (the server records what changed; a
           // repeat on a cosigned row returns the same orders, alreadyCosigned)
-          const res = await cosignPendingOrder(cosign.path, seedUuid, pendingBasket(buildBasketPayload(ctx, orders, other)));
-          await refreshCosign();
-          await revalidate(patientUuid);
-          showToast(
+          // BUG-0446: after a lost reply the request is read again, as Sign does
+          let done: Awaited<ReturnType<typeof decideOnce<Awaited<ReturnType<typeof cosignPendingOrder>>>>>;
+          try {
+            done = await decideOnce({
+              path: cosign.path,
+              uuid: seedUuid,
+              from: 'PENDING',
+              to: 'COSIGNED',
+              post: () => cosignPendingOrder(cosign.path, seedUuid, pendingBasket(buildBasketPayload(ctx, orders, other))),
+            });
+            if (done.record?.decidedBy?.uuid && cosign.me.user && done.record.decidedBy.uuid !== cosign.me.user) {
+              throw new DecidedOtherwise(done.record); // someone else cosigned it, without these changes
+            }
+          } catch (e) {
+            if (e instanceof DecidedOtherwise) {
+              pendingWritten({ ...e.record, uuid: seedUuid }, { patientUuid, ordersPlaced: true });
+            } else if (e instanceof DecisionNotConfirmed) {
+              revalidate(patientUuid, ALLERGIES_STAY);
+            }
+            throw e;
+          }
+          const res = done.response;
+          finishedSeed.current = seedUuid;
+          pendingWritten({ status: 'COSIGNED', ...(done.record ?? res?.pendingOrder), uuid: seedUuid }, { patientUuid, ordersPlaced: true });
+          spot.toast(
             res?.alreadyCosigned
               ? t('cosignAlready', 'Already cosigned. Nothing new was placed.')
               : t('cosignDoneN', '{{count}} orders cosigned. They are active now, under your name.', {
@@ -2937,8 +3088,8 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
             res?.alreadyCosigned ? 'info' : 'success',
           );
           // TASK-0085 (1.9.1): e.g. the sender can't order now; the cosign was saved: a note, not an error
-          ((res as { warnings?: Array<{ message?: string }> } | undefined)?.warnings ?? []).forEach((w) => (w?.message ? showToast(w.message, 'warning', 8000) : undefined));
-          goUpTo(navigate, cosign.inboxOn ? '/cosign' : ordersPath);
+          ((res as { warnings?: Array<{ message?: string }> } | undefined)?.warnings ?? []).forEach((w) => (w?.message ? spot.toast(w.message, 'warning', 8000) : undefined));
+          spot.leave(() => goUpTo(navigate, cosign.inboxOn ? '/cosign' : ordersPath));
           return;
         }
         if (reviewMode === 'send') {
@@ -2972,8 +3123,9 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
             throw e;
           }
           renewUuid();
-          await refreshCosign();
-          outcome.announce(
+          finishedSeed.current = seedUuid;
+          pendingWritten({ ...((result.response ?? result.record) as RawPendingOrder | undefined), uuid: encounterUuid }, { mine: true });
+          outcome.on(spot).announce(
             result.outcome,
             edited,
             t('sentForCosign', 'Sent to {{name}} for cosign. Nothing is ordered until they cosign.', { name: who.name, interpolation: { escapeValue: false } }),
@@ -2985,7 +3137,7 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
               }),
             },
           );
-          exitForm(navigate, ordersPath);
+          spot.leave(() => exitForm(navigate, ordersPath));
           return;
         }
         // TASK-0052 (ADR 0014): the same encounter uuid and order-line uuids on every retry of this Sign. Core has no
@@ -3007,8 +3159,10 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
           throw e;
         }
         renewUuid();
-        await revalidate(patientUuid); // BUG-0001
-        outcome.announce(
+        // BUG-0001 / BUG-0415: the order is placed: say so now, reload in the background. The old order lists are emptied, so
+        // the Orders list loads with the new order (or says it didn't load), never the list without it as if that were all
+        revalidate(patientUuid, { outdated: isOrderListKey, stillValid: isAllergyKey });
+        outcome.on(spot).announce(
           result.outcome,
           edited,
           orders.length > 1
@@ -3017,8 +3171,8 @@ export default function NewOrderScreen({ patientUuid }: { patientUuid: string })
         );
         // BUG-0068: back to where the user came from; the form entry is not left behind for the next Back.
         // TASK-0052: after "the first version was saved" the Orders list is the saved record (same place).
-        exitForm(navigate, `/patient/${encodeURIComponent(patientUuid)}/orders`);
-      }}
+        spot.leave(() => exitForm(navigate, `/patient/${encodeURIComponent(patientUuid)}/orders`));
+      })}
     />
   );
 }

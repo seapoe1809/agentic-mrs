@@ -7,17 +7,25 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import dayjs from 'dayjs';
+import { RowWaitBadge } from '../components/row-wait.component';
+import { useEnded } from '../resources/list-currency';
+import { useNone } from '../hooks/useNone';
+import { useItemRun } from '../hooks/useItemRun';
+import { LeaveButton } from '../components/leave-button.component';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { NotConfirmed } from '../components/not-confirmed.component';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
 import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge, type AlertLevel } from '../components/alert.component';
+import { AllergyChip } from '../components/allergy-state.component';
 import { alertLevelForFlag, FlagBadge, flagLevel, useFlagWord } from '../components/clinical-value.component';
 import { LabTrendSheet, TrendFlagButton } from '../components/lab-trend.component';
 import { ListCapNotice } from '../components/paging-notes.component';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
-import { EmptyLine, SectionError, SectionNoAccess } from '../components/section.component';
+import { NoneText, EmptyLine, SectionError, SectionNoAccess } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { Sparkline } from '../kit/charts.component';
 import { ChipFilter, Field, List, ListRow, Section, Segmented, SkeletonList } from '../kit/collections.component';
@@ -51,11 +59,11 @@ import type { PagedResult } from '../resources/paging';
 import { type AllergyItem, useActiveVisit, useAllergies } from '../resources/patient-summary.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { httpStatus, isPermissionDenied, serverMessage } from '../utils/errors';
-import { toSaveError } from '../patient-summary/edit-common';
+import { type SaveError, toSaveError } from '../patient-summary/edit-common';
 import { useKeyedClientUuids, useLookBeforeResend, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { saveOnceAndRenew } from '../utils/client-uuid';
 import { ownedBy, verifyEncounter } from '../resources/verify.resource';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
 import { type RequestStopFeature, useRequestStopFeature, useStopOrder } from './use-stop-order';
 import { RequestStopSheet } from './request-stop-sheet.component';
 // TASK-0079: the feature shape lives with its hook; re-exported for the screens and tests that import OrdersView
@@ -141,22 +149,6 @@ import { EpisodeFilter } from '../components/episode-filter.component';
 
 // Orders and Results (W-13, docs/design/screens/orders-results.md). Allergies stay visible at the top (safety first).
 // TASK-0020: Orders can be placed ("New order") and stopped (confirm sheet); Results are grouped by test with a trend.
-
-function Allergies({ allergies }: { allergies: TrackedResult<Array<AllergyItem>> }) {
-  const { t } = useTranslation();
-  const list = allergies.data ?? [];
-  if (!list.length) {
-    return null;
-  }
-  const severe = list.filter((a) => a.severity === 'severe' || a.highCriticality);
-  return (
-    <AlertBadge level={severe.length ? 'critical' : 'warning'}>
-      {t('allergiesShort', 'Allergies: {{list}}', {
-        list: (severe.length ? severe : list).map((a) => a.allergen).join(', '),
-      })}
-    </AlertBadge>
-  );
-}
 
 interface CommonProps {
   patientUuid: string;
@@ -365,11 +357,12 @@ export function OrdersView({
   const [patientCopy, setPatientCopy] = useState(false);
   const hasMeds = (orders.data ?? []).some((o) => orderKind(o, kinds) === 'meds');
   const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [stopError, setStopError] = useState<{ kind: 'failed' | 'forbidden' | 'conflict'; detail?: string } | null>(null);
+  const { saving: busy, run: runStop } = useItemRun(stopping?.uuid);
+  const [stopError, setStopError] = useState<SaveError | null>(null);
   // BUG-0001: orders stopped here stay visible (as "Stopped", no Stop button) until the list reloads without them,
   // so a second tap can never send a second DISCONTINUE.
   const [stoppedIds, setStoppedIds] = useState<Array<string>>([]);
+  const ended = useEnded(orders.readAt); // BUG-0478
   // TASK-0079: Request stop (never next to a direct Stop); requests sent from here show as waiting at once (no second
   // request while the server list reloads)
   const requestStop = onStop ? undefined : requestStopProp;
@@ -417,20 +410,24 @@ export function OrdersView({
     setStopError(null);
   };
   const confirmStop = async () => {
-    if (!stopping || !onStop || busy || stoppedIds.includes(stopping.uuid)) {
+    if (!stopping || !onStop || busy || ended(stopping.uuid) || stoppedIds.includes(stopping.uuid)) {
       return;
     }
-    setBusy(true);
-    setStopError(null);
-    try {
-      await onStop(stopping, reason);
-      setStoppedIds((ids) => [...ids, stopping.uuid]);
-      closeStop();
-    } catch (e) {
-      setStopError(toSaveError(e));
-    } finally {
-      setBusy(false);
-    }
+    const order = stopping;
+    await runStop(async (stillOpen) => {
+      setStopError(null);
+      try {
+        await onStop(order, reason);
+        setStoppedIds((ids) => [...ids, order.uuid]);
+        if (stillOpen()) {
+          closeStop();
+        }
+      } catch (e) {
+        if (stillOpen()) {
+          setStopError(toSaveError(e));
+        }
+      }
+    });
   };
 
   // TASK-0039 #14: an "Other" order is named by its own words, never "Other" (no words: the server's order text)
@@ -487,7 +484,7 @@ export function OrdersView({
           <Section key={kind} title={kindLabel[kind]} meta={String(rows.length)}>
             <List>
               {rows.map((o) => {
-                const stoppedHere = stoppedIds.includes(o.uuid);
+                const stoppedHere = stoppedIds.includes(o.uuid) || Boolean(ended(o.uuid));
                 const s = stoppedHere
                   ? { level: 'neutral' as const, word: t('orderStoppedWord', 'Stopped') }
                   : status(o);
@@ -769,7 +766,7 @@ export function OrdersView({
       }
     >
       <PatientHeader patientUuid={c.patientUuid} patient={c.patient} isLoading={c.patientLoading} visit={c.visit}>
-        <Allergies allergies={c.allergies} />
+        <AllergyChip patientUuid={c.patientUuid} allergies={c.allergies} />
       </PatientHeader>
       {showSegments ? (
         <div className={styles.segment}>
@@ -813,6 +810,7 @@ export function OrdersView({
       {requestStop ? (
         <RequestStopSheet
           open={Boolean(asking)}
+          item={asking?.uuid}
           title={asking ? titleOf(asking) : undefined}
           line={asking ? textOf(asking).line : undefined}
           online={online}
@@ -837,9 +835,9 @@ export function OrdersView({
         title={t('stopOrderQ', 'Stop this order?')}
         footer={
           <>
-            <Button onClick={closeStop} disabled={busy}>
+            <LeaveButton saving={busy} onLeave={closeStop}>
               {t('keepOrder', 'Keep order')}
-            </Button>
+            </LeaveButton>
             <Button variant="danger" onClick={confirmStop} disabled={busy || Boolean(stopReason)}>
               {busy ? t('stopping', 'Stopping…') : t('stopOrder', 'Stop order')}
             </Button>
@@ -863,7 +861,9 @@ export function OrdersView({
               {t('stopOrderHint', 'The order ends now, under your name. It stays in the record as stopped.')}
             </p>
             {stopReason ? <Alert level="warning" role="status" title={stopReason} /> : null}
-            {stopError ? (
+            {stopError?.kind === 'unknown' ? (
+              <NotConfirmed safeAgain />
+            ) : stopError ? (
               <Alert
                 level="critical"
                 role="alert"
@@ -1201,7 +1201,7 @@ function CriticalAckLine({
   onAcknowledge,
 }: {
   g: LabGroup;
-  acks?: { data?: AckMap; error?: Error };
+  acks?: { data?: AckMap; error?: Error; readAt?: number };
   criticalCodes: Array<string>;
   windowHours: number;
   now?: Date;
@@ -1210,6 +1210,7 @@ function CriticalAckLine({
 }) {
   const { t } = useTranslation();
   const ackWord = useAckWord();
+  const ended = useEnded(acks?.readAt); // BUG-0478
   if (!acks?.data || acks.error) {
     return null;
   }
@@ -1244,6 +1245,9 @@ function CriticalAckLine({
           ? t('notAckedOne', 'Not acknowledged yet')
           : t('notAckedN', '{{count}} critical values not acknowledged yet', { count: open.length })}
       </span>
+      {open.every((h) => ended(h.id)) ? (
+        <RowWaitBadge wait="saved" />
+      ) : (
       <Button
         variant="secondary"
         size="sm"
@@ -1267,6 +1271,7 @@ function CriticalAckLine({
       >
         {t('acknowledge', 'Acknowledge')}
       </Button>
+      )}
     </li>
   );
 }
@@ -1277,7 +1282,7 @@ export interface ResultsViewProps extends CommonProps {
    * TASK-0040: acknowledgements of this patient's critical results (module; obs uuid -> acks). Absent or failed = no
    * Acknowledge in the Critical group (the fold and the list work as before).
    */
-  acks?: { data?: AckMap; error?: Error; retry?: () => void };
+  acks?: { data?: AckMap; error?: Error; retry?: () => void; readAt?: number };
   /** config criticalAck.path */
   ackPath?: string;
   /** Test seams for the Acknowledge / Undo calls (default: the module). */
@@ -1402,6 +1407,7 @@ export function ResultsView({
   ...c
 }: ResultsViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const [acking, setAcking] = useState<AckTarget | null>(null);
   const [filter, setFilter] = useState<ResultFilter>(initialFilter);
   const [trendOf, setTrendOf] = useState<{ conceptUuid: string; name: string; include?: string } | null>(null);
@@ -1490,6 +1496,7 @@ export function ResultsView({
       include: [x.latest.effective, x.earlierCriticalItem?.effective].filter(Boolean).sort()[0],
     });
   const pendingRows = pending?.data ?? [];
+  const ended = useEnded(pending?.readAt); // BUG-0478
   const fileRows = files?.data ?? [];
   // BUG-0077: an empty list from the cache while the server is asked again is not "nothing"
   const nothing = results.data?.length === 0 && !results.refreshing && !pendingRows.length && !fileRows.length;
@@ -1527,7 +1534,7 @@ export function ResultsView({
         {t('noLabResults', 'No lab results recorded for this patient.')}
       </EmptyLine>
     ) : (
-      <p className={kitStyles.small}>{t('noLabResultsYet', 'No results recorded yet.')}</p>
+      <p className={kitStyles.small}><NoneText>{t('noLabResultsYet', 'No results recorded yet.')}</NoneText></p>
     );
   } else {
     body = (
@@ -1543,11 +1550,11 @@ export function ResultsView({
           value={filter}
           onChange={setFilter}
           options={[
-            { key: 'all', label: t('allTests', 'All tests'), count: episodeGroups.length },
+            { key: 'all', label: t('allTests', 'All tests'), count: none.count(episodeGroups.length) },
             ...(newSince
-              ? [{ key: 'new' as ResultFilter, label: t('newResultsChip', 'New'), count: fresh.length }]
+              ? [{ key: 'new' as ResultFilter, label: t('newResultsChip', 'New'), count: none.count(fresh.length) }]
               : []),
-            { key: 'flagged', label: t('flaggedOnly', 'Flagged only'), count: flagged.length },
+            { key: 'flagged', label: t('flaggedOnly', 'Flagged only'), count: none.count(flagged.length) },
           ]}
         />
         {filter === 'new' && newSince ? (
@@ -1576,7 +1583,7 @@ export function ResultsView({
         ) : null}
         {/* safety first: critical results are never behind a tap */}
         {critical.length ? (
-          <Section title={t('criticalResults', 'Critical')} meta={String(critical.length)}>
+          <Section title={t('criticalResults', 'Critical')} meta={none.count(critical.length)}>
             <List label={t('criticalResults', 'Critical')}>
               {critical.map((g) => (
                 <React.Fragment key={g.key}>
@@ -1665,7 +1672,7 @@ export function ResultsView({
   }
 
   const pendingBlock = pending ? (
-    <Section title={t('pendingResults', 'Pending')} meta={pending.data ? String(pendingRows.length) : undefined}>
+    <Section title={t('pendingResults', 'Pending')} meta={pending.data ? none.count(pendingRows.length) : undefined}>
       {pending.error ? (
         <SectionError message={t('pendingFailed', "Ordered tests didn't load. Try again.")} onRetry={pending.retry} error={pending.error} />
       ) : !pending.data ? (
@@ -1690,7 +1697,9 @@ export function ResultsView({
                       : t('awaitingResult', 'Awaiting result')}
                   </AlertBadge>
                   {r.urgency === 'STAT' ? <AlertBadge level="warning">{t('stat', 'STAT')}</AlertBadge> : null}
-                  {add?.canEnterOrdered && r.encounterUuid ? (
+                  {ended(r.uuid) ? (
+                    <RowWaitBadge wait="saved" />
+                  ) : add?.canEnterOrdered && r.encounterUuid ? (
                     <Button
                       variant="moss"
                       size="sm"
@@ -1717,7 +1726,7 @@ export function ResultsView({
         </List>
       ) : (
         <p className={kitStyles.small} style={{ margin: 0 }}>
-          {t('noPending', 'No tests waiting for a result.')}
+          <NoneText>{t('noPending', 'No tests waiting for a result.')}</NoneText>
         </p>
       )}
     </Section>
@@ -1764,7 +1773,7 @@ export function ResultsView({
         }
       >
         <PatientHeader patientUuid={c.patientUuid} patient={c.patient} isLoading={c.patientLoading} visit={c.visit}>
-          <Allergies allergies={c.allergies} />
+          <AllergyChip patientUuid={c.patientUuid} allergies={c.allergies} />
         </PatientHeader>
         <Section
           title={t('resultsLatestFirst', 'Critical and latest first')}
@@ -1873,6 +1882,7 @@ export function ResultsView({
 
 export function ResultsScreen({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const session = useSession();
   const [params] = useSearchParams();
@@ -1909,14 +1919,10 @@ export function ResultsScreen({ patientUuid }: { patientUuid: string }) {
   const providerUuid = session?.currentProvider?.uuid;
   const canAdd = show('result.add');
   const labTests = useVisibleLabOrderables(canAdd ? config.orders?.labOrderablesConceptSetUuid : undefined);
-  const refresh = async () => {
-    try {
-      // BUG-0077: the results list is an SWR "infinite" key, which a key-filter revalidation skips: ask it directly
-      results.retry();
-      await revalidate(patientUuid); // BUG-0001: results, pending orders and files reload
-    } catch {
-      // saved; the lists load again on the next visit
-    }
+  const refresh = () => {
+    // BUG-0077: the results list is an SWR "infinite" key, which a key-filter revalidation skips: ask it directly
+    results.retry();
+    revalidate(patientUuid, ALLERGIES_STAY); // BUG-0001: results, pending orders and files reload, in the background (BUG-0415)
   };
   const episodes = useEpisodes(patientUuid, config.patientChart ?? {});
   const episodeLinks = useEpisodeLinks(patientUuid, config.patientChart ?? {});
@@ -1967,7 +1973,8 @@ export function ResultsScreen({ patientUuid }: { patientUuid: string }) {
               labTests,
               useDefinition: useLabTestDefinition,
               rules,
-              onSaveOrdered: async (r, def, values) => {
+              onSaveOrdered: (r, def, values) =>
+        atSpot({ item: `lab:${r.uuid}`, what: t('labSaveResultsWhat', 'Results'), record: `/patient/${encodeURIComponent(patientUuid)}/results`, typed: def.fields.map((x) => (values[x.uuid]?.trim() ? `${x.name}: ${values[x.uuid]}` : '')).filter(Boolean).join('\n') }, async (spot) => {
                 try {
                   await saveLabResults(r, def, values, (k) => resultIds.get(r.uuid, k));
                   resultIds.renew(r.uuid);
@@ -1977,16 +1984,18 @@ export function ResultsScreen({ patientUuid }: { patientUuid: string }) {
                   }
                   throw e;
                 } finally {
-                  await refresh(); // results may be saved even when the status call failed
+                  refresh(); // results may be saved even when the status call failed
                 }
-                showToast(t('labResultsSaved', 'Results saved.'));
-              },
-              onMarkDone: async (r) => {
+                spot.toast(t('labResultsSaved', 'Results saved.'));
+              }),
+              onMarkDone: (r) =>
+        atSpot({ item: `lab:${r.uuid}`, what: t('labMarkDoneWhat', 'Mark done'), record: `/patient/${encodeURIComponent(patientUuid)}/results` }, async (spot) => {
                 await setLabStatus(r.uuid, 'COMPLETED');
-                await refresh();
-                showToast(t('labMarkedDone', 'Marked done.'));
-              },
-              onSaveTyped: async (_r, def, values, reportDate) => {
+                refresh();
+                spot.toast(t('labMarkedDone', 'Marked done.'));
+              }),
+              onSaveTyped: (_r, def, values, reportDate) =>
+        atSpot({ item: `typed:${def.uuid}`, what: t('labSaveResultsWhat', 'Results'), record: `/patient/${encodeURIComponent(patientUuid)}/results`, typed: def.fields.map((x) => (values[x.uuid]?.trim() ? `${x.name}: ${values[x.uuid]}` : '')).filter(Boolean).join('\n') }, async (spot) => {
                 const key = `typed:${def.uuid}`;
                 const uuid = resultIds.get(key, 'encounter');
                 const res = await saveOnceAndRenew(() => resultIds.renew(key), {
@@ -2008,16 +2017,17 @@ export function ResultsScreen({ patientUuid }: { patientUuid: string }) {
                   verify: verifyEncounter,
                   sameRecord: ownedBy(patientUuid),
                 });
-                await refresh();
-                outcome.announce(res.outcome, false, t('labResultsSaved', 'Results saved.'));
-              },
-              onUpload: async (file, what) => {
+                refresh();
+                outcome.on(spot).announce(res.outcome, false, t('labResultsSaved', 'Results saved.'));
+              }),
+              onUpload: (file, what) =>
+        atSpot({ what: t('leftResultFile', 'Result file'), record: `/patient/${encodeURIComponent(patientUuid)}/results`, typed: what }, async (spot) => {
                 // TASK-0052 (ADR 0014 rule 5): no client id on attachments: after a lost reply, look before uploading again
                 const up = { patientUuid, file, caption: `${prefix}: ${what}`, visitUuid: visit.data?.uuid };
                 const res = await uploadLook.run({ post: () => uploadAttachment(up), lookup: (since) => findSavedAttachment(up, since) }, up.caption);
-                await refresh();
-                outcome.announce(res.outcome, false, t('resultUploaded', 'Result added. It is under Result files.'));
-              },
+                refresh();
+                outcome.on(spot).announce(res.outcome, false, t('resultUploaded', 'Result added. It is under Result files.'));
+              }),
             }
           : undefined
       }

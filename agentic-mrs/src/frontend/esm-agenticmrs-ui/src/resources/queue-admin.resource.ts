@@ -6,12 +6,14 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useCallback } from 'react';
-import useSWR, { type ScopedMutator, useSWRConfig } from 'swr';
+import useSWR from 'swr';
 import { restBaseUrl } from '@openmrs/esm-framework';
+import { ending } from './list-currency';
 import { openmrsFetch } from '../utils/server-text';
 import { httpStatus } from '../utils/errors';
 import { unknownOutcome } from '../utils/client-uuid';
 import { useTrackedSWR, type TrackedResult } from './use-tracked-swr';
+import { useRevalidate } from './revalidate';
 
 // TASK-0059: admin "Manage queues" (create, edit, retire) with the queue module's own REST resource, the same calls as
 // the desktop service-queues "Add queue" form. Checked live 2026-12-18 (queue module on core 2.9.0-SNAPSHOT):
@@ -85,8 +87,8 @@ export function isQueuesKey(key: unknown): boolean {
 }
 
 export function useRefreshQueueLists() {
-  const { mutate } = useSWRConfig();
-  return useCallback(() => (mutate as ScopedMutator)((key) => isQueuesKey(key)), [mutate]);
+  const revalidate = useRevalidate(); // BUG-0415: in the background, nothing to await
+  return useCallback(() => revalidate(isQueuesKey), [revalidate]);
 }
 
 // ---------------- services (the queue module's service concept set) ----------------
@@ -211,7 +213,7 @@ export async function updateQueue(uuid: string, d: QueueDraft) {
  */
 export async function retireQueue(uuid: string, reason = RETIRE_REASON): Promise<'retired' | 'already'> {
   try {
-    await openmrsFetch(`${restBaseUrl}/queue/${uuid}?reason=${encodeURIComponent(reason)}`, { method: 'DELETE' });
+    await ending(uuid, openmrsFetch(`${restBaseUrl}/queue/${uuid}?reason=${encodeURIComponent(reason)}`, { method: 'DELETE' }));
     return 'retired';
   } catch (e) {
     if (httpStatus(e) === 404) {

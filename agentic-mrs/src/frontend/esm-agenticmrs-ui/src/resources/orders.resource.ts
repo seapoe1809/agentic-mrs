@@ -5,8 +5,10 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { formatAmount } from '../utils/amount';
 import { useCallback, useMemo } from 'react';
 import useSWR from 'swr';
+import { useCurrentSWR } from './list-currency';
 import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import type { AgenticConfig, LabSetConfig } from '../config-schema';
 import { openmrsFetch } from '../utils/server-text';
@@ -823,15 +825,10 @@ export function mapDosing(o: RawDosing): DrugDosing {
   };
 }
 
-/** 650 -> "650", 0.5 -> "0.5", 650.0 -> "650" (no trailing .0). */
-export function formatAmount(n: number | undefined): string {
-  if (n === undefined || !Number.isFinite(n)) {
-    return '';
-  }
-  return String(Math.round(n * 1000) / 1000);
-}
+export { formatAmount };
 
-const lowerFirst = (s: string | undefined) => (s ? s.charAt(0).toLowerCase() + s.slice(1) : '');
+/** "Oral" -> "oral"; an abbreviation keeps its capitals ("IV", "IM", "PRN", "IU": BUG-0407). */
+const lowerFirst = (s: string | undefined) => (s ? s.replace(/^\p{Lu}(?=\p{Ll})/u, (c) => c.toLowerCase()) : '');
 
 /** "Days" with 1 -> "1 day"; with 30 -> "30 days". English unit words only; other words stay as the server says them. */
 function amountWithUnit(n: number | undefined, unit: string | undefined): string {
@@ -931,7 +928,7 @@ export function mapExistingOrder(o: RawFullOrder, now = new Date()): ExistingOrd
 /** Read one order for prefill (only while the New order screen was opened from Renew / Change dose / Order again). */
 export function useExistingOrder(orderUuid: string | undefined): TrackedResult<ExistingOrder> {
   const url = orderUuid ? `${restBaseUrl}/order/${orderUuid}?v=full` : null;
-  const { data, error, isLoading, mutate } = useSWR<{ data: RawFullOrder }, Error>(
+  const { data, error, isLoading, mutate, updating } = useCurrentSWR<{ data: RawFullOrder }, Error>(
     url ? ['amrs-existing-order', url] : null,
     () => fetchExistingOrder(url!),
     {
@@ -947,6 +944,7 @@ export function useExistingOrder(orderUuid: string | undefined): TrackedResult<E
     error,
     isLoading: Boolean(url) && isLoading,
     retry,
+    updating,
   } as TrackedResult<ExistingOrder>;
 }
 

@@ -28,11 +28,11 @@ The O3 default Visit Note form uuid is absent on this server, so `form` is optio
 
 ## Layout
 - **List:**
-  - Patient header with allergy badge.
+  - Patient header with the shared allergy chip (every state in words; orders-results.md "Allergy state").
   - "Recent notes" section; each note card shows date · author (or "Recorded by …") · visit type; under it, only when recorded, "Supervising doctor: {name}" (the summary's note reader too; never in the author's place); then the text at 15 px with line breaks kept.
   - FAB "Write note".
 - **Compose:**
-  - Patient header with allergy badge.
+  - Patient header with the shared allergy chip (every state in words; orders-results.md "Allergy state").
   - Draft alert when the text comes from the assistant.
   - Save error alert.
   - No-visit alert.

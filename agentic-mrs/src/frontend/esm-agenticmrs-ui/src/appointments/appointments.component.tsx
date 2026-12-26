@@ -5,12 +5,20 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { RowWaitBadge } from '../components/row-wait.component';
+import { useEnded } from '../resources/list-currency';
+import { useNone } from '../hooks/useNone';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useLookBeforeResend } from '../hooks/useClientUuid';
 import React, { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import useSWR from 'swr';
+import { useCurrentSWR } from '../resources/list-currency';
 import { useConfig } from '@openmrs/esm-framework';
 import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
@@ -95,12 +103,13 @@ export interface AppointmentListProps {
 
 export function AppointmentList({ result, onOpen, onCheckIn, showDate, forPatient, limit, online = true, empty, now = new Date(), dockedUuid }: AppointmentListProps) {
   const { t } = useTranslation();
+  const ended = useEnded(result.readAt); // BUG-0478
   const statusWord = useStatusWord();
   const showButton = useShowButton();
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<'forbidden' | 'failed' | null>(null);
+  const [error, setError] = useState<'forbidden' | 'failed' | 'unknown' | null>(null);
   if (httpStatus(result.error) === 404) {
-    return <EmptyLine>{t('appointmentsNotInstalled', 'Appointments are not set up on this server.')}</EmptyLine>;
+    return <EmptyLine always>{t('appointmentsNotInstalled', 'Appointments are not set up on this server.')}</EmptyLine>;
   }
   if (httpStatus(result.error) === 403) {
     return <Alert level="warning" title={t('noAppointmentsAccess', "You don't have access to appointments. Ask your clinic admin if you need it.")} />;
@@ -121,14 +130,16 @@ export function AppointmentList({ result, onOpen, onCheckIn, showDate, forPatien
     try {
       await onCheckIn!(a);
     } catch (e) {
-      setError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setError(httpStatus(e) === 403 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setBusy(null);
     }
   };
   return (
     <>
-      {error ? (
+      {error === 'unknown' ? (
+            <NotConfirmed safeAgain />
+          ) : error ? (
         <Alert
           level="warning"
           role="alert"
@@ -144,9 +155,11 @@ export function AppointmentList({ result, onOpen, onCheckIn, showDate, forPatien
           const s = statusWord(a.status);
           const today = dayjs(a.start).isSame(now, 'day');
           const canCheckIn =
-            Boolean(onCheckIn) && showButton('appointment.checkIn') && a.status === 'Scheduled' && today && a.uuid !== dockedUuid;
+            Boolean(onCheckIn) && showButton('appointment.checkIn') && a.status === 'Scheduled' && today && a.uuid !== dockedUuid && !ended(a.uuid);
           const end = showDate && !today ? dayjs(a.start).format('D MMM HH:mm') : dayjs(a.start).format('HH:mm');
-          const trailing = canCheckIn ? (
+          const trailing = ended(a.uuid) ? (
+            <RowWaitBadge wait="saved" />
+          ) : canCheckIn ? (
             <Button
               variant="moss"
               size="sm"
@@ -271,7 +284,7 @@ export interface BookAppointmentSheetProps {
 type DayKey = string; // 'today' | 'tomorrow' | 'other' | a follow-up pick ("3m")
 
 /** Book an appointment (W-09): service, day, time. The sheet is the confirmation; "Book" is the only write. */
-export function BookAppointmentSheet({
+function BookAppointmentSheetBody({
   open,
   onClose,
   patientName,
@@ -314,7 +327,7 @@ export function BookAppointmentSheet({
   }, [open, initialDate, initialTime]);
   const [provider, setProvider] = useState<'me' | 'none'>(me ? 'me' : 'none');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<'forbidden' | 'failed' | null>(null);
+  const [error, setError] = useState<'forbidden' | 'failed' | 'unknown' | null>(null);
   useEffect(() => {
     if (open) {
       setError(null);
@@ -374,7 +387,7 @@ export function BookAppointmentSheet({
       await onBook({ serviceUuid: service, start: start.toDate(), durationMins: duration, providerUuid: provider === 'me' ? me?.uuid : undefined });
       onClose();
     } catch (e) {
-      setError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setError(httpStatus(e) === 403 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setBusy(false);
     }
@@ -402,16 +415,18 @@ export function BookAppointmentSheet({
       title={t('bookAppointment', 'Book appointment')}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <LeaveButton saving={busy} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={book} disabled={busy || Boolean(reason)}>
             {busy ? t('booking', 'Booking…') : t('book', 'Book')}
           </Button>
         </>
       }
     >
-      {error ? (
+      {error === 'unknown' ? (
+            <NotConfirmed safeAgain />
+          ) : error ? (
         <Alert
           level="critical"
           role="alert"
@@ -494,6 +509,9 @@ export function BookAppointmentSheet({
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const BookAppointmentSheet = perOpening(BookAppointmentSheetBody, (p) => ({ open: p.open }));
+
 /** TASK-0039 #7: config + session wiring for the booking sheet (patient screen and the summary's Book). */
 export function useBookingDefaults() {
   const config = useConfig<AgenticConfig>();
@@ -527,6 +545,7 @@ export function BookAppointmentFor({
   initialTime?: string;
 }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const online = useOnline();
   const services = useAppointmentServices();
   const refresh = useRefreshAppointments();
@@ -547,17 +566,18 @@ export function BookAppointmentFor({
       initialDate={initialDate}
       initialTime={initialTime}
       online={online}
-      onBook={async ({ serviceUuid, start, durationMins, providerUuid }) => {
+      onBook={({ serviceUuid, start, durationMins, providerUuid }) =>
+        atSpot({ what: t('bookAppointment', 'Book appointment'), record: `/patient/${encodeURIComponent(patientUuid)}/appointments`, typed: dayjs(start).format('ddd D MMM YYYY HH:mm') }, async (spot) => {
         // TASK-0052 (ADR 0014 rule 5): no client id on appointments: after a lost reply, look before booking again
         const args = { patientUuid, serviceUuid, start, durationMins, locationUuid: d.locationUuid!, providerUuid };
         const res = await bookLook.run({ post: () => bookAppointment(args), lookup: () => findBookedAppointment(args) }, `${serviceUuid}|${start.toISOString()}`);
-        await refresh();
+        refresh();
         if (res.outcome === 'already-saved') {
-          showToast(t('savedFirstTry', 'Saved. It reached the server the first time.'));
+          spot.toast(t('savedFirstTry', 'Saved. It reached the server the first time.'));
           return;
         }
-        showToast(t('bookedToastWhen', 'Appointment booked for {{when}}.', { when: dayjs(start).format('ddd D MMM YYYY HH:mm') }));
-      }}
+        spot.toast(t('bookedToastWhen', 'Appointment booked for {{when}}.', { when: dayjs(start).format('ddd D MMM YYYY HH:mm') }));
+      })}
     />
   );
 }
@@ -569,7 +589,7 @@ export function usePastAppointments(patientUuid: string, now: Date = new Date())
   const fmt = omrsDate;
   const startDate = fmt(dayjs(now).subtract(2, 'year').startOf('day'));
   const endDate = fmt(dayjs(now).startOf('day'));
-  const { data, error, isLoading, mutate } = useSWR<Array<AppointmentRow>, Error>(
+  const { data, error, isLoading, mutate, updating } = useCurrentSWR<Array<AppointmentRow>, Error>(
     patientUuid ? ['amrs-appointments', `past:${patientUuid}:${endDate}`] : null,
     () => searchAppointments({ patientUuid, startDate, endDate }),
     { shouldRetryOnError: false },
@@ -582,6 +602,7 @@ export function usePastAppointments(patientUuid: string, now: Date = new Date())
     retry: () => {
       mutate();
     },
+    updating,
   };
 }
 
@@ -610,6 +631,7 @@ export function PatientAppointmentsView(props: PatientAppointmentsViewProps) {
   const { patientUuid, patient, patientLoading, visit, appointments, services, defaultDurationMins, locationName, online, onCheckIn, onBook, now, initialBooking, past, booking: bookingDefaults } = props;
   const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const showButton = useShowButton();
   const canBook = showButton('appointment.book');
   const [booking, setBooking] = useState(Boolean(initialBooking) && canBook);
@@ -620,11 +642,12 @@ export function PatientAppointmentsView(props: PatientAppointmentsViewProps) {
   // the appointments read (skeleton row of the same height), so "Check in" never appears in place of "Book" under a
   // thumb; when the set changes later (checked in), ActionDock ignores taps for 500 ms.
   const canCheckIn = showButton('appointment.checkIn');
+  const ended = useEnded(appointments.readAt); // BUG-0478
   const checkInTarget = canCheckIn
-    ? appointments.data?.find((a) => a.status === 'Scheduled' && dayjs(a.start).isSame(now ?? new Date(), 'day'))
+    ? appointments.data?.find((a) => !ended(a.uuid) && a.status === 'Scheduled' && dayjs(a.start).isSame(now ?? new Date(), 'day'))
     : undefined;
   const [checkingIn, setCheckingIn] = useState(false);
-  const [checkInError, setCheckInError] = useState<'forbidden' | 'failed' | null>(null);
+  const [checkInError, setCheckInError] = useState<'forbidden' | 'failed' | 'unknown' | null>(null);
   const dockCheckIn = async () => {
     if (!checkInTarget) {
       return;
@@ -634,7 +657,7 @@ export function PatientAppointmentsView(props: PatientAppointmentsViewProps) {
     try {
       await onCheckIn(checkInTarget);
     } catch (e) {
-      setCheckInError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setCheckInError(httpStatus(e) === 403 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setCheckingIn(false);
     }
@@ -679,7 +702,9 @@ export function PatientAppointmentsView(props: PatientAppointmentsViewProps) {
       }
     >
       <PatientHeader patientUuid={patientUuid} patient={patient} isLoading={patientLoading} visit={visit} />
-      {checkInError ? (
+      {checkInError === 'unknown' ? (
+            <NotConfirmed />
+          ) : checkInError ? (
         <Alert
           level="warning"
           role="alert"
@@ -702,7 +727,7 @@ export function PatientAppointmentsView(props: PatientAppointmentsViewProps) {
         />
       ) : null}
       {tab === 'past' && past ? (
-        <Section title={t('past', 'Past')} meta={past.data ? String(past.data.length) : undefined}>
+        <Section title={t('past', 'Past')} meta={past.data ? none.count(past.data.length) : undefined}>
           <AppointmentList
             result={past}
             onOpen={() => navigate(`/patient/${encodeURIComponent(patientUuid)}/summary`)}
@@ -714,7 +739,7 @@ export function PatientAppointmentsView(props: PatientAppointmentsViewProps) {
           />
         </Section>
       ) : (
-        <Section title={t('upcoming', 'Upcoming')} meta={appointments.data ? String(appointments.data.length) : undefined}>
+        <Section title={t('upcoming', 'Upcoming')} meta={appointments.data ? none.count(appointments.data.length) : undefined}>
           <AppointmentList
             result={appointments}
             onOpen={() => navigate(`/patient/${encodeURIComponent(patientUuid)}/summary`)}
@@ -746,6 +771,7 @@ export function PatientAppointmentsView(props: PatientAppointmentsViewProps) {
 
 export default function PatientAppointmentsScreen({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const session = useSession();
   const online = useOnline();
@@ -783,13 +809,14 @@ export default function PatientAppointmentsScreen({ patientUuid }: { patientUuid
       locationName={session?.sessionLocation?.display}
       online={online}
       onCheckIn={checkIn}
-      onBook={async ({ serviceUuid, start, durationMins, providerUuid }) => {
+      onBook={({ serviceUuid, start, durationMins, providerUuid }) =>
+        atSpot({ what: t('bookAppointment', 'Book appointment'), record: `/patient/${encodeURIComponent(patientUuid)}/appointments`, typed: dayjs(start).format('ddd D MMM YYYY HH:mm') }, async (spot) => {
         // TASK-0052 (ADR 0014 rule 5): no client id on appointments: after a lost reply, look before booking again
         const args = { patientUuid, serviceUuid, start, durationMins, locationUuid: session!.sessionLocation!.uuid, providerUuid };
         const res = await bookLook.run({ post: () => bookAppointment(args), lookup: () => findBookedAppointment(args) }, `${serviceUuid}|${start.toISOString()}`);
-        await refresh();
-        showToast(res.outcome === 'already-saved' ? t('savedFirstTry', 'Saved. It reached the server the first time.') : t('bookedToast', 'Appointment booked.'));
-      }}
+        refresh();
+        spot.toast(res.outcome === 'already-saved' ? t('savedFirstTry', 'Saved. It reached the server the first time.') : t('bookedToast', 'Appointment booked.'));
+      })}
     />
   );
 }

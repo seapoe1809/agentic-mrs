@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { openmrsFetch } from '../utils/server-text';
+import { writeClock } from './list-currency';
 
 // TASK-0049: safety reads first. React runs a child's effects before its parent's, so the summary's own reads (allergies,
 // critical results, active medicines, latest vitals) used to be sent AFTER every child section's read. A phone browser
@@ -39,10 +40,11 @@ export const EARLY_TTL_MS = 5000;
 // (on a 2 s RTT line the chunk alone can take longer than EARLY_TTL_MS), but only while that shell is on screen: the
 // summary's own `startEarly` adopts it (normal entry, fresh EARLY_TTL_MS from the hand-over), and the shell's unmount
 // discards whatever was not adopted (route changed, chunk failed). No longer fixed TTL (SEC-1200).
-const early = new Map<string, { at: number; req: Promise<{ data: unknown }>; hold?: symbol }>();
+const early = new Map<string, { at: number; req: Promise<{ data: unknown }>; hold?: symbol; clock?: number }>();
 
-const live = (have: { at: number; hold?: symbol } | undefined, now: () => number) =>
-  Boolean(have && (have.hold || now() - have.at <= EARLY_TTL_MS));
+// BUG-0445: a request sent before a write was confirmed is never handed out after it: its answer can lack that write
+const live = (have: { at: number; hold?: symbol; clock?: number } | undefined, now: () => number) =>
+  Boolean(have && have.clock === writeClock() && (have.hold || now() - have.at <= EARLY_TTL_MS));
 
 /**
  * Sends each URL now (GET) unless the same URL was started less than EARLY_TTL_MS ago (or is held). Returns the URLs it
@@ -64,14 +66,14 @@ export function startEarly(
     if (have && live(have, now)) {
       if (have.hold && !hold) {
         // the summary took over: from now on the normal lifetime applies
-        early.set(url, { at: now(), req: have.req });
+        early.set(url, { at: now(), req: have.req, clock: have.clock });
       }
       continue;
     }
     const req = fetcher(url);
     // the claimer handles the error; this branch only keeps an unclaimed failure from being an unhandled rejection
     req.catch(() => undefined);
-    early.set(url, hold ? { at: now(), req, hold } : { at: now(), req });
+    early.set(url, { at: now(), req, clock: writeClock(), ...(hold ? { hold } : {}) });
     startedHigh.add(url);
     sent.push(url);
   }

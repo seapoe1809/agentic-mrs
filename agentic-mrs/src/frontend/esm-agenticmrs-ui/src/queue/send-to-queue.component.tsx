@@ -5,8 +5,14 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { type SaveSpot, useSaveSpot } from '../hooks/useSaveSpot';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
+import { markRowSaved, rowKey } from '../resources/list-currency';
 import { useLookBeforeResend } from '../hooks/useClientUuid';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useConfig } from '@openmrs/esm-framework';
 import { useTranslation } from '../utils/i18n';
 import { useSession } from '../utils/server-text';
@@ -51,7 +57,7 @@ export interface SendToQueueSheetProps {
   /** This visit has critical vitals: the urgent priority is preselected and the sheet says why. */
   suggestUrgent?: boolean;
   online: boolean;
-  onSend: (args: { queue: QueueRef; statusUuid: string; priorityUuid?: string; comment?: string }) => Promise<void>;
+  onSend: (args: { queue: QueueRef; statusUuid: string; priorityUuid?: string; comment?: string }, say?: SaveSpot['toast']) => Promise<void>;
   /**
    * TASK-0040: the chart assistant's proposal (queue_transition "send"): destination word and a priority that may only
    * raise the sheet's own pick. Prefill only: the Send tap is the only write.
@@ -59,7 +65,7 @@ export interface SendToQueueSheetProps {
   assist?: { queue?: string; priority?: 'normal' | 'urgent' | 'emergency' };
 }
 
-export function SendToQueueSheet({
+function SendToQueueSheetBody({
   open,
   onClose,
   entry,
@@ -73,12 +79,15 @@ export function SendToQueueSheet({
   assist,
 }: SendToQueueSheetProps) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(undefined); // BUG-0450
+  const entryNow = useRef<string | undefined>(undefined);
+  entryNow.current = open ? entry?.uuid : undefined;
   const list = (queues.data ?? []).filter((q) => q.uuid !== entry?.queueUuid);
   const [queueUuid, setQueueUuid] = useState<string | undefined>();
   const [priority, setPriority] = useState<string | undefined>();
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<'forbidden' | 'failed' | null>(null);
+  const [error, setError] = useState<'forbidden' | 'failed' | 'unknown' | null>(null);
   const queue = list.find((q) => q.uuid === queueUuid);
   const listKey = list.map((q) => q.uuid).join(',');
 
@@ -115,11 +124,21 @@ export function SendToQueueSheet({
     }
     setBusy(true);
     setError(null);
+    const mine = entry.uuid;
     try {
-      await onSend({ queue, statusUuid: waiting, priorityUuid: priority, comment });
-      onClose();
+      await atSpot(
+        { what: t('leftSendTo', 'Send to {{queue}}', { queue: queue.name, interpolation: { escapeValue: false } }), patientUuid: entry.patient.uuid, patientName: entry.patient.name, record: '/queue', typed: comment },
+        async (spot) => {
+          await onSend({ queue, statusUuid: waiting, priorityUuid: priority, comment }, spot.toast);
+          spot.leave(onClose);
+        },
+        () => entryNow.current === entry.uuid,
+      );
     } catch (e) {
-      setError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      if (entryNow.current !== mine) {
+        return;
+      }
+      setError(httpStatus(e) === 403 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setBusy(false);
     }
@@ -137,9 +156,9 @@ export function SendToQueueSheet({
       ready={Boolean(queues.data || queues.error)}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy} className={kitStyles.btnWrap}>
+          <LeaveButton className={kitStyles.btnWrap} saving={busy} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={send} disabled={busy || !queue || Boolean(reason)} data-testid="send-to-queue" className={kitStyles.btnWrap}>
             {busy
               ? t('sending', 'Sending…')
@@ -166,7 +185,9 @@ export function SendToQueueSheet({
           })}
         </p>
       ) : null}
-      {error ? (
+      {error === 'unknown' ? (
+            <NotConfirmed safeAgain />
+          ) : error ? (
         <Alert
           level="critical"
           role="alert"
@@ -231,6 +252,9 @@ export function SendToQueueSheet({
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const SendToQueueSheet = perOpening(SendToQueueSheetBody, (p) => ({ open: p.open, item: p.entry?.uuid }));
+
 /** The write + refresh + toast, shared by the Queue screen and the chart header. */
 export function useSendToQueue() {
   const { t } = useTranslation();
@@ -239,6 +263,7 @@ export function useSendToQueue() {
   return async (
     entry: QueueEntryRow,
     { queue, statusUuid: status, priorityUuid, comment }: { queue: QueueRef; statusUuid: string; priorityUuid?: string; comment?: string },
+    say: SaveSpot['toast'] = showToast,
   ) => {
     // TASK-0052 (ADR 0014 rule 5): the module mints the new entry (no client id): after a lost reply, look before resending
     const res = await look.run(
@@ -248,14 +273,15 @@ export function useSendToQueue() {
       },
       entry.uuid,
     );
-    await refresh();
+    markRowSaved(rowKey.queueEntry(entry.uuid)); // BUG-0447: not moved again from the old row
+    refresh();
     const priority = queue.priorities.find((p) => p.uuid === priorityUuid)?.name;
     const moved = res.response?.data?.uuid ?? res.record?.uuid;
     // BUG-0048: a wrong "Send to" is undone from the toast for a few seconds (back to the previous queue)
     const undo = async () => {
       try {
         await undoQueueTransition(moved!);
-        await refresh();
+        refresh();
         showToast(
           entry.queue
             ? t('sendUndoneTo', 'Undone. {{name}} is back in {{queue}}.', { name: entry.patient.name, queue: entry.queue, interpolation: { escapeValue: false } })
@@ -263,11 +289,11 @@ export function useSendToQueue() {
           'info',
         );
       } catch {
-        await refresh();
+        refresh();
         showToast(t('sendUndoFailed', "Couldn't undo. Move {{name}} from the Queue screen.", { name: entry.patient.name, interpolation: { escapeValue: false } }), 'warning', 6000);
       }
     };
-    showToast(
+    say(
       // BUG-0131: a retry that found the first move says so (copy guide §3.1); Undo still works on that move
       res.outcome === 'already-saved'
         ? t('savedFirstTry', 'Saved. It reached the server the first time.')
@@ -318,7 +344,7 @@ export function SendToQueueFor({
       suggestUrgent={suggestUrgent}
       assist={assist}
       online={online}
-      onSend={(args) => send(entry, args)}
+      onSend={(args, say) => send(entry, args, say)}
     />
   );
 }

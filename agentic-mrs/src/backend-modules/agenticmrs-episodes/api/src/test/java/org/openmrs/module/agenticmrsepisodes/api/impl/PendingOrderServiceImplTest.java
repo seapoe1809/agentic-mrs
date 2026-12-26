@@ -285,6 +285,16 @@ public class PendingOrderServiceImplTest {
 			}
 
 			@Override
+			public boolean hasResend(PendingOrder p) {
+				for (PendingOrder q : rows) {
+					if (q.getPreviousPendingOrder() == p) {
+						return true;
+					}
+				}
+				return false;
+			}
+
+			@Override
 			public PendingOrderEvent saveEvent(PendingOrderEvent e) {
 				events.add(e);
 				return e;
@@ -1034,6 +1044,41 @@ public class PendingOrderServiceImplTest {
 		service.cosign(q, null, builder);
 		as(nurse, SUBMIT);
 		expect400(() -> service.withdraw(q, null));
+	}
+
+	/** BUG-0419: the sender drops a returned request; nobody else, not after a cosign, not after sending it again. */
+	@Test
+	public void bug0419_withdrawReturned_bySenderOnly_notWhenSentAgain() {
+		PendingOrder p = submitAsNurse(null);
+		as(doctor, COSIGN);
+		service.returnToSubmitter(p, "Keep it for now");
+		as(doctor, new HashSet<String>(Arrays.asList(PendingOrderService.PRIV_SUBMIT)));
+		expect403(() -> service.withdraw(p, null));
+		as(nurse, new HashSet<String>());
+		expect403(() -> service.withdraw(p, null));
+		assertEquals(PendingOrder.RETURNED, p.getStatus());
+		as(nurse, SUBMIT);
+		service.withdraw(p, "agreed");
+		assertEquals(PendingOrder.WITHDRAWN, p.getStatus());
+		assertEquals("Keep it for now", p.getReturnReason());
+		assertEquals(Arrays.asList(PendingOrderEvent.SUBMITTED, PendingOrderEvent.RETURNED, PendingOrderEvent.WITHDRAWN),
+		    actions());
+		assertSame(doctor, events.get(1).getUser());
+		assertSame(nurse, events.get(2).getUser());
+		assertEquals(0, encounterSaves);
+		assertSame(p, service.withdraw(p, null)); // idempotent
+		assertEquals(3, events.size());
+		expect400(() -> service.submit(null, null, "prov-12", basket(1), null, p.getUuid())); // dropped = not resent
+
+		PendingOrder q = submitAsNurse(null);
+		as(doctor, COSIGN);
+		service.returnToSubmitter(q, "Lower dose");
+		as(nurse, SUBMIT);
+		PendingOrder again = service.submit(null, null, "prov-12", basket(1), null, q.getUuid());
+		expect400(() -> service.withdraw(q, null));
+		assertEquals(PendingOrder.RETURNED, q.getStatus());
+		service.withdraw(again, null);
+		expect400(() -> service.withdraw(q, null)); // sent again once: it stays closed
 	}
 
 	// ── lists ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1835,7 +1880,7 @@ public class PendingOrderServiceImplTest {
 		notCredentialed(nurseP);
 		as(nurse, SUBMIT);
 		String msg = expectCode(SUBMITTER, () -> service.submit(null, null, "prov-12", basket(1), null, null));
-		assertTrue(msg, msg.startsWith("You can't send orders for cosign: an administrator marked you not credentialed"));
+		assertTrue(msg, msg.startsWith("You can't send orders for cosign: your clinic marked you not credentialed"));
 		assertTrue(rows.isEmpty());
 		stoppable("a-order");
 		PendingOrder stop = requestStop("a-order");
@@ -1848,7 +1893,7 @@ public class PendingOrderServiceImplTest {
 		nurseP.setRetired(true);
 		as(nurse, SUBMIT);
 		String msg = expectCode(SUBMITTER, () -> service.submit(null, null, "prov-12", basket(1), null, null));
-		assertTrue(msg, msg.contains("an administrator deactivated your provider record"));
+		assertTrue(msg, msg.contains("your clinic deactivated your provider record"));
 		assertTrue(rows.isEmpty());
 	}
 
@@ -1891,7 +1936,7 @@ public class PendingOrderServiceImplTest {
 		doctorP.setRetired(true);
 		as(doctor, COSIGN);
 		String msg = expectCode(COSIGNER, () -> service.cosign(p, null, builder));
-		assertTrue(msg, msg.contains("an administrator deactivated this provider record"));
+		assertTrue(msg, msg.contains("your clinic deactivated this provider record"));
 		assertEquals(PendingOrder.PENDING, p.getStatus());
 		assertEquals(0, encounterSaves);
 		service.returnToSubmitter(p, "Please send to another doctor");

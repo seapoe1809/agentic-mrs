@@ -413,7 +413,7 @@ test.describe('clinician charting @clinician-charting', () => {
         await page.waitForTimeout(400);
         const items = await bottomBarCheck(page);
         row.notes.push(`${vp.width}: ${items.map((i) => `${i.name} ${i.w}x${i.h}${i.clipped ? ' CLIPPED' : ''}`).join(' · ')}`);
-        expect(items.map((i) => i.name)).toEqual(['Summary', 'Vitals', 'Results', 'Assistant', 'Orders', 'Notes']);
+        expect(items.map((i) => i.name)).toEqual(['Summary', 'Vitals', 'Results', 'Ask the assistant', 'Orders', 'Notes']);
         for (const i of items) {
           expect.soft(Math.min(i.w, i.h), `${vp.width}px: ${i.name} target ${i.w}x${i.h} >= 44`).toBeGreaterThanOrEqual(44);
           expect.soft(i.clipped, `${vp.width}px: ${i.name} label not clipped`).toBe(false);
@@ -791,7 +791,7 @@ test.describe('clinician charting @clinician-charting', () => {
       await dlg.getByLabel('Description').fill(`Synthetic corrupt image ${TAG}`);
       const wc = app.writes.length;
       await app.tap(dlg.getByRole('button', { name: 'Upload' }));
-      await expect(dlg.getByText('Not uploaded. The server did not accept the file. Try again.')).toBeVisible({ timeout: 20_000 });
+      await expect(dlg.getByText('Not uploaded. The file could not be read. Save it again as a JPG, PNG or PDF, then try again.')).toBeVisible({ timeout: 20_000 });
       row.notes.push(`corrupt PNG: ${writesSince(app, wc).join(', ')} -> "Not uploaded…" shown, sheet stays open`);
       await shot(page, '07a2-records-corrupt-refused', row);
       await page.getByTestId('attach-file').setInputFiles({ name: 'e2e-synthetic.png', mimeType: 'image/png', buffer: PNG });
@@ -864,7 +864,7 @@ test.describe('clinician charting @clinician-charting', () => {
         const w0 = D.app.writes.length;
         const box = D.page.getByLabel('A few words', { exact: true });
         await D.app.tap(D.page.getByRole('button', { name: 'Dictate into A few words' }));
-        await expect(D.page.getByText('Recording. Speak, then tap Stop.')).toBeVisible();
+        await expect(D.page.getByText(/^Recording \d+:\d\d of 1:50\. Speak, then tap Stop\.$/)).toBeVisible();
         await axe(D.page, 'notes compose (recording)');
         await shot(D.page, '08a-recording', row);
         await D.page.waitForTimeout(7500);

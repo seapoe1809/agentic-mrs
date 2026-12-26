@@ -501,7 +501,7 @@ describe('TASK-0070 New order ends in Send for cosign (nurse)', () => {
     await toReview();
     await screen.findByTestId('cosigner-chosen');
     await userEvent.click(await screen.findByRole('button', { name: 'Send for cosign' }));
-    expect(await screen.findByText(/^Not sent\. The server did not respond/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Not confirmed\. The server did not answer, so this may already be sent/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Send for cosign' }));
     await waitFor(() => expect(posts(calls, /\/pendingorder$/)).toHaveLength(2));
     expect(seen.size).toBe(1);
@@ -655,7 +655,7 @@ describe('TASK-0070 Awaiting cosign (doctor)', () => {
   it('an error on Cosign keeps the screen and says what to do', async () => {
     view({ onCosign: jest.fn(() => Promise.reject({ response: { status: 403 } })) });
     await userEvent.click(screen.getByRole('button', { name: 'Cosign' }));
-    expect(await screen.findByText(/You can't do this for this order\. Only the doctor it was sent to \(or an admin\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/You can't do this for this order\. Only the doctor it was sent to \(or a clinic admin\)/)).toBeInTheDocument();
   });
 
   it('BUG-0280: the banner shows the patient (name, sex · age · ID) and the allergy chip; the actions are on', () => {

@@ -167,6 +167,7 @@ export function HistorySheet({
   uuid,
   what,
   config,
+  aiModel,
 }: {
   open: boolean;
   onClose: () => void;
@@ -175,6 +176,8 @@ export function HistorySheet({
   what: string;
   /** The credentialing config the caller already has (type / kind / method labels); read here when not given. */
   config?: Partial<HistoryLabels>;
+  /** H26 (kind document): the AI model that read the file, said under the newest "AI suggestions kept" entry. */
+  aiModel?: string;
 }) {
   const { t: rawT } = useTranslation();
   const t = useCredT();
@@ -182,6 +185,8 @@ export function HistorySheet({
   const own = useCredConfig(open && !config);
   const labels = config ?? own.data;
   const entries = groupHistory(h.data ?? []);
+  // the server keeps only the latest reading's model (document.extraction), so only that entry can name it
+  const latestReading = entries.find((e) => e.action === 'extraction')?.key;
   return (
     <Sheet
       open={open}
@@ -196,7 +201,7 @@ export function HistorySheet({
     >
       {h.error ? (
         <SectionError message={t('credHistoryFailed', "The history didn't load. Try again.")} onRetry={h.retry} error={h.error} />
-      ) : !h.data ? (
+      ) : !h.data || (h.behind && !entries.length) ? (
         <SkeletonList rows={3} label={t('credHistoryLoading', 'Loading history')} />
       ) : !entries.length ? (
         <EmptyNote>{t('credHistoryEmpty', 'No changes recorded yet. Changes made from now on show here.')}</EmptyNote>
@@ -204,6 +209,9 @@ export function HistorySheet({
         <ol className={styles.history} aria-label={t('credHistoryNewestFirst', 'Changes, newest first')}>
           {entries.map((e) => {
             const lines = e.rows.map((r) => changeLine(r, t, labels)).filter((x): x is string => Boolean(x));
+            if (aiModel && e.key === latestReading) {
+              lines.push(t('credHistAiModel', 'AI model: {{model}}', { model: aiModel }));
+            }
             const who = e.rows[0]?.changedBy?.display;
             return (
               <li key={e.key} className={styles.historyItem}>

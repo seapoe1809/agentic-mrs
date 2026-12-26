@@ -11,7 +11,7 @@ import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
 import { httpStatus, serverMessage } from '../utils/errors';
 import { useTrackedSWR } from './use-tracked-swr';
-import { keyMentions } from './revalidate';
+import { keyMentions, useRevalidate, useRevalidateWithin } from './revalidate';
 import { type RawCosigner, mapCosigner } from './pending-order-urls';
 
 // TASK-0072 (TASK-0061 cycle 6, PERSONAS.md §9, ADR 0017): internal consults, phone side. Backend = episodes module
@@ -375,6 +375,8 @@ export function useConsult(path: string | undefined, uuid: string | null | undef
  */
 export function useConsultRefresh() {
   const { mutate } = useSWRConfig();
+  const revalidate = useRevalidate();
+  const revalidateWithin = useRevalidateWithin();
   return useCallback(
     async (path: string | undefined, uuid: string, rep?: RawConsult) => {
       const m = mutate as ScopedMutator;
@@ -382,13 +384,15 @@ export function useConsultRefresh() {
       if (written) {
         await m(consultUrl(path, uuid), { data: rep }, { revalidate: false });
       }
-      const all = Promise.resolve(m((key) => keyMentions(key, '/consult'))).catch(() => undefined);
-      // the server answer is shown already: on a slow line the screen does not wait for the lists
-      if (!written) {
-        await all;
+      // the server's answer is shown already: the lists reload in the background. Without an answer to show, the consult
+      // itself is waited for, never longer than the limit (BUG-0415)
+      if (written) {
+        revalidate((key) => keyMentions(key, '/consult'));
+      } else {
+        await revalidateWithin((key) => keyMentions(key, '/consult'));
       }
     },
-    [mutate],
+    [mutate, revalidate, revalidateWithin],
   );
 }
 

@@ -129,3 +129,8 @@ Save = the same single `POST /encounter`; GCS, CIWA-Ar and glucose are obs group
 adds tiles for configured `summary` values: glucose, I/O 24 h balance, GCS and CIWA-Ar totals with band word.
 Assistant: `record_vitals` also takes `glucose` and fluid volumes (`oralIntake`, `ivIntake`, `urineOutput`, `drainOutput`,
 `emesisOutput`) → always review tier (the form opens prefilled; unit/timing picked by the human). Scores are never filled by the bot.
+
+## TASK-0089 (2026-12-25)
+- The header uses the shared allergy chip (every state in words; it blocks nothing).
+- "Check again" and "Record {section}" move the focus to the field to fill, but never away from a field the user has chosen
+  meanwhile, and never after the screen is closed.

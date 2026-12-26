@@ -5,13 +5,18 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import useSWR, { mutate as globalMutate } from 'swr';
+import { useCallback } from 'react';
+import useSWR, { type ScopedMutator, mutate as globalMutate, useSWRConfig } from 'swr';
 import dayjs from 'dayjs';
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
 import { httpStatus, serverMessage } from '../utils/errors';
 import { type SignInReason, requestSignIn } from '../utils/reauth';
 import { type SessionUserLike, userHasPrivileges } from '../assistant/privileges';
+import { ClientUuidError, fingerprint, saveWithLookup, unknownOutcome, withinWindow } from '../utils/client-uuid';
+import { SETTLE_MS, readFresh, saveAndSettle } from '../utils/settle';
+import { within } from '../utils/within';
+import { keyMentions, useRevalidate } from './revalidate';
 import { useTrackedSWR } from './use-tracked-swr';
 import { type OrderingBlock, type OrderingPrivileges, parseOrderingBlock } from './ordering-status.resource';
 import { episodesModuleUrl, versionAtLeast } from './pending-order.resource';
@@ -174,6 +179,10 @@ export interface ProviderDetail {
   documents: Array<CredDocument>;
   /** TASK-0085 (episodes >= 1.9.1): who may order. Absent on older servers. */
   ordering?: OrderingBlock;
+  /** BUG-0435 (episodes >= 1.9.8): the role key, as in the add-staff answer. null / absent = not known. */
+  persona?: string | null;
+  /** BUG-0462, set by the phone only: a licence was just saved or removed, so `summary` is from before that. */
+  summaryOutdated?: boolean;
 }
 export interface AlertItem {
   kind: 'credential' | 'application';
@@ -255,6 +264,8 @@ export function useCredProvider(uuid: string, enabled = true) {
     references: r?.references ?? [],
     documents: r?.documents ?? [],
     ordering: parseOrderingBlock(r?.ordering),
+    persona: typeof r?.persona === 'string' && r.persona ? r.persona : undefined,
+    ...(r?.summaryOutdated ? { summaryOutdated: true } : {}),
   }));
 }
 export function useCredAlerts(enabled = true, provider?: string) {
@@ -355,6 +366,32 @@ export function buildMailto(to: string, subject: string, body: string): string {
   return `mailto:${addr}?subject=${enc(crlf(subject))}&body=${enc(crlf(body))}`;
 }
 
+export interface MailText {
+  to: string;
+  subject: string;
+  body: string;
+}
+/** H15: what a mailto: link puts in the email, read back from the link itself, so copied text can't differ from it. null = not readable. */
+export function readMailto(href: string): MailText | null {
+  const m = /^mailto:([^?]*)(?:\?(.*))?$/is.exec(href);
+  if (!m) {
+    return null;
+  }
+  try {
+    const h: Record<string, string> = {};
+    (m[2] ?? '').split('&').forEach((p) => {
+      const i = p.indexOf('=');
+      if (i > 0) {
+        // RFC 6068: "+" is a plus sign, not a space (URLSearchParams would change it)
+        h[p.slice(0, i).toLowerCase()] = decodeURIComponent(p.slice(i + 1)).replace(/\r\n?/g, '\n');
+      }
+    });
+    return { to: decodeURIComponent(m[1]), subject: h.subject ?? '', body: h.body ?? '' };
+  } catch {
+    return null;
+  }
+}
+
 export const todayIso = (now: Date = new Date()) => dayjs(now).format('YYYY-MM-DD');
 
 export const formatBytes = (n: number) => (n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
@@ -400,17 +437,32 @@ export interface StaffDuplicate {
 export interface CredErrorDetail {
   suggestion?: string;
   duplicates?: Array<StaffDuplicate>;
+  /** BUG-0460: what the server says is not on file yet ("Licence Expiry Date is required" -> "Licence Expiry Date"). */
+  missing?: Array<string>;
+}
+
+/** The names in "<name> is required" field errors: short names of provider details only, no sentence and no code. */
+function missingNames(fieldErrors: unknown): Array<string> {
+  const all = fieldErrors && typeof fieldErrors === 'object' ? Object.values(fieldErrors as Record<string, unknown>).flat() : [];
+  const names = all
+    .map((f) => (f as { message?: unknown } | null)?.message)
+    .map((m) => (typeof m === 'string' ? /^([\p{L}\d][\p{L}\d /(),.'’-]{1,59}) is required\.?$/u.exec(m.trim())?.[1] : undefined))
+    .filter((n): n is string => Boolean(n));
+  return [...new Set(names)];
 }
 
 /** A refused write, with every failed check (REST 400 globalErrors), or the reason it could not run. */
 export class CredError extends Error {
+  /** Absent only when no answer came (kind `failed`): then the server may have the save (utils/settle isNotConfirmed). */
+  status?: number;
   constructor(
     public kind: 'invalid' | 'forbidden' | 'notFound' | 'signIn' | 'tooLarge' | 'failed',
     public issues: Array<CheckIssue> = [],
-    public status?: number,
+    status?: number,
     public detail?: CredErrorDetail,
   ) {
     super(kind);
+    this.status = status ?? { invalid: 400, signIn: 401, forbidden: 403, notFound: 404, tooLarge: 413, failed: undefined }[kind];
   }
 }
 
@@ -448,7 +500,11 @@ function toCredError(e: unknown, why: SignInReason = 'save'): CredError {
     if (Array.isArray(raw?.duplicates)) {
       detail.duplicates = (raw!.duplicates as Array<StaffDuplicate>).filter((d) => d && d.provider && typeof d.provider.uuid === 'string');
     }
-    return new CredError('invalid', issues, s, detail.suggestion || detail.duplicates ? detail : undefined);
+    const missing = missingNames((body as { fieldErrors?: unknown } | undefined)?.fieldErrors);
+    if (missing.length) {
+      detail.missing = missing;
+    }
+    return new CredError('invalid', issues, s, Object.keys(detail).length ? detail : undefined);
   }
   return new CredError('failed', [], s);
 }
@@ -476,19 +532,87 @@ export function checkCredential(body: CredentialBody & { holderName?: string }) 
     warnings: (r?.warnings ?? []).map((x) => ({ ...x, code: shortCode(x.code), field: x.field ?? CODE_FIELD[shortCode(x.code)] })),
   }));
 }
+
+// ---- lost replies (BUG-0451 rule): the record is read again; nothing is sent a second time without a new tap.
+// All of these throw a ClientUuidError when the server may (`unchecked`) or does not have it.
+
+type RecordKind = 'credential' | 'application' | 'reference';
+/** The optional fields: a field emptied between two tries of a new record must be emptied on the server too. */
+const CLEARABLE: Record<RecordKind, Array<string>> = {
+  credential: ['number', 'issuingAuthority', 'jurisdiction', 'issuedOn', 'expiresOn', 'verifiedOn', 'verificationMethod', 'deaSchedules', 'notes'],
+  application: ['organisation', 'submittedOn', 'decisionOn', 'nextDueOn', 'notes'],
+  reference: ['refereeRole', 'refereeEmail', 'refereePhone', 'relationship', 'notes'],
+};
+/** New records whose reply was lost: what was sent, by client uuid. The server answers the same uuid with the FIRST version. */
+const sentFirst = new Map<string, string>();
+/** Tests. */
+export const resetCredentialSettleForTests = () => {
+  sentFirst.clear();
+  lostUploads.clear();
+};
+
+/** The server may write a number or a name its own way (spaces, capitals): that is still what was sent. */
+const plain = (v: unknown): string =>
+  v === null || v === undefined ? '' : Array.isArray(v) ? v.map(plain).sort().join(',') : String(v).toLowerCase().replace(/[^\p{L}\p{N}@.+]/gu, '');
+const holds = (record: Record<string, unknown> | undefined, body: Record<string, unknown>) =>
+  Boolean(record) && Object.entries(body).every(([k, v]) => k === 'uuid' || k === 'provider' || plain(record![k]) === plain(v));
+
+async function saveRecord<T extends { uuid: string }>(kind: RecordKind, body: Record<string, unknown>, existing?: string): Promise<T & { warnings?: Array<Warning> }> {
+  const uuid = existing ?? (typeof body.uuid === 'string' ? body.uuid : undefined);
+  const at = (u: string) => `${credBase}/${kind}/${enc(u)}`;
+  if (!uuid) {
+    return post(`${credBase}/${kind}`, body); // no id to look for: as before
+  }
+  const now = fingerprint(body);
+  let reply: T | undefined;
+  let found: Record<string, unknown> | undefined;
+  let updating = false;
+  await saveAndSettle<Record<string, unknown> | undefined>({
+    key: `${kind}:${uuid}`,
+    read: () => readFresh<Record<string, unknown>>(at(uuid)),
+    done: (r) => {
+      found = r;
+      return Boolean(r) && (holds(r, body) || (!existing && !updating && sentFirst.get(uuid) === now));
+    },
+    post: async () => {
+      if (existing) {
+        reply = await post<T>(at(existing), body);
+      } else if (found) {
+        // the first try did arrive and the form was changed since: that record gets the changes, never a second record
+        updating = true;
+        const { uuid: _u, provider: _p, ...rest } = body;
+        reply = await post<T>(at(uuid), { ...Object.fromEntries(CLEARABLE[kind].map((k) => [k, null])), ...rest });
+      } else {
+        sentFirst.set(uuid, now);
+        try {
+          reply = await post<T>(`${credBase}/${kind}`, body);
+        } catch (e) {
+          if (unknownOutcome(e) !== 'transport') {
+            sentFirst.delete(uuid); // refused
+          }
+          throw e;
+        }
+      }
+    },
+  });
+  sentFirst.delete(uuid);
+  return (reply ?? found ?? {}) as T;
+}
 /** Create (uuid = client v4, retry-safe) or partial update of an existing record. */
-export function saveCredential(body: CredentialBody, existing?: string) {
-  return post<Credential & { warnings?: Array<Warning> }>(existing ? `${credBase}/credential/${enc(existing)}` : `${credBase}/credential`, body);
-}
-export function saveApplication(body: ApplicationBody, existing?: string) {
-  return post<Application & { warnings?: Array<Warning> }>(existing ? `${credBase}/application/${enc(existing)}` : `${credBase}/application`, body);
-}
-export function saveReference(body: ReferenceBody, existing?: string) {
-  return post<Reference & { warnings?: Array<Warning> }>(existing ? `${credBase}/reference/${enc(existing)}` : `${credBase}/reference`, body);
-}
+export const saveCredential = (body: CredentialBody, existing?: string) => saveRecord<Credential>('credential', body, existing);
+export const saveApplication = (body: ApplicationBody, existing?: string) => saveRecord<Application>('application', body, existing);
+export const saveReference = (body: ReferenceBody, existing?: string) => saveRecord<Reference>('reference', body, existing);
+
 export type VoidKind = 'credential' | 'application' | 'reference' | 'document';
-export function voidRecord(kind: VoidKind, uuid: string, reason: string) {
-  return call<unknown>(`${credBase}/${kind}/${enc(uuid)}?reason=${enc(reason.trim())}`, { method: 'DELETE' });
+/** Removed = the server does not find it any more (404). */
+export async function voidRecord(kind: VoidKind, uuid: string, reason: string): Promise<void> {
+  const at = `${credBase}/${kind}/${enc(uuid)}`;
+  await saveAndSettle({
+    key: `void:${kind}:${uuid}`,
+    post: () => call<unknown>(`${at}?reason=${enc(reason.trim())}`, { method: 'DELETE' }),
+    read: () => readFresh<unknown>(at).then((r) => r ?? {}),
+    done: (r) => r === undefined,
+  });
 }
 
 export interface MailtoReply {
@@ -509,12 +633,73 @@ export async function getMailto(uuid: string): Promise<MailtoReply & { href: str
   return { ...r, href };
 }
 /** Only after the user said "Yes, I sent it". */
-export function markRequested(uuid: string, sentOn: string = todayIso()) {
-  return post<Reference>(`${credBase}/reference/${enc(uuid)}/requested`, { sentOn });
+export async function markRequested(uuid: string, sentOn: string = todayIso()): Promise<Reference | undefined> {
+  let now: Reference | undefined;
+  await saveAndSettle<Reference | undefined>({
+    key: `requested:${uuid}`,
+    post: async () => {
+      now = await post<Reference>(`${credBase}/reference/${enc(uuid)}/requested`, { sentOn });
+    },
+    read: () => readFresh<Reference>(`${credBase}/reference/${enc(uuid)}`),
+    done: (r) => {
+      now = r;
+      return r?.status === 'requested' && r.requestedOn === sentOn;
+    },
+  });
+  return now;
+}
+
+export interface UploadArgs {
+  provider: string;
+  file: Blob & { name?: string };
+  owner?: { kind: 'credential' | 'application' | 'reference'; uuid: string };
+  title?: string;
+}
+/** Uploads whose reply was lost (the server gives a document its own id): when the first try of the same file was. */
+const lostUploads = new Map<string, number>();
+
+/** The file's sha256, as the server keeps it. undefined where the phone can't work it out (no secure context). */
+async function sha256Of(file: Blob): Promise<string | undefined> {
+  try {
+    const d = await globalThis.crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return undefined;
+  }
+}
+
+/** The stored document of a lost upload: same owner and same content, else same size and stored since the first try. */
+async function findUpload({ provider, file, owner }: UploadArgs, since: number): Promise<CredDocument | undefined> {
+  const url = `${credBase}/document?provider=${enc(provider)}${owner ? `&${owner.kind}=${enc(owner.uuid)}` : ''}`;
+  const all = (await readFresh<{ results?: Array<CredDocument> }>(url))?.results ?? [];
+  const mine = all.filter((d) => (owner ? d.owner?.uuid === owner.uuid : d.owner?.kind === 'provider') && d.sizeBytes === file.size);
+  const sha = mine.length ? await sha256Of(file) : undefined;
+  return mine.find((d) => (sha && d.sha256 ? d.sha256.toLowerCase() === sha : withinWindow(d.dateCreated, since)));
 }
 
 /** POST /document (multipart). `owner` = at most one of credential / application / reference. */
-export function uploadDocument(args: { provider: string; file: Blob & { name?: string }; owner?: { kind: 'credential' | 'application' | 'reference'; uuid: string }; title?: string }) {
+export async function uploadDocument(args: UploadArgs): Promise<CredDocument & { warnings?: Array<Warning> }> {
+  const { provider, file, owner } = args;
+  const key = [provider, owner?.uuid, file.name, file.size].join('|');
+  const before = lostUploads.get(key);
+  const since = before ?? Date.now();
+  try {
+    const res = await saveWithLookup({
+      post: () => postDocument(args),
+      lookup: () => within(findUpload(args, since), SETTLE_MS),
+      lookFirst: before !== undefined,
+    });
+    lostUploads.delete(key);
+    return (res.response ?? res.record)!;
+  } catch (e) {
+    if (e instanceof ClientUuidError) {
+      lostUploads.set(key, since);
+    }
+    throw e;
+  }
+}
+
+function postDocument(args: UploadArgs) {
   const form = new FormData();
   form.append('file', args.file, args.file.name || 'document');
   form.append('provider', args.provider);
@@ -555,19 +740,41 @@ const orderingReply = (r: unknown): OrderingBlock => {
   }
   return b;
 };
+/** One switch; a lost reply is settled by the person's own ordering block. */
+async function saveOrdering(uuid: string, action: 'ordering' | 'deactivate' | 'reactivate', body: Record<string, unknown>, is: (b: OrderingBlock) => boolean): Promise<OrderingBlock> {
+  let block: OrderingBlock | undefined;
+  await saveAndSettle<OrderingBlock | undefined>({
+    key: `${action}:${uuid}:${String(body.privileges ?? '')}`,
+    post: async () => {
+      block = orderingReply(await post<unknown>(`${credBase}/provider/${enc(uuid)}/${action}`, body));
+    },
+    read: async () => {
+      const b = parseOrderingBlock((await readFresh<{ ordering?: unknown }>(providerUrl(uuid)))?.ordering);
+      if (!b) {
+        throw new Error('no ordering block'); // can't tell: "not confirmed"
+      }
+      return b;
+    },
+    done: (b) => {
+      block = b;
+      return Boolean(b) && is(b!);
+    },
+  });
+  return block!;
+}
 /**
  * Mark credentialed / not credentialed for ordering (View + Manage Credentials). ONE POST from the Confirm tap; the
  * same value again is a no-op on the server (no history row), so a double tap is safe.
  */
 export function setOrderingPrivileges(uuid: string, privileges: OrderingPrivileges, reason: string) {
-  return post<unknown>(`${credBase}/provider/${enc(uuid)}/ordering`, { privileges, reason: reason.trim() }).then(orderingReply);
+  return saveOrdering(uuid, 'ordering', { privileges, reason: reason.trim() }, (b) => b.privileges === privileges);
 }
 /** Deactivate = core provider retire with the reason (the server runs it with the proxy privilege, SEC-1775 pattern). */
 export function deactivateProvider(uuid: string, reason: string) {
-  return post<unknown>(`${credBase}/provider/${enc(uuid)}/deactivate`, { reason: reason.trim() }).then(orderingReply);
+  return saveOrdering(uuid, 'deactivate', { reason: reason.trim() }, (b) => b.state === 'deactivated');
 }
 export function reactivateProvider(uuid: string, reason: string) {
-  return post<unknown>(`${credBase}/provider/${enc(uuid)}/reactivate`, { reason: reason.trim() }).then(orderingReply);
+  return saveOrdering(uuid, 'reactivate', { reason: reason.trim() }, (b) => b.state !== 'deactivated');
 }
 
 // ---------------------------------------------------------------- add staff member (TASK-0088, episodes 1.9.3)
@@ -650,6 +857,8 @@ export interface AddStaffReply {
   ordering: OrderingBlock;
   created: boolean;
   warnings: Array<Warning>;
+  /** The first tap reached the server but its reply was lost, and the form was changed after it: that part is not saved. */
+  changedSince?: boolean;
 }
 /**
  * POST /provider: person + provider (ordering not credentialed) + login, in one server transaction. ONE POST from the
@@ -657,6 +866,68 @@ export interface AddStaffReply {
  */
 // SEC[P2|SECRETS|SEC-1861]: the reply body carries the new login's temporary password in clear (server sends no-store); the phone keeps it only in the open sheet's React state and drops it on close, but a JS heap snapshot, a browser extension or a proxy log could still see it. Decide a one-time-link / print-out handover before production (owner: security + humanizer)
 export async function addStaff(body: AddStaffBody): Promise<AddStaffReply> {
+  const { uuid } = body;
+  if (!uuid) {
+    return postStaff(body);
+  }
+  const { confirmDuplicate: _c, ...said } = body;
+  const now = fingerprint(said);
+  const earlier = sentFirst.get(uuid); // a try whose reply was lost
+  let reply: AddStaffReply | undefined;
+  let found: ProviderDetail | undefined;
+  const read = () => readFresh<ProviderDetail>(providerUrl(uuid));
+  const done = (d: ProviderDetail | undefined) => {
+    found = d?.provider?.uuid ? d : undefined;
+    return Boolean(found);
+  };
+  // the login was made, but its password was only in the reply that got lost. The user name is known if it was typed.
+  const alreadyThere = (): AddStaffReply => {
+    const changed = sentFirst.has(uuid) && sentFirst.get(uuid) !== now;
+    return {
+      provider: found!.provider,
+      account: { uuid: '', username: changed ? '' : (body.username ?? ''), persona: found!.persona ?? undefined, temporaryPassword: null },
+      ordering: parseOrderingBlock(found!.ordering) ?? { canOrder: false, state: 'not_credentialed', privileges: 'not_credentialed' },
+      created: false,
+      warnings: [],
+      changedSince: changed,
+    };
+  };
+  try {
+    await saveAndSettle<ProviderDetail | undefined>({
+      key: `staff:${uuid}`,
+      read,
+      done,
+      post: async () => {
+        sentFirst.set(uuid, now);
+        reply = await postStaff(body);
+        reply.changedSince = !reply.created && earlier !== undefined && earlier !== now;
+      },
+    });
+  } catch (e) {
+    if (e instanceof CredError && unknownOutcome(e) !== 'transport') {
+      if (earlier === undefined) {
+        sentFirst.delete(uuid); // refused, and nothing else is on its way
+        throw e;
+      }
+      sentFirst.set(uuid, earlier);
+      if (e.issues.some((i) => i.code === 'uuidUsed')) {
+        // the id is used by the first tap, which arrived meanwhile. Never a new id here: that could make a second person
+        if (!done(await within(read(), SETTLE_MS).catch(() => undefined))) {
+          throw new ClientUuidError('not-saved', true);
+        }
+        const there = alreadyThere();
+        sentFirst.delete(uuid);
+        return there;
+      }
+    }
+    throw e;
+  }
+  const r = reply ?? alreadyThere();
+  sentFirst.delete(uuid);
+  return r;
+}
+
+async function postStaff(body: AddStaffBody): Promise<AddStaffReply> {
   const r = await post<Partial<AddStaffReply>>(`${credBase}/provider`, body);
   const ordering = parseOrderingBlock(r?.ordering) ?? { canOrder: false, state: 'not_credentialed', privileges: 'not_credentialed' };
   if (!r?.provider?.uuid || !r.account?.username) {
@@ -728,6 +999,141 @@ export function imagePreviewUrl(blob: Blob, mimeType: string): Promise<string> {
 /** Sign-out (and tests): drop the cached credentialing replies (staff PII) from memory. */
 export function forgetCredentialingData(): void {
   void globalMutate((key) => typeof key === 'string' && key.includes(credBase), undefined, { revalidate: false });
+}
+
+// ---------------------------------------------------------------- after a write (BUG-0462)
+
+/** What a confirmed write changed on one person: the server's answers, and what was removed. */
+export interface CredWritten {
+  credential?: Partial<Credential> | null;
+  application?: Partial<Application> | null;
+  reference?: Partial<Reference> | null;
+  document?: Partial<CredDocument> | null;
+  ordering?: OrderingBlock;
+  removed?: { kind: VoidKind; uuid: string };
+}
+
+const said = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+/** The record in the place of its old self, or first: the server lists the newest first. */
+const putIn = <T extends { uuid: string }>(list: Array<T> | undefined, x: T): Array<T> =>
+  list?.some((y) => y.uuid === x.uuid) ? list.map((y) => (y.uuid === x.uuid ? x : y)) : [x, ...(list ?? [])];
+
+/**
+ * The person's page after a write: the server's answer put in the cached reply. undefined = the answer is not enough to
+ * show the change (then the page loads again instead of showing the old lists). `summary` (licence no., NPI ...) is worked
+ * out by the server from the credentials, so it is marked as outdated, not guessed.
+ */
+export function detailAfterWrite(d: ProviderDetail | undefined, w: CredWritten | undefined): ProviderDetail | undefined {
+  if (!d || !w) {
+    return undefined;
+  }
+  const { credential: c, application: a, reference: r, document: doc, ordering, removed } = w;
+  const next: ProviderDetail = { ...d };
+  let changed = false;
+  if (c) {
+    if (!said(c.uuid) || !said(c.type) || !said(c.status)) {
+      return undefined;
+    }
+    next.credentials = putIn(d.credentials, c as Credential);
+    next.summaryOutdated = true;
+    changed = true;
+  }
+  if (a) {
+    if (!said(a.uuid) || !said(a.kind) || !said(a.status)) {
+      return undefined;
+    }
+    next.applications = putIn(d.applications, a as Application);
+    changed = true;
+  }
+  if (r) {
+    if (!said(r.uuid) || !said(r.refereeName) || !said(r.status)) {
+      return undefined;
+    }
+    next.references = putIn(d.references, r as Reference);
+    changed = true;
+  }
+  if (doc) {
+    if (!said(doc.uuid) || !said(doc.fileName) || !said(doc.mimeType) || !said(doc.owner?.kind)) {
+      return undefined;
+    }
+    next.documents = putIn(d.documents, doc as CredDocument);
+    changed = true;
+  }
+  if (ordering) {
+    next.ordering = ordering;
+    changed = true;
+  }
+  if (removed) {
+    const gone = (x: { uuid: string }) => x.uuid !== removed.uuid;
+    if (removed.kind === 'credential') {
+      next.credentials = (d.credentials ?? []).filter(gone);
+      next.summaryOutdated = true;
+    } else if (removed.kind === 'application') {
+      next.applications = (d.applications ?? []).filter(gone);
+    } else if (removed.kind === 'reference') {
+      next.references = (d.references ?? []).filter(gone);
+    } else {
+      next.documents = (d.documents ?? []).filter(gone);
+      next.references = (next.references ?? []).map((x) => (x.documents?.length ? { ...x, documents: x.documents.filter(gone) } : x));
+    }
+    changed = true;
+  }
+  return changed ? next : undefined;
+}
+
+/** Everything about staff that a write can make wrong: people, lists, alerts, histories. Not the settings or the roles. */
+const isStaffRecordKey = (key: unknown) => keyMentions(key, credBase) && key !== configUrl && key !== staffPersonasUrl;
+
+/**
+ * After a confirmed write on one person. The page shows the server's answer at once; without a usable answer it is
+ * emptied and says it is loading. The staff list, the alerts and the histories are emptied, so none of them can show the
+ * state from before. Then everything on screen reloads in the background (revalidate.ts says when that is slow).
+ */
+export function useCredentialingWritten(providerUuid: string) {
+  const { mutate, cache } = useSWRConfig();
+  const revalidate = useRevalidate();
+  return useCallback(
+    (w?: CredWritten): void => {
+      const page = providerUrl(providerUuid);
+      const now = cache.get(page)?.data as { data?: ProviderDetail } | undefined;
+      const next = detailAfterWrite(now?.data, w);
+      if (next) {
+        void (mutate as ScopedMutator)(page, { ...now, data: next }, { revalidate: false });
+      }
+      revalidate(isStaffRecordKey, { outdated: (key) => isStaffRecordKey(key) && !(next && key === page) });
+    },
+    [mutate, cache, revalidate, providerUuid],
+  );
+}
+
+/** A cached staff list with a person just added: after the last active one (the server lists active staff first, by age). */
+export function rowsAfterAdd(rows: Array<ProviderRow> | undefined, r: Pick<AddStaffReply, 'provider' | 'ordering'>): Array<ProviderRow> | undefined {
+  if (!rows || rows.some((x) => x.provider.uuid === r.provider.uuid)) {
+    return rows;
+  }
+  const at = rows.findIndex((x) => x.ordering?.state === 'deactivated');
+  const row: ProviderRow = { provider: r.provider, status: null, nextDue: null, alertLevel: null, ordering: r.ordering };
+  return at < 0 ? [...rows, row] : [...rows.slice(0, at), row, ...rows.slice(at)];
+}
+
+/** After Add staff member: the new person is on the list at once; then the list reloads in the background. */
+export function useStaffAdded() {
+  const { mutate, cache } = useSWRConfig();
+  const revalidate = useRevalidate();
+  return useCallback(
+    (r: AddStaffReply): void => {
+      // the colleague list of Messages (GET /provider?…) misses them too
+      const isList = (key: unknown) => key === providersUrl || key === providersInactiveUrl || keyMentions(key, '/provider?');
+      [providersUrl, providersInactiveUrl].forEach((key) => {
+        const now = cache.get(key)?.data as { data?: { results?: Array<ProviderRow> } } | undefined;
+        if (now?.data?.results) {
+          void (mutate as ScopedMutator)(key, { ...now, data: { ...now.data, results: rowsAfterAdd(now.data.results, r) } }, { revalidate: false });
+        }
+      });
+      revalidate(isList);
+    },
+    [mutate, cache, revalidate],
+  );
 }
 
 // ---------------------------------------------------------------- AI extraction (ai-gateway only)

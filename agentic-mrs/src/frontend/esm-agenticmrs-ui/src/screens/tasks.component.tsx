@@ -7,6 +7,7 @@
  */
 import React, { useEffect } from 'react';
 import dayjs from 'dayjs';
+import { useNone } from '../hooks/useNone';
 import { useTranslation } from '../utils/i18n';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
@@ -74,6 +75,7 @@ export interface TasksViewProps {
  */
 export function TasksView({ critical, criticalSource, queue, bills, criticalCodes, waitingNames, locationName, now = new Date(), scopeChips, ordersToAck, cosignAlert, cosign, medicinesDue }: TasksViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const navigate = useNavigate();
   const { hash } = useLocation();
   const flagWord = useFlagWord();
@@ -114,7 +116,7 @@ export function TasksView({ critical, criticalSource, queue, bills, criticalCode
               ? t('criticalToAcknowledge', 'Critical results to acknowledge')
               : t('criticalResultsWindow', 'Critical results · last {{hours}} h', { hours })
           }
-          meta={critical.data ? `${critical.data.length}${critical.page && !critical.page.complete ? '+' : ''}` : undefined}
+          meta={critical.data && none.count(critical.data.length) !== undefined ? `${critical.data.length}${critical.page && !critical.page.complete ? '+' : ''}` : undefined}
         >
           {critical.error ? (
             <SectionError blocking message={t('criticalFailed', "Critical results didn't load. Check the lab list in the full chart, and try again.")} onRetry={critical.retry} error={critical.error} />
@@ -123,7 +125,9 @@ export function TasksView({ critical, criticalSource, queue, bills, criticalCode
           ) : (
             <>
               {critical.page && !critical.page.complete ? <CriticalCheckIncomplete page={critical.page} onRetry={critical.retry} source={criticalSource} /> : null}
-              {critical.data.length === 0 ? (
+              {critical.data.length === 0 && none.unsure ? (
+                <EmptyLine>{null}</EmptyLine>
+              ) : critical.data.length === 0 ? (
                 critical.page && !critical.page.complete ? null : (
                   <Alert
                     level="success"
@@ -178,9 +182,9 @@ export function TasksView({ critical, criticalSource, queue, bills, criticalCode
       {ordersToAck ? <div id="amrs-orderack">{ordersToAck}</div> : null}
 
       <div id="amrs-queue">
-        <Section title={t('waitingInQueue', 'Waiting in queue')} meta={queue.data ? `${waiting.length}${queue.page && !queue.page.complete ? '+' : ''}` : undefined}>
+        <Section title={t('waitingInQueue', 'Waiting in queue')} meta={queue.data && none.count(waiting.length) !== undefined ? `${waiting.length}${queue.page && !queue.page.complete ? '+' : ''}` : undefined}>
           {httpStatus(queue.error) === 404 ? (
-            <EmptyLine>{t('queueNotInstalled', 'Queues are not set up on this server.')}</EmptyLine>
+            <EmptyLine always>{t('queueNotInstalled', 'Queues are not set up on this server.')}</EmptyLine>
           ) : queue.error ? (
             <SectionError message={t('queueFailed', "The queue didn't load. Try again.")} onRetry={queue.retry} error={queue.error} />
           ) : !queue.data ? (
@@ -211,9 +215,9 @@ export function TasksView({ critical, criticalSource, queue, bills, criticalCode
       </div>
 
       <div id="amrs-bills">
-        <Section title={t('readyForPayment', 'Ready for payment')} meta={bills.data ? `${bills.data.length}${bills.page && !bills.page.complete ? '+' : ''}` : undefined}>
+        <Section title={t('readyForPayment', 'Ready for payment')} meta={bills.data && none.count(bills.data.length) !== undefined ? `${bills.data.length}${bills.page && !bills.page.complete ? '+' : ''}` : undefined}>
           {httpStatus(bills.error) === 403 ? (
-            <EmptyLine>{t('noBillingAccess', "You don't have access to billing. Ask your clinic admin if you need it.")}</EmptyLine>
+            <EmptyLine always>{t('noBillingAccess', "You don't have access to billing. Ask your clinic admin if you need it.")}</EmptyLine>
           ) : bills.error ? (
             <SectionError message={t('billsFailed', "Bills didn't load. Try again.")} onRetry={bills.retry} error={bills.error} />
           ) : !bills.data ? (

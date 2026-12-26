@@ -5,14 +5,19 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { LeaveButton } from '../components/leave-button.component';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useCardUuid } from '../assistant/card-uuid';
-import React, { useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
 import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig, VitalsConceptConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
+import { AllergyChip } from '../components/allergy-state.component';
 import BottomActionBar from '../components/bottom-action-bar.component';
 import type { BannerPatient } from '../components/patient-banner-compact.component';
 import { SectionError } from '../components/section.component';
@@ -63,7 +68,7 @@ import {
   unitOptionFor,
   useIoHistory,
 } from '../resources/flowsheet.resource';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { useAssistantDraft } from '../assistant/use-assistant-draft';
 import { httpStatus } from '../utils/errors';
@@ -257,6 +262,20 @@ function Picker({
   );
 }
 
+function useVitalLabels(): Record<FormKey, string> {
+  const { t } = useTranslation();
+  return {
+    systolicBloodPressure: t('systolic', 'Systolic'),
+    diastolicBloodPressure: t('diastolic', 'Diastolic'),
+    pulse: t('pulse', 'Pulse'),
+    temperature: t('temperature', 'Temperature'),
+    respiratoryRate: t('respiratoryRate', 'Respiratory rate'),
+    oxygenSaturation: t('spo2', 'SpO₂'),
+    weight: t('weight', 'Weight'),
+    height: t('height', 'Height'),
+  };
+}
+
 /**
  * Vitals capture (TASK-0011 screen 5, vitals-capture.md) + Vitals+ (TASK-0024): configured groups (vital signs,
  * biometrics, glucose, intake & output, mental status, CIWA-Ar), only enabled fields, in the configured order.
@@ -321,20 +340,11 @@ export function VitalsView(props: VitalsViewProps) {
   const [confirmed, setConfirmed] = useState<Partial<Record<string, boolean>>>({});
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<'failed' | 'forbidden' | 'conflict' | null>(null);
+  const [saveError, setSaveError] = useState<'failed' | 'unknown' | 'forbidden' | 'conflict' | null>(null);
   const [discard, setDiscard] = useState(false);
   const [checkSheet, setCheckSheet] = useState(false);
 
-  const vitalLabels: Record<FormKey, string> = {
-    systolicBloodPressure: t('systolic', 'Systolic'),
-    diastolicBloodPressure: t('diastolic', 'Diastolic'),
-    pulse: t('pulse', 'Pulse'),
-    temperature: t('temperature', 'Temperature'),
-    respiratoryRate: t('respiratoryRate', 'Respiratory rate'),
-    oxygenSaturation: t('spo2', 'SpO₂'),
-    weight: t('weight', 'Weight'),
-    height: t('height', 'Height'),
-  };
+  const vitalLabels = useVitalLabels();
   const labelOf = (f: FlowsheetField) => (f.type === 'vital' ? vitalLabels[f.vitalsKey!] : (f.label ?? f.id));
 
   const rangeFor = (k: FormKey) => ranges.data?.[concepts[k]];
@@ -999,6 +1009,7 @@ export function VitalsView(props: VitalsViewProps) {
     }
     // TASK-0039 #3: one "Values checked" confirmation for the whole set of critical / unusual values
     if (unconfirmed.length && !checked) {
+      checkOpener.current = document.activeElement;
       setCheckSheet(true);
       return;
     }
@@ -1018,13 +1029,12 @@ export function VitalsView(props: VitalsViewProps) {
       await onSave(bmiToSave !== undefined ? { ...values, bmi: bmiToSave } : values);
     } catch (e) {
       // TASK-0052: a conflict is never resent; the next Save tap is a new save (new uuid)
-      setSaveError(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : 'failed');
+      setSaveError(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : isNotConfirmed(e) ? 'unknown' : 'failed');
       setSaving(false);
     }
   };
 
   const summaryPath = `/patient/${patientUuid}/summary`;
-  const severe = (allergies.data ?? []).filter((a) => a.severity === 'severe' || a.highCriticality);
   const name = patient ? displayName(patient) : '';
   // TASK-0027 item 6 (research §7c, O3 hides Start visit for the deceased): no vitals and no visit start
   const deceased = Boolean(patient?.deceasedBoolean || patient?.deceasedDateTime);
@@ -1052,13 +1062,30 @@ export function VitalsView(props: VitalsViewProps) {
   const bodyRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [metricSheet, setMetricSheet] = useState(false);
   const canAdd = !deceased && showButton('vitals.save');
+  // TASK-0089: a focus move that waits for a sheet to close or a section to open. It is dropped when the screen goes,
+  // and when the user has chosen another field meanwhile (their next digits would land in the wrong box). `from` = what
+  // had the focus before: the sheet gives the focus back to it, so that is not a choice of the user.
+  const focusTimer = useRef<number | undefined>(undefined);
+  const checkOpener = useRef<Element | null>(null);
+  useEffect(() => () => window.clearTimeout(focusTimer.current), []);
+  const focusLater = (find: () => HTMLElement | null | undefined, ms: number, from: Element | null) => {
+    window.clearTimeout(focusTimer.current);
+    focusTimer.current = window.setTimeout(() => {
+      const now = document.activeElement;
+      if (now !== from && now?.matches('input, textarea, select, [role="radio"]')) {
+        return;
+      }
+      find()?.focus();
+    }, ms);
+  };
   const addTo = (g: FlowsheetGroup) => {
     setOpen((o) => ({ ...o, [g.id]: true }));
     // after the section opens: the first field (or choice) takes the focus, so typing starts at once
-    window.setTimeout(() => {
-      const el = bodyRefs.current[g.id]?.querySelector<HTMLElement>('input:not([disabled]), [role="radio"]:not([disabled])');
-      el?.focus();
-    }, 0);
+    focusLater(
+      () => bodyRefs.current[g.id]?.querySelector<HTMLElement>('input:not([disabled]), [role="radio"]:not([disabled])'),
+      0,
+      document.activeElement,
+    );
   };
 
   /** "GCS 14 (E4 V4 M6) · Today 09:12" for flowsheet sections; vital-sign sections use the latest card above. */
@@ -1111,7 +1138,7 @@ export function VitalsView(props: VitalsViewProps) {
           <p className={kitStyles.small} style={{ margin: 0 }}>
             {custom!.onCreate
               ? t('noCustomMetricsAdmin', 'No custom metrics yet. Tap New metric to add one (name, unit, normal range).')
-              : t('noCustomMetrics', 'No custom metrics are set up. Ask your system admin to add one.')}
+              : t('noCustomMetrics', 'No custom metrics are set up. Ask your clinic admin to add one.')}
           </p>
         )}
         {admin}
@@ -1203,13 +1230,9 @@ export function VitalsView(props: VitalsViewProps) {
       back={{ label: t('backToSummary', 'Back to summary'), to: -1 as const, fallback: summaryPath, ...(entered && !saving ? { onBack: () => setDiscard(true) } : {}) }}
       actionBar={
         <BottomActionBar note={reason} noteLevel={visit.data === null ? 'warning' : 'info'}>
-          <Button
-            variant="ghost"
-            onClick={() => (entered ? setDiscard(true) : exitForm(navigate, summaryPath))}
-            disabled={saving}
-          >
+          <LeaveButton variant="ghost" saving={saving} onLeave={() => exitForm(navigate, summaryPath)} onClick={entered ? () => setDiscard(true) : undefined}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           {showButton('vitals.save') && !deceased ? (
             <Button variant="primary" onClick={() => submit()} disabled={saving || !ready || !hasVisit || !online}>
               {saving ? t('saving', 'Saving…') : t('saveVitals', 'Save vitals')}
@@ -1219,21 +1242,7 @@ export function VitalsView(props: VitalsViewProps) {
       }
     >
       <PatientHeader patientUuid={patientUuid} patient={patient} isLoading={patientLoading} visit={visit.data}>
-        {severe.length ? (
-          <AlertBadge level="critical">
-            {t('allergiesShort', 'Allergies: {{list}}', {
-              list: severe.map((a) => a.allergen).join(', '),
-              ...noEscape,
-            })}
-          </AlertBadge>
-        ) : allergies.data && allergies.data.length ? (
-          <AlertBadge level="warning">
-            {t('allergiesShort', 'Allergies: {{list}}', {
-              list: allergies.data.map((a) => a.allergen).join(', '),
-              ...noEscape,
-            })}
-          </AlertBadge>
-        ) : null}
+        <AllergyChip patientUuid={patientUuid} allergies={allergies} />
       </PatientHeader>
 
       {draft ? (
@@ -1242,7 +1251,9 @@ export function VitalsView(props: VitalsViewProps) {
         </Alert>
       ) : null}
 
-      {saveError ? (
+      {saveError === 'unknown' ? (
+            <NotConfirmed safeAgain />
+          ) : saveError ? (
         <Alert
           level="critical"
           role="alert"
@@ -1309,9 +1320,11 @@ export function VitalsView(props: VitalsViewProps) {
               onClick={() => {
                 setCheckSheet(false);
                 const first = checkItems[0]?.id;
-                window.setTimeout(() => {
-                  document.querySelector<HTMLElement>(`[data-vital="${first}"], [data-field="${first}"]`)?.focus();
-                }, 60);
+                focusLater(
+                  () => document.querySelector<HTMLElement>(`[data-vital="${first}"], [data-field="${first}"]`),
+                  60,
+                  checkOpener.current,
+                );
               }}
             >
               {t('checkAgain', 'Check again')}
@@ -1390,6 +1403,8 @@ export function splitValues(values: FlowsheetValues, groups: Array<FlowsheetGrou
 
 export default function VitalsScreen({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const vitalWords = useVitalLabels();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const session = useSession();
   const navigate = useNavigate();
@@ -1427,6 +1442,7 @@ export default function VitalsScreen({ patientUuid }: { patientUuid: string }) {
   // TASK-0052: opened from an assistant card = that card's uuid (minted when it was shown)
   const [encounterUuid, renewUuid, uuids] = useClientUuid(patientUuid, cardUuid);
   const outcome = useSaveOutcomeCopy();
+  const typedLabel = (k: string) => vitalWords[k as FormKey] ?? allGroups.flatMap((g) => g.fields).find((x) => x.id === k || x.vitalsKey === k)?.label ?? k;
   if (saved) {
     return (
       <AfterVitals
@@ -1449,11 +1465,12 @@ export default function VitalsScreen({ patientUuid }: { patientUuid: string }) {
           ? {
               metrics,
               onCreate: showButton('vitals.addMetric')
-                ? async (m) => {
-                    await createCustomMetric(m, cm, metrics.data ?? []);
-                    metrics.retry();
-                    showToast(t('metricCreated', 'Metric created. You can record it now.'));
-                  }
+                ? (m) =>
+                    atSpot({ what: `${t('newMetric', 'New custom metric')}: ${m.name}`, noPatient: true }, async (spot) => {
+                      await createCustomMetric(m, cm, metrics.data ?? []);
+                      metrics.retry();
+                      spot.toast(t('metricCreated', 'Metric created. You can record it now.'));
+                    })
                 : undefined,
             }
           : undefined
@@ -1477,7 +1494,8 @@ export default function VitalsScreen({ patientUuid }: { patientUuid: string }) {
       onCriticalSaved={(c) => {
         savedCritical.current = c;
       }}
-      onSave={async (values) => {
+      onSave={(values) =>
+        atSpot({ what: t('vitals', 'Vitals'), form: `/patient/${encodeURIComponent(patientUuid)}/vitals`, record: `/patient/${encodeURIComponent(patientUuid)}/vitals/history`, typed: Object.entries(values).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => `${typedLabel(k)}: ${String(v)}`).join('\n') }, async (spot) => {
         const { vitals, extraObs } = splitValues(values, allGroups);
         const args = {
           patientUuid,
@@ -1505,25 +1523,27 @@ export default function VitalsScreen({ patientUuid }: { patientUuid: string }) {
           throw e;
         }
         renewUuid();
-        void revalidatePatient(patientUuid); // BUG-0001: provider-bound, so the summary shows the new values
+        void revalidatePatient(patientUuid, ALLERGIES_STAY); // BUG-0001: provider-bound, so the summary shows the new values
         if (result.outcome === 'already-saved' && edited) {
           // the FIRST version is on the server, not what the form shows: say so and open the saved readings
-          outcome.announce(result.outcome, true, '');
-          exitFormTo(navigate, `/patient/${patientUuid}/vitals/history`);
+          outcome.on(spot).announce(result.outcome, true, '');
+          spot.leave(() => exitFormTo(navigate, `/patient/${patientUuid}/vitals/history`));
           return;
         }
         const entry = queueEntries.data?.[0];
         if (entry && showButton('queue.callIn')) {
           if (result.outcome === 'already-saved') {
-            outcome.announce(result.outcome, false, '');
+            outcome.on(spot).announce(result.outcome, false, '');
           }
-          setSaved({ entry, critical: savedCritical.current, at: new Date() });
+          if (spot.here()) {
+            setSaved({ entry, critical: savedCritical.current, at: new Date() });
+          }
           return;
         }
-        outcome.announce(result.outcome, false, t('vitalsSaved', 'Vitals saved.'));
+        outcome.on(spot).announce(result.outcome, false, t('vitalsSaved', 'Vitals saved.'));
         // BUG-0068: back to where the user came from; the form entry is not left behind for the next Back
-        exitForm(navigate, `/patient/${patientUuid}/summary`);
-      }}
+        spot.leave(() => exitForm(navigate, `/patient/${patientUuid}/summary`));
+      })}
     />
   );
 }

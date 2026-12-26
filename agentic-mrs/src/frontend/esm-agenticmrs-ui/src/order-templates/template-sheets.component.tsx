@@ -7,6 +7,12 @@
  */
 import React, { useState } from 'react';
 import type { TFunction } from 'i18next';
+import type { RowWait } from '../resources/list-currency';
+import { LeaveButton } from '../components/leave-button.component';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { RowWaitNotice } from '../components/row-wait.component';
+import { isNotConfirmed } from '../utils/settle';
+import { useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { formatClinicalDateTime } from '../utils/format';
 import { isPermissionDenied } from '../utils/errors';
@@ -15,9 +21,9 @@ import { EmptyNote, SectionError } from '../components/section.component';
 import { ChipButton, ChipChoices } from '../components/chip-pick.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { Field, SkeletonList } from '../kit/collections.component';
-import { Sheet, showToast } from '../kit/overlays.component';
+import { Sheet } from '../kit/overlays.component';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { type OrderTemplate, type TemplateApi, versionChain } from '../resources/order-templates.resource';
+import { type OrderTemplate, type TemplateApi, retireTemplate, versionChain } from '../resources/order-templates.resource';
 import { useKindWord } from './template-form-sheet.component';
 import styles from './order-templates.scss';
 
@@ -38,7 +44,12 @@ export function TemplateDetailSheet({
   onEdit,
   onRetire,
   onHistory,
+  wait,
+  onRetryList,
 }: {
+  /** BUG-0478: retired or replaced from here, and the list is still the old one. */
+  wait?: RowWait;
+  onRetryList: () => void;
   template: OrderTemplate;
   /** False while the option lists are still loading (a medicine's Edit needs them). */
   canEdit: boolean;
@@ -59,16 +70,17 @@ export function TemplateDetailSheet({
       title={template.name}
       footer={
         <div className={styles.actions}>
-          <Button variant="primary" onClick={onEdit} disabled={!canEdit}>
+          <Button variant="primary" onClick={onEdit} disabled={!canEdit || Boolean(wait)}>
             {t('edit', 'Edit')}
           </Button>
-          <Button variant="danger" onClick={onRetire}>
+          <Button variant="danger" onClick={onRetire} disabled={Boolean(wait)}>
             {t('otRetire', 'Retire')}
           </Button>
           <Button onClick={onHistory}>{t('otHistory', 'History')}</Button>
         </div>
       }
     >
+      {wait ? <RowWaitNotice wait={wait} onRetry={onRetryList} /> : null}
       <dl className={styles.facts}>
         {what ? (
           <div>
@@ -104,19 +116,21 @@ export function RetireTemplateSheet({
   api,
   online,
   onClose,
-  onDone,
+  onSaved,
 }: {
   template: OrderTemplate;
   api: TemplateApi;
   online: boolean;
   onClose: () => void;
-  onDone: () => void;
+  /** The lists load again; the sheet closes by itself while it is still the open one. */
+  onSaved: () => void;
 }) {
   const { t } = useTranslation();
   const [reason, setReason] = useState<(typeof REASONS)[number] | 'other' | undefined>(undefined);
   const [other, setOther] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<'forbidden' | 'failed' | null>(null);
+  const [error, setError] = useState<'forbidden' | 'unknown' | 'failed' | null>(null);
+  const atSpot = useSaveSpot();
   const words: Record<(typeof REASONS)[number], string> = {
     noLonger: t('otReasonNoLonger', 'No longer used'),
     wrong: t('otReasonWrong', 'Content is wrong'),
@@ -130,11 +144,24 @@ export function RetireTemplateSheet({
     setBusy(true);
     setError(null);
     try {
-      await api.retire(template.uuid, text);
-      showToast(t('otRetiredToast', '{{name}} retired. Clinicians no longer see it.', { name: template.name, interpolation: { escapeValue: false } }));
-      onDone();
+      await atSpot(
+        {
+          what: t('otSpotRetire', 'Retire order template "{{name}}"', { name: template.name, interpolation: { escapeValue: false } }),
+          noPatient: true,
+          item: `order-template|${template.uuid}`,
+          record: '/settings/order-templates',
+          form: '/settings/order-templates',
+          typed: text,
+        },
+        async (spot) => {
+          await retireTemplate(api, template.uuid, text);
+          onSaved();
+          spot.toast(t('otRetiredToast', '{{name}} retired. Clinicians no longer see it.', { name: template.name, interpolation: { escapeValue: false } }));
+          spot.leave(onClose);
+        },
+      );
     } catch (e) {
-      setError(isPermissionDenied(e) ? 'forbidden' : 'failed');
+      setError(isPermissionDenied(e) ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setBusy(false);
     }
@@ -146,9 +173,9 @@ export function RetireTemplateSheet({
       title={t('otRetireQ', 'Retire {{name}}?', { name: template.name, interpolation: { escapeValue: false } })}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <LeaveButton saving={busy} onLeave={onClose}>
             {t('otKeep', 'Keep template')}
-          </Button>
+          </LeaveButton>
           <Button variant="danger" onClick={go} disabled={busy || !text || !online}>
             {busy ? t('retiring', 'Retiring…') : t('otRetireConfirm', 'Retire template')}
           </Button>
@@ -172,13 +199,15 @@ export function RetireTemplateSheet({
       {reason === 'other' ? (
         <Field label={t('otOtherReason', 'Other reason')} value={other} maxLength={255} onChange={(e) => setOther(e.target.value)} disabled={busy} />
       ) : null}
-      {error ? (
+      {error === 'unknown' ? (
+        <NotConfirmed safeAgain />
+      ) : error ? (
         <Alert
           level="critical"
           role="alert"
           title={
             error === 'forbidden'
-              ? t('otForbidden', 'Only a system administrator can manage order templates.')
+              ? t('otForbidden', 'Only a clinic admin can manage order templates.')
               : t('otRetireFailed', "The template wasn't retired. Check your connection and try again.")
           }
         />

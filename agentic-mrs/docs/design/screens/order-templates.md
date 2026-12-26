@@ -47,7 +47,7 @@ Stock `order_template` via `/ws/rest/v1/ordertemplates/orderTemplate`; no new ta
 |---|---|---|
 | `Manage OrderTemplates` (super_admin) | Settings › Ordering › Order templates | New, Edit (new version), Retire (reason), History |
 | ordering personas (`View OrderTemplates`: doctor, mid-level, nurse, pharmacist) | template chips on New order / Send for cosign / Cosign | nothing |
-| everyone else, or an unknown privilege list | no Settings row; the route says "Only a system administrator can manage order templates." | nothing |
+| everyone else, or an unknown privilege list | no Settings row; the route says "Only a clinic admin can manage order templates." | nothing |
 
 ## 1. Settings row
 Section **Ordering** › row **Order templates** · "Standard doses and test choices clinicians tap when they order." ›.
@@ -75,7 +75,7 @@ Drawn only with the privilege; nothing is fetched for anyone else.
 - Test: Search tests (the orderable test set) -> test; Urgency Routine · STAT; Instructions (optional).
 - Other: Order words (required, ≤ 250, "Sent as written, for example "Physiotherapy review"."), Urgency. No instructions
   field (the Other order has none). Without `orders.otherConceptUuid`: "Other orders are not set up on this server. Ask
-  your system admin."
+  your system administrator."
 - **Template name** (1..255): filled in from the content until typed over ("Paracetamol 500mg 1 tablet oral twice daily 5
   days"); hint "Filled in from the content. Clinicians see this on the chip." Description = the one-line summary.
 - Checks before Save (deterministic, no clinical judgement): the needed fields; dose and quantity finite and > 0 (stored as a
@@ -88,9 +88,14 @@ Drawn only with the privilege; nothing is fetched for anyone else.
   New and on opening Edit: "500 tablets per dose?" with **Change to 1 Tablet** / **Change to 500 Milligram**. Save is never
   blocked. A quantity typed on the template is kept; the line after the tap says to check it. A stored template with such a
   dose shows the same notice on the order form when its chip is tapped.
+- Large count per dose (TASK-0089 O5; draft rule, not clinically approved): "1000 tablets per dose is 500,000 mg. Check the
+  dose." No Change button; Save is never blocked.
+- Another kind with something entered asks the same question (BUG-0431).
+- Closing with something entered or changed asks "Discard what you entered?" (H9); untouched, or only the kind chosen, closes
+  at once. The sheet stays while saving.
 - Footer Cancel · **Save template**. Saved -> toast "Template saved. Clinicians see it when they order." Edit whose retire
   failed -> alert "The new version is saved, but the old one is still active. Clinicians see both until it is retired." +
-  **Retry**. 403 -> "Only a system administrator can manage order templates."; the server's duplicate-name refusal ->
+  **Retry**. 403 -> "Only a clinic admin can manage order templates."; the server's duplicate-name refusal ->
   "Another template already has this name. Choose a different name." (never the 500 text); other -> "The template wasn't
   saved. Check your connection and try again."
 
@@ -131,3 +136,11 @@ Chips 48 px with tick + `aria-pressed` (chosen state never by colour only); grou
 - Sources (from memory, re-check links before production): ISMP Guidelines for Standard Order Sets (2010) and for Safe
   Electronic Communication of Medication Information (2019); Joint Commission MM.04.01.01; ONC 45 CFR 170.315(a)(1) CPOE;
   HL7 FHIR R4 Dosage / MedicationRequest.dosageInstruction; Cerner order sentences, Epic order composer defaults.
+
+## Leaving and lost replies (2026-12-26)
+- The sheet closes at any time while it saves ("Don't wait"). Not saved: the message at the top of every screen shows what was entered, and
+  "Open the form" opens it again with everything in it (this phone, this user, until the page is loaded again).
+- An Edit whose old version was not retired: the list shows "Two versions of "{name}" are active. Clinicians see both." until it is done, on
+  every phone and after a reload. **Retire the old version** does only that step.
+- No answer: the phone looks on the server first (an Edit: the version that replaces the old one; New: same name and content as this form sent).
+  Save again never makes a second version. A newer version with other content: nothing is written, and the sheet says so.

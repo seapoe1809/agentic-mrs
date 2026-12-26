@@ -282,8 +282,10 @@ public class OrderAckServiceImpl extends BaseOpenmrsService implements OrderAckS
 		String s = normaliseScope(scope);
 		List<Location> locs = locationsFor(s, location);
 		int size = limit <= 0 ? 50 : Math.min(limit, MAX_PAGE);
-		return dao.getPending(s, classesFor(s), extraTypesFor(s), locs, OrderAck.SCOPE_NURSE.equals(s), now(),
+		List<Order> page = dao.getPending(s, classesFor(s), extraTypesFor(s), locs, OrderAck.SCOPE_NURSE.equals(s), now(),
 		    Math.max(0, startIndex), size);
+		dao.fetchDosing(page);
+		return page;
 	}
 
 	@Override

@@ -169,14 +169,14 @@ export class App {
   async openAssistant(from: 'main' | 'patient' = 'main') {
     const nav = from === 'main' ? this.mainNav() : this.patientNav();
     await this.tap(nav.getByRole('button', { name: 'Assistant' }));
-    await expect(this.page.getByLabel('Ask the assistant')).toBeVisible();
+    await expect(this.page.getByRole('textbox', { name: 'Ask the assistant' })).toBeVisible();
   }
 
   /** Sends one assistant message; retries once when the gateway restarts (TASK-0018 work in parallel). */
   async ask(text: string) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const before = await this.page.getByRole('log', { name: 'Conversation' }).locator(':scope > div').count();
-      await this.page.getByLabel('Ask the assistant').fill(text);
+      await this.page.getByRole('textbox', { name: 'Ask the assistant' }).fill(text);
       await this.tap(this.page.getByRole('button', { name: 'Send', exact: true }));
       await this.page.getByRole('status', { name: 'Thinking…' }).waitFor({ state: 'detached', timeout: 60_000 });
       const failed = await this.page.getByText("The assistant service isn't answering.").isVisible().catch(() => false);

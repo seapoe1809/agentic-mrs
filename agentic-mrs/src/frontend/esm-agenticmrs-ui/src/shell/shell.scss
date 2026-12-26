@@ -22,6 +22,10 @@ $col: 560px;
     display: none !important;
   }
 }
+// BUG-0422: at any width (a phone in landscape is wider than 671 px) an empty top nav container takes no room
+:global(:root[data-amrs-shell][data-amrs-no-top-nav] #omrs-top-nav-app-container) {
+  display: none;
+}
 :global(:root[data-amrs-shell]) {
   background: var(--bg); // overscroll / rubber-band area matches the page
 }
@@ -102,7 +106,9 @@ $col: 560px;
     font: 600 18px / 1.2 var(--font-sans);
     letter-spacing: -0.02em;
     color: var(--ink);
-    // TASK-0038 #3: up to 2 lines (large text), then "…"; words are not broken
+    // TASK-0038 #3: up to 2 lines (large text), then "…"; a word is broken only when it is wider than the bar (a long
+    // single name at 200 % text was cut off)
+    overflow-wrap: break-word;
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -374,7 +380,7 @@ $col: 560px;
   bottom: calc(var(--safe-b) + 8px + var(--amrs-bottom-real, 64px) + 12px);
   padding: 6px;
   border-radius: var(--r-xl);
-  @include t.amrs-glass(true);
+  @include t.amrs-glass;
 }
 
 // Unread messages on the menu button (TASK-0021)

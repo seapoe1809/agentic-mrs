@@ -113,6 +113,14 @@ public class PendingOrderDao {
 		        .createQuery("from " + type.getName() + " x where x.uuid = :u").setParameter("u", uuid).uniqueResult());
 	}
 
+	/** BUG-0419: whether the submitter already sent {@code p} (a returned request) again. */
+	public boolean hasResend(PendingOrder p) {
+		Number n = (Number) sessionFactory.getCurrentSession()
+		        .createQuery("select count(q) from PendingOrder q where q.voided = false and q.previousPendingOrder = :p")
+		        .setParameter("p", p).uniqueResult();
+		return n != null && n.longValue() > 0;
+	}
+
 	public PendingOrder save(PendingOrder p) {
 		sessionFactory.getCurrentSession().saveOrUpdate(p);
 		return p;
@@ -139,13 +147,20 @@ public class PendingOrderDao {
 	static final String PATIENT_LISTED = "(pt.voided = false or exists (select ml.personMergeLogId from PersonMergeLog ml"
 	        + " where ml.loser.personId = pt.patientId))";
 
+	/**
+	 * BUG-0419: a returned request that was sent again is done for the sender, whatever became of the newer one (same
+	 * rule as {@link #hasResend}). The row stays: by uuid, in the patient list and in the history.
+	 */
+	static final String NOT_REPLACED = "not (p.status = 'RETURNED' and exists (select q.id from PendingOrder q"
+	        + " where q.voided = false and q.previousPendingOrder = p))";
+
 	/** The patient is fetched with the row, so the list does not run one SELECT per patient. */
 	static String listHql(boolean count, Party party, boolean statuses) {
 		String who;
 		if (party == Party.COSIGNER) {
 			who = "p.cosigner in (:who)";
 		} else if (party == Party.SUBMITTER) {
-			who = "p.submittedBy = :who";
+			who = "p.submittedBy = :who and " + NOT_REPLACED;
 		} else {
 			who = "p.patient = :who";
 		}

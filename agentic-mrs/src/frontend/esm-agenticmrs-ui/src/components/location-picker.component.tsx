@@ -6,6 +6,10 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { isNotConfirmed } from '../utils/settle';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from './leave-button.component';
 import { useTranslation } from '../utils/i18n';
 import classNames from 'classnames';
 import { useSWRConfig } from 'swr';
@@ -197,14 +201,15 @@ export default function LocationPicker({
  * Admin "Add location" (button location.add): name + tags (existing location tags; "Login Location" preselected so
  * the new place shows in this picker). One Save tap = one POST /location; the new location is then chosen.
  */
-export function AddLocationSheet({ onClose, onAdded }: { onClose: () => void; onAdded: (l: LoginLocation) => void }) {
+function AddLocationSheetBody({ onClose, onAdded }: { onClose: () => void; onAdded: (l: LoginLocation) => void }) {
   const { t } = useTranslation();
   const { mutate } = useSWRConfig();
+  const atSpot = useSaveSpot();
   const tags = useLocationTags(true);
   const [name, setName] = useState('');
   const [picked, setPicked] = useState<Array<string> | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<'forbidden' | 'failed' | null>(null);
+  const [error, setError] = useState<'forbidden' | 'unknown' | 'failed' | null>(null);
   const login = tags.data?.find((x) => x.name === LOGIN_LOCATION_TAG);
   useEffect(() => {
     if (picked === null && tags.data) {
@@ -221,12 +226,18 @@ export function AddLocationSheet({ onClose, onAdded }: { onClose: () => void; on
     setBusy(true);
     setError(null);
     try {
-      const l = await createLocation(trimmed, chosen);
-      // Refresh every login-location list in the background (sign-in, More); the new place is chosen right away.
-      void (mutate as (m: (k: unknown) => boolean) => Promise<unknown>)(isLoginLocationsKey);
-      onAdded(l);
+      await atSpot({ what: `${t('addLocation', 'Add location')}: ${trimmed}`, noPatient: true }, async (spot) => {
+        const l = await createLocation(trimmed, chosen);
+        // Refresh every login-location list in the background (sign-in, More); the new place is chosen right away
+        // (BUG-0475: not when the user has closed the sheet)
+        void (mutate as (m: (k: unknown) => boolean) => Promise<unknown>)(isLoginLocationsKey);
+        spot.leave(() => onAdded(l));
+      });
     } catch (e) {
-      setError(httpStatus(e) === 403 || httpStatus(e) === 401 ? 'forbidden' : 'failed');
+      setError(httpStatus(e) === 403 || httpStatus(e) === 401 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
+      if (isNotConfirmed(e)) {
+        void (mutate as (m: (k: unknown) => boolean) => Promise<unknown>)(isLoginLocationsKey);
+      }
     } finally {
       setBusy(false);
     }
@@ -239,9 +250,9 @@ export function AddLocationSheet({ onClose, onAdded }: { onClose: () => void; on
       title={t('addLocation', 'Add location')}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <LeaveButton saving={busy} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={save} disabled={busy || !trimmed}>
             {busy ? t('saving', 'Saving…') : t('addAndUse', 'Add and use')}
           </Button>
@@ -254,8 +265,10 @@ export function AddLocationSheet({ onClose, onAdded }: { onClose: () => void; on
           role="alert"
           title={
             error === 'forbidden'
-              ? t('noLocationWriteAccess', "You don't have access to add locations. Ask your system admin.")
-              : t('addLocationFailed', "The location wasn't added. Check your connection and try again.")
+              ? t('noLocationWriteAccess', "You don't have access to add locations. Ask your clinic admin.")
+              : error === 'unknown'
+                ? t('addLocationNotConfirmed', 'Not confirmed. The server did not answer, so the location may already be added. Close this and check the list before you add it again.')
+                : t('addLocationFailed', "The location wasn't added. Check your connection and try again.")
           }
         />
       ) : null}
@@ -293,3 +306,6 @@ export function AddLocationSheet({ onClose, onAdded }: { onClose: () => void; on
     </Sheet>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const AddLocationSheet = perOpening(AddLocationSheetBody, (p) => ({ open: true }));

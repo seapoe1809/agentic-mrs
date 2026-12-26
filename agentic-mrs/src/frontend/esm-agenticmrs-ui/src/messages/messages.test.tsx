@@ -129,6 +129,22 @@ describe('Colleague picker', () => {
     expect(onPick).toHaveBeenCalledWith(colleagues[0]);
   });
 
+  it('BUG-0432: no messages and no email: says so and is not a button; an email-only colleague still opens', async () => {
+    const onPick = jest.fn();
+    const nobody: Colleague = { providerUuid: 'p4', personUuid: 'x4', name: 'Test Nurse-Four', identifier: 'AMRS-NU-0004', category: 'Nurse', pubkey: null, email: null };
+    renderInApp(<ColleaguePicker open onClose={jest.fn()} colleagues={tracked({ data: [...colleagues, nobody] })} onPick={onPick} />, '/messages');
+    const row = screen.getByText('Test Nurse-Four').closest('li') as HTMLElement;
+    expect(row).toHaveTextContent("Can't be reached here yet");
+    expect(row).not.toHaveTextContent('Email only');
+    expect(screen.queryByRole('button', { name: /Test Nurse-Four/ })).not.toBeInTheDocument();
+    await userEvent.click(row);
+    expect(onPick).not.toHaveBeenCalled();
+    // messages but no email: as before, no chip
+    expect(screen.getByRole('button', { name: /Test Nurse-Two/ })).not.toHaveTextContent(/Email only|reached/);
+    await userEvent.click(screen.getByRole('button', { name: /Test Doctor-Three/ }));
+    expect(onPick).toHaveBeenCalledWith(colleagues[2]);
+  });
+
   it('staff list failure has a retry', async () => {
     const retry = jest.fn();
     renderInApp(<ColleaguePicker open onClose={jest.fn()} colleagues={tracked({ error: new Error('x'), retry })} onPick={jest.fn()} />, '/messages');

@@ -142,15 +142,15 @@ describe('Queue screen (W-10)', () => {
   it('row Call in / Done = one tap; "Call next" asks first and names who', async () => {
     const p = view();
     await userEvent.click(screen.getByRole('button', { name: 'Call in Asha Example' }));
-    expect(p.onCallIn).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'qe-1' }), fixtureQueues[1]);
+    expect(p.onCallIn).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'qe-1' }), fixtureQueues[1], expect.any(Function));
     await userEvent.click(screen.getByRole('button', { name: 'Done with Ravi Sample' }));
-    expect(p.onDone).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'qe-4' }));
+    expect(p.onDone).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'qe-4' }), expect.any(Function));
     await userEvent.click(screen.getByRole('button', { name: 'Call next' }));
     const dialog = screen.getByRole('dialog', { name: 'Call Meera Testcase?' });
     expect(dialog).toHaveTextContent('Urgent');
     expect(p.onCallIn).toHaveBeenCalledTimes(1);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Call in' }));
-    expect(p.onCallIn).toHaveBeenLastCalledWith(expect.objectContaining({ uuid: 'qe-2' }), fixtureQueues[1]);
+    expect(p.onCallIn).toHaveBeenLastCalledWith(expect.objectContaining({ uuid: 'qe-2' }), fixtureQueues[1], expect.any(Function));
   });
 
   it('write error says what to do; 404 = queues not set up; empty queue', async () => {

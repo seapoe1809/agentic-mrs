@@ -275,7 +275,7 @@ describe('Dictation', () => {
     await userEvent.type(box, 'Cough. Worse at night.');
     box.setSelectionRange(6, 6);
     await userEvent.click(screen.getByRole('button', { name: 'Dictate into Subjective' }));
-    expect(await screen.findByText('Recording. Speak, then tap Stop.')).toBeInTheDocument();
+    expect(await screen.findByText('Recording 0:00 of 1:50. Speak, then tap Stop.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /Stop dictation/ }));
     await waitFor(() => expect(box).toHaveValue('Cough. no fever Worse at night.'));
     expect(client.transcribe).toHaveBeenCalledWith(expect.any(Blob), expect.anything());
@@ -289,7 +289,7 @@ describe('Dictation', () => {
     compose(client);
     await userEvent.click(screen.getByRole('button', { name: 'Dictate into Plan' }));
     await userEvent.click(await screen.findByRole('button', { name: /Stop dictation/ }));
-    expect(await screen.findByText("Dictation didn't work this time. Try again, or type.")).toBeInTheDocument();
+    expect(await screen.findByText("Dictation didn't work this time. Your recording is kept while this screen is open. Try again, or type.")).toBeInTheDocument();
     getUserMedia.mockRejectedValueOnce(new Error('NotAllowedError'));
     await userEvent.click(screen.getByRole('button', { name: 'Dictate into Assessment' }));
     expect(await screen.findByText('Microphone is blocked. Allow it in the browser settings, or type.')).toBeInTheDocument();

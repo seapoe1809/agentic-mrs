@@ -6,6 +6,10 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useState } from 'react';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
 import { useNotePeople } from '../components/note-people.component';
@@ -23,7 +27,7 @@ import { formatClinicalDateTime, formatDisplayDate } from '../utils/format';
 
 const NONE = 'none';
 
-export function MoveNoteSheet({
+function MoveNoteSheetBody({
   note,
   episodes,
   links,
@@ -42,7 +46,7 @@ export function MoveNoteSheet({
   const { t } = useTranslation();
   const notePeople = useNotePeople();
   const [target, setTarget] = useState<string | undefined>(undefined);
-  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden'>('idle');
+  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'unknown' | 'forbidden'>('idle');
   useEffect(() => {
     setTarget(undefined);
     setState('idle');
@@ -72,7 +76,7 @@ export function MoveNoteSheet({
       await onMove(note, target === NONE ? null : target);
       onClose();
     } catch (e) {
-      setState(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setState(httpStatus(e) === 403 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     }
   };
 
@@ -84,9 +88,9 @@ export function MoveNoteSheet({
       title={t('moveNoteTitle', 'Move note to another episode')}
       footer={
         <>
-          <Button onClick={onClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={move} disabled={saving || !target || !online}>
             {saving ? t('saving', 'Saving…') : t('moveNote', 'Move note')}
           </Button>
@@ -113,12 +117,16 @@ export function MoveNoteSheet({
           </p>
         ) : null}
         {!online ? <p className={kitStyles.small}>{t('offlineSave', 'Offline. Connect to save.')}</p> : null}
+        {state === 'unknown' ? <NotConfirmed /> : null}
         {state === 'failed' ? <Alert level="critical" role="alert" title={t('moveNoteFailed', 'Note not moved. The server did not respond. Try again.')} /> : null}
         {state === 'forbidden' ? <Alert level="critical" role="alert" title={t('noAccessSave', "You don't have access to change this. Ask your clinic admin.")} /> : null}
       </div>
     </Sheet>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const MoveNoteSheet = perOpening(MoveNoteSheetBody, (p) => ({ open: Boolean(p.note), item: p.note?.uuid }));
 
 // ---------------- TASK-0038 #16: move history (read-only) ----------------
 

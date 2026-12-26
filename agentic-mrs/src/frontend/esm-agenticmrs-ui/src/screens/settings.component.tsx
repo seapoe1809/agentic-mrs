@@ -116,7 +116,9 @@ export function SettingsView({ settings, onChoose, onRefresh, credentialing, ord
           ? t('engineForbidden', 'Only a system administrator can change this.')
           : code === 409
             ? t('engineUnavailable', 'That engine is not available on this server.')
-            : t('engineSaveFailed', "Didn't save. Try again."),
+            : [0, 502, 503, 504].includes(code)
+              ? t('engineNotConfirmed', 'Not confirmed. The server did not answer. Tap Check again to see which engine is on.')
+              : t('engineSaveFailed', "Didn't save. Try again."),
         'warning',
       );
     } finally {

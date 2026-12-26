@@ -85,7 +85,7 @@ const LIVE_REFUSALS: Array<[string, ReturnType<typeof passwordErrorKind>, string
   ['Please choose a different password.', { kind: 'custom' }, "Password not changed. It doesn't meet this server's own rule. Try a different password."],
   ['admin.password.is.locked', { kind: 'locked' }, "This account's password can't be changed here. Ask your system administrator."],
 ];
-const GENERIC = 'Password not changed. Try again. If it keeps failing, ask your system administrator.';
+const GENERIC = 'Password not changed. Try again. If it keeps failing, ask your clinic admin.';
 
 const GP_ROWS = [
   { property: 'security.passwordMinimumLength', value: '10' },
@@ -316,7 +316,7 @@ describe('Set a new password (full screen before anything else)', () => {
     passwordReply = async () => Promise.reject(new TypeError('Failed to fetch'));
     await userEvent.click(screen.getByRole('button', { name: 'Save new password' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "Can't reach the server, so the password was not changed. Check the Wi-Fi or mobile data, then try again.",
+      'Not confirmed. The server did not answer, so the password may already be changed.',
     );
     passwordReply = async () => Promise.reject(restError(401));
     await userEvent.click(screen.getByRole('button', { name: 'Save new password' }));

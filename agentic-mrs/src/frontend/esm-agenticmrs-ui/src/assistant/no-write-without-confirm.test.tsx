@@ -654,7 +654,7 @@ const FORM_CASES: Record<string, Array<FormCase>> = {
       },
       cancel: () => tap('Cancel'),
       confirm: () => userEvent.click(screen.getByTestId('send-to-queue')),
-      expectCall: (h) => expect(h).toHaveBeenCalledWith(expect.objectContaining({ queue: fixtureQueues[1], priorityUuid: 'pr-u' })),
+      expectCall: (h) => expect(h).toHaveBeenCalledWith(expect.objectContaining({ queue: fixtureQueues[1], priorityUuid: 'pr-u' }), expect.any(Function)),
     },
     {
       // the card opens the Queue screen; no form opens, so leaving it untouched is the cancel; the row tap is the confirm
@@ -666,7 +666,7 @@ const FORM_CASES: Record<string, Array<FormCase>> = {
       },
       cancel: async () => undefined,
       confirm: () => tap('Call in Asha Example'),
-      expectCall: (h) => expect(h).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'qe-1' }), fixtureQueues[1]),
+      expectCall: (h) => expect(h).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'qe-1' }), fixtureQueues[1], expect.any(Function)),
     },
   ],
   add_immunization: [

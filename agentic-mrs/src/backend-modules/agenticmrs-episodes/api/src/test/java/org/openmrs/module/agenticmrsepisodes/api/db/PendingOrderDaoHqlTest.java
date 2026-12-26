@@ -42,7 +42,7 @@ public class PendingOrderDaoHqlTest {
 	public void lists() {
 		assertEquals(expected("select p from PendingOrder p join fetch p.patient pt where p.voided = false#LISTED and p.cosigner in (:who) and p.status in (:st) order by p.dateSubmitted asc, p.id asc"),
 		    PendingOrderDao.listHql(false, Party.COSIGNER, true));
-		assertEquals(expected("select p from PendingOrder p join fetch p.patient pt where p.voided = false#LISTED and p.submittedBy = :who order by p.dateSubmitted desc, p.id desc"),
+		assertEquals(expected("select p from PendingOrder p join fetch p.patient pt where p.voided = false#LISTED and p.submittedBy = :who and not (p.status = 'RETURNED' and exists (select q.id from PendingOrder q where q.voided = false and q.previousPendingOrder = p)) order by p.dateSubmitted desc, p.id desc"),
 		    PendingOrderDao.listHql(false, Party.SUBMITTER, false));
 		assertEquals(expected("select count(p) from PendingOrder p join p.patient pt where p.voided = false#LISTED and p.patient = :who and p.status in (:st)"),
 		    PendingOrderDao.listHql(true, Party.PATIENT, true));

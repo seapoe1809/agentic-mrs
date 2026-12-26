@@ -7,7 +7,7 @@
  */
 import { useCallback, useState } from 'react';
 import dayjs from 'dayjs';
-import useSWR from 'swr';
+import { useCurrentSWR } from './list-currency';
 import { fhirBaseUrl, restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch, useSession } from '../utils/server-text';
 import { NOT_FOR_ROLE } from '../utils/errors';
@@ -130,7 +130,7 @@ export function useVisitHistory(days = 7, now: Date = new Date(), location?: str
   const today = dayjs(now).startOf('day');
   const key = `amrs-visit-history:${days}:${today.format('YYYY-MM-DD')}:${location ?? 'all'}`;
   const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
-  const { data, error, isLoading, mutate } = useSWR<Array<DayCount>, Error>(
+  const { data, error, isLoading, mutate, updating } = useCurrentSWR<Array<DayCount>, Error>(
     key,
     () =>
       Promise.all(
@@ -145,7 +145,7 @@ export function useVisitHistory(days = 7, now: Date = new Date(), location?: str
   const retry = useCallback(() => {
     mutate();
   }, [mutate]);
-  return { data, error, isLoading, savedAt, retry };
+  return { data, error, isLoading, savedAt, retry, updating };
 }
 
 // ---------------- queue ----------------

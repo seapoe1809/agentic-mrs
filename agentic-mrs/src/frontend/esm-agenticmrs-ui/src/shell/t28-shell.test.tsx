@@ -163,7 +163,7 @@ describe('location dropdown', () => {
     await settle();
     await userEvent.type(within(sheet).getByLabelText('Name'), 'X');
     await userEvent.click(within(sheet).getByRole('button', { name: 'Add and use' }));
-    expect(await within(sheet).findByRole('alert')).toHaveTextContent("You don't have access to add locations. Ask your system admin.");
+    expect(await within(sheet).findByRole('alert')).toHaveTextContent("You don't have access to add locations. Ask your clinic admin.");
     unmount();
     (useConfig as jest.Mock).mockReturnValue(nurseOnly());
     (useSession as jest.Mock).mockReturnValue({ authenticated: true, user: { roles: [{ display: 'Nurse' }] } });

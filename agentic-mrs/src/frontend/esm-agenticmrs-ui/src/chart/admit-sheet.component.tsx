@@ -5,7 +5,9 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { isSaveConflict } from '../utils/client-uuid';
+import { perOpening } from '../hooks/per-opening';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { ClientUuidError, isSaveConflict } from '../utils/client-uuid';
 import { useKeyedClientUuids, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
@@ -15,7 +17,9 @@ import { SectionError } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { ChoiceList, SkeletonList } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
-import { keyMentions, useRevalidate } from '../resources/revalidate';
+import { ALLERGIES_STAY, keyMentions, useRevalidate } from '../resources/revalidate';
+import { type RowWait, markRowSaved, rowKey, rowWait, useWriteClock } from '../resources/list-currency';
+import { RowWaitNotice } from '../components/row-wait.component';
 import {
   type AdtConfig,
   type PatientStay,
@@ -24,6 +28,7 @@ import {
   adtSupport,
   requestAdmission,
   useAdtConfig,
+  useInpatients,
   useWards,
 } from '../resources/ward.resource';
 import { OfflineNote, type SaveError, SaveErrorAlert, toSaveError } from '../patient-summary/edit-common';
@@ -48,10 +53,13 @@ export interface AdmitSheetViewProps {
   onSave: (ward: Ward, now: boolean) => Promise<void>;
   /** TASK-0051 handoff: opened by the URL (`?open=admit`): system Back drops the query, which closes it. */
   routed?: boolean;
+  /** BUG-0447: the last move of this patient is saved and the ward list is still the old one: nothing to tap yet. */
+  wait?: RowWait;
+  onRetryList?: () => void;
 }
 
 /** Presentational sheet (tests drive this; AdmitSheet below wires the data). */
-export function AdmitSheetView({
+function AdmitSheetViewBody({
   open,
   onClose,
   patientName,
@@ -63,6 +71,8 @@ export function AdmitSheetView({
   canAdmitNow,
   onSave,
   routed,
+  wait,
+  onRetryList,
 }: AdmitSheetViewProps) {
   const { t } = useTranslation();
   const [to, setTo] = useState<string | undefined>();
@@ -90,7 +100,7 @@ export function AdmitSheetView({
   const blocked = !config.data
     ? undefined
     : !support.request
-      ? t('admitNotSetUp', 'Admission requests are not set up on this server. Ask your system admin to turn them on (admit disposition).')
+      ? t('admitNotSetUp', 'Admission requests are not set up on this server. Ask your system administrator to turn them on (admit disposition).')
       : stay
         ? t('admitAlreadyIn', '{{name}} is already admitted to {{ward}}. Use Transfer on the ward instead.', {
             name: patientName ?? '',
@@ -123,7 +133,8 @@ export function AdmitSheetView({
       setFrozen(null);
     }
   };
-  const disabled = saving || !online || !ready || Boolean(blocked);
+  const waiting = saving ? undefined : wait;
+  const disabled = saving || !online || !ready || Boolean(blocked) || Boolean(waiting);
   return (
     <Sheet
       open={open}
@@ -153,6 +164,7 @@ export function AdmitSheetView({
           />
         ) : null}
         {wards.error ? <SectionError message={t('wardsFailed', "Wards didn't load. Try again.")} onRetry={wards.retry} error={wards.error} /> : null}
+        {waiting ? <RowWaitNotice wait={waiting} onRetry={onRetryList ?? (() => undefined)} /> : null}
         {blocked ? <Alert level="info" role="status" title={blocked} /> : null}
         {!ready && !config.error && !wards.error ? (
           <SkeletonList rows={3} label={t('loadingWards', 'Loading wards')} />
@@ -176,7 +188,7 @@ export function AdmitSheetView({
             <Alert
               level="info"
               role="status"
-              title={t('wardsEmpty', 'No wards are set up. Ask your system admin to tag the inpatient locations "Admission Location".')}
+              title={t('wardsEmpty', 'No wards are set up. Ask your clinic admin to tag the inpatient locations "Admission Location".')}
             />
           )
         ) : null}
@@ -189,7 +201,8 @@ export function AdmitSheetView({
         ) : null}
         {!online ? <OfflineNote text={t('offlineWard', 'Offline. Connect to admit, transfer or discharge.')} /> : null}
         <SaveErrorAlert
-          error={error}
+            safeAgain
+          error={waiting === 'unsure' ? null : error}
           forbidden={t('noWardAccess', "You don't have access to admit, transfer or discharge. Ask your clinic admin if you need it.")}
           failed={t('wardNotSaved', 'Not saved. Try again.')}
         />
@@ -197,6 +210,9 @@ export function AdmitSheetView({
     </Sheet>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const AdmitSheetView = perOpening(AdmitSheetViewBody, (p) => ({ open: p.open }));
 
 /** Wired sheet: loads wards + emrapi configuration only while open. */
 export function AdmitSheet({
@@ -224,6 +240,7 @@ export function AdmitSheet({
   routed?: boolean;
 }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const session = useSession();
   const revalidate = useRevalidate();
   // TASK-0052 (ADR 0014): the request and the admission each keep one uuid per ward chosen, across retries
@@ -231,6 +248,8 @@ export function AdmitSheet({
   const outcome = useSaveOutcomeCopy();
   const wards = useWards();
   const config = useAdtConfig(open);
+  const inpatients = useInpatients(open);
+  useWriteClock();
   return (
     <AdmitSheetView
       open={open}
@@ -243,10 +262,16 @@ export function AdmitSheet({
       online={online}
       canAdmitNow={canAdmitNow}
       routed={routed}
-      onSave={async (ward, now) => {
+      // BUG-0447: this patient was just requested, admitted, moved or discharged from this phone and the ward list is still the old one
+      wait={rowWait(rowKey.inpatient(patientUuid), inpatients.readAt)}
+      onRetryList={inpatients.retry}
+      onSave={(ward, now) =>
+        atSpot({ what: t('admitTitle', 'Admit to ward'), patientName, form: `/patient/${encodeURIComponent(patientUuid)}/summary?open=admit`, record: `/patient/${encodeURIComponent(patientUuid)}/summary`, typed: ward.name }, async (spot) => {
         const who = { providerUuid: session?.currentProvider?.uuid };
-        const refresh = () =>
-          revalidate((key) => keyMentions(key, '/emrapi/inpatient/') || keyMentions(key, '/admissionLocation') || keyMentions(key, patientUuid));
+        const refresh = (wait?: RowWait) => {
+          markRowSaved(rowKey.inpatient(patientUuid), wait);
+          revalidate((key) => keyMentions(key, '/emrapi/inpatient/') || keyMentions(key, '/admissionLocation') || keyMentions(key, patientUuid), ALLERGIES_STAY);
+        };
         let res: 'saved' | 'already-saved';
         try {
           res = await requestAdmission({ patientUuid, visitUuid: visitUuid! }, ward.uuid, session?.sessionLocation?.uuid, config.data ?? {}, who, now, (step) =>
@@ -260,18 +285,21 @@ export function AdmitSheet({
           if (e instanceof AdmitAfterRequestFailed) {
             // the request is saved (keeps its uuid out of the way); the admission is the ward's to do now
             admitIds.renew(ward.uuid);
-            await refresh();
-            showToast(t('admitOnlyRequested', 'Admission requested, but not admitted yet. The ward can admit from its Requests list.'), 'warning');
+            refresh();
+            spot.toast(t('admitOnlyRequested', 'Admission requested, but not admitted yet. The ward can admit from its Requests list.'), 'warning');
             return;
+          }
+          if (e instanceof ClientUuidError && (e.unchecked || e.kind === 'conflict')) {
+            refresh('unsure');
           }
           throw e;
         }
-        await refresh();
+        refresh();
         if (res === 'already-saved') {
-          outcome.announce(res, false, '');
+          outcome.on(spot).announce(res, false, '');
           return;
         }
-        showToast(
+        spot.toast(
           now
             ? t('admitDoneToast', '{{name}} admitted to {{ward}}.', {
                 name: patientName ?? '',
@@ -283,7 +311,7 @@ export function AdmitSheet({
                 interpolation: { escapeValue: false },
               }),
         );
-      }}
+      })}
     />
   );
 }

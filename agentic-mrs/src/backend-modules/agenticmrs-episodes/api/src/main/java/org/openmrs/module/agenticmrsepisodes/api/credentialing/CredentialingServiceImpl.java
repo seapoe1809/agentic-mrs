@@ -198,6 +198,10 @@ public class CredentialingServiceImpl extends BaseOpenmrsService implements Cred
 	 */
 	// SEC[P3|AUTHZ|SEC-1775]: a holder of Manage Credentials writes the Provider's licence / status attributes through core saveProvider with a proxy Manage Providers privilege (narrow: only the six summary attributes are set here). Revisit when a non-admin credentialer persona gets Manage Credentials (owner: security)
 	protected void saveProvider(Provider p) {
+		if (LicenceGap.isOnlyProblem(p)) {
+			storeWithoutLicence(p);
+			return;
+		}
 		Context.addProxyPrivilege(PrivilegeConstants.MANAGE_PROVIDERS);
 		Context.addProxyPrivilege(PrivilegeConstants.GET_PROVIDERS);
 		try {
@@ -207,6 +211,17 @@ public class CredentialingServiceImpl extends BaseOpenmrsService implements Cred
 			Context.removeProxyPrivilege(PrivilegeConstants.MANAGE_PROVIDERS);
 			Context.removeProxyPrivilege(PrivilegeConstants.GET_PROVIDERS);
 		}
+	}
+
+	/**
+	 * BUG-0460: stores a provider that core refuses only for its missing legacy licence attributes
+	 * ({@link LicenceGap}, asked by the caller) through the module DAO in the caller's transaction, as
+	 * {@link #insertProvider} does. The save handlers have run.
+	 */
+	// SEC[P3|AUTHZ|SEC-1849]: BUG-0460 saves such a provider without core ProviderService (no Manage Providers check; the caller has checked Manage Credentials). Goes away with SEC-1847 when the licence attributes become optional, BUG-0437 (owner: schema + security)
+	private void storeWithoutLicence(Provider p) {
+		org.openmrs.customdatatype.CustomDatatypeUtil.saveAttributesIfNecessary(p);
+		dao.save(p);
 	}
 
 	// ── helpers ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -976,7 +991,22 @@ public class CredentialingServiceImpl extends BaseOpenmrsService implements Cred
 		}
 	}
 
+	/**
+	 * Core unretire. BUG-0460: core validates the provider again there, so staff without a licence on file were refused.
+	 * When the missing legacy licence attributes are the only problem the module stores the change itself; anything else
+	 * goes to core and is refused as before. Only the retire fields change: the Ordering Privileges attribute and the
+	 * login are not touched. Seam.
+	 */
 	protected void unretireProvider(Provider p) {
+		User by = p.getRetiredBy();
+		Date at = p.getDateRetired();
+		String why = p.getRetireReason();
+		setRetired(p, false, null, null, null);
+		if (LicenceGap.isOnlyProblem(p)) {
+			storeWithoutLicence(p);
+			return;
+		}
+		setRetired(p, true, by, at, why);
 		Context.addProxyPrivilege(PrivilegeConstants.MANAGE_PROVIDERS);
 		Context.addProxyPrivilege(PrivilegeConstants.GET_PROVIDERS);
 		try {
@@ -986,6 +1016,13 @@ public class CredentialingServiceImpl extends BaseOpenmrsService implements Cred
 			Context.removeProxyPrivilege(PrivilegeConstants.MANAGE_PROVIDERS);
 			Context.removeProxyPrivilege(PrivilegeConstants.GET_PROVIDERS);
 		}
+	}
+
+	private static void setRetired(Provider p, boolean retired, User by, Date at, String why) {
+		p.setRetired(retired);
+		p.setRetiredBy(by);
+		p.setDateRetired(at);
+		p.setRetireReason(why);
 	}
 
 	/**
@@ -1043,7 +1080,7 @@ public class CredentialingServiceImpl extends BaseOpenmrsService implements Cred
 		User me = currentUser();
 		if (me != null && samePerson(p.getPerson(), me.getPerson())) {
 			throw fail("selfChange", null,
-			    "you can't turn ordering off or on, or deactivate, your own provider record; ask another administrator");
+			    "you can't turn ordering off or on, or deactivate, your own provider record; ask another clinic admin or credentialer");
 		}
 	}
 
@@ -1781,6 +1818,18 @@ public class CredentialingServiceImpl extends BaseOpenmrsService implements Cred
 		if (text.length() > EXTRACTION_MAX_CHARS) {
 			throw fail("extractionInvalid", "fields", "extraction too large");
 		}
+		// TASK-0089: History names the engine and model of every reading (first: a history value is cut at 4000 characters)
+		Map<String, Object> readBy = new LinkedHashMap<String, Object>();
+		readBy.put("engine", engine.trim());
+		readBy.put("model", model.trim());
+		readBy.putAll(json);
+		String historyText;
+		try {
+			historyText = new ObjectMapper().writeValueAsString(readBy);
+		}
+		catch (JsonProcessingException e) {
+			throw fail("extractionInvalid", "fields", "fields cannot be stored");
+		}
 		String beforeJson = d.getExtractionJson();
 		d.setExtractionJson(text);
 		d.setExtractionEngine(engine.trim());
@@ -1791,7 +1840,7 @@ public class CredentialingServiceImpl extends BaseOpenmrsService implements Cred
 		stamp(d, false);
 		dao.save(d);
 		history(d, "extraction", Collections.singletonMap("extraction", beforeJson),
-		    Collections.singletonMap("extraction", text));
+		    Collections.singletonMap("extraction", historyText));
 		return d;
 	}
 
@@ -1946,6 +1995,36 @@ public class CredentialingServiceImpl extends BaseOpenmrsService implements Cred
 	protected void createUser(User user, String password, org.openmrs.Role role) {
 		Context.getUserService().createUser(user, password);
 	}
+
+	/** Seam (BUG-0438): waits for any other add-staff transaction, see {@link CredentialingDao#lockStaffAdds}. */
+	protected void lockStaffAdds() {
+		if (!dao.lockStaffAdds()) {
+			throw new APIException("add staff: the setting " + CredentialingConfig.GP + " is gone, nothing to lock on");
+		}
+	}
+
+	/** Seam: the highest user id. */
+	protected int maxUserId() {
+		return dao.getMaxUserId();
+	}
+
+	/**
+	 * BUG-0438: the new login's system id, "S" + number + "-" + Luhn check digit. Core would give max(user id) + 1 with a
+	 * check digit, read before the insert: two open transactions get the same one. Called under {@link #lockStaffAdds},
+	 * so no other add can pick the same id; core's own ids are digits only, so a user created at the same moment through
+	 * core (which does not take the lock) cannot get it either.
+	 */
+	String newSystemId() {
+		org.openmrs.patient.impl.LuhnIdentifierValidator luhn = new org.openmrs.patient.impl.LuhnIdentifierValidator();
+		int n = maxUserId();
+		String id;
+		do {
+			id = luhn.getValidIdentifier(SYSTEM_ID_PREFIX + ++n);
+		} while (usernameTaken(id)); // usernames and system ids, retired logins too
+		return id;
+	}
+
+	static final String SYSTEM_ID_PREFIX = "S";
 
 	/** Seam: the temporary password. */
 	protected String newPassword() {
@@ -2187,10 +2266,10 @@ public class CredentialingServiceImpl extends BaseOpenmrsService implements Cred
 	public static final String CODE_SAVE_FAILED = "saveFailed";
 
 	static final String SAVE_FAILED_MESSAGE = "the new staff member could not be saved on this server and nothing was"
-	        + " stored; ask an administrator to check the server log (TASK-0088)";
+	        + " stored; ask your system administrator to check the server log (TASK-0088)";
 
 	static final String PASSWORD_REFUSED_MESSAGE = "this server's password rules (security.password* settings) refused"
-	        + " the generated temporary password and nothing was stored; ask an administrator (TASK-0088)";
+	        + " the generated temporary password and nothing was stored; ask your system administrator (TASK-0088)";
 
 	/**
 	 * 1.9.4: a contract 400 ({@code agenticmrs.credentialing.saveFailed}) for anything core or the database refused
@@ -2210,12 +2289,13 @@ public class CredentialingServiceImpl extends BaseOpenmrsService implements Cred
 	}
 
 	/**
-	 * The writes of {@link #addStaff}, in the {@link #asSystem} block: the checks that a concurrent add could break
+	 * The writes of {@link #addStaff}, in the {@link #asSystem} block, one add at a time (BUG-0438): the checks that a concurrent add could break
 	 * are made again here (client uuid, identifier, username, the role and its admin class), then person -> provider ->
 	 * login -> history. Everything records the caller (creator of the person, its name / attributes, the provider, its
 	 * attributes and the login; changedBy of every history row; the approval user property), never the daemon user.
 	 */
 	NewStaff storeStaff(StaffPlan plan, User caller, NewStaffValues values, NewStaff out) {
+		lockStaffAdds(); // first statement of the transaction
 		User me = sameUser(caller);
 		Date now = nowDate();
 		if (plan.uuid != null) {
@@ -2297,6 +2377,7 @@ public class CredentialingServiceImpl extends BaseOpenmrsService implements Cred
 
 		User user = new User(person);
 		user.setUsername(plan.username);
+		user.setSystemId(newSystemId());
 		user.addRole(role);
 		user.setCreator(me);
 		user.setDateCreated(now);
@@ -2441,6 +2522,37 @@ public class CredentialingServiceImpl extends BaseOpenmrsService implements Cred
 		}
 		out.created = false;
 		return out;
+	}
+
+	@Override
+	public String getPersona(Provider provider) {
+		require(PRIV_VIEW);
+		requireProvider(provider);
+		return provider.getPerson() == null ? null : personaOf(usersOfPerson(provider.getPerson()));
+	}
+
+	/** The persona key when there is exactly one active login and its one role is a persona role; else null. */
+	static String personaOf(List<User> logins) {
+		User login = null;
+		for (User u : logins) {
+			if (Boolean.TRUE.equals(u.getRetired())) {
+				continue;
+			}
+			if (login != null) {
+				return null;
+			}
+			login = u;
+		}
+		if (login == null || login.getRoles() == null || login.getRoles().size() != 1) {
+			return null;
+		}
+		String role = login.getRoles().iterator().next().getUuid();
+		for (StaffAccounts.Persona p : StaffAccounts.PERSONAS.values()) {
+			if (p.roleUuid.equals(role)) {
+				return p.key;
+			}
+		}
+		return null;
 	}
 
 	static StaffAddException staffFail(String code, String field, String message, List<Provider> duplicates,

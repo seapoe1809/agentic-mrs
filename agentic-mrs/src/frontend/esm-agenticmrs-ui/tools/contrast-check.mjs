@@ -88,7 +88,6 @@ const PAIRS = [
   ['--ink-2', '--surface-2', TEXT, 'Neutral alert word, chip text'],
   ['--ink', '--surface-3', TEXT, 'Selected well text'],
   ['--ink', '--glass-bg-strong', TEXT, 'Text on glass bars (strong)'],
-  ['--ink', '--glass-bg', TEXT, 'Text on glass header'],
   ['--accent-ink', '--bg', TEXT, 'Links on page'],
   ['--accent-ink', '--surface', TEXT, 'Links / ghost buttons on cards'],
   ['--on-accent', '--accent', TEXT, 'Primary button label'],

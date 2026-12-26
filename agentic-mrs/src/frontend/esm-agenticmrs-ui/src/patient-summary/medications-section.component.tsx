@@ -5,6 +5,9 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useEnded } from '../resources/list-currency';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
 import { useSummaryLoadPhase } from './summary-load-phase';
 import { MedReviewStrip } from '../chart/med-review-strip.component';
 import React, { useState } from 'react';
@@ -97,6 +100,7 @@ export function useMedicineStopRequest(feature: RequestStopFeature | undefined, 
   const sheet = feature ? (
     <RequestStopSheet
       open={Boolean(asking)}
+      item={asking?.uuid}
       title={asking?.name}
       line={asking?.line}
       online={online}
@@ -133,7 +137,7 @@ export interface StoppableMedicine {
  * Stop-one-medicine confirm sheet (Summary and Medicines). Nothing is written until "Stop medicine".
  * TASK-0037: `fromAssistant` = opened by the chart assistant ("stop the metformin"): says so, still one human tap.
  */
-export function StopMedicineSheet<T extends StoppableMedicine>({
+function StopMedicineSheetBody<T extends StoppableMedicine>({
   med,
   onClose,
   onStop,
@@ -178,9 +182,9 @@ export function StopMedicineSheet<T extends StoppableMedicine>({
       title={t('stopMedicineQ', 'Stop this medicine?')}
       footer={
         <>
-          <Button onClick={close} disabled={busy}>
+          <LeaveButton saving={busy} onLeave={close}>
             {t('keepMedicine', 'Keep medicine')}
-          </Button>
+          </LeaveButton>
           <Button variant="danger" onClick={confirm} disabled={busy || Boolean(blocked)}>
             {busy ? t('stopping', 'Stopping…') : t('stopMedicine', 'Stop medicine')}
           </Button>
@@ -204,6 +208,7 @@ export function StopMedicineSheet<T extends StoppableMedicine>({
           <p className={kitStyles.small}>{t('stopOrderHint', 'The order ends now, under your name. It stays in the record as stopped.')}</p>
           {blocked ? <Alert level="warning" role="status" title={blocked} /> : null}
           <SaveErrorAlert
+            safeAgain
             error={error}
             forbidden={t('noStopAccess', "You don't have access to stop orders. Ask your clinic admin if you need it.")}
             failed={t('medicineNotStopped', 'Medicine not stopped. Try again.')}
@@ -213,6 +218,9 @@ export function StopMedicineSheet<T extends StoppableMedicine>({
     </Sheet>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const StopMedicineSheet = perOpening(StopMedicineSheetBody, (p) => ({ open: Boolean(p.med), item: (p.med as { id?: string } | null)?.id })) as unknown as typeof StopMedicineSheetBody;
 
 /**
  * TASK-0036 follow-up (acceptance #1): one medicine's actions in a bottom sheet (thumb zone), opened from the row's
@@ -301,6 +309,7 @@ export function MedicationsSectionView({ result, patientUuid, chartBasePath, sav
   const [acting, setActing] = useState<MedicationItem | null>(null);
   // Stopped here: shown as "Stopped" without a Stop button until the list reloads (no second discontinue, BUG-0001).
   const [stoppedIds, setStoppedIds] = useState<Array<string>>([]);
+  const ended = useEnded(result.readAt); // BUG-0478
   const [expanded, setExpanded] = useState(false);
   const review = Boolean(onStop || onAdd);
   // TASK-0036 #3/#7/#10: Renew / Change dose open the order form prefilled (nothing written until Sign); the row shows
@@ -364,7 +373,7 @@ export function MedicationsSectionView({ result, patientUuid, chartBasePath, sav
         {partialAlert}
         <List>
           {data.active.slice(0, expanded ? undefined : SHOWN).map((m) => {
-            const stopped = stoppedIds.includes(m.id);
+            const stopped = stoppedIds.includes(m.id) || Boolean(ended(m.id));
             const askable = !stopped && ask.canAsk(m.id);
             const asked = stopped ? null : ask.lineFor(m.id);
             // TASK-0080b: read-only "Acknowledged by …" under the dosing line (renders nothing when none)

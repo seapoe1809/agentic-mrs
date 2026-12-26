@@ -6,8 +6,8 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useCallback, useState } from 'react';
-import useSWR from 'swr';
 import { fetchClaimingEarly } from './early-fetch';
+import { readAt, useCurrentSWR } from './list-currency';
 
 export interface TrackedResult<T> {
   data: T | undefined;
@@ -16,7 +16,22 @@ export interface TrackedResult<T> {
   /** When this section last loaded from the server (shown as "saved at" while offline). */
   savedAt: Date | undefined;
   retry: () => void;
+  /**
+   * BUG-0445: this data is older than a write from this phone that can have changed it, and the server has not answered
+   * since. Never treat it as complete or current. (A list that would then say "none" has `data` undefined instead.)
+   */
+  updating?: boolean;
+  /** `updating` for longer than a fast save takes: say it on screen (sooner it would only flicker). */
+  behind?: boolean;
+  /** BUG-0447: which write this list was asked for after (list-currency.ts `readAt`). */
+  readAt?: number;
 }
+
+/**
+ * BUG-0445: an EMPTY list (or null, "no active visit") that is behind a write would claim "none" about something that may just have been added. After
+ * the moment a fast save takes, it counts as still loading.
+ */
+export const emptyAndBehind = (behind: boolean, mapped: unknown) => behind && (mapped === null || (Array.isArray(mapped) && !mapped.length));
 
 /**
  * SWR + openmrsFetch with a "last loaded" timestamp per section, so every section loads (and fails)
@@ -26,18 +41,23 @@ export interface TrackedResult<T> {
 export function useTrackedSWR<Raw, T>(url: string | null, map: (raw: Raw) => T): TrackedResult<T> {
   const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
   // TASK-0049: claims a request the summary already started for this URL (early-fetch.ts), else fetches as before
-  const { data, error, isLoading, mutate } = useSWR<{ data: Raw }, Error>(url, fetchClaimingEarly, {
+  const { data, error, isLoading, mutate, updating, behind } = useCurrentSWR<{ data: Raw }, Error>(url, fetchClaimingEarly, {
     onSuccess: () => setSavedAt(new Date()),
     shouldRetryOnError: false,
   });
   const retry = useCallback(() => {
     mutate();
   }, [mutate]);
+  const mapped = data ? map(data.data) : undefined;
+  const unknown = emptyAndBehind(behind, mapped);
   return {
-    data: data ? map(data.data) : undefined,
+    data: unknown ? undefined : mapped,
     error,
-    isLoading: Boolean(url) && isLoading,
+    isLoading: Boolean(url) && (isLoading || (unknown && !error)),
     savedAt,
     retry,
+    updating,
+    behind,
+    readAt: readAt(data),
   };
 }

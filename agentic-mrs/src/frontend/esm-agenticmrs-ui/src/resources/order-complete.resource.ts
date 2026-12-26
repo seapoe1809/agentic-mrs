@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import useSWR from 'swr';
+import { useCurrentSWR } from './list-currency';
 import { openmrsFetch } from '../utils/server-text';
 import { httpStatus, serverErrorCodes } from '../utils/errors';
 import { unknownOutcome } from '../utils/client-uuid';
@@ -302,6 +303,6 @@ export function useOrderCompleteAvailability(path: string | undefined, probeOrde
 
 /** One order's latest step (only asked for rows that read COMPLETED, once the endpoint is known to be there). */
 export function useOrderCompletion(path: string | undefined, orderUuid: string, enabled: boolean, who: string | undefined) {
-  const { data, error, mutate } = useSWR<Completion, Error>(enabled ? completionUrl(path, orderUuid) : null, fetchCompletion(path, who), SWR_OPTS);
+  const { data, error, mutate } = useCurrentSWR<Completion, Error>(enabled ? completionUrl(path, orderUuid) : null, fetchCompletion(path, who), SWR_OPTS);
   return { data, error, mutate };
 }

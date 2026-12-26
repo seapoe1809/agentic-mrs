@@ -6,7 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { restBaseUrl } from '@openmrs/esm-framework';
-import { type VisitNoteConfig, buildVisitNotePayload, saveVisitNote } from './notes.resource';
+import { type VisitNoteConfig, buildVisitNotePayload, saveVisitNote, withNoteUuids } from './notes.resource';
 import { useTrackedSWR } from './use-tracked-swr';
 
 // TASK-0042 #5 (Lane A): the discharge summary is kept in the chart. Until a dedicated encounter type exists (DEFERRED
@@ -114,15 +114,18 @@ export function saveDischargeNote(args: {
   text: string;
   locationUuid?: string;
   providerUuid?: string;
+  /** ADR 0014: client uuids of the note and its obs, the same on every try of this text. */
+  uuid: string;
+  obsUuid: (key: string) => string;
 }) {
   return saveVisitNote(
-    buildVisitNotePayload({
+    withNoteUuids(buildVisitNotePayload({
       patientUuid: args.patientUuid,
       visitUuid: args.visitUuid,
       text: args.text,
       cfg: args.cfg,
       locationUuid: args.locationUuid,
       providerUuid: args.providerUuid,
-    }),
+    }), args.uuid, args.obsUuid),
   );
 }

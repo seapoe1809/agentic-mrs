@@ -5,6 +5,8 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
 import { useDiscardGuard } from '../components/discard-guard.component';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useInRouterContext, useNavigate } from 'react-router-dom';
@@ -55,7 +57,7 @@ export interface ImmunizationSheetProps {
   onSave: (draft: ImmunizationDraft) => Promise<void>;
 }
 
-export function ImmunizationSheet({ open, onClose, online, hasVisit, hasProvider, vaccines, history, onSave }: ImmunizationSheetProps) {
+function ImmunizationSheetBody({ open, onClose, online, hasVisit, hasProvider, vaccines, history, onSave }: ImmunizationSheetProps) {
   const { t } = useTranslation();
   const today = todayIso();
   const [d, setD] = useState<ImmunizationDraft>({ date: today });
@@ -148,9 +150,9 @@ export function ImmunizationSheet({ open, onClose, online, hasVisit, hasProvider
       title={t('addImmunization', 'Add immunization')}
       footer={
         <>
-          <Button onClick={guard.requestClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={guard.requestClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={save} disabled={saving || blocked}>
             {saving ? t('saving', 'Saving…') : t('save', 'Save')}
           </Button>
@@ -197,6 +199,7 @@ export function ImmunizationSheet({ open, onClose, online, hasVisit, hasProvider
         <Field label={t('lotNumber', 'Lot number (optional)')} autoComplete="off" maxLength={255} value={d.lot ?? ''} onChange={(e) => setD((p) => ({ ...p, lot: e.target.value }))} disabled={saving} />
         {!online ? <OfflineNote text={t('offlineImmunization', 'Offline. Connect to save the immunization.')} /> : null}
         <SaveErrorAlert
+            safeAgain
           error={error}
           forbidden={t('noImmunizationAccess', "You don't have access to record immunizations. Ask your clinic admin if you need it.")}
           failed={t('immunizationNotSaved', 'Immunization not saved. Your entries are kept. Try again.')}
@@ -207,6 +210,9 @@ export function ImmunizationSheet({ open, onClose, online, hasVisit, hasProvider
     </>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const ImmunizationSheet = perOpening(ImmunizationSheetBody, (p) => ({ open: p.open }));
 
 // ---------------- section ----------------
 

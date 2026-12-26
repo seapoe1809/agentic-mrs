@@ -160,7 +160,7 @@ describe('Allergies edit / delete (TASK-0026 P5)', () => {
   });
 
   it('delete asks first; one write on confirm; failure kept in the sheet', async () => {
-    const onDelete = jest.fn().mockRejectedValueOnce(new Error('x')).mockResolvedValueOnce(undefined);
+    const onDelete = jest.fn().mockRejectedValueOnce({ response: { status: 500 } }).mockResolvedValueOnce(undefined);
     setupAllergies({ onDelete });
     await userEvent.click(screen.getByRole('button', { name: 'Open Jackfruit, Mild' }));
     const sheet = screen.getByRole('dialog', { name: 'Jackfruit' });

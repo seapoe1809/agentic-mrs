@@ -7,7 +7,7 @@
  */
 import React, { useCallback, useState } from 'react';
 import dayjs from 'dayjs';
-import useSWRInfinite from 'swr/infinite';
+import { useCurrentSWRInfinite } from '../resources/list-currency';
 import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import { useNavigate } from 'react-router-dom';
 import { openmrsFetch } from '../utils/server-text';
@@ -18,7 +18,7 @@ import { usePatient } from '../utils/server-text';
 import { AlertBadge } from '../components/alert.component';
 import type { BannerPatient } from '../components/patient-banner-compact.component';
 import { displayName } from '../components/patient-banner-compact.component';
-import { EmptyLine, SectionError } from '../components/section.component';
+import { NoneText, EmptyLine, SectionError } from '../components/section.component';
 import { Button, Card, kitStyles } from '../kit/primitives.component';
 import { List, ListRow, Section, SkeletonList } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
@@ -133,7 +133,7 @@ export function usePatientVisitSummaries(patientUuid: string, pageSize = 10): Vi
   };
   const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
   const first = `${restBaseUrl}/visit?patient=${patientUuid}&includeInactive=true&limit=${pageSize}&v=${RICH_VISIT_REP}`;
-  const { data, error, isLoading, isValidating, size, setSize, mutate } = useSWRInfinite<{ results: Array<RestRichVisit>; links?: Array<{ rel: string; uri: string }> }, Error>(
+  const { data, error, isLoading, isValidating, size, setSize, mutate, updating } = useCurrentSWRInfinite<{ results: Array<RestRichVisit>; links?: Array<{ rel: string; uri: string }> }, Error>(
     (index, prev) => {
       if (!patientUuid) {
         return null;
@@ -169,6 +169,7 @@ export function usePatientVisitSummaries(patientUuid: string, pageSize = 10): Vi
     },
     retry,
     savedAt,
+    updating,
   };
 }
 
@@ -419,7 +420,7 @@ export function VisitsView({
             </List>
           ) : (
             <p className={kitStyles.small} style={{ margin: 0 }}>
-              {t('noEncounters', 'Nothing recorded in this visit.')}
+              <NoneText>{t('noEncounters', 'Nothing recorded in this visit.')}</NoneText>
             </p>
           )}
         </Card>

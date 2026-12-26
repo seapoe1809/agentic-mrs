@@ -8,9 +8,15 @@
 import React, { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
+import { useNone } from '../hooks/useNone';
+import { LeaveButton } from '../components/leave-button.component';
+import { IntoView } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
+import { type SaveSpot, useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { usePatient, usePatientByUuid } from '../utils/server-text';
 import { Alert, AlertBadge } from '../components/alert.component';
+import { AllergyChip } from '../components/allergy-state.component';
 import BottomActionBar from '../components/bottom-action-bar.component';
 import { EmptyLine, SectionError } from '../components/section.component';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
@@ -104,12 +110,13 @@ function Gate({ feature, on, title, children }: { feature: ConsultFeature; on: b
 
 export function ConsultInboxView({ list, now, onMore }: { list: TrackedResult<ConsultList>; now?: Date; onMore?: () => void }) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const navigate = useNavigate();
   const total = list.data?.total;
   const rows = list.data ? byUrgency(list.data.rows) : undefined;
   return (
     <AppShell title={t('consultsForMe', 'Consults for me')} back={{ label: t('backToTasks', 'Back to tasks'), to: -1, fallback: '/tasks' }}>
-      <Section title={t('consultsWaiting', 'Waiting for you')} meta={total !== undefined ? String(total) : undefined}>
+      <Section title={t('consultsWaiting', 'Waiting for you')} meta={none.count(total)}>
         <ConsultListBody
           list={list}
           rows={rows}
@@ -155,13 +162,14 @@ export function ConsultInboxScreen() {
 
 export function MyConsultsView({ list, now }: { list: TrackedResult<ConsultList>; now?: Date }) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const navigate = useNavigate();
   const rows = list.data?.rows;
   const top = rows ? mineOrder(rows, now) : undefined;
   const rest = rows && top ? rows.filter((r) => !top.some((x) => x.uuid === r.uuid)) : [];
   return (
     <AppShell title={t('myConsultRequests', 'My consult requests')} back={{ label: t('backToTasks', 'Back to tasks'), to: -1, fallback: '/tasks' }}>
-      <Section title={t('consultsNeedsYou', 'Answered, declined and open')} meta={top ? String(top.length) : undefined}>
+      <Section title={t('consultsNeedsYou', 'Answered, declined and open')} meta={none.count(top?.length)}>
         <ConsultListBody
           list={list}
           rows={top}
@@ -219,6 +227,7 @@ export function PatientConsultsView({
   now?: Date;
 }) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const navigate = useNavigate();
   const rows = list.data?.rows;
   const open = rows?.filter(isOpen) ?? [];
@@ -240,7 +249,7 @@ export function PatientConsultsView({
       }
     >
       <PatientHeader patientUuid={patientUuid} patient={patient} isLoading={patientLoading} />
-      <Section title={t('consultsOpen', 'Open')} meta={rows ? String(open.length) : undefined}>
+      <Section title={t('consultsOpen', 'Open')} meta={rows ? none.count(open.length) : undefined}>
         <ConsultListBody
           list={list}
           rows={open}
@@ -295,7 +304,7 @@ export function PatientConsultsScreen({ patientUuid }: { patientUuid: string }) 
 // ---------------- one consult (/consult/:consultUuid) ----------------
 
 type ActionKind = 'accept' | 'decline' | 'answer' | 'close' | 'withdraw';
-type ActionError = { kind: 'refused' | 'forbidden' | 'gone' | 'failed'; detail?: string };
+type ActionError = { kind: 'refused' | 'forbidden' | 'gone' | 'unknown' | 'failed'; detail?: string };
 
 function errorOf(e: unknown): ActionError {
   const s = httpStatus(e);
@@ -308,7 +317,7 @@ function errorOf(e: unknown): ActionError {
   if (s === 404) {
     return { kind: 'gone' };
   }
-  return { kind: 'failed' };
+  return { kind: isNotConfirmed(e) ? 'unknown' : 'failed' };
 }
 
 export interface ConsultViewProps {
@@ -357,6 +366,7 @@ export function ConsultView({
   savedAnswer,
 }: ConsultViewProps) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(item.data?.patientUuid); // BUG-0450
   const statusWord = useConsultStatusWord();
   const urgencyWord = useUrgencyWord();
   const targetLine = useTargetLine();
@@ -391,7 +401,6 @@ export function ConsultView({
   const urgency = urgencyWord(row.urgency);
   const target = targetLine(row);
   const asked = formatClinicalDateTime(row.requested, t, now);
-  const allergyList = allergies?.data ?? [];
   // BUG-0280 (right patient): nothing is accepted, declined or answered until the banner shows who this is
   const identityShown = Boolean(patient && displayName(patient));
   const patientFailed = !identityShown && (Boolean(patientError) || !row.patientUuid);
@@ -406,7 +415,7 @@ export function ConsultView({
   const responder = can('accept') || can('decline') || can('answer');
   const linkable = savedAnswer && can('answer') ? savedAnswer : undefined;
 
-  const run = async (kind: ActionKind | 'link', fn: () => Promise<void>) => {
+  const run = async (kind: ActionKind | 'link', fn: (spot: SaveSpot) => Promise<void>) => {
     if (inFlight.current) {
       return;
     }
@@ -414,29 +423,51 @@ export function ConsultView({
     setBusy(kind);
     setError(null);
     try {
-      await fn();
+      await atSpot(
+        {
+          item: `consult:${row.uuid}`,
+          what: {
+            accept: t('consultAccept', 'Accept'),
+            decline: t('consultDeclineWhat', 'Decline the consult'),
+            answer: t('consultMarkAnswered', 'Mark answered with your note'),
+            link: t('consultMarkAnswered', 'Mark answered with your note'),
+            close: t('consultCloseAction', 'Close consult'),
+            withdraw: t('consultWithdrawWhat', 'Withdraw the consult'),
+          }[kind],
+          patientUuid: row.patientUuid,
+          patientName: row.patientName,
+          form: consultPath(row.uuid),
+          record: consultPath(row.uuid),
+          typed: kind === 'decline' || kind === 'withdraw' ? reason : undefined,
+          tell: (e) => (httpStatus(e) === 400 ? { detail: consultErrorText(e) } : undefined),
+        },
+        fn,
+      );
     } catch (e) {
       setError(errorOf(e));
+      if (isNotConfirmed(e)) {
+        item.retry(); // BUG-0450: the reply was lost: show what the consult is now
+      }
     } finally {
       inFlight.current = false;
       setBusy(null);
     }
   };
   const accept = () =>
-    run('accept', async () => {
+    run('accept', async (spot) => {
       await onAccept(row);
-      showToast(t('consultAcceptedToast', 'Accepted. {{name}} can see that you are on it.', named(row.requesterName || t('consultTheRequester', 'The requester'))));
+      spot.toast(t('consultAcceptedToast', 'Accepted. {{name}} can see that you are on it.', named(row.requesterName || t('consultTheRequester', 'The requester'))));
     });
   const close = () =>
-    run('close', async () => {
+    run('close', async (spot) => {
       await onClose(row);
-      showToast(t('consultClosedToast', 'Consult closed.'), 'info');
-      onDone();
+      spot.toast(t('consultClosedToast', 'Consult closed.'), 'info');
+      spot.leave(onDone);
     });
   const link = (enc: string) =>
-    run('link', async () => {
+    run('link', async (spot) => {
       await onLinkSaved!(row, enc);
-      showToast(t('consultLinkedToast', 'Consult answered and closed. {{name}} can read your note.', named(row.requesterName || t('consultTheRequester', 'The requester'))));
+      spot.toast(t('consultLinkedToast', 'Consult answered and closed. {{name}} can read your note.', named(row.requesterName || t('consultTheRequester', 'The requester'))));
     });
   const submitSheet = () => {
     if (sheet === 'decline' && reason.trim().length < 3) {
@@ -444,16 +475,16 @@ export function ConsultView({
       return;
     }
     const r = reason;
-    void run(sheet === 'decline' ? 'decline' : 'withdraw', async () => {
+    void run(sheet === 'decline' ? 'decline' : 'withdraw', async (spot) => {
       if (sheet === 'decline') {
         await onDecline(row, r);
-        showToast(t('consultDeclinedToast', 'Declined. {{name}} sees your reason.', named(row.requesterName || t('consultTheRequester', 'The requester'))), 'info');
+        spot.toast(t('consultDeclinedToast', 'Declined. {{name}} sees your reason.', named(row.requesterName || t('consultTheRequester', 'The requester'))), 'info');
       } else {
         await onWithdraw(row, r);
-        showToast(t('consultWithdrawnToast', 'Consult withdrawn.'), 'info');
+        spot.toast(t('consultWithdrawnToast', 'Consult withdrawn.'), 'info');
       }
       setSheet(null);
-      onDone();
+      spot.leave(onDone);
     });
   };
   const openSheet = (s: 'decline' | 'withdraw') => {
@@ -464,9 +495,11 @@ export function ConsultView({
   };
 
   const errorAlert = error ? (
+    <IntoView key={error.kind}>
     <Alert
-      level="critical"
+      level={error.kind === 'unknown' ? 'warning' : 'critical'}
       role="alert"
+      word={error.kind === 'unknown' ? t('notConfirmedWord', 'Not confirmed') : undefined}
       title={
         error.kind === 'refused'
           ? error.detail
@@ -476,9 +509,12 @@ export function ConsultView({
             ? t('consultForbidden', "You can't do this for this consult. Only the person or service it was sent to can accept, decline or answer it, and only the requester can withdraw it.")
             : error.kind === 'gone'
               ? t('consultGone', 'This consult is no longer there. It may have been withdrawn or removed.')
+              : error.kind === 'unknown'
+                ? t('consultNotConfirmed', 'The server did not answer, so this may already be done. The consult is loaded again: check what it shows before you do it again.')
               : t('consultFailed', 'Not done. The server did not respond. Try again: a second try does not change it twice.')
       }
     />
+    </IntoView>
   ) : null;
 
   // the thumb zone: the next step for whoever holds this consult (only what the server allows)
@@ -537,11 +573,7 @@ export function ConsultView({
         />
       ) : row.patientUuid ? (
         <PatientHeader patientUuid={row.patientUuid} patient={patient} isLoading={patientLoading}>
-          {allergyList.length ? (
-            <AlertBadge level={allergyList.some((a) => a.severity === 'severe' || a.highCriticality) ? 'critical' : 'warning'}>
-              {t('allergiesShort', 'Allergies: {{list}}', { list: allergyList.map((a) => a.allergen).join(', '), interpolation: { escapeValue: false } })}
-            </AlertBadge>
-          ) : null}
+          <AllergyChip patientUuid={row.patientUuid} allergies={allergies} />
         </PatientHeader>
       ) : null}
       {linkable ? (
@@ -639,14 +671,14 @@ export function ConsultView({
       ) : null}
       <Sheet
         open={sheet !== null}
-        onClose={() => (busy ? undefined : setSheet(null))}
+        onClose={() => setSheet(null)}
         title={sheet === 'decline' ? t('consultDeclineTitle', 'Decline this consult?') : t('consultWithdrawTitle', 'Withdraw this consult?')}
         kicker={row.patientName}
         footer={
           <>
-            <Button onClick={() => setSheet(null)} disabled={Boolean(busy)}>
+            <LeaveButton saving={Boolean(busy)} onLeave={() => setSheet(null)}>
               {sheet === 'decline' ? t('cancel', 'Cancel') : t('consultKeepIt', 'Keep it')}
-            </Button>
+            </LeaveButton>
             <Button variant={sheet === 'decline' ? 'primary' : 'danger'} onClick={submitSheet} disabled={Boolean(busy) || !online || (sheet === 'decline' && !identityShown)}>
               {busy ? t('saving', 'Saving…') : sheet === 'decline' ? t('consultDeclineAction', 'Decline') : t('consultWithdrawAction', 'Withdraw')}
             </Button>
@@ -698,6 +730,10 @@ function eventWord(action: string, t: (k: string, d: string) => string) {
 
 export function ConsultScreen() {
   const { consultUuid } = useParams();
+  return <OneConsult key={consultUuid} consultUuid={consultUuid} />; // BUG-0450: each consult is its own screen
+}
+
+function OneConsult({ consultUuid }: { consultUuid?: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const online = useOnline();

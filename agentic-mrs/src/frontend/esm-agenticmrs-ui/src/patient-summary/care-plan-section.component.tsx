@@ -6,9 +6,15 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { RowWaitBadge } from '../components/row-wait.component';
+import { useEnded } from '../resources/list-currency';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useTranslation } from '../utils/i18n';
 import { Alert, AlertBadge } from '../components/alert.component';
-import { Section, SectionError } from '../components/section.component';
+import { NoneText, Section, SectionError } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { ChoiceList, Field, List, ListRow, Skeleton, SkeletonList } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
@@ -97,7 +103,11 @@ function Lines<T>({
     return <Skeleton height={14} />;
   }
   if (!result.data.length) {
-    return <p className={kitStyles.small}>{empty}</p>;
+    return (
+      <p className={kitStyles.small}>
+        <NoneText>{empty}</NoneText>
+      </p>
+    );
   }
   const xs = shown ? result.data.slice(0, shown) : result.data;
   return (
@@ -118,6 +128,7 @@ export function CarePlanSectionView(p: CarePlanSectionViewProps) {
   // TASK-0039 #7: Book opens the booking sheet here (one tap), on the summary route; elsewhere the caller's handler
   const { patientUuid: routePatient } = useParams<{ patientUuid?: string }>();
   const [bookingHere, setBookingHere] = useState(false);
+  const ended = useEnded(p.carePlans?.readAt); // BUG-0478
   const onBook = p.onBookVisit ? (routePatient ? () => setBookingHere(true) : p.onBookVisit) : undefined;
   // TASK-0038 #11: sub-head actions use the same pill as every section head (Section `action`: secondary sm)
   const add = (label: string, onClick?: () => void, aria?: string) =>
@@ -163,7 +174,9 @@ export function CarePlanSectionView(p: CarePlanSectionViewProps) {
                     {t('goals', 'Goals')}: {c.goals.join(' · ')}
                   </div>
                 ) : null}
-                {c.active && p.onCompletePlan ? (
+                {ended(c.uuid) ? (
+                  <RowWaitBadge wait="saved" />
+                ) : c.active && p.onCompletePlan ? (
                   <Button size="sm" variant="ghost" onClick={() => p.onCompletePlan!(c)} disabled={!p.online} aria-label={t('completePlanName', 'Mark {{name}} completed', { name: c.title || c.type })}>
                     {t('markCompleted', 'Mark completed')}
                   </Button>
@@ -238,13 +251,13 @@ export function CarePlanSectionView(p: CarePlanSectionViewProps) {
             title={t('healthCareProxy', 'Health care proxy')}
             action={team ? add(team.proxy ? t('change', 'Change') : t('add', 'Add'), setRole('proxy'), t('setProxy', 'Set health care proxy')) : undefined}
           >
-            {teamState((c) => <p className={c.proxy ? styles.line : kitStyles.small}>{c.proxy ? c.proxy.person.name : t('noProxy', 'No health care proxy recorded.')}</p>)}
+            {teamState((c) => <p className={c.proxy ? styles.line : kitStyles.small}>{c.proxy ? c.proxy.person.name : <NoneText>{t('noProxy', 'No health care proxy recorded.')}</NoneText>}</p>)}
           </Group>
           <Group
             title={t('primaryCareProvider', 'Primary care provider')}
             action={team ? add(team.pcp ? t('change', 'Change') : t('add', 'Add'), setRole('pcp'), t('changePcp', 'Change primary care provider')) : undefined}
           >
-            {teamState((c) => <p className={c.pcp ? styles.line : kitStyles.small}>{c.pcp ? c.pcp.person.name : t('noPcp', 'No primary care provider recorded.')}</p>)}
+            {teamState((c) => <p className={c.pcp ? styles.line : kitStyles.small}>{c.pcp ? c.pcp.person.name : <NoneText>{t('noPcp', 'No primary care provider recorded.')}</NoneText>}</p>)}
           </Group>
         </>
       ) : null}
@@ -310,7 +323,7 @@ export interface CarePlanDraft {
 }
 
 /** Add care plan: type (e.g. Oncology care plan), start date (today), description, goals -> Save (one tap). */
-export function AddCarePlanSheet({
+function AddCarePlanSheetBody({
   open,
   onClose,
   types,
@@ -339,7 +352,7 @@ export function AddCarePlanSheet({
   const [date, setDate] = useState(todayIso());
   const [description, setDescription] = useState('');
   const [goals, setGoals] = useState<Array<string>>(['']);
-  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden' | 'exists'>('idle');
+  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'unknown' | 'forbidden' | 'exists'>('idle');
   const descId = useId();
   useEffect(() => {
     if (open) {
@@ -366,7 +379,7 @@ export function AddCarePlanSheet({
       onClose();
     } catch (e) {
       const s = httpStatus(e);
-      setState(isEnrollmentConflict(e) || isOpenEnrollmentExists(e) || s === 400 ? 'exists' : s === 403 ? 'forbidden' : 'failed');
+      setState(isEnrollmentConflict(e) || isOpenEnrollmentExists(e) || s === 400 ? 'exists' : s === 403 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       busy.current = false;
     }
@@ -379,9 +392,9 @@ export function AddCarePlanSheet({
       title={t('addCarePlan', 'Add care plan')}
       footer={
         <>
-          <Button onClick={onClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={save} disabled={saving || !programUuid || !date || future || Boolean(pickedActive) || !online}>
             {saving ? t('saving', 'Saving…') : t('saveCarePlan', 'Save care plan')}
           </Button>
@@ -446,6 +459,7 @@ export function AddCarePlanSheet({
         {state === 'exists' || pickedActive ? (
           <Alert level="warning" role="alert" title={t('carePlanExists', 'This patient already has an active plan of this type. Mark it completed first, or choose another type.')} />
         ) : null}
+        {state === 'unknown' ? <NotConfirmed safeAgain /> : null}
         {state === 'failed' ? <Alert level="critical" role="alert" title={t('carePlanNotSaved', 'Care plan not saved. The server did not respond. Your entries are kept. Try again.')} /> : null}
         {state === 'forbidden' ? <Alert level="critical" role="alert" title={t('carePlanForbidden', "You don't have access to add care plans. Ask your clinic admin.")} /> : null}
       </div>
@@ -453,11 +467,14 @@ export function AddCarePlanSheet({
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const AddCarePlanSheet = perOpening(AddCarePlanSheetBody, (p) => ({ open: p.open }));
+
 /**
  * BUG-0019: "Mark completed" ends a care plan (a clinical state change the phone cannot undo), so it asks first, with
  * the date, like End episode. Exactly one write: the button is disabled while saving and a second tap is ignored.
  */
-export function CompletePlanSheet({
+function CompletePlanSheetBody({
   plan,
   onClose,
   online,
@@ -469,7 +486,7 @@ export function CompletePlanSheet({
   onConfirm: (p: CarePlan, date: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden'>('idle');
+  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'unknown' | 'forbidden'>('idle');
   const busy = useRef(false);
   useEffect(() => {
     if (plan) {
@@ -489,7 +506,7 @@ export function CompletePlanSheet({
       await onConfirm(plan, today);
       onClose();
     } catch (e) {
-      setState(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setState(httpStatus(e) === 403 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       busy.current = false;
     }
@@ -501,9 +518,9 @@ export function CompletePlanSheet({
       title={t('markCompleted', 'Mark completed')}
       footer={
         <>
-          <Button onClick={onClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="danger" onClick={confirm} disabled={saving || !online}>
             {saving ? t('saving', 'Saving…') : t('markCompleted', 'Mark completed')}
           </Button>
@@ -514,6 +531,7 @@ export function CompletePlanSheet({
         <p>{t('completePlanQ', 'Mark {{name}} completed today, {{date}}?', { name, date: formatDisplayDate(today) })}</p>
         <p className={kitStyles.small}>{t('completePlanNote', 'The plan and its goals stay in the chart. It cannot be re-opened on the phone.')}</p>
         {!online ? <p className={kitStyles.small}>{t('offlineSave', 'Offline. Connect to save.')}</p> : null}
+        {state === 'unknown' ? <NotConfirmed /> : null}
         {state === 'failed' ? <Alert level="critical" role="alert" title={t('notSavedTryAgain', 'Not saved. The server did not respond. Try again.')} /> : null}
         {state === 'forbidden' ? <Alert level="critical" role="alert" title={t('noAccessSave', "You don't have access to change this. Ask your clinic admin.")} /> : null}
       </div>
@@ -521,8 +539,11 @@ export function CompletePlanSheet({
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const CompletePlanSheet = perOpening(CompletePlanSheetBody, (p) => ({ open: Boolean(p.plan), item: p.plan?.uuid }));
+
 /** Pick a person for a care team role: search -> tap a name -> Save (one tap). */
-export function CareRoleSheet({
+function CareRoleSheetBody({
   open,
   onClose,
   role,
@@ -546,7 +567,7 @@ export function CareRoleSheet({
   const { t } = useTranslation();
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<PersonPick | null>(null);
-  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden' | 'conflict'>('idle');
+  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'unknown' | 'forbidden' | 'conflict'>('idle');
   // TASK-0052 (ADR 0014): the new person and the link each keep one uuid across retries; new ones when the sheet opens again
   // (the link's uuid is per chosen person: choosing someone else is a different link)
   const [, renewIds, ids] = useClientUuid();
@@ -554,7 +575,7 @@ export function CareRoleSheet({
     if (isSaveConflict(e)) {
       renewIds();
     }
-    setState(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : 'failed');
+    setState(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : isNotConfirmed(e) ? 'unknown' : 'failed');
   };
   const [creating, setCreating] = useState(false);
   const [person, setPerson] = useState<NewPersonInput>(emptyPerson());
@@ -634,9 +655,9 @@ export function CareRoleSheet({
       title={title}
       footer={
         <>
-          <Button onClick={creating && !created ? () => setCreating(false) : guard.requestClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={guard.requestClose} onClick={creating && !created ? () => setCreating(false) : guard.requestClose}>
             {creating && !created ? t('back', 'Back') : t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={save} disabled={saving || (!creating && !picked) || !online}>
             {saving ? t('saving', 'Saving…') : creating ? t('addAndSave', 'Add and save') : t('save', 'Save')}
           </Button>
@@ -654,7 +675,8 @@ export function CareRoleSheet({
           {/* BUG-0220: only once the link step really failed, never while it is still saving */}
           {created && !saving ? <Alert level="warning" role="status" title={t('personAddedNotLinked', '{{name}} was added but not linked yet. Tap Add and save again.', { name: created.name })} /> : null}
           {!online ? <p className={kitStyles.small}>{t('offlineSave', 'Offline. Connect to save.')}</p> : null}
-          {state === 'failed' ? <Alert level="critical" role="alert" title={t('notSavedTryAgain', 'Not saved. The server did not respond. Try again.')} /> : null}
+          {state === 'unknown' ? <NotConfirmed safeAgain /> : null}
+        {state === 'failed' ? <Alert level="critical" role="alert" title={t('notSavedTryAgain', 'Not saved. The server did not respond. Try again.')} /> : null}
           {state === 'conflict' ? <Alert level="critical" role="alert" title={t('saveConflict', 'Not saved. The server could not confirm this save, so it was not sent again. Check the chart, then tap Save to try once more.')} /> : null}
           {state === 'forbidden' ? <Alert level="critical" role="alert" title={t('noAccessSave', "You don't have access to change this. Ask your clinic admin.")} /> : null}
         </div>
@@ -700,6 +722,7 @@ export function CareRoleSheet({
           </div>
         ) : null}
         {!online ? <p className={kitStyles.small}>{t('offlineSave', 'Offline. Connect to save.')}</p> : null}
+        {state === 'unknown' ? <NotConfirmed safeAgain /> : null}
         {state === 'failed' ? <Alert level="critical" role="alert" title={t('notSavedTryAgain', 'Not saved. The server did not respond. Try again.')} /> : null}
         {state === 'forbidden' ? <Alert level="critical" role="alert" title={t('noAccessSave', "You don't have access to change this. Ask your clinic admin.")} /> : null}
         {state === 'conflict' ? <Alert level="critical" role="alert" title={t('saveConflict', 'Not saved. The server could not confirm this save, so it was not sent again. Check the chart, then tap Save to try once more.')} /> : null}
@@ -710,3 +733,6 @@ export function CareRoleSheet({
     </>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const CareRoleSheet = perOpening(CareRoleSheetBody, (p) => ({ open: p.open }));

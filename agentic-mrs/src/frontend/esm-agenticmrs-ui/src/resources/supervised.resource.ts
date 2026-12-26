@@ -6,7 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useCallback } from 'react';
-import useSWRInfinite from 'swr/infinite';
+import { useCurrentSWRInfinite } from './list-currency';
 import dayjs from 'dayjs';
 import type { TFunction } from 'i18next';
 import { useConfig } from '@openmrs/esm-framework';
@@ -182,7 +182,7 @@ export interface SupervisedList {
 }
 
 export function useSupervisedList(path: string | undefined, since: string | undefined, enabled: boolean): SupervisedList {
-  const { data, error, isLoading, isValidating, size, setSize, mutate } = useSWRInfinite<RawSupervisedPage, Error>(
+  const { data, error, isLoading, isValidating, size, setSize, mutate } = useCurrentSWRInfinite<RawSupervisedPage, Error>(
     (index, prev: RawSupervisedPage | null) => {
       if (!enabled) {
         return null;

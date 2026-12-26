@@ -288,6 +288,17 @@ describe('#1 discharge = checklist (never blocks) + next steps instead of a dead
     expect(within(done).queryByRole('button', { name: 'Finish visit' })).not.toBeInTheDocument();
   });
 
+  it('BUG-0448: discharged but the bed was not freed: the next step does not say the bed is free', async () => {
+    setup({ onDischarge: jest.fn(() => Promise.resolve('bed-not-freed' as const)) });
+    await userEvent.click(screen.getByRole('button', { name: 'Open Asha Example' }));
+    const sheet = screen.getByRole('dialog', { name: 'Asha Example' });
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Discharge' }));
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Confirm discharge' }));
+    const done = await screen.findByRole('dialog', { name: 'Asha Example discharged' });
+    expect(within(done).getByText('Discharged from Ward 1.')).toBeInTheDocument();
+    expect(within(done).queryByText(/is free/)).toBeNull();
+  });
+
   it('no Finish visit without visit.end; a checklist row that is done says so', async () => {
     setup({
       can: { admit: true, transfer: true, discharge: true, finishVisit: false },

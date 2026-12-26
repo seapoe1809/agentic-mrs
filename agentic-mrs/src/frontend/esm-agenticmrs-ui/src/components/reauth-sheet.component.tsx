@@ -147,6 +147,8 @@ export default function ReauthSheet() {
     setPassword('');
     if (result === 'ok') {
       finish();
+    } else if (result === 'pick-location' && !isOpen.current) {
+      closeLocationStep(); // closed with "Not now" while it was signing in: say what is still to do
     } else if (result === 'pick-location') {
       setPickFailed(false);
       setPicking({ previous: before.location });
@@ -186,7 +188,7 @@ export default function ReauthSheet() {
         onClose={closeLocationStep}
         title={t('whereWorking', 'Where are you working?')}
         footer={
-          <Button onClick={closeLocationStep} disabled={Boolean(pickBusy)}>
+          <Button onClick={closeLocationStep}>
             {t('notNow', 'Not now')}
           </Button>
         }
@@ -225,7 +227,7 @@ export default function ReauthSheet() {
       }
       footer={
         <>
-          <Button onClick={() => close(true)} disabled={busy}>
+          <Button onClick={() => close(true)}>
             {t('notNow', 'Not now')}
           </Button>
           <Button variant="primary" onClick={submit} disabled={busy || !username.trim() || !password}>

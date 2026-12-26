@@ -6,9 +6,15 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { RowWaitBadge } from '../components/row-wait.component';
+import { useEnded } from '../resources/list-currency';
+import { LeaveButton } from '../components/leave-button.component';
+import { perOpening } from '../hooks/per-opening';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useTranslation } from '../utils/i18n';
 import { Alert, AlertBadge } from '../components/alert.component';
-import { SectionError } from '../components/section.component';
+import { NoneText, SectionError } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { Field, SkeletonList } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
@@ -66,8 +72,9 @@ export interface EpisodeSheetProps {
 
 type Mode = 'view' | 'start' | 'end';
 
-export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart, canEnd, onStart, onChangeStart, onEnd, preset, pendingUuid }: EpisodeSheetProps) {
+function EpisodeSheetBody({ open, onClose, episodes, groups, online, canStart, canEnd, onStart, onChangeStart, onEnd, preset, pendingUuid }: EpisodeSheetProps) {
   const { t } = useTranslation();
+  const ended = useEnded(episodes.readAt); // BUG-0478
   // BUG-0017: every open episode is shown (core allows overlaps; made on the desktop or another phone), each with End.
   const openEps = (episodes.data ?? []).filter((e) => e.open);
   const current = openEps[0];
@@ -82,7 +89,7 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
   const [date, setDate] = useState(todayIso());
   const [startDate, setStartDate] = useState('');
   const [title, setTitle] = useState('');
-  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden' | 'overlap' | 'changed'>('idle');
+  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'unknown' | 'forbidden' | 'overlap' | 'changed'>('idle');
   const busy = useRef(false);
   useEffect(() => {
     if (open) {
@@ -127,7 +134,7 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
         setState('changed');
       } else {
         const s = httpStatus(e);
-        setState(s === 403 ? 'forbidden' : s === 400 ? 'overlap' : 'failed');
+        setState(s === 403 ? 'forbidden' : s === 400 ? 'overlap' : isNotConfirmed(e) ? 'unknown' : 'failed');
       }
     } finally {
       busy.current = false;
@@ -146,9 +153,9 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
   if (mode === 'start') {
     footer = (
       <>
-        <Button onClick={current ? () => setMode('view') : onClose} disabled={saving}>
+        <LeaveButton saving={saving} onLeave={onClose} onClick={current ? () => setMode('view') : undefined}>
           {current ? t('back', 'Back') : t('cancel', 'Cancel')}
-        </Button>
+        </LeaveButton>
         <Button
           variant="primary"
           disabled={saving || !online || !date || future || beforeCurrent || startOthers.length > 0}
@@ -162,9 +169,9 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
   } else if (mode === 'end' && target) {
     footer = (
       <>
-        <Button onClick={() => (setEndTarget(undefined), setMode('view'))} disabled={saving}>
+        <LeaveButton saving={saving} onLeave={onClose} onClick={() => (setEndTarget(undefined), setMode('view'))}>
           {t('back', 'Back')}
-        </Button>
+        </LeaveButton>
         <Button variant="danger" disabled={saving || !online || future || endBeforeStart} onClick={() => run(() => onEnd(target, date))}>
           {saving ? t('saving', 'Saving…') : t('endEpisode', 'End episode')}
         </Button>
@@ -257,7 +264,9 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
               </div>
             ) : null}
             <div className={styles.photoActions}>
-              {canEnd ? (
+              {ended(current.uuid) ? (
+                <RowWaitBadge wait="saved" />
+              ) : canEnd ? (
                 <Button
                   variant="ghost"
                   onClick={() => (setDate(today), setEndTarget(current), setMode('end'))}
@@ -284,7 +293,7 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
                   ))}
                 </ul>
               ) : (
-                <p className={kitStyles.small}>{t('nothingInEpisode', 'No notes or tests since the start date yet.')}</p>
+                <p className={kitStyles.small}><NoneText>{t('nothingInEpisode', 'No notes or tests since the start date yet.')}</NoneText></p>
               )}
             </div>
             {others.length ? (
@@ -295,7 +304,9 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
                     <li key={e.uuid} className={styles.line}>
                       <b>{episodeName(e, t)}</b>{' '}
                       <AlertBadge level="info">{t('openSince', 'Open since {{date}}', { date: formatDisplayDate(e.start) })}</AlertBadge>
-                      {canEnd ? (
+                      {ended(e.uuid) ? (
+                        <RowWaitBadge wait="saved" />
+                      ) : canEnd ? (
                         <div>
                           <Button
                             variant="ghost"
@@ -345,9 +356,13 @@ export function EpisodeSheet({ open, onClose, episodes, groups, online, canStart
         {state === 'overlap' ? (
           <Alert level="warning" role="alert" title={t('episodeOverlap', 'The server did not accept these dates: they overlap another episode. Choose another date.')} />
         ) : null}
+        {state === 'unknown' ? <NotConfirmed safeAgain={mode === 'start'} /> : null}
         {state === 'failed' ? <Alert level="critical" role="alert" title={t('notSavedTryAgain', 'Not saved. The server did not respond. Try again.')} /> : null}
         {state === 'forbidden' ? <Alert level="critical" role="alert" title={t('noAccessSave', "You don't have access to change this. Ask your clinic admin.")} /> : null}
       </div>
     </Sheet>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const EpisodeSheet = perOpening(EpisodeSheetBody, (p) => ({ open: p.open }));

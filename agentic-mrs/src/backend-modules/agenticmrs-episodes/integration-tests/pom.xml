@@ -17,7 +17,7 @@
   <parent>
     <groupId>org.agenticmrs.module</groupId>
     <artifactId>agenticmrsepisodes</artifactId>
-    <version>1.9.5</version>
+    <version>1.9.8</version>
   </parent>
   <artifactId>agenticmrsepisodes-integration-tests</artifactId>
   <packaging>jar</packaging>
@@ -36,6 +36,13 @@
     <dependency>
       <groupId>org.agenticmrs.module</groupId>
       <artifactId>agenticmrsepisodes-api</artifactId>
+      <version>${project.parent.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <!-- 1.9.6 (TASK-0089 H7): the acknowledge list's REST reply on real core -->
+      <groupId>org.agenticmrs.module</groupId>
+      <artifactId>agenticmrsepisodes-omod</artifactId>
       <version>${project.parent.version}</version>
       <scope>test</scope>
     </dependency>

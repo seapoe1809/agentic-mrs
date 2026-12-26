@@ -87,9 +87,9 @@ some of these texts (Hindi, Spanish) when that is the user's language; a text we
 | choose a different password (custom regex) | "Password not changed. It doesn't meet this server's own rule. Try a different password." |
 | admin password is locked | "This account's password can't be changed here. Ask your system administrator." |
 | 401 | "Your sign-in ended, so the password was not changed. Sign out, then sign in again with the temporary password." |
-| 403 | "Your account can't change its password here. Ask your system administrator." |
+| 403 | "Your account can't change its password here. Ask your clinic admin." |
 | no answer | "Can't reach the server, so the password was not changed. Check the Wi-Fi or mobile data, then try again." |
-| anything else | "Password not changed. Try again. If it keeps failing, ask your system administrator." |
+| anything else | "Password not changed. Try again. If it keeps failing, ask your clinic admin." |
 
 ## States
 - **Loading:** the form shows at once with the default rules. The server's rules replace them when the read answers.

@@ -186,7 +186,7 @@ describe('Dispensing (TASK-0026 P7)', () => {
     expect(props.onDispense).not.toHaveBeenCalled();
     await userEvent.dblClick(within(sheet).getByRole('button', { name: 'Dispense' }));
     expect(props.onDispense).toHaveBeenCalledTimes(1);
-    expect(props.onDispense).toHaveBeenCalledWith(expect.objectContaining({ uuid: '1' }), { quantity: '30', substitute: false });
+    expect(props.onDispense).toHaveBeenCalledWith(expect.objectContaining({ uuid: '1' }), { quantity: '30', substitute: false }, expect.any(Function));
   });
 
   it('quantity is checked before any write; substitution needs drug, type and reason', async () => {
@@ -215,7 +215,7 @@ describe('Dispensing (TASK-0026 P7)', () => {
       substituteName: 'Amlodipine 10mg',
       substitutionType: 't1',
       substitutionReason: 'r1',
-    });
+    }, expect.any(Function));
   });
 
   it('Pause and Close need a reason, then one write each; paused can be dispensed (resumes)', async () => {
@@ -228,7 +228,7 @@ describe('Dispensing (TASK-0026 P7)', () => {
     expect(props.onStatusChange).not.toHaveBeenCalled();
     await userEvent.click(within(sheet).getByRole('radio', { name: 'Medications unavailable' }));
     await userEvent.click(within(sheet).getByRole('button', { name: 'Confirm pause' }));
-    expect(props.onStatusChange).toHaveBeenCalledWith(expect.objectContaining({ uuid: '1' }), 'pause', 'r1');
+    expect(props.onStatusChange).toHaveBeenCalledWith(expect.objectContaining({ uuid: '1' }), 'pause', 'r1', expect.any(Function));
 
     await userEvent.click(chip('Paused'));
     await userEvent.click(screen.getByRole('button', { name: 'Open Ibuprofen 400mg for Asha Example' }));
@@ -238,7 +238,7 @@ describe('Dispensing (TASK-0026 P7)', () => {
     await userEvent.click(within(sheet).getByRole('button', { name: 'Close prescription' }));
     await userEvent.click(within(sheet).getByRole('radio', { name: 'Allergy' }));
     await userEvent.click(within(sheet).getByRole('button', { name: 'Confirm close' }));
-    expect(props.onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ uuid: '4' }), 'close', 'r2');
+    expect(props.onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ uuid: '4' }), 'close', 'r2', expect.any(Function));
   });
 
   it('saved but status not updated: Update status retries only the status', async () => {
@@ -251,7 +251,7 @@ describe('Dispensing (TASK-0026 P7)', () => {
     await userEvent.click(within(sheet).getByRole('button', { name: 'Dispense' }));
     expect(await within(sheet).findByText(/Saved. The prescription status is not updated yet/)).toBeInTheDocument();
     await userEvent.click(within(sheet).getByRole('button', { name: 'Update status' }));
-    expect(props.onRetryStatus).toHaveBeenCalledWith(expect.objectContaining({ uuid: '4' }), null);
+    expect(props.onRetryStatus).toHaveBeenCalledWith(expect.objectContaining({ uuid: '4' }), null, expect.any(Function));
     expect(onDispense).toHaveBeenCalledTimes(1);
   });
 

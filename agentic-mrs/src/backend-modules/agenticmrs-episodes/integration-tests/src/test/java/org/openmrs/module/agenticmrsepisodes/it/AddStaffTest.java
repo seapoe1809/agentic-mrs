@@ -9,24 +9,34 @@ package org.openmrs.module.agenticmrsepisodes.it;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openmrs.GlobalProperty;
 import org.openmrs.Person;
 import org.openmrs.PersonName;
 import org.openmrs.Privilege;
@@ -84,7 +94,7 @@ public class AddStaffTest extends RestControllerTestUtils {
 	@Autowired
 	DbSessionFactory dbSessions;
 
-	final List<CredentialHistory> history = new ArrayList<CredentialHistory>();
+	final List<CredentialHistory> history = Collections.synchronizedList(new ArrayList<CredentialHistory>());
 
 	CredentialingServiceImpl service;
 
@@ -93,6 +103,14 @@ public class AddStaffTest extends RestControllerTestUtils {
 	int daemonBlocks;
 
 	String nextPassword;
+
+	/** BUG-0438: the block runs in a real core daemon thread: own session, own transaction, committed rows. */
+	boolean realDaemon;
+
+	/** Runs in the add-staff transaction, after person, provider and login are written, before the commit. */
+	Runnable beforeCommit;
+
+	boolean committed;
 
 	void type(String uuid, String name) {
 		ProviderAttributeType t = new ProviderAttributeType();
@@ -159,6 +177,8 @@ public class AddStaffTest extends RestControllerTestUtils {
 		existing.setPerson(p);
 		existing.setIdentifier("AMRS-IT-0001");
 		Context.getProviderService().saveProvider(existing);
+		// the row add staff locks on (BUG-0438); on a server the Initializer writes it
+		Context.getAdministrationService().saveGlobalProperty(new GlobalProperty(CredentialingConfig.GP, "it"));
 		Context.flushSession();
 		Context.clearSession();
 		service = new CredentialingServiceImpl() {
@@ -176,6 +196,9 @@ public class AddStaffTest extends RestControllerTestUtils {
 			@Override
 			protected <T> T asSystem(Callable<T> work) {
 				daemonBlocks++;
+				if (realDaemon) {
+					return inCoreDaemonThread(() -> inTransaction(work));
+				}
 				return asDaemon(() -> inTransaction(work));
 			}
 		};
@@ -184,6 +207,9 @@ public class AddStaffTest extends RestControllerTestUtils {
 			@Override
 			public void addHistory(CredentialHistory h) {
 				history.add(h);
+				if (beforeCommit != null && "username".equals(h.getField())) {
+					beforeCommit.run();
+				}
 			}
 
 			@Override
@@ -230,6 +256,30 @@ public class AddStaffTest extends RestControllerTestUtils {
 		}
 		catch (Exception e) {
 			throw new IllegalStateException(e);
+		}
+	}
+
+	/** What {@code Daemon.runInDaemonThread(callable, token)} runs once the module token is accepted. */
+	@SuppressWarnings("unchecked")
+	static <T> T inCoreDaemonThread(Callable<T> c) {
+		try {
+			Method m = Daemon.class.getDeclaredMethod("runInDaemonThreadInternal", Callable.class);
+			m.setAccessible(true);
+			return ((Future<T>) m.invoke(null, c)).get(60, TimeUnit.SECONDS);
+		}
+		catch (ExecutionException e) {
+			throw e.getCause() instanceof RuntimeException ? (RuntimeException) e.getCause()
+			        : new IllegalStateException(e.getCause());
+		}
+		catch (Exception e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	@AfterEach
+	public void dropCommittedRows() {
+		if (committed) {
+			deleteAllData(); // the next test loads the standard dataset again
 		}
 	}
 
@@ -505,5 +555,212 @@ public class AddStaffTest extends RestControllerTestUtils {
 		Context.authenticate(new UsernamePasswordCredentials("zara.testwell", "NewPassw0rd99x"));
 		assertEquals("", Context.getAuthenticatedUser().getUserProperty(ForcePasswordAdvice.FORCE_PASSWORD));
 		assertTrue(Context.hasPrivilege("Add Orders"));
+	}
+
+	// ── BUG-0438: two adds at the same moment (real daemon threads, real transactions, committed rows) ─────────
+
+	void commitTheWorld() throws Exception {
+		Context.flushSession();
+		getConnection().commit();
+		committed = true;
+		realDaemon = true;
+	}
+
+	/** Both transactions stay open until the other one has written its login too (or 2 s have passed). */
+	void overlap() {
+		CountDownLatch both = new CountDownLatch(2);
+		beforeCommit = () -> {
+			both.countDown();
+			try {
+				both.await(2, TimeUnit.SECONDS);
+			}
+			catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
+		};
+	}
+
+	/** One request thread: own session, signed in as the credentialer. */
+	Callable<NewStaff> request(NewStaffValues v) {
+		return () -> {
+			Context.openSession();
+			try {
+				synchronized (AddStaffTest.class) { // core writes a user property at the first sign-in; not what is tested
+					Context.authenticate(new UsernamePasswordCredentials("it-credentialer", PASSWORD));
+				}
+				return service.addStaff(v);
+			}
+			finally {
+				Context.closeSession();
+			}
+		};
+	}
+
+	static <T> List<T> atOnce(List<Callable<T>> calls) throws Exception {
+		ExecutorService pool = Executors.newFixedThreadPool(calls.size());
+		try {
+			List<Future<T>> running = new ArrayList<Future<T>>();
+			for (Callable<T> c : calls) {
+				running.add(pool.submit(c));
+			}
+			List<T> out = new ArrayList<T>();
+			for (Future<T> f : running) {
+				out.add(f.get(60, TimeUnit.SECONDS));
+			}
+			return out;
+		}
+		finally {
+			pool.shutdownNow();
+		}
+	}
+
+	NewStaffValues person(String given, String family, String identifier) {
+		NewStaffValues v = values();
+		v.givenName = given;
+		v.familyName = family;
+		v.identifier = identifier;
+		v.username = null;
+		return v;
+	}
+
+	/** person, provider, users as committed (a new transaction is not needed: H2 reads committed rows). */
+	int[] stored() {
+		String[] c = row("select (select count(*) from person), (select count(*) from provider), (select count(*) from users)")
+		        .replace(";", "").split("\\|");
+		return new int[] { Integer.parseInt(c[0]), Integer.parseInt(c[1]), Integer.parseInt(c[2]) };
+	}
+
+	void assertAdded(int[] before, int n) {
+		int[] now = stored();
+		for (int i = 0; i < 3; i++) {
+			assertEquals(before[i] + n, now[i], "person / provider / users, index " + i);
+		}
+	}
+
+	String systemId(NewStaff s) {
+		return row("select system_id from users where uuid = ?", s.user.getUuid()).replace("|;", "");
+	}
+
+	void assertSignsIn(NewStaff s) {
+		Context.logout();
+		Context.authenticate(new UsernamePasswordCredentials(s.user.getUsername(), s.temporaryPassword));
+		Context.logout();
+		authenticate();
+	}
+
+	@Test
+	public void bug0438_twoAddsAtOnce_getDifferentSystemIds_andBothLoginsCanBeRetired() throws Exception {
+		commitTheWorld();
+		int[] before = stored();
+		overlap();
+		List<NewStaff> s = atOnce(Arrays.asList(request(person("Zoe", "Alphaone", "AMRS-IT-0438")),
+		    request(person("Yan", "Betatwo", "AMRS-IT-0439"))));
+		assertAdded(before, 2);
+		assertNotEquals(systemId(s.get(0)), systemId(s.get(1)), "system ids");
+		assertNotNull(s.get(0).temporaryPassword);
+		assertNotNull(s.get(1).temporaryPassword);
+		assertNotEquals(s.get(0).temporaryPassword, s.get(1).temporaryPassword);
+		for (NewStaff x : s) {
+			assertSignsIn(x);
+			// the live symptom: "Username ... or system id ... is already in use"
+			Context.getUserService().retireUser(Context.getUserService().getUserByUuid(x.user.getUuid()), "left");
+			Context.flushSession();
+		}
+		assertEquals("", row("select system_id from users group by system_id having count(*) > 1"));
+	}
+
+	@Test
+	public void bug0438_twoAddsAtOnce_sameUsername_theSecondIsRefused() throws Exception {
+		commitTheWorld();
+		int[] before = stored();
+		overlap();
+		NewStaffValues a = person("Zoe", "Alphaone", "AMRS-IT-0438");
+		NewStaffValues b = person("Zoe", "Alphaone", "AMRS-IT-0439");
+		a.confirmDuplicate = true;
+		b.confirmDuplicate = true;
+		List<Object> r = atOnce(Arrays.asList(resultOrRefusal(a), resultOrRefusal(b)));
+		int added = 0;
+		for (Object x : r) {
+			if (x instanceof NewStaff) {
+				added++;
+				assertSignsIn((NewStaff) x);
+			} else {
+				assertEquals("usernameTaken", x);
+			}
+		}
+		assertEquals(1, added, "the second one is told to take another username");
+		assertAdded(before, 1);
+		assertEquals("", row("select username from users where username is not null group by username having count(*) > 1"));
+	}
+
+	@Test
+	public void bug0438_sameClientUuidAtOnce_oneStaffMember_passwordReturnedOnce() throws Exception {
+		commitTheWorld();
+		int[] before = stored();
+		overlap();
+		NewStaffValues a = person("Zoe", "Alphaone", "AMRS-IT-0438");
+		a.uuid = "0438aaaa-0000-4000-8000-000000000001";
+		NewStaffValues b = person("Zoe", "Alphaone", "AMRS-IT-0438");
+		b.uuid = a.uuid;
+		List<NewStaff> s = atOnce(Arrays.asList(request(a), request(b)));
+		assertAdded(before, 1);
+		assertEquals(1, (s.get(0).temporaryPassword == null ? 0 : 1) + (s.get(1).temporaryPassword == null ? 0 : 1));
+		assertNotEquals(s.get(0).created, s.get(1).created);
+		assertSignsIn(s.get(0).created ? s.get(0) : s.get(1));
+	}
+
+	/** Core's own POST /user does not take the module's lock: the two number ranges must not meet. */
+	@Test
+	public void bug0438_coreUserCreatedDuringAnAdd_hasAnotherSystemId() throws Exception {
+		commitTheWorld();
+		String[] core = new String[1];
+		beforeCommit = () -> {
+			try {
+				core[0] = atOnce(Arrays.<Callable<String>> asList(() -> inCoreDaemonThread(() -> {
+					Person p = new Person();
+					p.setGender("F");
+					p.addName(new PersonName("Zzcore", null, "Synthetic"));
+					User u = new User(p);
+					u.setUsername("it-core-user");
+					return Context.getUserService().createUser(u, PASSWORD).getSystemId();
+				}))).get(0);
+			}
+			catch (Exception e) {
+				throw new IllegalStateException(e);
+			}
+		};
+		NewStaff s = atOnce(Arrays.asList(request(person("Zoe", "Alphaone", "AMRS-IT-0438")))).get(0);
+		assertNotNull(core[0]);
+		assertNotEquals(core[0], systemId(s));
+		assertEquals("", row("select system_id from users group by system_id having count(*) > 1"));
+	}
+
+	@Test
+	public void bug0438_failureAfterEveryWrite_leavesNoPersonProviderOrLogin_andARetryWorks() throws Exception {
+		commitTheWorld();
+		int[] before = stored();
+		beforeCommit = () -> {
+			throw new APIException("synthetic failure before the commit");
+		};
+		NewStaffValues v = person("Zoe", "Alphaone", "AMRS-IT-0438");
+		v.uuid = "0438aaaa-0000-4000-8000-000000000002";
+		assertEquals(CredentialingServiceImpl.CODE_SAVE_FAILED, atOnce(Arrays.asList(resultOrRefusal(v))).get(0));
+		assertAdded(before, 0);
+		beforeCommit = null;
+		NewStaff s = atOnce(Arrays.asList(request(v))).get(0);
+		assertTrue(s.created);
+		assertAdded(before, 1);
+		assertSignsIn(s);
+	}
+
+	Callable<Object> resultOrRefusal(NewStaffValues v) {
+		return () -> {
+			try {
+				return request(v).call();
+			}
+			catch (ValidationException e) {
+				return code(e);
+			}
+		};
 	}
 }

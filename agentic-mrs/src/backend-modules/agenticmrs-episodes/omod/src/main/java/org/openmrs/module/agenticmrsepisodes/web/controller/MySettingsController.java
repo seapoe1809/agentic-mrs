@@ -28,6 +28,8 @@ import org.openmrs.ProviderAttributeType;
 import org.openmrs.User;
 import org.openmrs.api.APIAuthenticationException;
 import org.openmrs.api.ValidationException;
+import org.openmrs.module.agenticmrsepisodes.api.credentialing.LicenceGap;
+import org.openmrs.validator.ValidateUtil;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.agenticmrsepisodes.api.secret.UserSecretService;
 import org.openmrs.module.webservices.rest.SimpleObject;
@@ -358,11 +360,21 @@ public class MySettingsController extends BaseRestController {
 	/** Manage Providers is proxied for this one save of the user's own provider (person checked by the caller). */
 	// SEC[P2|AUTHZ|SEC-1306]: Context.addProxyPrivilege stores the proxy on the UserContext, which OpenMRS keeps per HTTP session, not per thread; a second concurrent request on the same session (e.g. POST /provider/{other}/attribute fired in a loop) also holds Manage Providers during this save and can swap any provider's npub (SEC-1270/SEC-0400 class). Unverified live (no race probe). Before production run the save in Daemon.runInDaemonThread / a module service with its own narrow check, not a session proxy (owner: schema)
 	protected void saveProvider(Provider p) {
+		// BUG-0460: staff added on the phone have no legacy licence attributes. When that is all core would refuse, the
+		// provider has just been validated and core's own save (its transaction, its privilege check) runs without
+		// validating it again. The switch is for this thread only.
+		boolean skip = LicenceGap.isOnlyProblem(p) && !ValidateUtil.isValidationDisabledForThread();
 		Context.addProxyPrivilege(PrivilegeConstants.MANAGE_PROVIDERS);
+		if (skip) {
+			ValidateUtil.disableValidationForThread();
+		}
 		try {
 			Context.getProviderService().saveProvider(p);
 		}
 		finally {
+			if (skip) {
+				ValidateUtil.resumeValidationForThread();
+			}
 			Context.removeProxyPrivilege(PrivilegeConstants.MANAGE_PROVIDERS);
 		}
 	}

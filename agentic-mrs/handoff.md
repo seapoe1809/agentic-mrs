@@ -30,7 +30,7 @@ Phase 1, mobile clinical MVP; persona program cycles 1-7 live (TASK-0061). Last 
 - **Tooling:** node via `docker run ... node:20-bookworm-slim` (repo mounted at its own path, `--user 1000:1000 --env HOME=/tmp --env TZ=UTC`); Playwright via `mcr.microsoft.com/playwright:v1.49.1-jammy --network host`. **Each ui-tester lane uses its own `--output` dir and a reserved BUG-number range** (worked today: 0110-0119, 0120-0129, 0130-0139, 0140-0149, 0150-0159). **Subagents must run in the foreground** (background subagents can't get Bash approvals; the first deploy attempt and the first mvn run failed that way). Use one simple command per Bash call; host `curl` needs approval, so use `docker exec agenticmrs-gateway-1 curl ...`. Role assignment over REST must use role **uuids** (names return 200 but store nothing). Frontend deploy: `npm run build` in the node container, then `docker compose --project-directory docker -f src/distro/docker-compose.yml -f docker/compose.agenticmrs.yml up -d --force-recreate --no-deps frontend`.
 
 ## Today: 2026-12-25 (achieved, interactive 2026-12-24/25)
-- Live in dev: episodes 1.9.5, phone bundle `6ba8057a85dc`, roles v13. Gates 7 pass, 4 skip, 0 fail. ui-tester VERIFY42-46: no S1 or S2 left open in what was tested; BUG-0403 (S2, found by reading and tests) is open.
+- Live in dev: episodes 1.9.8, phone bundle `484e61158858` (TASK-0089, cycle 15, phone only), roles v13. Gates 7 pass, 4 skip, 0 fail (run just before the deploy). ui-tester has not tested this bundle yet: retest of BUG-0475..0480 and 0495..0497 is open. Still open for the owner: BUG-0403 (S2), BUG-0437 (S3).
 - Built and verified: credentialer persona, order templates, ordering block, Request stop, supervised list, acknowledged-by, assistant voice (local faster-whisper), Add staff member with login and forced first password.
 - Bugs closed: BUG-0384..0402 as recorded in each file.
 - README rewritten per module with 65 fresh screenshots.
@@ -86,6 +86,7 @@ Phase 1, mobile clinical MVP; persona program cycles 1-7 live (TASK-0061). Last 
 1. **BUG-0404, 0405, 0406** (humanizer, then ui-tester): raw admission entry in the visit summary, screen-reader fault in the account menu, missing name in the returned alert.
 2. **BUG-0403** (schema): refuse cosign on a voided patient; move open orders and consults to the surviving record on merge. Clinical logic: needs the owner's yes.
 3. **TASK-0087** (billing): plan the first slice of claims output (837P file + CMS-1500 PDF from a synthetic bill), draft only.
+4. **Humanizer review 2026-12-25** (humanizer, then ui-tester): H1 to H26 in `docs/ux/humanizer-review-2026-12-25.md`, allergy display (H1, H5) first. O1 to O7 need the owner. **pending**
 
 To approve an item, change its line below to `approved`; the next run then starts it.
 

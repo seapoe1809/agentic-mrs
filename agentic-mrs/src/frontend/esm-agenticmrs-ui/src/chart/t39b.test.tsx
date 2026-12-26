@@ -104,7 +104,7 @@ describe('#4 send to another queue (hand-off)', () => {
     expect(within(sheet).getByRole('radio', { name: 'Outpatient Consultation' })).toHaveAttribute('aria-checked', 'true');
     expect(within(sheet).getByRole('radio', { name: 'Not Urgent' })).toHaveAttribute('aria-checked', 'true');
     await userEvent.click(within(sheet).getByRole('button', { name: 'Send to Outpatient Consultation' }));
-    expect(onSend).toHaveBeenCalledWith({ queue: consult, statusUuid: 's-wait', priorityUuid: 'p-nu', comment: '' });
+    expect(onSend).toHaveBeenCalledWith({ queue: consult, statusUuid: 's-wait', priorityUuid: 'p-nu', comment: '' }, expect.any(Function));
   });
 
   it('critical vitals in this visit suggest Urgent (says why); never lowers Emergency', () => {

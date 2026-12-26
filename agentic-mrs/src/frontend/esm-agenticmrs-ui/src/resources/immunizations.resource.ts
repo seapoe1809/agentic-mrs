@@ -8,6 +8,7 @@
 import { useMemo } from 'react';
 import dayjs from 'dayjs';
 import { fhirBaseUrl, restBaseUrl, useConfig } from '@openmrs/esm-framework';
+import { ending } from './list-currency';
 import type { AgenticConfig } from '../config-schema';
 import { openmrsFetch } from '../utils/server-text';
 import { type Bundle, type CodeableConcept, conceptText, entries } from './fhir-types';
@@ -249,7 +250,7 @@ export async function updateImmunization(id: string, change: { date?: string; do
 /** Remove a dose recorded in error: fhir2 voids its obs (the server keeps an audit). Human tap + confirm only. */
 // SEC[P2|AUTHZ|SEC-0970]: immunization edit and void rely on server privileges only; no persona check on the phone (owner: persona/security)
 export function deleteImmunization(id: string) {
-  return openmrsFetch(`${fhirBaseUrl}/Immunization/${id}`, { method: 'DELETE' });
+  return ending(id, openmrsFetch(`${fhirBaseUrl}/Immunization/${id}`, { method: 'DELETE' }));
 }
 
 export interface ScheduleDose {

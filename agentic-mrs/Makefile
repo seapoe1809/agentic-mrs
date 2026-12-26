@@ -40,7 +40,10 @@ PORT ?= 80
 # 1.9.2 (cycle 8) = 1.8.4 + 1.9.0 (TASK-0078: Request stop = DISCONTINUE line in the pending-order basket) + 1.9.1 (TASK-0085a: ordering blocked only by admin Deactivated / Not credentialed; attribute type Ordering Privileges via kb-sync) + TASK-0083 (GET supervisor/signed); no schema or privilege change
 # 1.9.4 (cycle 10) = 1.9.3 + TASK-0088 credentialer add staff on core 2.9 (writes in a daemon block) + forcePassword visible and cleared by the user's own change; no schema or privilege change
 # 1.9.5 (cycle 11) = 1.9.4 + BUG-0402: pending orders of a voided (not merged) patient are left out of lists, counts and open work (read filter only; no schema or privilege change)
-EPISODES_OMOD = docker/modules/agenticmrsepisodes-1.9.5.omod
+# 1.9.6 (cycle 12) = 1.9.5 + TASK-0089 H7: the order-acknowledge list carries the dosing fields of drug orders and the orderer's name (additive read fields only; no schema or privilege change)
+# 1.9.7 (cycle 13) = 1.9.6 + BUG-0438 (add staff: one at a time under a DB row lock, own system id "S<number>-<check digit>") + BUG-0419 server half (the sender can withdraw a RETURNED request) + refusal wording + engine / model on new extraction history rows; no schema or privilege change
+# 1.9.8 (cycle 14) = 1.9.7 + BUG-0460 (reactivate, message key and licence / NPI save work for staff without the three old licence attributes) + BUG-0435 server half (persona on the provider detail) + BUG-0419 (replaced returned requests are off the sender's list and total); no schema or privilege change
+EPISODES_OMOD = docker/modules/agenticmrsepisodes-1.9.8.omod
 
 # make secrets (docker/secrets.sh): local dev secrets in docker/data/secrets/ (gitignored). The backend and the
 # ai-gateway container get the owner's group to read them (compose group_add); see docker/secrets.sh for why not 600.

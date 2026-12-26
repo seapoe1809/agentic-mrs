@@ -111,7 +111,7 @@ async function uiSignIn(page: Page, key: string) {
   while (Date.now() - t0 < 30_000) {
     if (await sup.isVisible().catch(() => false)) return true;
     const loc = page.getByRole('button', { name: /^Outpatient Clinic/ }).first();
-    if (await page.getByRole('heading', { name: 'Where are you working?' }).isVisible().catch(() => false) && (await loc.isVisible().catch(() => false))) await loc.click();
+    if (await page.getByRole('heading', { name: 'Where are you working?' }).isVisible().catch(() => false) && (await loc.isVisible().catch(() => false))) await loc.click({ timeout: 3000 }).catch(() => undefined);
     await page.waitForTimeout(300);
   }
   return false;
@@ -160,6 +160,19 @@ const ACTIONS: Record<string, (page: Page) => Promise<void>> = {
     await p.getByRole('button', { name: /^Location/ }).first().click();
     await p.getByRole('searchbox', { name: 'Find a location' }).or(p.getByPlaceholder('Find a location')).or(p.getByLabel('Find a location')).first().waitFor({ timeout: 15_000 });
   },
+  // rule 2 of shots.next.md: at 390 px the edge of a third queue chip shows; the queue rows are the picture, the chip row is scrolled away
+  'queue/01-queue': async (p) => {
+    if ((p.viewportSize()?.width ?? 0) >= 390) {
+      await scrollTop(p, /^With staff/);
+      // a scroll down shrinks "Call next" to a clipped circle (BUG-0533); a small scroll back up restores it
+      await settle(p, 400);
+      for (const top of [-6, 3, 3]) {
+        await p.evaluate((t) => window.scrollBy({ top: t, behavior: 'instant' as ScrollBehavior }), top);
+        await settle(p, 300);
+      }
+      await settle(p, 1200);
+    }
+  },
   'queue/02-add-to-queue': async (p) => {
     const box = p.getByRole('searchbox').first();
     await box.fill('Test Scenario');
@@ -182,7 +195,7 @@ const ACTIONS: Record<string, (page: Page) => Promise<void>> = {
     await p.getByText(/Ordering off|not credentialed|can't sign orders|cannot sign/i).first().waitFor({ timeout: 20_000 });
   },
   'clinician/05-stop-request-cosign': async (p) => {
-    await p.getByRole('button', { name: 'Cosign', exact: true }).waitFor({ timeout: 20_000 });
+    await p.getByRole('button', { name: 'Cosign stop', exact: true }).waitFor({ timeout: 20_000 });
   },
   'clinician/07-acknowledged-by': async (p) => scrollTo(p, /^Acknowledged by .*\(nurse\)/),
   'nursing/02-give-dose': async (p) => {
@@ -245,15 +258,21 @@ const ACTIONS: Record<string, (page: Page) => Promise<void>> = {
     }
     await p.getByText('Synthetic test: bed 4 vitals done').first().waitFor({ timeout: 30_000 });
   },
+  // the Beds tab: the Patients tab also lists a patient left by an old test (not a Synthea name)
   'lab-pharmacy-ward/03-ward': async (p) => {
     const ward = SHOTS.patients.WARD as string;
-    if (await p.getByText(ward).first().isVisible().catch(() => false)) return;
+    const beds = async () => {
+      await p.getByRole('tab', { name: /^Beds/ }).or(p.getByRole('radio', { name: /^Beds/ })).or(p.getByRole('button', { name: /^Beds/ })).first().click();
+      await p.getByText(ward).first().waitFor({ timeout: 15_000 });
+      await settle(p, 1000);
+    };
+    if (await p.getByText(ward).first().isVisible().catch(() => false)) return beds();
     const rows = p.getByRole('button', { name: /Ward|ward/ });
     const n = await rows.count();
     for (let i = 0; i < n; i++) {
       await rows.nth(i).click();
       await settle(p, 2500);
-      if (await p.getByText(ward).first().isVisible().catch(() => false)) return;
+      if (await p.getByText(ward).first().isVisible().catch(() => false)) return beds();
       await p.goBack();
       await settle(p, 1500);
     }
@@ -309,7 +328,42 @@ async function markSecrets(page: Page) {
   }, SECRET_RE);
 }
 
-async function save(page: Page, mod: string, file: string) {
+/** Never on a published picture. Test names, the queues of rule 2 (whole text of an element), real-looking secrets and addresses. */
+const FORBIDDEN = /\bZ[zq][a-z]|Uitest|VERIFY|The best queue|TestingA|\bbest queue|\b(?!127\.0\.0\.1)\d{1,3}(\.\d{1,3}){3}\b|nsec1|npub1|temporary password|one-time password|[\w.+-]+@(?!example\.(org|com))[\w-]+\.\w+/i;
+const QUEUE = /^Test(\s*[(·\d].*)?$/;
+const NOT_READY = /Loading|Updating…|not up to date|Not confirmed|didn['’]t load|couldn['’]t|Try again|Connecting to|Saving…/i;
+/** What the picture shows (any text whose box touches the screen, also half a word at the edge) and all text of the page. */
+async function pageText(page: Page) {
+  return page.evaluate(() => {
+    const seen: string[] = [];
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      const t = (n.textContent ?? '').replace(/\s+/g, ' ').trim();
+      const el = n.parentElement;
+      if (!t || !el || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(el.tagName) || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true } as any)) continue;
+      const r = document.createRange();
+      r.selectNodeContents(n);
+      if (Array.from(r.getClientRects()).some((b) => b.width > 1 && b.height > 1 && b.right > 0 && b.left < innerWidth && b.bottom > 0 && b.top < innerHeight)) seen.push(t);
+    }
+    document.querySelectorAll('input, textarea').forEach((i) => { const x = i as HTMLInputElement; if (x.value && x.type !== 'password') seen.push(`[field] ${x.value}`); });
+    return { seen, all: document.body.innerText, toast: (document.querySelector('[data-testid="toast-place"]') as HTMLElement | null)?.innerText?.trim() ?? '' };
+  });
+}
+
+async function save(page: Page, mod: string, file: string, free = false) {
+  let tx = await pageText(page);
+  for (let i = 0; i < 30 && (tx.toast || (!free && tx.seen.some((t) => NOT_READY.test(t)))); i++) {
+    await page.waitForTimeout(500);
+    tx = await pageText(page);
+  }
+  const tf = path.join(RUN_OUT, 'results', 'text', `${mod}-${file}.txt`);
+  fs.mkdirSync(path.dirname(tf), { recursive: true });
+  fs.writeFileSync(tf, `${tx.seen.join('\n')}\n\n===== whole page =====\n${tx.all}\n`);
+  const bad = tx.seen.filter((t) => FORBIDDEN.test(t) || (QUEUE.test(t) && file !== 'light-06-send-for-cosign')); // there "Test" is the label of the ordered lab test
+  if (bad.length) throw new Error(`forbidden text on the picture: ${JSON.stringify(bad)}`);
+  if (tx.toast) throw new Error(`a message is still on the screen: ${tx.toast}`);
+  const wait = free ? [] : tx.seen.filter((t) => NOT_READY.test(t));
+  if (wait.length) throw new Error(`not ready: ${JSON.stringify(wait)}`);
   const masked = await markSecrets(page);
   const target = path.join(OUT, mod, `${file}.png`);
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -393,7 +447,7 @@ test.describe('README screenshots @readme-shots', () => {
               await ACTIONS[key]?.(c.page);
               await settle(c.page, 1200);
             }
-            const out = await save(c.page, mod, file);
+            const out = await save(c.page, mod, file, /design-alerts/.test(key));
             done({ status: 'ok', url: c.page.url().replace(BASE, ''), ...out, aborted: c.aborted });
           } catch (e) {
             const dbg = path.join(RUN_OUT, 'results', 'failed', `${mod}-${file}.png`);

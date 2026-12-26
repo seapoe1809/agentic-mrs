@@ -750,12 +750,12 @@ test.describe(`VERIFY43 cycle 8 phone ${CFG}`, () => {
       await sh(dp, 'V43-T-doctor-lab-signed');
       return { ok: pressed0 === 0 && /STAT/.test(stat.join(' ')) && enc.slice(e0).some((x) => x.status === 201), detail: { pressed0, stat, enc: enc.slice(e0), taps: tp } };
     });
-    await step(dp, 'V43-T', 'doctor: Settings has no Order templates row; /settings/order-templates says only a system administrator', async () => {
+    await step(dp, 'V43-T', 'doctor: Settings has no Order templates row; /settings/order-templates says only a clinic admin', async () => {
       await go(dp, '/settings');
       const row = await dp.getByText(/^Order templates/).count();
       await go(dp, '/settings/order-templates');
       const w = await text(dp.locator('main'));
-      return { ok: row === 0 && /Only a system administrator can manage order templates\./.test(w), detail: { row, w: w.slice(0, 200) } };
+      return { ok: row === 0 && /Only a clinic admin can manage order templates\./.test(w), detail: { row, w: w.slice(0, 200) } };
     });
     // retire both (super_admin, 4 taps each from the list) -> gone from picks
     const a2 = await ctxFor(browser, 'login-super_admin');
@@ -961,7 +961,7 @@ test.describe(`VERIFY43 cycle 8 phone ${CFG}`, () => {
     const on1 = await text(page.locator('main'));
     rec('V43-C', 'direct /orders/new: no order entry (no Sign / Send for cosign)', (await page.getByRole('button', { name: /^(Sign|Send|Review)/ }).count()) === 0, { w: on1.slice(0, 200) });
     await go(page, '/settings/order-templates');
-    rec('V43-C', '/settings/order-templates: "Only a system administrator…"', /Only a system administrator can manage order templates\./.test(await text(page.locator('main'))));
+    rec('V43-C', '/settings/order-templates: "Only a clinic admin…"', /Only a clinic admin can manage order templates\./.test(await text(page.locator('main'))));
     await go(page, `/settings/credentialing/${X.provider}`, new RegExp(X.name));
     const det = await text(page.locator('main'));
     await sh(page, 'V43-C-staff-detail');

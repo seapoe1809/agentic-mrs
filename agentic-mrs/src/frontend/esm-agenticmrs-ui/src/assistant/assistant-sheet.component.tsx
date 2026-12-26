@@ -13,7 +13,8 @@ import classNames from 'classnames';
 import { useConfig } from '@openmrs/esm-framework';
 import { openmrsFetch, usePatient } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
-import { Alert, AlertBadge } from '../components/alert.component';
+import { Alert } from '../components/alert.component';
+import { AllergyChip } from '../components/allergy-state.component';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { List } from '../kit/collections.component';
@@ -44,6 +45,8 @@ import { isGrowthQuestion } from './chart-growth';
 import { type AnswerLink, deadEndLinks, trendLink } from './local-rules';
 import { isWhatChangedQuestion, type ChartChanges, useChartChanges } from './chart-changes';
 import { type MedicineRow, useMedicineHistory } from '../resources/medicines-history.resource';
+import { type AllergyItem, useAllergies } from '../resources/patient-summary.resource';
+import type { TrackedResult } from '../resources/use-tracked-swr';
 import { dosingLine } from '../resources/orders.resource';
 import { matchMedicine } from '../chart/medicines.component';
 import { formatDisplayDate, isoDatesInWords } from '../utils/format';
@@ -333,8 +336,8 @@ function ActionCard({
   sendForCosign?: boolean;
   /** TASK-0038 #7: the chart's drug orders (dosing for renew / change dose / stop). */
   meds?: Array<MedicineRow>;
-  /** TASK-0038 #7: the open chart's allergens (compact chip on medicine proposals). */
-  allergies?: Array<string>;
+  /** TASK-0038 #7, TASK-0089 H1 / H5: the open chart's allergies in any state (the shared chip on medicine proposals). */
+  allergies?: { patientUuid: string; list: TrackedResult<Array<AllergyItem>> };
 }) {
   const { t } = useTranslation();
   const review = action.confirm === 'review';
@@ -349,7 +352,8 @@ function ActionCard({
   const medicine =
     (action.tool === 'draft_order' && action.args.kind === 'drug') ||
     (action.tool === 'change_medication' && action.args.change !== 'stop');
-  const allergyChip = medicine && !alert && allergies?.length ? allergies : undefined;
+  // a card for another patient or screen (`stale`) never shows this chart's allergies
+  const allergyChip = medicine && !alert && !stale ? allergies : undefined;
   return (
     <div
       className={classNames(styles.action, { [styles.actionReview]: review, [styles.actionAlert]: alert })}
@@ -398,12 +402,8 @@ function ActionCard({
       ) : null}
       {allergyChip ? (
         <span>
-          <AlertBadge level="warning">
-            {t('allergiesShort', 'Allergies: {{list}}', {
-              list: allergyChip.join(', '),
-              interpolation: { escapeValue: false },
-            })}
-          </AlertBadge>
+          {/* never cut: the sheet covers the patient header, so the full list is not in sight */}
+          <AllergyChip patientUuid={allergyChip.patientUuid} allergies={allergyChip.list} full />
         </span>
       ) : null}
       {stale ? (
@@ -651,7 +651,8 @@ export default function AssistantSheet() {
     config?.orders?.drugOrderTypeUuid ?? '',
     config?.paging?.listMaxPages,
   );
-  const allergens = chart?.allergies?.map((a) => a.allergen);
+  // the same request as the chart summary above (one SWR key), with its loading / failed state
+  const allergies = useAllergies(inChart ? (context.patientUuid ?? '') : '');
   // TASK-0039 #13: the chart's tests (same request as the chart summary) for the "Show trend" chip
   const recentLabs = useRecentLabs(inChart ? (context.patientUuid ?? '') : '');
   const trendTests = useMemo(() => {
@@ -919,7 +920,7 @@ export default function AssistantSheet() {
   } else if (state === 'off') {
     banner = (
       <Alert level="neutral" title={t('assistOff', 'AI is off.')}>
-        {t('assistOffBody', 'Simple commands still work (rules). An admin can turn AI on in the ai-gateway settings.')}
+        {t('assistOffBody', 'Simple commands still work (rules). A system administrator can turn AI on in the ai-gateway settings.')}
       </Alert>
     );
   } else if (state === 'unreachable' || lastFailed) {
@@ -1114,7 +1115,7 @@ export default function AssistantSheet() {
                   running={running === key}
                   onRun={() => run(m, a, key)}
                   meds={medHistory.data}
-                  allergies={allergens}
+                  allergies={inChart ? { patientUuid: context.patientUuid!, list: allergies } : undefined}
                   notForRole={!cardAllowed(a, showButton, personaPolicy)}
                   sendForCosign={cardsSendForCosign(showButton)}
                 />

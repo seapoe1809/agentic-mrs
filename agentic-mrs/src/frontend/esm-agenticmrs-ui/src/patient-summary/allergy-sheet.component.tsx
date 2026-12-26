@@ -6,6 +6,8 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
 import { useDiscardGuard } from '../components/discard-guard.component';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
@@ -104,7 +106,7 @@ export function useAllergenTypeWord() {
     ({ DRUG: t('allergenDrug', 'Medicine'), FOOD: t('allergenFood', 'Food'), ENVIRONMENT: t('allergenEnvironment', 'Environment'), OTHER: t('allergenOther', 'Other') })[k];
 }
 
-export default function AllergySheet({ open, onClose, online, existing, allergens, reactions, onSave, initial, prefill: prefillProp, pendingUuid }: AllergySheetProps) {
+function AllergySheetBody({ open, onClose, online, existing, allergens, reactions, onSave, initial, prefill: prefillProp, pendingUuid }: AllergySheetProps) {
   const { t } = useTranslation();
   const typeWord = useAllergenTypeWord();
   const [d, setD] = useState<AllergyDraft>(EMPTY);
@@ -282,9 +284,9 @@ export default function AllergySheet({ open, onClose, online, existing, allergen
       full
       footer={
         <div className={kitStyles.grid2}>
-          <Button onClick={guard.requestClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={guard.requestClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={save} disabled={saving || !online || Boolean(duplicate)}>
             {saving ? t('saving', 'Saving…') : t('save', 'Save')}
           </Button>
@@ -347,3 +349,7 @@ export default function AllergySheet({ open, onClose, online, existing, allergen
     </>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+const AllergySheet = perOpening(AllergySheetBody, (p) => ({ open: p.open }));
+export default AllergySheet;

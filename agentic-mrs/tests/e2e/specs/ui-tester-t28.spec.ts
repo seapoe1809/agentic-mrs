@@ -162,7 +162,7 @@ test.describe('ui-tester t28 Add location @uitester @t28', () => {
     await expect(add).toBeDisabled();
     await sheet.getByLabel('Name').fill(`UT28 never saved ${info.project.name}`);
     await add.dblclick();
-    await expect(sheet.getByText("You don't have access to add locations. Ask your system admin.")).toBeVisible();
+    await expect(sheet.getByText("You don't have access to add locations. Ask your clinic admin.")).toBeVisible();
     const posts = app.writesTo(/\/ws\/rest\/v1\/location$/).length;
     note('add-location-403-posts', String(posts));
     expect(posts, 'double tap = one POST').toBe(1);
@@ -317,7 +317,7 @@ test.describe('ui-tester t28 assistant scope @uitester @t28', () => {
     await app.goto(`/patient/${p.uuid}/summary`);
     await app.openAssistant('patient');
     await axe(page, 'chart assistant');
-    await page.getByLabel('Ask the assistant').fill('synthetic mixed request');
+    await page.getByRole('textbox', { name: 'Ask the assistant' }).fill('synthetic mixed request');
     await app.tap(page.getByRole('button', { name: 'Send', exact: true }));
     await expect(page.getByText(/In this chart I only work on/)).toBeVisible();
     const kept = await page.locator('[data-tier]').evaluateAll((xs) => xs.map((x) => x.getAttribute('aria-label') ?? (x.textContent ?? '').slice(0, 50)));
@@ -329,7 +329,7 @@ test.describe('ui-tester t28 assistant scope @uitester @t28', () => {
     // outside a chart: the same answer keeps the app-wide steps
     await app.goto('/today');
     await app.openAssistant('main');
-    await page.getByLabel('Ask the assistant').fill('synthetic mixed request');
+    await page.getByRole('textbox', { name: 'Ask the assistant' }).fill('synthetic mixed request');
     await app.tap(page.getByRole('button', { name: 'Send', exact: true }));
     await expect(page.getByRole('group', { name: 'Show tasks' })).toBeVisible();
     await expect(page.getByText(/In this chart I only work on/)).toHaveCount(0);

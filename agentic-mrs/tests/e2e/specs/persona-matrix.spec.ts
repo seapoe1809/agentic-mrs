@@ -70,7 +70,11 @@ const PROBES: Record<string, Array<Probe>> = {
   ],
   'queue.callIn': [{ route: '/queue', find: /^Call in / }],
   'queue.callNext': [{ route: '/queue', find: /^Call next$/ }],
-  'queue.done': [{ route: '/queue', find: /^Done with / }],
+  // the screen opens on the first queue; the patients being seen may all be in Consultation (regression run 2026-12-25)
+  'queue.done': [
+    { route: '/queue', find: /^Done with / },
+    { route: '/queue', steps: [/^Outpatient Consultation/], find: /^Done with / },
+  ],
   'allergy.add': [
     { route: 'S:summary', find: /^(Record|Record allergies)$/ },
     { route: 'R:allergies', find: /^Add allergy$/ },
@@ -213,6 +217,7 @@ const PROBES: Record<string, Array<Probe>> = {
   'order.review': [{ route: 'S:orders/new', find: /^Review (order|\d+ orders?)$/ }],
   // referral.print: only after a referral is saved (a chart write), so no read-only probe
   'queue.sendTo': [
+    { route: '/queue', steps: [/^Outpatient Consultation/], find: /^Send .+ to another queue$/ },
     { route: '/queue', find: /^Send .* to another queue$/ },
     { route: 'S:summary', find: /^Send to…$/ },
   ],

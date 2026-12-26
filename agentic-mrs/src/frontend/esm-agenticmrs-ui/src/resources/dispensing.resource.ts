@@ -6,6 +6,9 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { fhirBaseUrl } from '@openmrs/esm-framework';
+import { ClientUuidError, unknownOutcome } from '../utils/client-uuid';
+import { SETTLE_MS, readFresh } from '../utils/settle';
+import { SECOND_STEP_MS, within } from '../utils/within';
 import { openmrsFetch } from '../utils/server-text';
 import { PAGE_SIZE, type PagedResult, usePagedSWR } from './paging';
 import { useTrackedSWR } from './use-tracked-swr';
@@ -476,13 +479,99 @@ export class FulfillerStatusNotSaved extends Error {
   }
 }
 
-async function postThenStatus(p: Prescription, body: unknown, code: 'ON_HOLD' | 'DECLINED' | null) {
-  await json('POST', `${fhirBaseUrl}/MedicationDispense`, body);
+// BUG-0451: a MedicationDispense cannot take a client uuid, so a lost reply is settled by the event itself: this
+// prescription, the same status and quantity, and the time this phone sent (the server keeps whole seconds). The tries
+// are kept while the app is open: the next tap for this prescription looks for them before it sends anything.
+interface Try {
+  at: number;
+  status: string;
+  quantity?: number;
+}
+const tries = new Map<string, Array<Try>>();
+export const resetDispenseTriesForTests = () => tries.clear();
+/** A save can land just after its reply was lost: when nothing is found, look once more after this long. */
+export const LOOK_AGAIN_MS = 2000;
+
+const sameEvent = (e: { status?: string; when?: string; quantity?: Quantity }, x: Try) =>
+  e.status === x.status && Math.abs(Date.parse(e.when ?? '') - x.at) < 1500 && (x.quantity === undefined || e.quantity?.value === x.quantity);
+
+/** The prescription's own dispense events, as desktop reads them. */
+async function findTry(p: Prescription, wanted: Array<Try>): Promise<Try | undefined> {
+  const by = p.encounterUuid ? `encounter=${p.encounterUuid}` : `_id=${p.uuid}`;
+  const read = async () => {
+    const bundle = await within(
+      readFresh<{ entry?: Array<{ resource?: Resource }> }>(`${fhirBaseUrl}/MedicationRequest?${by}&_revinclude=MedicationDispense:prescription&_count=100`),
+      SETTLE_MS,
+    );
+    const resources = (bundle?.entry ?? []).map((x) => x.resource).filter(Boolean) as Array<Resource>;
+    if (!resources.some((r) => r.resourceType === 'MedicationRequest' && r.id === p.uuid)) {
+      throw new Error('the prescription is not in the answer'); // it proves nothing about its dispenses
+    }
+    const events = (resources.filter((r) => r.resourceType === 'MedicationDispense') as Array<FhirMedicationDispense>)
+      .filter((d) => d.authorizingPrescription?.some((a) => idOf(a.reference) === p.uuid))
+      .map((d) => ({ status: d.status, when: d.whenHandedOver, quantity: d.quantity }));
+    return wanted.find((x) => events.some((e) => sameEvent(e, x)));
+  };
+  try {
+    const hit = await read();
+    if (hit) {
+      return hit;
+    }
+    await new Promise((r) => setTimeout(r, LOOK_AGAIN_MS));
+    return await read();
+  } catch {
+    throw new ClientUuidError('not-saved', true); // unknown: the caller says "Not confirmed" and locks the row
+  }
+}
+
+export interface DispenseResult {
+  outcome: 'saved' | 'already-saved';
+  /** `already-saved` by an earlier tap with another quantity or action: that one is saved, this one was not sent. */
+  earlier?: { status: string; quantity?: string };
+}
+
+async function postThenStatus(p: Prescription, body: ReturnType<typeof baseDispense> & { status: string; quantity?: Quantity }, code: 'ON_HOLD' | 'DECLINED' | null): Promise<DispenseResult> {
+  const mine: Try = { at: Date.parse(body.whenHandedOver), status: body.status, quantity: body.quantity?.value };
+  // tries the list already shows are settled: another dispense is a new one
+  const open = (tries.get(p.uuid) ?? []).filter((x) => !p.dispenses.some((d) => sameEvent(d, x)));
+  tries.set(p.uuid, open);
+  let hit = open.length ? await findTry(p, open) : undefined;
+  let result: DispenseResult = { outcome: 'saved' };
+  if (hit) {
+    result = { outcome: 'already-saved' };
+    if (hit.status !== mine.status || hit.quantity !== mine.quantity) {
+      result.earlier = { status: hit.status, quantity: hit.quantity === undefined ? undefined : `${hit.quantity} ${p.quantity?.unit ?? ''}`.trim() };
+    }
+  } else {
+    try {
+      await json('POST', `${fhirBaseUrl}/MedicationDispense`, body);
+    } catch (e) {
+      if (unknownOutcome(e) !== 'transport') {
+        throw e;
+      }
+      tries.set(p.uuid, [...open, mine]);
+      hit = await findTry(p, [mine]);
+      if (!hit) {
+        throw new ClientUuidError('not-saved'); // the server has no such dispense; the next tap looks again first
+      }
+      result = { outcome: 'already-saved' };
+    }
+  }
+  if (hit) {
+    code = hit.status === 'on-hold' ? 'ON_HOLD' : hit.status === 'declined' ? 'DECLINED' : null;
+    tries.set(p.uuid, (tries.get(p.uuid) ?? []).filter((x) => x !== hit));
+  }
+  await statusStep(p, code);
+  return result;
+}
+
+async function statusStep(p: Prescription, code: 'ON_HOLD' | 'DECLINED' | null) {
   if ((p.fulfillerStatus ?? null) === code) {
     return;
   }
   try {
-    await setFulfillerStatus(p.uuid, code);
+    // BUG-0448: the event is saved; its second step never holds the screen (Update status sends it again, safely)
+    await within(setFulfillerStatus(p.uuid, code), SECOND_STEP_MS);
   } catch (e) {
     throw new FulfillerStatusNotSaved(e, code);
   }

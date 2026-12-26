@@ -7,6 +7,10 @@
  */
 import { useCallback } from 'react';
 import { restBaseUrl } from '@openmrs/esm-framework';
+import { ClientUuidError, unknownOutcome } from '../utils/client-uuid';
+import { SECOND_STEP_MS, within } from '../utils/within';
+import { SETTLE_MS, isNotConfirmed, saveAndSettle } from '../utils/settle';
+import { ending } from './list-currency';
 import { openmrsFetch } from '../utils/server-text';
 import { type SessionUserLike, userHasPrivileges } from '../assistant/privileges';
 import type { CodedOption, DrugItem, OrderEntryConfig, Urgency } from './orders.resource';
@@ -655,6 +659,8 @@ export interface TemplateName {
   uuid: string;
   name: string;
   retired: boolean;
+  /** The stored `template` text: how a new version is recognised after a lost reply. */
+  template?: string;
 }
 export interface TemplateApi {
   create: (body: TemplateBody) => Promise<{ uuid: string }>;
@@ -712,11 +718,12 @@ export const templateApi: TemplateApi = {
   names: async () => {
     const out: Array<TemplateName> = [];
     for (let page = 0; page < NAMES_MAX_PAGES; page++) {
-      const res = await openmrsFetch<{ results?: Array<{ uuid?: string; name?: string; retired?: boolean }> }>(
-        `${otBase}?includeAll=true&v=custom:(uuid,name,retired)&limit=${NAMES_PAGE}&startIndex=${page * NAMES_PAGE}`,
+      const res = await openmrsFetch<{ results?: Array<{ uuid?: string; name?: string; retired?: boolean; template?: string | null }> }>(
+        `${otBase}?includeAll=true&v=custom:(uuid,name,retired,template)&limit=${NAMES_PAGE}&startIndex=${page * NAMES_PAGE}`,
+        { cache: 'no-store' },
       );
       const rows = res?.data?.results ?? [];
-      rows.forEach((r) => typeof r.uuid === 'string' && typeof r.name === 'string' && out.push({ uuid: r.uuid, name: r.name, retired: r.retired === true }));
+      rows.forEach((r) => typeof r.uuid === 'string' && typeof r.name === 'string' && out.push({ uuid: r.uuid, name: r.name, retired: r.retired === true, ...(typeof r.template === 'string' ? { template: r.template } : {}) }));
       if (rows.length < NAMES_PAGE) {
         break;
       }
@@ -727,20 +734,64 @@ export const templateApi: TemplateApi = {
 
 export const replacedReason = (newUuid: string) => `replaced by ${newUuid}`;
 
+/** An Edit was saved before (a lost reply, or somebody else) and differs from this one: nothing is written. */
+export class NewerVersionError extends Error {
+  readonly code = 'newerVersion';
+  constructor() {
+    super('order template: a newer version is saved already');
+  }
+}
+
+const sameJson = (a: string | undefined, b: string) => {
+  try {
+    return a !== undefined && JSON.stringify(JSON.parse(a)) === JSON.stringify(JSON.parse(b));
+  } catch {
+    return false;
+  }
+};
+const replacesOf = (template: string | undefined): string | undefined => {
+  try {
+    return template ? str(obj(obj(JSON.parse(template))?.agenticmrs)?.replaces) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** What a New template sent when its reply was lost, by opening of the form (`tryId`): the next tap looks for it. */
+const lostCreates = new Map<string, Pick<TemplateBody, 'name' | 'template'>>();
+
+/**
+ * Retires one template. A lost reply is read back; a second tap looks first, so the first reason and time stay.
+ * `limitMs`: how long to wait for the answer when this is the second step of an Edit.
+ */
+export function retireTemplate(api: TemplateApi, uuid: string, reason: string, limitMs?: number) {
+  return ending(uuid, saveAndSettle({
+    key: `ot-retire|${uuid}`,
+    post: () => (limitMs ? within(api.retire(uuid, reason), limitMs) : api.retire(uuid, reason)),
+    read: async () => (await api.names()).find((r) => r.uuid === uuid),
+    done: (r) => r?.retired === true,
+  }));
+}
+
 /**
  * New template, or Edit = create the new version (replaces = old) then retire the old one. If the retire fails the new
- * version is kept and `oldRetired` is false: the phone shows both and offers Retry (retire is idempotent: 204 again).
+ * version is kept and `oldRetired` is false: the phone shows both and offers Retry (which looks first).
  * BUG-0386 (names unique on the server, retired rows too): read every name first; another ACTIVE template with the name
  * = TemplateNameInUseError, nothing written. Otherwise free the name: rename the old version (Edit keeping the name) and
  * any retired row holding it to oldVersionName (by uuid, so a retry renames again harmlessly), then create, then retire.
  * If the create fails the old version gets its name back (best effort); a duplicate refusal = TemplateNameInUseError.
+ *
+ * Lost replies (BUG-0475 round 2): the stock POST takes no client uuid, so a create is recognised by what it stored: for
+ * an Edit the active row that says it replaces the old one, for New the same name and content as this opening of the
+ * form sent before (`tryId`). It is looked for after a lost reply and before every send, so a second tap never makes a
+ * second version: it goes on with the step that is missing.
  */
 export async function saveTemplate(
   api: TemplateApi,
-  input: { form: TemplateForm; cfg?: OrderEntryConfig; otherConceptUuid?: string; words?: SummaryWords },
+  input: { form: TemplateForm; cfg?: OrderEntryConfig; otherConceptUuid?: string; words?: SummaryWords; tryId?: string },
   old?: OrderTemplate,
   now: Date = new Date(),
-): Promise<{ uuid: string; oldRetired: boolean }> {
+): Promise<{ uuid: string; oldRetired: boolean; /** Whether the old one is retired could not be read. */ unsure?: boolean; found?: boolean }> {
   const f = input.form;
   const concept = f.kind === 'drug' ? f.drug?.conceptUuid : f.kind === 'lab' ? f.test?.uuid : input.otherConceptUuid;
   if (!concept) {
@@ -753,36 +804,89 @@ export async function saveTemplate(
     ...(f.kind === 'drug' && f.drug ? { drug: f.drug.uuid } : {}),
     template: templateJson(f.kind, contentOf(f), { cfg: input.cfg, replaces: old?.uuid ?? null }),
   };
-  const holders = (await api.names()).filter((r) => sameTemplateName(r.name, body.name));
-  if (holders.some((r) => !r.retired && r.uuid !== old?.uuid)) {
-    throw new TemplateNameInUseError();
-  }
-  const oldHeldName = old && (sameTemplateName(old.name, body.name) || holders.some((r) => r.uuid === old.uuid));
-  const toFree = holders.filter((r) => r.retired && r.uuid !== old?.uuid);
-  for (const r of toFree) {
-    await api.rename(r.uuid, oldVersionName(r.name, r.uuid, now));
-  }
-  if (old && oldHeldName) {
-    await api.rename(old.uuid, oldVersionName(old.name, old.uuid, now));
-  }
+  /** My own earlier create, if the server has it. */
+  const mine = (rows: Array<TemplateName>, sent: Pick<TemplateBody, 'name' | 'template'> | undefined) =>
+    rows.find((r) => !r.retired && (old ? replacesOf(r.template) === old.uuid : Boolean(sent) && sameTemplateName(r.name, sent!.name) && sameJson(r.template, sent!.template)));
+  const same = (r: TemplateName) => sameTemplateName(r.name, body.name) && sameJson(r.template, body.template);
+
+  const all = await api.names();
+  const before = mine(all, input.tryId ? lostCreates.get(input.tryId) : undefined);
   let uuid: string;
-  try {
-    ({ uuid } = await api.create(body));
-  } catch (e) {
-    if (old && oldHeldName) {
-      await api.rename(old.uuid, old.name).catch(() => undefined);
+  if (before) {
+    if (!same(before)) {
+      throw new NewerVersionError();
     }
-    throw isDuplicateNameError(e) ? new TemplateNameInUseError() : e;
+    uuid = before.uuid;
+  } else {
+    const holders = all.filter((r) => sameTemplateName(r.name, body.name));
+    if (holders.some((r) => !r.retired && r.uuid !== old?.uuid)) {
+      throw new TemplateNameInUseError();
+    }
+    const oldHeldName = old && (sameTemplateName(old.name, body.name) || holders.some((r) => r.uuid === old.uuid));
+    const giveNameBack = async () => {
+      if (old && oldHeldName) {
+        await within(api.rename(old.uuid, old.name), SECOND_STEP_MS).catch(() => undefined);
+      }
+    };
+    for (const r of holders.filter((x) => x.retired && x.uuid !== old?.uuid)) {
+      await api.rename(r.uuid, oldVersionName(r.name, r.uuid, now));
+    }
+    if (old && oldHeldName) {
+      try {
+        await api.rename(old.uuid, oldVersionName(old.name, old.uuid, now));
+      } catch (e) {
+        if (unknownOutcome(e) !== 'transport') {
+          throw e;
+        }
+        await giveNameBack();
+        throw new ClientUuidError('not-saved'); // the new version was never sent
+      }
+    }
+    try {
+      ({ uuid } = await api.create(body));
+    } catch (e) {
+      if (isDuplicateNameError(e) || unknownOutcome(e) !== 'transport') {
+        await giveNameBack();
+        throw isDuplicateNameError(e) ? new TemplateNameInUseError() : e;
+      }
+      if (input.tryId) {
+        lostCreates.set(input.tryId, { name: body.name, template: body.template });
+      }
+      let found: TemplateName | undefined;
+      try {
+        found = mine(await within(api.names(), SETTLE_MS), body);
+      } catch {
+        await giveNameBack(); // refused by the server (name in use) if the new version is there
+        throw new ClientUuidError('not-saved', true);
+      }
+      if (!found) {
+        await giveNameBack();
+        throw new ClientUuidError('not-saved');
+      }
+      uuid = found.uuid;
+    }
   }
+  if (input.tryId) {
+    lostCreates.delete(input.tryId);
+  }
+  const res = before ? { uuid, found: true } : { uuid };
   if (!old) {
-    return { uuid, oldRetired: true };
+    return { ...res, oldRetired: true };
   }
   try {
-    await api.retire(old.uuid, replacedReason(uuid));
-    return { uuid, oldRetired: true };
-  } catch {
-    return { uuid, oldRetired: false };
+    await retireTemplate(api, old.uuid, replacedReason(uuid), SECOND_STEP_MS);
+    return { ...res, oldRetired: true };
+  } catch (e) {
+    return { ...res, oldRetired: false, ...(isNotConfirmed(e) ? { unsure: true } : {}) };
   }
+}
+
+/** Active templates that an active newer version says it replaced: the retire of an Edit did not finish. */
+export function supersededTemplates(active: Array<OrderTemplate>): Array<{ old: OrderTemplate; newer: OrderTemplate }> {
+  return active.flatMap((newer) => {
+    const old = newer.replaces && !newer.retired ? active.find((x) => x.uuid === newer.replaces && !x.retired) : undefined;
+    return old ? [{ old, newer }] : [];
+  });
 }
 
 // ---------------------------------------------------------------- history (version chain)

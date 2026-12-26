@@ -10,13 +10,15 @@ import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
 import { isPermissionDenied, serverMessage } from '../utils/errors';
 import { isSaveConflict } from '../utils/client-uuid';
+import { isNotConfirmed } from '../utils/settle';
+import { IntoView, NotConfirmed } from '../components/not-confirmed.component';
 
 // Shared bits of the summary editing sheets (TASK-0022): the same save-error and offline copy everywhere
 // (copy guide 3.1: what happened, then what to do; entries are always kept).
 
 export interface SaveError {
   /** `conflict` (TASK-0052): a client-uuid save the server could not confirm; it is not resent. */
-  kind: 'forbidden' | 'failed' | 'conflict';
+  kind: 'forbidden' | 'failed' | 'conflict' | 'unknown';
   /** The server's own message (e.g. a validation refusal), shown under the title. */
   detail?: string;
 }
@@ -25,17 +27,24 @@ export function toSaveError(e: unknown): SaveError {
   if (isSaveConflict(e)) {
     return { kind: 'conflict' };
   }
+  if (isNotConfirmed(e)) {
+    return { kind: 'unknown' }; // BUG-0451: the reply was lost: the server may have it, so never "Not saved"
+  }
   // TASK-0057: a REST 403 or FHIR "Privileges required" = forbidden; a 401 (sign-in ended) stays "failed, try again"
   return isPermissionDenied(e) ? { kind: 'forbidden' } : { kind: 'failed', detail: serverMessage(e) };
 }
 
 /** "X not saved …" alert inside a sheet. `what` is the thing, e.g. "Allergy", "Immunization". */
-export function SaveErrorAlert({ error, forbidden, failed }: { error: SaveError | null; forbidden: string; failed: string }) {
+export function SaveErrorAlert({ error, forbidden, failed, safeAgain }: { error: SaveError | null; forbidden: string; failed: string; /** The save has a client uuid or looks first (ADR 0014). */ safeAgain?: boolean }) {
   const { t } = useTranslation();
   if (!error) {
     return null;
   }
+  if (error.kind === 'unknown') {
+    return <NotConfirmed safeAgain={safeAgain} />;
+  }
   return (
+    <IntoView>
     <Alert
       level="critical"
       role="alert"
@@ -57,6 +66,7 @@ export function SaveErrorAlert({ error, forbidden, failed }: { error: SaveError 
         </>
       ) : null}
     </Alert>
+    </IntoView>
   );
 }
 

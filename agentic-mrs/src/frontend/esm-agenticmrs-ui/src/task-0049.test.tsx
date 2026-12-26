@@ -257,8 +257,11 @@ describe('summary open on a long history: order and dedupe', () => {
       `/patient/${uuid}/notes`,
     );
     await new Promise((r) => setTimeout(r, 20));
-    // (the banner's own allergy chip read is not an early start)
-    expect(calls().filter((c) => safety.slice(1).includes(c))).toEqual([]);
+    // (the banner's own allergy chip reads are not an early start; TASK-0089 H1: with an empty list it also asks for the
+    // recorded status, once, to say "No known allergies" or "not recorded")
+    const chipStatus = allergyStatusUrl(uuid);
+    expect(calls().filter((c) => safety.slice(1).includes(c) && c !== chipStatus)).toEqual([]);
+    expect(calls().filter((c) => c === chipStatus)).toHaveLength(1);
   });
 
   it('below-the-fold reads wait for the last step; then every read is sent once (no duplicate call)', async () => {

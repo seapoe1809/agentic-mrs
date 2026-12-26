@@ -9,6 +9,7 @@ package org.openmrs.module.agenticmrsepisodes.web.controller;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -29,6 +30,7 @@ import org.junit.Test;
 import org.openmrs.DrugOrder;
 import org.openmrs.Location;
 import org.openmrs.Order;
+import org.openmrs.TestOrder;
 import org.openmrs.User;
 import org.openmrs.api.APIAuthenticationException;
 import org.openmrs.api.context.Context;
@@ -118,6 +120,24 @@ public class OrderAckPendingControllerTest {
 		assertEquals(1, rows.size());
 		assertEquals("order-uuid", ((SimpleObject) rows.get(0)).get("uuid"));
 		assertEquals("[list:pharmacist:ward-uuid:10:20]", calls.toString());
+	}
+
+	/** TASK-0089 H7: only drug orders are asked for dosing properties; every earlier field stays in both. */
+	@Test
+	public void dosingFields_areAskedOfDrugOrdersOnly() {
+		String drug = OrderAckPendingController.repFor(pending);
+		String other = OrderAckPendingController.repFor(new TestOrder());
+		for (String f : new String[] { "dose,", "doseUnits:", "route:", "frequency:", "asNeeded,", "asNeededCondition",
+		        "dosingInstructions", "dosingType", "drugNonCoded", "drug:", "duration," }) {
+			assertTrue(f, drug.contains("," + f));
+			assertFalse(f, other.contains("," + f));
+		}
+		for (String f : new String[] { "(uuid,display,orderNumber", "orderType:", "action", "urgency", "dateActivated",
+		        "scheduledDate", "instructions", "concept:", "orderer:(uuid,display", "encounter:", "patient:" }) {
+			assertTrue(f, drug.contains(f));
+			assertTrue(f, other.contains(f));
+		}
+		assertEquals(other, OrderAckPendingController.repFor(new Order()));
 	}
 
 	@Test

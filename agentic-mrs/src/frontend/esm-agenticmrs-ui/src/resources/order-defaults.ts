@@ -42,6 +42,8 @@ export interface OrderDefaults {
     dispensingUnits: Array<string>;
   };
   sentences: Array<OrderSentence>;
+  /** TASK-0089 (DRAFT, not clinically approved): the large-count dose notice. Absent (missing or invalid) = off. */
+  largeCount?: { max: number; forms: Array<string> };
 }
 
 const strs = (x: unknown): Array<string> =>
@@ -52,6 +54,9 @@ const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x > 
 export function normaliseOrderDefaults(raw: unknown): OrderDefaults {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const c = (r.chips && typeof r.chips === 'object' ? r.chips : {}) as Record<string, unknown>;
+  const lc = (r.large_count_notice && typeof r.large_count_notice === 'object' ? r.large_count_notice : {}) as Record<string, unknown>;
+  const maxPerDose = num(lc.max_per_dose);
+  const countedForms = strs(lc.forms);
   const rows = (x: unknown) => (Array.isArray(x) ? x.filter((y) => y && typeof y === 'object') : []) as Array<Record<string, unknown>>;
   return {
     status: typeof r.status === 'string' ? r.status : undefined,
@@ -72,6 +77,7 @@ export function normaliseOrderDefaults(raw: unknown): OrderDefaults {
       durationUnits: strs(c.duration_units),
       dispensingUnits: strs(c.dispensing_units),
     },
+    ...(maxPerDose && countedForms.length ? { largeCount: { max: maxPerDose, forms: countedForms } } : {}),
     sentences: rows(r.order_sentences)
       .filter((x) => num(x.dose) && typeof x.dose_unit === 'string' && typeof x.frequency === 'string' && (x.drug || x.concept))
       .map((x) => ({
@@ -153,6 +159,20 @@ export function strengthAsUnit(strength: string | undefined | null, list: Array<
   return matchOption(parseStrength(strength)?.unit, list);
 }
 
+/** What the dose notice (components/dose-check.component.tsx) says. Both kinds are DRAFT rules and never block. */
+export type DoseNotice = DoseCheck | LargeCount;
+
+export interface LargeCount {
+  kind: 'largeCount';
+  dose: number;
+  /** The product's own dosage form as the server's unit: the unit chosen now. */
+  form: CodedOption;
+  /** dose × strength, when the strength is one plain amount (1000 × 500 mg = 500000 mg). Arithmetic only. */
+  total?: { value: number; unit: string };
+}
+
+export const isLargeCount = (c: DoseNotice): c is LargeCount => (c as LargeCount).kind === 'largeCount';
+
 export interface DoseCheck {
   /** The typed dose number = the strength number (500). */
   dose: number;
@@ -186,6 +206,42 @@ export function strengthTypedAsCount(
     return undefined;
   }
   return { dose, form, strength: `${s.value} ${s.unit}`, ...(strengthUnit ? { strengthUnit } : {}) };
+}
+
+/**
+ * TASK-0089: many whole items in one dose ("1000 Tablet"). DRAFT, not clinically approved: the limit and the counted
+ * forms come from the knowledgebase (large_count_notice); without a valid limit this is off. The number may be right, so
+ * there is no correction to offer. Not a maximum-dose check.
+ */
+export function largeCount(
+  drug: DrugItem | null | undefined,
+  dose: number | undefined,
+  unitUuid: string | undefined,
+  doseUnits: Array<CodedOption> | undefined,
+  defaults: Pick<OrderDefaults, 'largeCount'> | undefined,
+): LargeCount | undefined {
+  const rule = defaults?.largeCount;
+  if (!rule || !drug || !dose || !(dose > rule.max) || !unitUuid || !doseUnits) {
+    return undefined;
+  }
+  const form = formAsUnit(drug, doseUnits);
+  if (!form || form.uuid !== unitUuid || !rule.forms.some((x) => resolveOption(x, [form]))) {
+    return undefined;
+  }
+  const s = parseStrength(drug.strength);
+  const plain = s?.value !== undefined && matchOption(s.unit, doseUnits)?.uuid !== form.uuid;
+  return { kind: 'largeCount', dose, form, ...(plain ? { total: { value: Number((dose * s!.value!).toPrecision(12)), unit: s!.unit } } : {}) };
+}
+
+/** The one dose notice of a medicine line: the strength notice first (it can offer a correction), else the large count. */
+export function doseNotice(
+  drug: DrugItem | null | undefined,
+  dose: number | undefined,
+  unitUuid: string | undefined,
+  doseUnits: Array<CodedOption> | undefined,
+  defaults: Pick<OrderDefaults, 'largeCount'> | undefined = KB_ORDER_DEFAULTS,
+): DoseNotice | undefined {
+  return strengthTypedAsCount(drug, dose, unitUuid, doseUnits) ?? largeCount(drug, dose, unitUuid, doseUnits, defaults);
 }
 
 /**

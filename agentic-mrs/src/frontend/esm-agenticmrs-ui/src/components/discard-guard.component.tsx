@@ -21,7 +21,18 @@ export interface DiscardGuard {
   prompt: React.ReactNode;
 }
 
-export function useDiscardGuard(dirty: boolean, onClose: () => void, copy?: { title?: string; body?: string }): DiscardGuard {
+export interface DiscardCopy {
+  title?: string;
+  body?: string;
+  /** Button that stays ("Keep editing"), for a sheet where nothing is being edited. */
+  keep?: string;
+  /** Button that closes ("Discard"). */
+  leave?: string;
+  /** Its spoken name, when `leave` reads like the X (which stays): "Close without the password". */
+  leaveSpoken?: string;
+}
+
+export function useDiscardGuard(dirty: boolean, onClose: () => void, copy?: DiscardCopy): DiscardGuard {
   const { t } = useTranslation();
   const [asking, setAsking] = useState(false);
   const requestClose = useCallback(() => (dirty ? setAsking(true) : onClose()), [dirty, onClose]);
@@ -33,15 +44,16 @@ export function useDiscardGuard(dirty: boolean, onClose: () => void, copy?: { ti
       title={copy?.title ?? t('discardChangesQ', 'Discard what you entered?')}
       footer={
         <>
-          <Button onClick={keep}>{t('keepEditing', 'Keep editing')}</Button>
+          <Button onClick={keep}>{copy?.keep ?? t('keepEditing', 'Keep editing')}</Button>
           <Button
             variant="danger"
+            aria-label={copy?.leaveSpoken}
             onClick={() => {
               setAsking(false);
               onClose();
             }}
           >
-            {t('discard', 'Discard')}
+            {copy?.leave ?? t('discard', 'Discard')}
           </Button>
         </>
       }

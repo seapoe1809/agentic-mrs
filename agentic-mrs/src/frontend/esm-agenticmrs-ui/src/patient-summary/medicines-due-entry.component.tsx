@@ -8,6 +8,7 @@
 import React, { useEffect, useState } from 'react';
 import { useConfig } from '@openmrs/esm-framework';
 import { useNavigate } from 'react-router-dom';
+import { useNone } from '../hooks/useNone';
 import { useTranslation } from '../utils/i18n';
 import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
@@ -30,6 +31,7 @@ import { useSummaryLoadPhase } from './summary-load-phase';
  */
 export default function MedicinesDueEntry({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const navigate = useNavigate();
   const online = useOnline();
   const show = useShowButton();
@@ -70,7 +72,7 @@ export default function MedicinesDueEntry({ patientUuid }: { patientUuid: string
         counts.no_set_times ? t('marNNoSetTimes', '{{n}} no set times', { n: counts.no_set_times }) : '',
       ]
         .filter(Boolean)
-        .join(' · ') || t('marTasksNothing', 'No doses due now.');
+        .join(' · ') || none.say(t('marTasksNothing', 'No doses due now.'));
   } else {
     line = t('marEntryLoading', 'Checking doses…');
   }

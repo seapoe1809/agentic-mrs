@@ -45,7 +45,7 @@ describe('orders (W-13 list + TASK-0020 stop)', () => {
 
   it('view only (no handlers): grouped Labs / Meds / Other by order type (config), status + STAT as words, allergies on top, no order controls, no desktop link', () => {
     renderInApp(<OrdersView {...common} dashboard="orders" orders={ok(fixtureOrders)} kinds={fxOrderKinds} />, '/patient/p1/orders');
-    expect(screen.getByText('Allergies: Penicillin')).toBeInTheDocument();
+    expect(screen.getByText('Allergies: Penicillin (severe)')).toBeInTheDocument();
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Labs', 'Meds', 'Other orders']);
     expect(screen.queryByRole('heading', { name: 'Drug Order' })).not.toBeInTheDocument();
     // TASK-0030: an "Other" free-text order shows the clinician's words as its name

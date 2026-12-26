@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useStillHere } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
 import { ExtensionSlot, useConfig } from '@openmrs/esm-framework';
@@ -74,7 +75,7 @@ export function FormsView({ patientUuid, patient, patientLoading, activeVisit, f
   } else if (!forms.data) {
     body = <SkeletonList rows={4} label={t('loadingForms', 'Loading forms')} />;
   } else if (!rows.length) {
-    body = <EmptyLine>{t('noForms', 'No clinical forms are set up for you. Your clinic admin adds them in the form builder.')}</EmptyLine>;
+    body = <EmptyLine always>{t('noForms', 'No clinical forms are set up for you. Your clinic admin adds them in the form builder.')}</EmptyLine>;
   } else {
     body = (
       <Section title={t('formsForVisit', 'Forms')} meta={String(rows.length)}>
@@ -243,7 +244,7 @@ export function FormFillView({
 
   let body: React.ReactNode;
   if (!canFill) {
-    body = <EmptyLine>{t('noFormFill', "Your account can't fill forms on the phone. Ask your clinic admin if you need it.")}</EmptyLine>;
+    body = <EmptyLine always>{t('noFormFill', "Your account can't fill forms on the phone. Ask your clinic admin if you need it.")}</EmptyLine>;
   } else if (activeVisit === undefined && visitRetry) {
     body = <SectionError blocking message={t('visitFailedForm', "The visit didn't load, so the form can't open yet. Try again.")} onRetry={visitRetry} />;
   } else if (activeVisit === undefined) {
@@ -378,6 +379,7 @@ export default function FormsScreen({ patientUuid }: { patientUuid: string }) {
 
 export function FormFillScreen({ patientUuid, formUuid }: { patientUuid: string; formUuid: string }) {
   const { t } = useTranslation();
+  const stillHere = useStillHere(); // BUG-0450: the form engine answers in its own time
   const { patient, isLoading } = usePatient(patientUuid);
   const session = useSession();
   const online = useOnline();
@@ -400,9 +402,11 @@ export function FormFillScreen({ patientUuid, formUuid }: { patientUuid: string;
       visitStart={unlessDeceased(patient, useVisitStart(patientUuid))}
       onSaved={(form) => {
         revalidate(patientUuid);
-        showToast(t('formSavedToast', '{{form}} saved.', { form, interpolation: { escapeValue: false } }));
+        const text = t('formSavedToast', '{{form}} saved.', { form, interpolation: { escapeValue: false } });
+        const name = patient ? displayName(patient as BannerPatient) : '';
+        showToast(stillHere() || !name ? text : t('leftNamed', '{{name}}: {{text}}', { name, text, interpolation: { escapeValue: false } }));
       }}
-      onLeave={() => navigate(formPath(patientUuid))}
+      onLeave={() => (stillHere() ? navigate(formPath(patientUuid)) : undefined)}
     />
   );
 }

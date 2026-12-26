@@ -178,7 +178,7 @@ describe('New order screen (TASK-0020)', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'STAT' }));
     await userEvent.click(screen.getByRole('button', { name: 'Review order' }));
     expect(screen.getByRole('heading', { name: 'Check before you sign' })).toBeInTheDocument();
-    expect(screen.getAllByText('Allergies: Penicillin').length).toBeGreaterThan(1);
+    expect(screen.getAllByText('Allergies: Penicillin (severe)').length).toBeGreaterThan(1);
     expect(screen.getByText('Serum potassium')).toBeInTheDocument();
     expect(screen.getByText('STAT')).toBeInTheDocument();
     expect(screen.getByText('OPD visit')).toBeInTheDocument();

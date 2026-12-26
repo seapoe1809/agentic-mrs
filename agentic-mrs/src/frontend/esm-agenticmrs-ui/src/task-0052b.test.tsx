@@ -139,7 +139,7 @@ describe('TASK-0052 phase 2: visit note', () => {
     const save = () => userEvent.click(screen.getByRole('button', { name: 'Save note' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save note' })).toBeEnabled());
     await save();
-    expect(await screen.findByText('Note not saved. The server did not respond. Your text is kept. Try again.')).toBeInTheDocument();
+    expect(await screen.findByText('The server did not answer, so this may already be saved. Your entries are kept. Tap the button again: it checks first and never saves twice.')).toBeInTheDocument();
     await save();
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Saved. It reached the server the first time.'));
     const enc = s.posts.filter((p) => p.url.endsWith('/encounter'));
@@ -160,7 +160,7 @@ describe('TASK-0052 phase 2: visit note', () => {
     await userEvent.type(await screen.findByLabelText('Assessment'), 'Test assessment');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save note' })).toBeEnabled());
     await userEvent.click(screen.getByRole('button', { name: 'Save note' }));
-    await screen.findByText(/Note not saved/);
+    await screen.findByText(/may already be saved/);
     expect(screen.queryByText(/could not confirm this save/)).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Save note' }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Saved. It reached the server the first time.'));

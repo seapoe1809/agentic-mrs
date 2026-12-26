@@ -5,6 +5,12 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { markRowSaved, rowKey } from '../resources/list-currency';
+import { LeaveButton } from '../components/leave-button.component';
+import { type SaveSpot, useSaveSpot } from '../hooks/useSaveSpot';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
+import { SECOND_STEP_MS, TookTooLong, within } from '../utils/within';
 import { useCardUuid } from '../assistant/card-uuid';
 import { type VisitDiagnosis, VisitDiagnosesField, problemListAdditions, visitDiagnosesPayload } from './visit-diagnoses-field.component';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -14,10 +20,11 @@ import { useConfig } from '@openmrs/esm-framework';
 import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge } from '../components/alert.component';
+import { AllergyChip } from '../components/allergy-state.component';
 import BottomActionBar from '../components/bottom-action-bar.component';
 import { alertLevelForFlag, useFlagWord } from '../components/clinical-value.component';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
-import { EmptyLine, SectionError } from '../components/section.component';
+import { NoneText, EmptyLine, SectionError } from '../components/section.component';
 import { Button, Card, kitStyles } from '../kit/primitives.component';
 import { Section, Segmented, Skeleton, SkeletonList } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
@@ -73,7 +80,7 @@ import { usePatientAppointments } from '../resources/appointments.resource';
 import { dosingLine } from '../resources/orders.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { useAssistantDraft } from '../assistant/use-assistant-draft';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, isNotesListKey, useRevalidatePatient } from '../resources/revalidate';
 import { type AttachmentItem, useAttachments } from '../resources/attachments.resource';
 import {
   addConditions,
@@ -95,7 +102,7 @@ import { AttachmentList, AttachSheet } from '../notes-ai/attachments.component';
 import { httpStatus, isSupervisorRefusal, serverMessage } from '../utils/errors';
 import { type SupervisorFeature, useSupervisorFeature } from '../components/supervisor.component';
 import { SupervisorGate, useSupervisorBlockedText } from '../components/supervisor-picker.component';
-import { isSaveConflict, saveOnce, saveOnceAndRenew } from '../utils/client-uuid';
+import { isSaveConflict, saveOnce, saveOnceAndRenew, unknownOutcome } from '../utils/client-uuid';
 import { signedInAs, useClientUuid, useFirstTryBy, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { ownedBy, verifyEncounter, verifyVisit } from '../resources/verify.resource';
 import { formatClinicalDateTime } from '../utils/format';
@@ -142,22 +149,6 @@ import {
 } from './move-note-sheet.component';
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { useTrackedSWR } from '../resources/use-tracked-swr';
-
-function AllergyBadge({ allergies }: { allergies: TrackedResult<Array<AllergyItem>> }) {
-  const { t } = useTranslation();
-  const list = allergies.data ?? [];
-  const severe = list.filter((a) => a.severity === 'severe' || a.highCriticality);
-  if (!list.length) {
-    return null;
-  }
-  return (
-    <AlertBadge level={severe.length ? 'critical' : 'warning'}>
-      {t('allergiesShort', 'Allergies: {{list}}', {
-        list: (severe.length ? severe : list).map((a) => a.allergen).join(', '),
-      })}
-    </AlertBadge>
-  );
-}
 
 // ======================= list =======================
 
@@ -231,7 +222,7 @@ function EpisodeNotes({
         </button>
         {open && !notes.length ? (
           <p id={bodyId} className={kitStyles.small}>
-            {t('noNotesInEpisode', 'No notes in this episode yet.')}
+            <NoneText>{t('noNotesInEpisode', 'No notes in this episode yet.')}</NoneText>
           </p>
         ) : open ? (
           <ul id={bodyId} className={styles.notes} aria-label={title}>
@@ -436,7 +427,7 @@ export function NotesListView({
       }
     >
       <PatientHeader patientUuid={patientUuid} patient={patient} isLoading={patientLoading} visit={visit.data}>
-        <AllergyBadge allergies={allergies} />
+        <AllergyChip patientUuid={patientUuid} allergies={allergies} />
       </PatientHeader>
       <Section
         title={t('recentNotes', 'Recent notes')}
@@ -725,7 +716,7 @@ function ObjectiveFacts({
     );
   }
   if (facts.data.length === 0) {
-    return <p className={kitStyles.small}>{t('noFacts', 'No vitals or flagged lab results to copy in.')}</p>;
+    return <p className={kitStyles.small}><NoneText>{t('noFacts', 'No vitals or flagged lab results to copy in.')}</NoneText></p>;
   }
   return (
     <fieldset className={styles.factList}>
@@ -833,7 +824,7 @@ export function NoteComposeView({
     }
   }, [facts?.data]);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<'failed' | 'forbidden' | 'conflict' | null>(null);
+  const [saveError, setSaveError] = useState<'failed' | 'unknown' | 'forbidden' | 'conflict' | null>(null);
   // TASK-0071: the server refused for the supervising doctor: its own words (globalErrors[0].message)
   const [supervisorRefusal, setSupervisorRefusal] = useState<string | null>(null);
   const supervisorText = useSupervisorBlockedText();
@@ -981,7 +972,7 @@ export function NoteComposeView({
         return;
       }
       // TASK-0052: a conflict is never resent; the next Save tap is a new save (new uuid)
-      setSaveError(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : 'failed');
+      setSaveError(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : isNotConfirmed(e) ? 'unknown' : 'failed');
       setSaving(false);
     }
   };
@@ -1005,9 +996,9 @@ export function NoteComposeView({
       back={{ label: t('backToNotes', 'Back to notes'), to: -1 as const, fallback: listPath, ...(typed && !saving ? { onBack: () => setDiscard(true) } : {}) }}
       actionBar={
         <BottomActionBar note={reason} noteLevel={visit.data === null && !startsVisit ? 'warning' : 'info'}>
-          <Button variant="ghost" onClick={() => (typed ? setDiscard(true) : exitForm(navigate, listPath))} disabled={saving}>
+          <LeaveButton variant="ghost" saving={saving} onLeave={() => exitForm(navigate, listPath)} onClick={typed ? () => setDiscard(true) : undefined}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           {showButton('note.save') ? (
             <Button variant="primary" onClick={submit} disabled={saving || !hasContent || !hasVisit || !online || Boolean(supervisorNote) || Boolean(consult?.patientMismatch)}>
               {saving
@@ -1023,7 +1014,7 @@ export function NoteComposeView({
       }
     >
       <PatientHeader patientUuid={patientUuid} patient={patient} isLoading={patientLoading} visit={visit.data}>
-        <AllergyBadge allergies={allergies} />
+        <AllergyChip patientUuid={patientUuid} allergies={allergies} />
       </PatientHeader>
 
       {onSaveClinical && kinds.length > 1 ? (
@@ -1085,7 +1076,9 @@ export function NoteComposeView({
           {t('noteKeptText', 'Your text is kept.')}
         </Alert>
       ) : null}
-      {saveError ? (
+      {saveError === 'unknown' ? (
+            <NotConfirmed safeAgain />
+          ) : saveError ? (
         <Alert
           level="critical"
           role="alert"
@@ -1307,6 +1300,7 @@ export function NoteComposeView({
 
 export default function NotesScreen({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const showButton = useShowButton();
   const online = useOnline();
@@ -1368,15 +1362,12 @@ export default function NotesScreen({ patientUuid }: { patientUuid: string }) {
       older={older}
       onMoveNote={
         canMove && links.data
-          ? async (n, target) => {
+          ? (n, target) =>
+        atSpot({ item: `move:${n.uuid}`, what: t('leftMoveNote', 'Move the note'), record: `/patient/${encodeURIComponent(patientUuid)}/notes` }, async (spot) => {
               await moveEncounterToEpisode(pc, n.uuid, target, links.data ?? [], episodes.data ?? []);
-              try {
-                await revalidate(patientUuid);
-              } catch {
-                // moved; the list loads again on the next visit
-              }
-              showToast(t('noteMoved', 'Note moved.'));
-            }
+              revalidate(patientUuid, ALLERGIES_STAY);
+              spot.toast(t('noteMoved', 'Note moved.'));
+            })
           : undefined
       }
     />
@@ -1508,6 +1499,7 @@ function useObjectiveFacts(patientUuid: string): ObjectiveFactsResult {
 
 export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const session = useSession();
   const navigate = useNavigate();
@@ -1567,7 +1559,8 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
       }
       throw e;
     });
-    await refreshVisits(patientUuid).catch(() => undefined);
+    markRowSaved(rowKey.visitOf(patientUuid)); // BUG-0478
+    refreshVisits(patientUuid);
     return newVisitUuid;
   };
   /** One note POST with the form's uuids; a lost reply is read back by uuid (never resent by itself). */
@@ -1589,7 +1582,7 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
    * TASK-0072: after the note is saved, answer and close the consult with it (ONE POST; the same encounter again is
    * unchanged on the server). A failure never un-saves the note: the consult screen then offers "Mark answered".
    */
-  const answerWith = async (res: { response?: unknown; record?: { uuid?: string }; encounterUuid?: string }): Promise<'answered' | 'unlinked' | undefined> => {
+  const answerWith = async (res: { response?: unknown; record?: { uuid?: string }; encounterUuid?: string }, spot: SaveSpot): Promise<'answered' | 'unlinked' | undefined> => {
     if (!answering) {
       return undefined;
     }
@@ -1599,14 +1592,30 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
     }
     let rep: Awaited<ReturnType<typeof answerConsult>>;
     try {
-      rep = await answerConsult(consultFeature.path, answering.uuid, enc, true);
+      // BUG-0448: a second write after the saved note: waited for, but not longer than the limit
+      const sent = answerConsult(consultFeature.path, answering.uuid, enc, true);
+      rep = await within(sent, SECOND_STEP_MS).catch((e) => {
+        if (e instanceof TookTooLong) {
+          // it may still arrive: the consult screen (opened next) then shows it
+          void sent.then(
+            (late) => {
+              forgetUnlinkedAnswer(answering.uuid);
+              void refreshConsult(consultFeature.path, answering.uuid, late);
+            },
+            () => undefined,
+          );
+        }
+        throw e;
+      });
     } catch (e) {
       rememberUnlinkedAnswer(answering.uuid, enc);
       const said = httpStatus(e) === 400 ? consultErrorText(e) : undefined;
-      showToast(
+      spot.toast(
         said
           ? t('consultNotLinkedSaid', 'Note saved. The consult was not marked answered: {{detail}}', { detail: said, interpolation: { escapeValue: false } })
-          : t('consultNotLinked', 'Note saved. The consult was not marked answered yet: open it and tap Mark answered.'),
+          : e instanceof TookTooLong || unknownOutcome(e)
+            ? t('consultLinkNotConfirmed', 'Note saved. The consult is not confirmed as answered yet: open it, and tap Mark answered if it is still offered.')
+            : t('consultNotLinked', 'Note saved. The consult was not marked answered yet: open it and tap Mark answered.'),
         'warning',
         8000,
       );
@@ -1631,24 +1640,26 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
   // a failed link (module not loaded) only means it is grouped by date.
   const episodes = useEpisodes(patientUuid, config.patientChart ?? {});
   const openEpisode = episodes.data?.find((e) => e.open);
-  const linkToEpisode = async (res: { response?: unknown; record?: { uuid?: string } }) => {
+  const linkToEpisode = (res: { response?: unknown; record?: { uuid?: string } }) => {
     const encounterUuid = (res.response as { data?: { uuid?: string } } | undefined)?.data?.uuid ?? res.record?.uuid;
     if (openEpisode && encounterUuid && config.patientChart?.episodeEncounterPath) {
-      await linkEncounterToEpisode(config.patientChart, openEpisode.uuid, encounterUuid).catch(() => undefined);
+      // BUG-0448: the note is saved: the link never holds the screen. The lists that group by it load again once it is there
+      void linkEncounterToEpisode(config.patientChart, openEpisode.uuid, encounterUuid).then(
+        () => revalidatePatient(patientUuid, ALLERGIES_STAY),
+        () => undefined,
+      );
     }
   };
-  const done = async (res: { outcome: 'saved' | 'already-saved'; edited: boolean; filedUnder?: string; encounterUuid?: string; response?: unknown; record?: { uuid?: string } }) => {
+  const done = async (res: { outcome: 'saved' | 'already-saved'; edited: boolean; filedUnder?: string; encounterUuid?: string; response?: unknown; record?: { uuid?: string } }, spot: SaveSpot) => {
     // TASK-0072: answering a consult: link the note to it now (the note is saved whatever happens here)
-    const answered = await answerWith(res);
-    try {
-      await revalidatePatient(patientUuid); // BUG-0001: the list shows the new note on arrival
-    } catch {
-      // the note IS saved; a failed refresh must not show "Note not saved" (the list loads again on open)
-    }
+    const answered = await answerWith(res, spot);
+    // BUG-0001 / BUG-0415: the note IS saved: nothing waits for the lists. The old notes lists are emptied, so the list
+    // opened next loads (or says it didn't) and never shows the notes without this one as if that were all
+    revalidatePatient(patientUuid, { outdated: isNotesListKey, ...ALLERGIES_STAY });
     if (answering) {
       if (answered === 'answered') {
         // after "the first version was saved" the usual words; otherwise one toast that says both things
-        outcome.announce(
+        outcome.on(spot).announce(
           res.outcome,
           res.edited,
           t('consultAnsweredToast', 'Note saved. Consult answered and closed. {{name}} can read it.', {
@@ -1658,14 +1669,21 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
           { filedUnder: res.filedUnder },
         );
       }
-      exitForm(navigate, consultPath(answering.uuid));
+      spot.leave(() => exitForm(navigate, consultPath(answering.uuid)));
       return;
     }
     // after "the first version was saved" the notes list (opened next) shows what is on the server
-    outcome.announce(res.outcome, res.edited, t('noteSaved', 'Note saved.'), { filedUnder: res.filedUnder });
+    outcome.on(spot).announce(res.outcome, res.edited, t('noteSaved', 'Note saved.'), { filedUnder: res.filedUnder });
     // BUG-0068: back to where the clinician came from; the form entry is not left behind for the next Back
-    exitForm(navigate, `/patient/${encodeURIComponent(patientUuid)}/notes`);
+    spot.leave(() => exitForm(navigate, `/patient/${encodeURIComponent(patientUuid)}/notes`));
   };
+  // BUG-0450: what a note needs to be told, or written again, after the user has gone on
+  const noteSpot = (typed: string) => ({
+    what: t('leftNote', 'Note'),
+    form: answering ? consultPath(answering.uuid) : `/patient/${encodeURIComponent(patientUuid)}/notes/new`,
+    record: `/patient/${encodeURIComponent(patientUuid)}/notes`,
+    typed,
+  });
   return (
     <NoteComposeView
       visitStart={unlessDeceased(patient, visitStart)}
@@ -1680,7 +1698,8 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
       chartBasePath={config.chartBasePath}
       online={online}
       facts={facts}
-      onSave={async (text, ai) => {
+      onSave={(text, ai) =>
+        atSpot(noteSpot(text), async (spot) => {
         const saved = await saveNoteOnce(
           buildVisitNotePayload({
             patientUuid,
@@ -1692,13 +1711,14 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
             providerUuid: session?.currentProvider?.uuid,
           }),
         );
-        await linkToEpisode(saved);
-        await done(saved);
-      }}
+        linkToEpisode(saved);
+        await done(saved, spot);
+      })}
       initialMode={consultUuid ? 'clinician' : noteModeFromParam(params.get('kind'))}
       supervisor={supervisor}
       consult={consultUuid ? { item: consultItem, patientMismatch: consultMismatch } : undefined}
-      onSaveHandover={async (text) => {
+      onSaveHandover={(text) =>
+        atSpot(noteSpot(text), async (spot) => {
         // TASK-0042 #11: the hand-over encounter type (TASK-0043); empty config or a server without the type = a visit
         // note, as before
         const args = {
@@ -1714,23 +1734,20 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
         const saved = await saveNoteOnce(buildVisitNotePayload(args), (p) =>
           saveHandoverNote({ ...args, uuid: p.uuid, obsUuid: p.obs[0]?.uuid }),
         );
-        await linkToEpisode(saved);
-        await done(saved);
-      }}
+        linkToEpisode(saved);
+        await done(saved, spot);
+      })}
       aiFacts={aiFacts}
       attachments={attachments}
       onAttached={async () => {
-        try {
-          await revalidatePatient(patientUuid);
-        } catch {
-          // uploaded; the list loads again next time
-        }
+        revalidatePatient(patientUuid, ALLERGIES_STAY);
       }}
       useDxSearch={(q) => useDiagnosisSearch(q, config.summaryEditing?.diagnosisConceptClassUuid)}
       activeProblems={(conditions.data?.active ?? [])
         .filter((c) => c.conceptUuid)
         .map((c) => ({ uuid: c.conceptUuid!, display: c.name }))}
-      onSaveClinical={async (note, included, diagnoses, ai, visitDiagnoses) => {
+      onSaveClinical={(note, included, diagnoses, ai, visitDiagnoses) =>
+        atSpot(noteSpot(Object.values(note as unknown as Record<string, unknown>).filter((v): v is string => typeof v === 'string' && Boolean(v.trim())).join('\n\n')), async (spot) => {
         const payload = buildClinicalNotePayload({
           patientUuid,
           visitUuid: await visitUuidForSave(),
@@ -1747,16 +1764,21 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
             ? ({ ...payload, diagnoses: visitDiagnosesPayload(patientUuid, visitDiagnoses) } as typeof payload)
             : payload,
         );
-        await linkToEpisode(saved);
+        linkToEpisode(saved);
         // TASK-0023: diagnoses the clinician ticked are recorded only now, after the note itself was saved.
         if (diagnoses?.length) {
           // TASK-0052: one uuid per diagnosis (kept with the note's uuids), so a lost reply is found, not re-added
-          const res = await addConditions(patientUuid, diagnoses.map((d) => ({ ...d, uuid: noteIds.child(`dx:${d.concept?.uuid ?? `text:${d.freeText ?? ''}`}`) })), {
+          // BUG-0448: the note is saved: this second write is waited for, but not longer than the limit
+          let late = false;
+          const res = await within(addConditions(patientUuid, diagnoses.map((d) => ({ ...d, uuid: noteIds.child(`dx:${d.concept?.uuid ?? `text:${d.freeText ?? ''}`}`) })), {
             recorderProviderUuid: session?.currentProvider?.uuid,
-          }).catch(() => null);
+          }), SECOND_STEP_MS).catch((e) => {
+            late = e instanceof TookTooLong;
+            return null;
+          });
           if (!res || res.failed.length) {
-            showToast(
-              t('dxNotAdded', 'Note saved. {{count}} diagnoses not added: add them from the summary.', { defaultValue_one: 'Note saved. {{count}} diagnosis not added: add it from the summary.',
+            spot.toast(
+              late || res?.failed.some((x) => isNotConfirmed(x.error)) ? t('dxNotConfirmed', 'Note saved. The diagnoses are not confirmed yet: check the problem list before you add them.') : t('dxNotAdded', 'Note saved. {{count}} diagnoses not added: add them from the summary.', { defaultValue_one: 'Note saved. {{count}} diagnosis not added: add it from the summary.',
                 count: res ? res.failed.length : diagnoses.length,
               }),
               'warning',
@@ -1764,8 +1786,8 @@ export function NoteComposeScreen({ patientUuid }: { patientUuid: string }) {
             );
           }
         }
-        await done(saved);
-      }}
+        await done(saved, spot);
+      })}
     />
   );
 }

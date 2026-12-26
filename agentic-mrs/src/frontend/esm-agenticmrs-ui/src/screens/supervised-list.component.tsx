@@ -90,19 +90,19 @@ export function SupervisedListView({ list, online, days, onDays, now = new Date(
   if (list.error && !list.data) {
     body =
       !online && httpStatus(list.error) === undefined ? (
-        <EmptyLine>{t('supervisedOffline', 'Offline. Connect to see what was signed under your supervision.')}</EmptyLine>
+        <EmptyLine always>{t('supervisedOffline', 'Offline. Connect to see what was signed under your supervision.')}</EmptyLine>
       ) : (
         <SectionError message={t('supervisedFailed', "The list didn't load. Try again.")} onRetry={list.retry} error={list.error} />
       );
   } else if (!list.data) {
     body = !online ? (
-      <EmptyLine>{t('supervisedOffline', 'Offline. Connect to see what was signed under your supervision.')}</EmptyLine>
+      <EmptyLine always>{t('supervisedOffline', 'Offline. Connect to see what was signed under your supervision.')}</EmptyLine>
     ) : (
       <SkeletonList rows={3} label={t('supervisedLoading', 'Loading orders and notes you supervised')} />
     );
   } else if (!list.data.length) {
     body = !list.configured ? (
-      <EmptyLine>
+      <EmptyLine always>
         {t('supervisedNotSetUp', 'Supervising doctors are not set up on this server yet, so nothing is listed here. Ask your clinic admin.')}
       </EmptyLine>
     ) : (
@@ -183,7 +183,7 @@ export function SupervisedListView({ list, online, days, onDays, now = new Date(
   return (
     <AppShell title={t('supervisedTitle', 'Signed under my supervision')} back={{ label: t('tabMore', 'More'), to: -1, fallback: '/more' }}>
       <p className={kitStyles.small} style={{ margin: 0 }}>
-        {t('supervisedHint', 'Orders and notes that mid-levels signed with you as their supervising doctor, newest first. Read only: tap one to open the chart.')}
+        {t('supervisedHint', 'Orders and notes that mid-level providers signed with you as their supervising doctor, newest first. Read only: tap one to open the chart.')}
       </p>
       <ChipFilter<string>
         label={t('supervisedPeriod', 'How far back')}
@@ -215,12 +215,12 @@ export default function SupervisedListScreen() {
   if (feature.availability === 'checking') {
     content = <SkeletonList rows={3} label={t('supervisedLoading', 'Loading orders and notes you supervised')} />;
   } else if (feature.availability === 'missing') {
-    content = <EmptyLine>{t('supervisedMissing', "This list isn't on this server yet. Ask your clinic admin.")}</EmptyLine>;
+    content = <EmptyLine always>{t('supervisedMissing', "This list isn't on this server yet. Ask your clinic admin.")}</EmptyLine>;
   } else if (feature.availability === 'unknown') {
     content = online ? (
       <SectionError message={t('supervisedFailed', "The list didn't load. Try again.")} onRetry={feature.retry} />
     ) : (
-      <EmptyLine>{t('supervisedOffline', 'Offline. Connect to see what was signed under your supervision.')}</EmptyLine>
+      <EmptyLine always>{t('supervisedOffline', 'Offline. Connect to see what was signed under your supervision.')}</EmptyLine>
     );
   } else {
     content = <Alert level="warning" role="status" title={t('notForRole', 'Not available for your role.')} />;
@@ -243,7 +243,7 @@ export function SupervisedMoreRow() {
   return (
     <ListRow
       title={t('supervisedTitle', 'Signed under my supervision')}
-      subtitle={t('supervisedMoreHint', 'Orders and notes mid-levels signed with you as supervisor.')}
+      subtitle={t('supervisedMoreHint', 'Orders and notes mid-level providers signed with you as supervisor.')}
       end={<ChevronIcon />}
       onClick={() => navigate('/supervised')}
     />

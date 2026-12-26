@@ -156,7 +156,7 @@ public class OrderingPrivilegeGuardTest {
 		String msg = refused(OrderingPrivilegeGuard.CODE_NOT_CREDENTIALED, SAVE_ENCOUNTER,
 		    encounter(drugOrder(doctor, Order.Action.NEW)));
 		assertTrue(msg, msg.startsWith("Ada Okafor can't sign new orders"));
-		assertTrue(msg, msg.contains("an administrator marked them not credentialed for ordering"));
+		assertTrue(msg, msg.contains("your clinic marked them not credentialed for ordering"));
 		assertTrue(msg, msg.contains("Stopping an order still works"));
 		assertFalse("no stack trace / class names", msg.contains("Exception"));
 	}
@@ -166,7 +166,7 @@ public class OrderingPrivilegeGuardTest {
 		doctor.setRetired(true);
 		String msg = refused(OrderingPrivilegeGuard.CODE_DEACTIVATED, SAVE_ORDER, drugOrder(doctor, Order.Action.NEW),
 		    null);
-		assertTrue(msg, msg.contains("an administrator deactivated this provider record"));
+		assertTrue(msg, msg.contains("your clinic deactivated this provider record"));
 	}
 
 	@Test

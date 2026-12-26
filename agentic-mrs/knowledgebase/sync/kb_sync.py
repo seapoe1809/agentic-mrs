@@ -520,6 +520,14 @@ def check_order_defaults(g):
     if not all(isinstance(x, str) and x.strip() for x in ch.get("frequencies", [])): errors.append(f"{rel}: chips.frequencies must be the server's frequency names")
     for i, d in enumerate(ch.get("durations", [])):
         if not (isinstance(d.get("value"), (int, float)) and d["value"] > 0 and CIEL_CODE_RX.match(str(d.get("unit", "")))): errors.append(f"{rel}: chips.durations[{i}] needs value > 0 + unit CIEL code")
+    # TASK-0089: the phone silently turns the large-count dose notice off on a bad value, so catch it here
+    lc = g.get("large_count_notice")
+    if lc is not None:
+        if not isinstance(lc, dict): errors.append(f"{rel}: large_count_notice must be an object")
+        else:
+            m, forms = lc.get("max_per_dose"), lc.get("forms")
+            if isinstance(m, bool) or not isinstance(m, (int, float)) or not 0 < m < float("inf"): errors.append(f"{rel}: large_count_notice.max_per_dose must be a number > 0")
+            if not (isinstance(forms, list) and forms and all(isinstance(x, str) and x.strip() for x in forms)): errors.append(f"{rel}: large_count_notice.forms must list at least one form")
     sentences = g.get("order_sentences", [])
     # dose content is clinical: none may ship before sign-off
     if sentences and g.get("status") != "approved": errors.append(f"{rel}: order_sentences need clinical sign-off (status approved) before any is added")

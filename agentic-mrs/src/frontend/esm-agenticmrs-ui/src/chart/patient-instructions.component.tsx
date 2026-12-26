@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useMemo, useRef } from 'react';
+import { formatAmount } from '../utils/amount';
 import useSWR from 'swr';
 import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import { useTranslation } from '../utils/i18n';
@@ -156,7 +157,8 @@ function plainRoute(r?: string): { verb: string; how: string } {
 }
 
 const plural = (n: number, word: string) => (n === 1 ? word : /(?:s|x|ch|sh)$/i.test(word) ? `${word}es` : `${word}s`);
-const num = (n: number) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
+/** BUG-0407: exactly as ordered (0.125 mg must never read 0.13 mg). */
+const num = (n: number) => formatAmount(n);
 
 /** Whole or half tablets/capsules from dose ÷ the drug's strength (same unit only), else undefined. */
 function formCount(dose: number, doseUnit: string, strength?: string | null, form?: string): { n: number; word: string } | undefined {
@@ -597,7 +599,7 @@ export function useRxHeader(patientUuid: string, patient: BannerPatient | undefi
     date: formatDisplayDate(new Date().toISOString()),
     allergies: allergyWords(allergies.data),
     // TASK-0044 #4: 'none' only when "No known allergies" was recorded AND the list loaded empty
-    allergyStatus: allergies.data && allergyStatus.data === 'none' ? 'none' : allergies.data?.length ? 'list' : 'unknown',
+    allergyStatus: allergies.data && !allergies.updating && allergyStatus.data === 'none' ? 'none' : allergies.data?.length ? 'list' : 'unknown',
     ...(prescriber.data
       ? { prescriber: prescriber.data }
       : session?.user?.person?.display
@@ -839,20 +841,20 @@ export function PatientInstructionsSheet({
                 ? missing.includes('registration')
                   ? t(
                       'rxRegMissingOther',
-                      "The prescriber's registration number is not set, so it is not printed. Ask your admin to add it to their provider record.",
+                      "The prescriber's registration number is not set, so it is not printed. Ask your clinic admin to add it to their provider record.",
                     )
                   : t(
                       'rxQualMissingOther',
-                      "The prescriber's qualification is not set, so it is not printed. Ask your admin to add it to their provider record.",
+                      "The prescriber's qualification is not set, so it is not printed. Ask your clinic admin to add it to their provider record.",
                     )
                 : missing.includes('registration')
                   ? t(
                       'rxRegMissing',
-                      'Your registration number is not set, so it is not printed. Ask your admin to add it to your provider record.',
+                      'Your registration number is not set, so it is not printed. Ask your clinic admin to add it to your provider record.',
                     )
                   : t(
                       'rxQualMissing',
-                      'Your qualification is not set, so it is not printed. Ask your admin to add it to your provider record.',
+                      'Your qualification is not set, so it is not printed. Ask your clinic admin to add it to your provider record.',
                     )
             }
           />

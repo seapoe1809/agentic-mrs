@@ -45,8 +45,8 @@ public class SupervisorServiceImpl extends BaseOpenmrsService implements Supervi
 	        + "notes are saved with a supervising doctor (encounter role \"" + ROLE_NAME + "\"); nothing was saved.";
 
 	static final String MSG_NOT_CONFIGURED = "The \"" + ROLE_NAME + "\" encounter role is not set up (global property "
-	        + GP_ENCOUNTER_ROLE + "), so orders and notes from mid-level providers cannot be saved yet. Ask an "
-	        + "administrator; nothing was saved.";
+	        + GP_ENCOUNTER_ROLE + "), so orders and notes from mid-level providers cannot be saved yet. Ask your "
+	        + "system administrator; nothing was saved.";
 
 	private PendingOrderDao dao;
 

@@ -7,6 +7,15 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { type TFunction } from 'i18next';
+import { RowWaitBadge } from '../components/row-wait.component';
+import { useEnded } from '../resources/list-currency';
+import { type SaveError, toSaveError } from './edit-common';
+import { useItemRun } from '../hooks/useItemRun';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
@@ -37,7 +46,7 @@ import { GuardianBlock, LinkGuardianSheet } from './guardian-consent.component';
 import { NewPersonFields, emptyPerson } from './new-person-fields.component';
 import type { PersonLite } from '../resources/today.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
 import { httpStatus } from '../utils/errors';
 import { isSaveConflict, saveOnce } from '../utils/client-uuid';
 import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
@@ -77,8 +86,9 @@ export interface FamilySectionViewProps {
 export function FamilySectionView({ patientName, family, online, canLink, canUnlink, onOpen, onAdd, onUnlink, top }: FamilySectionViewProps) {
   const { t } = useTranslation();
   const [unlinking, setUnlinking] = useState<FamilyMember | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const ended = useEnded(family.readAt); // BUG-0478
+  const { saving: busy, run: runUnlink } = useItemRun(unlinking?.uuid);
+  const [error, setError] = useState<SaveError | null>(null);
   const list = family.data;
   const tags = useMemo(() => {
     const m = new Map<string, number>();
@@ -127,12 +137,14 @@ export function FamilySectionView({ patientName, family, online, canLink, canUnl
                   : undefined
               }
               trailing={
-                canUnlink ? (
+                ended(m.uuid) ? (
+                  <RowWaitBadge wait="saved" />
+                ) : canUnlink ? (
                   <Button
                     size="sm"
                     variant="ghost"
                     onClick={() => {
-                      setError(false);
+                      setError(null);
                       setUnlinking(m);
                     }}
                     aria-label={t('unlinkName', 'Unlink {{name}}', { name: m.person.name })}
@@ -169,24 +181,27 @@ export function FamilySectionView({ patientName, family, online, canLink, canUnl
         title={t('unlinkQ', 'Unlink {{name}}?', { name: unlinking?.person.name ?? '' })}
         footer={
           <>
-            <Button onClick={() => setUnlinking(null)} disabled={busy}>
+            <LeaveButton saving={busy} onLeave={() => setUnlinking(null)}>
               {t('keepLink', 'Keep link')}
-            </Button>
+            </LeaveButton>
             <Button
               variant="danger"
               disabled={busy || !online}
-              onClick={async () => {
-                setBusy(true);
-                setError(false);
-                try {
-                  await onUnlink(unlinking!);
-                  setUnlinking(null);
-                } catch {
-                  setError(true);
-                } finally {
-                  setBusy(false);
-                }
-              }}
+              onClick={() =>
+                void runUnlink(async (stillOpen) => {
+                  setError(null);
+                  try {
+                    await onUnlink(unlinking!);
+                    if (stillOpen()) {
+                      setUnlinking(null);
+                    }
+                  } catch (e) {
+                    if (stillOpen()) {
+                      setError(toSaveError(e));
+                    }
+                  }
+                })
+              }
             >
               {busy ? t('saving', 'Saving…') : t('unlink', 'Unlink')}
             </Button>
@@ -200,7 +215,7 @@ export function FamilySectionView({ patientName, family, online, canLink, canUnl
             patient: patientName,
           })}
         </p>
-        {error ? <Alert level="critical" role="alert" title={t('unlinkFailed', 'Not unlinked. The server did not respond. Try again.')} /> : null}
+        {error?.kind === 'unknown' ? <NotConfirmed safeAgain /> : error ? <Alert level="critical" role="alert" title={t('unlinkFailed', 'Not unlinked. The server did not respond. Try again.')} /> : null}
       </Sheet>
     </Section>
   );
@@ -223,12 +238,12 @@ export interface LinkFamilySheetProps {
 }
 
 /** Find the other patient (or add a person) -> choose what they are to this patient -> Link (one tap). */
-export function LinkFamilySheet({ open, onClose, patientUuid, patientName, online, types, linked, useSearch, onLink, onCreatePerson }: LinkFamilySheetProps) {
+function LinkFamilySheetBody({ open, onClose, patientUuid, patientName, online, types, linked, useSearch, onLink, onCreatePerson }: LinkFamilySheetProps) {
   const { t } = useTranslation();
   const [q, setQ] = useState('');
   const [other, setOther] = useState<PersonLite | null>(null);
   const [rel, setRel] = useState<string | undefined>(undefined);
-  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden' | 'conflict'>('idle');
+  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'unknown' | 'forbidden' | 'conflict'>('idle');
   const [creating, setCreating] = useState(false);
   const [person, setPerson] = useState<NewPersonInput>(emptyPerson());
   const [touched, setTouched] = useState(false);
@@ -240,7 +255,7 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
     if (isSaveConflict(e)) {
       renewIds();
     }
-    setState(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : 'failed');
+    setState(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : isNotConfirmed(e) ? 'unknown' : 'failed');
   };
   const query = useDebounced(q, 300);
   const results = useSearch(open && !other && !creating ? query : '');
@@ -310,7 +325,8 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
   const errors = (
     <>
       {!online ? <p className={kitStyles.small}>{t('offlineLink', 'Offline. Connect to link.')}</p> : null}
-      {state === 'failed' ? <Alert level="critical" role="alert" title={t('linkFailed', 'Not linked. The server did not respond. Try again.')} /> : null}
+      {state === 'unknown' ? <NotConfirmed safeAgain /> : null}
+        {state === 'failed' ? <Alert level="critical" role="alert" title={t('linkFailed', 'Not linked. The server did not respond. Try again.')} /> : null}
       {state === 'forbidden' ? (
         <Alert level="critical" role="alert" title={t('linkForbidden', "You don't have access to link patients. Ask your clinic admin.")} />
       ) : null}
@@ -335,9 +351,9 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
       title={creating ? t('addRelative', 'Add a relative who is not a patient') : t('linkFamily', 'Link family member')}
       footer={
         <>
-          <Button onClick={back ? () => (other ? setOther(null) : setCreating(false)) : guard.requestClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={guard.requestClose} onClick={back ? () => (other ? setOther(null) : setCreating(false)) : guard.requestClose}>
             {back ? t('back', 'Back') : t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           {other || creating ? (
             <Button variant="primary" onClick={link} disabled={saving || !picked || !online}>
               {saving ? t('saving', 'Saving…') : creating ? t('addAndLink', 'Add and link') : t('link', 'Link')}
@@ -440,6 +456,9 @@ export function LinkFamilySheet({ open, onClose, patientUuid, patientName, onlin
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const LinkFamilySheet = perOpening(LinkFamilySheetBody, (p) => ({ open: p.open }));
+
 export default function FamilySection({
   patientUuid,
   patientName,
@@ -453,6 +472,7 @@ export default function FamilySection({
   birthDate?: string;
 }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const show = useShowButton();
   const navigate = useNavigate();
@@ -468,7 +488,10 @@ export default function FamilySection({
   const [linkingGuardian, setLinkingGuardian] = useState(false);
   const guardianRels = new Set(guardians.map((g) => g.relationshipUuid));
   const others: TrackedResult<Array<FamilyMember>> = child && family.data ? { ...family, data: family.data.filter((m) => !guardianRels.has(m.uuid)) } : family;
-  const afterGuardianChange = (personUuid: string) => Promise.all([revalidate(patientUuid), revalidate(personUuid)]);
+  const afterGuardianChange = (personUuid: string) => {
+    revalidate(patientUuid, ALLERGIES_STAY);
+    revalidate(personUuid, ALLERGIES_STAY);
+  };
   const outcome = useSaveOutcomeCopy();
   // BUG-0223: "Add as a person" / "Add name and phone" only for a session that may create a person (Add People)
   const session = useSession();
@@ -484,23 +507,27 @@ export default function FamilySection({
               childName={patientName}
               cfg={gcfg}
               guardians={guardians}
+              readAt={family.readAt}
               consent={consent}
               online={online}
               canLink={show('family.link')}
               canUnlink={show('family.unlink')}
               onOpen={(uuid) => navigate(`/patient/${encodeURIComponent(uuid)}/summary`)}
               onAddGuardian={() => setLinkingGuardian(true)}
-              onUnlink={async (g, reason) => {
+              onUnlink={(g, reason) =>
+        atSpot({ item: `link:${g.relationshipUuid}`, what: t('leftUnlink', 'Remove family link'), record: `/patient/${encodeURIComponent(patientUuid)}/summary` }, async (spot) => {
                 await unlinkGuardian(g.relationshipUuid, reason, todayIso());
-                await afterGuardianChange(g.person.uuid);
-                showToast(t('unlinked', 'Link removed.'));
-              }}
-              onSavePhone={async (g, phone) => {
+                afterGuardianChange(g.person.uuid);
+                spot.toast(t('unlinked', 'Link removed.'));
+              })}
+              onSavePhone={(g, phone) =>
+        atSpot({ item: `phone:${g.person.uuid}`, what: t('leftGuardianPhone', 'Guardian phone'), record: `/patient/${encodeURIComponent(patientUuid)}/summary`, typed: phone }, async (spot) => {
                 await saveGuardianPhone(g.person.uuid, phone, gcfg.phoneAttributeType, g.phone?.uuid);
-                await afterGuardianChange(g.person.uuid);
-                showToast(t('guardianPhoneSaved', 'Phone saved.'));
-              }}
-              onRecordConsent={async (input, uuid) => {
+                afterGuardianChange(g.person.uuid);
+                spot.toast(t('guardianPhoneSaved', 'Phone saved.'));
+              })}
+              onRecordConsent={(input, uuid) =>
+        atSpot({ item: `consent:${input.scopeId}`, what: t('leftConsent', 'Consent'), record: `/patient/${encodeURIComponent(patientUuid)}/summary` }, async (spot) => {
                 // TASK-0052: the consent obs group's uuid comes from the sheet (the same on every retry)
                 const res = await saveOnce({
                   uuid,
@@ -508,9 +535,9 @@ export default function FamilySection({
                   verify: verifyObs,
                   sameRecord: ownedBy(patientUuid),
                 });
-                await revalidate(patientUuid);
-                outcome.announce(res.outcome, false, t('consentSaved', 'Consent saved.'));
-              }}
+                revalidate(patientUuid, ALLERGIES_STAY);
+                outcome.on(spot).announce(res.outcome, false, t('consentSaved', 'Consent saved.'));
+              })}
             />
           ) : undefined
         }
@@ -519,11 +546,13 @@ export default function FamilySection({
         canUnlink={show('family.unlink')}
         onOpen={(uuid) => navigate(`/patient/${encodeURIComponent(uuid)}/summary`)}
         onAdd={() => setAdding(true)}
-        onUnlink={async (m) => {
+        onUnlink={(m) =>
+        atSpot({ item: `link:${m.uuid}`, what: t('leftUnlink', 'Remove family link'), record: `/patient/${encodeURIComponent(patientUuid)}/summary` }, async (spot) => {
           await removeRelationship(m.uuid);
-          await Promise.all([revalidate(patientUuid), revalidate(m.person.uuid)]);
-          showToast(t('unlinked', 'Link removed.'));
-        }}
+          revalidate(patientUuid, ALLERGIES_STAY);
+          revalidate(m.person.uuid, ALLERGIES_STAY);
+          spot.toast(t('unlinked', 'Link removed.'));
+        })}
       />
       <LinkFamilySheet
         open={adding}
@@ -535,15 +564,17 @@ export default function FamilySection({
         linked={(family.data ?? []).map((m) => m.person.uuid)}
         useSearch={usePatientSearch}
         onCreatePerson={canAddPerson ? (input, uuid) => createPersonOnce(input, config.patientDetails?.phoneAttributeTypeUuid, uuid) : undefined}
-        onLink={async (other, opt, uuid) => {
+        onLink={(other, opt, uuid) =>
+        atSpot({ item: `link-to:${other.uuid}`, what: t('leftLink', 'Family link'), record: `/patient/${encodeURIComponent(patientUuid)}/summary`, typed: other.name }, async (spot) => {
           const res = await addRelationshipOnce(patientUuid, other.uuid, opt, todayIso(), uuid);
-          await Promise.all([revalidate(patientUuid), revalidate(other.uuid)]);
+          revalidate(patientUuid, ALLERGIES_STAY);
+          revalidate(other.uuid, ALLERGIES_STAY);
           if (res.outcome === 'already-saved') {
-            outcome.announce(res.outcome, false, '');
+            outcome.on(spot).announce(res.outcome, false, '');
             return;
           }
-          showToast(t('linked', '{{name}} linked as {{relation}}.', { name: other.name, relation: opt.label.toLowerCase() }));
-        }}
+          spot.toast(t('linked', '{{name}} linked as {{relation}}.', { name: other.name, relation: opt.label.toLowerCase() }));
+        })}
       />
       {child ? (
         <LinkGuardianSheet
@@ -556,7 +587,8 @@ export default function FamilySection({
           linked={guardians.map((g) => g.person.uuid)}
           useSearch={usePersonSearch}
           onCreatePerson={canAddPerson ? (input, uuid) => createPersonOnce(input, gcfg.phoneAttributeType, uuid) : undefined}
-          onLink={async (p, typeId, uuid) => {
+          onLink={(p, typeId, uuid) =>
+        atSpot({ item: `link-to:${p.uuid}`, what: t('leftLink', 'Family link'), record: `/patient/${encodeURIComponent(patientUuid)}/summary`, typed: p.name }, async (spot) => {
             const type = gcfg.relationshipTypes.find((x) => x.id === typeId)!;
             await saveOnce({
               uuid,
@@ -564,9 +596,9 @@ export default function FamilySection({
               verify: verifyRelationship(patientUuid),
               sameRecord: ownedBy(patientUuid),
             });
-            await afterGuardianChange(p.uuid);
-            showToast(t('guardianLinked', '{{name}} linked as parent or guardian.', { name: p.name }));
-          }}
+            afterGuardianChange(p.uuid);
+            spot.toast(t('guardianLinked', '{{name}} linked as parent or guardian.', { name: p.name }));
+          })}
         />
       ) : null}
     </>

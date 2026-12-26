@@ -5,6 +5,13 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { RowWaitBadge } from '../components/row-wait.component';
+import { useEnded } from '../resources/list-currency';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useDiscardGuard } from '../components/discard-guard.component';
 import { useLookBeforeResend } from '../hooks/useClientUuid';
 import React, { useEffect, useId, useRef, useState } from 'react';
@@ -15,7 +22,7 @@ import { Alert } from '../components/alert.component';
 import { Button, buttonClass, kitStyles } from '../kit/primitives.component';
 import { ChipFilter, Field, SkeletonList } from '../kit/collections.component';
 import { Sheet, showToast } from '../kit/overlays.component';
-import { SectionError, SectionNoAccess } from '../components/section.component';
+import { NoneText, SectionError, SectionNoAccess } from '../components/section.component';
 import {
   type AttachmentItem,
   type AttachmentProblem,
@@ -84,6 +91,9 @@ export function UploadFailureAlert({ failure }: { failure: string }) {
     failed: t('attachFailed', 'Not uploaded. The server did not accept the file. Try again.'),
     forbidden: t('attachForbidden', "You don't have access to add records. Ask your clinic admin."),
   };
+  if (failure === 'unknown') {
+    return <NotConfirmed safeAgain />;
+  }
   return title[failure] ? <Alert level="critical" role="alert" title={title[failure]!} /> : null;
 }
 
@@ -107,6 +117,7 @@ export function AttachSheet({
   onUploaded: () => void | Promise<void>;
 }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const rules = useAttachmentRules();
   const [file, setFile] = useState<File | null>(null);
   const [caption, setCaption] = useState('');
@@ -164,6 +175,7 @@ export function AttachSheet({
     try {
       // TASK-0052 (ADR 0014 rule 5): an attachment cannot take a client id: after a lost reply, look before uploading again
       const up = { patientUuid, file, caption, visitUuid, recordType, documentDate: docDate || undefined };
+      await atSpot({ what: t('addRecord', 'Add scanned record or photo'), record: `/patient/${encodeURIComponent(patientUuid)}/records`, typed: caption }, async (spot) => {
       const res = await look.run({ post: () => uploadAttachment(up), lookup: (since) => findSavedAttachment(up, since) });
       try {
         window.localStorage.setItem(LAST_TYPE_KEY, recordType);
@@ -171,8 +183,9 @@ export function AttachSheet({
         // private mode: the default stays "Lab report"
       }
       await onUploaded();
-      showToast(res.outcome === 'already-saved' ? t('savedFirstTry', 'Saved. It reached the server the first time.') : t('recordUploaded', 'Record added to the patient.'));
-      onClose();
+      spot.toast(res.outcome === 'already-saved' ? t('savedFirstTry', 'Saved. It reached the server the first time.') : t('recordUploaded', 'Record added to the patient.'));
+      spot.leave(onClose);
+      });
     } catch (e) {
       setState(uploadFailure(e));
     }
@@ -194,9 +207,9 @@ export function AttachSheet({
       title={t('addRecord', 'Add scanned record or photo')}
       footer={
         <>
-          <Button onClick={guard.requestClose} disabled={state === 'uploading'}>
+          <LeaveButton saving={state === 'uploading'} onLeave={guard.requestClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={upload} disabled={!online || state === 'uploading' || state === 'preparing' || !file}>
             {state === 'uploading' ? t('uploading', 'Uploading…') : t('upload', 'Upload')}
           </Button>
@@ -267,7 +280,7 @@ export function AttachSheet({
  * hands the file to the phone's share sheet; "Open in another app" downloads it so the phone offers its PDF / photo
  * apps. Delete (when allowed) voids it after a confirm ("recorded in error" wording, as Problems).
  */
-export function RecordViewerSheet({
+function RecordViewerSheetBody({
   record,
   onClose,
   onDelete,
@@ -283,7 +296,7 @@ export function RecordViewerSheet({
   const typeLabel = useRecordTypeLabel();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<'failed' | 'forbidden' | null>(null);
+  const [failed, setFailed] = useState<'failed' | 'unknown' | 'forbidden' | null>(null);
   useEffect(() => {
     setConfirming(false);
     setFailed(null);
@@ -329,7 +342,7 @@ export function RecordViewerSheet({
       await onDelete(record);
       onClose();
     } catch (e) {
-      setFailed(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setFailed(httpStatus(e) === 403 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setBusy(false);
     }
@@ -346,9 +359,9 @@ export function RecordViewerSheet({
       footer={
         confirming ? (
           <>
-            <Button onClick={() => setConfirming(false)} disabled={busy}>
+            <LeaveButton saving={busy} onLeave={onClose} onClick={() => setConfirming(false)}>
               {t('cancel', 'Cancel')}
-            </Button>
+            </LeaveButton>
             <Button variant="danger" onClick={del} disabled={busy || !online}>
               {busy ? t('saving', 'Saving…') : t('recordDelete', 'Delete record')}
             </Button>
@@ -409,7 +422,9 @@ export function RecordViewerSheet({
             )}
           </p>
         ) : null}
-        {failed === 'forbidden' ? (
+        {failed === 'unknown' ? (
+          <NotConfirmed safeAgain />
+        ) : failed === 'forbidden' ? (
           <Alert level="critical" role="alert" title={t('recordDeleteForbidden', "You don't have access to delete records. Ask your clinic admin.")} />
         ) : failed ? (
           <Alert level="critical" role="alert" title={t('recordDeleteFailed', 'Not deleted. Try again.')} />
@@ -418,6 +433,9 @@ export function RecordViewerSheet({
     </Sheet>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const RecordViewerSheet = perOpening(RecordViewerSheetBody, (p) => ({ open: Boolean(p.record), item: p.record?.uuid }));
 
 /**
  * Thumbnails (images) or PDF tiles, newest first. TASK-0041 #9: tap opens the record in the in-app viewer (never a
@@ -441,6 +459,7 @@ export function AttachmentList({
   const { t } = useTranslation();
   const typeLabel = useRecordTypeLabel();
   const [open, setOpen] = useState<AttachmentItem | null>(null);
+  const ended = useEnded(result.readAt); // BUG-0478
   if (result.error && !result.data && isPermissionDenied(result.error)) {
     // TASK-0064 v5: GET /attachment needs View Attachments + Get Observations + Get Encounters. Front desk may upload
     // (Add record stays) but not read clinical obs (parked owner decision BUG-0113): one grey line, no Try again
@@ -453,7 +472,7 @@ export function AttachmentList({
     return <SkeletonList rows={1} label={t('loadingRecords', 'Loading records')} />;
   }
   if (!result.data.length) {
-    return <p className={kitStyles.small}>{t('noRecords', 'No scanned records or photos yet.')}</p>;
+    return <p className={kitStyles.small}><NoneText>{t('noRecords', 'No scanned records or photos yet.')}</NoneText></p>;
   }
   const all = given ?? result.data;
   const items = limit ? all.slice(0, limit) : all;
@@ -476,12 +495,14 @@ export function AttachmentList({
                 type="button"
                 className={`${styles.thumb} ${chartStyles.t41aThumbBtn}`}
                 onClick={() => setOpen(a)}
+                disabled={Boolean(ended(a.uuid))}
                 aria-haspopup="dialog"
                 aria-label={t('openRecord', 'Open {{name}}', { name: [name, meta].filter(Boolean).join(', ') })}
               >
                 {image ? <img src={url} alt="" loading="lazy" /> : <span className={styles.pdfTile}>PDF</span>}
                 <span className={chartStyles.t41aThumbCap}>{name}</span>
                 {meta ? <span className={kitStyles.small}>{meta}</span> : null}
+                {ended(a.uuid) ? <RowWaitBadge wait="saved" /> : null}
               </button>
             </li>
           );

@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { showToast } from '../kit/overlays.component';
 import { type AppointmentRow, checkInAppointment, useRefreshAppointments } from '../resources/appointments.resource';
@@ -15,10 +16,13 @@ import { type AppointmentRow, checkInAppointment, useRefreshAppointments } from 
 /** Check in (status change), with a toast and a refresh. Errors are returned for the screen to show. */
 export function useCheckIn() {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(undefined); // BUG-0450
   const refresh = useRefreshAppointments();
   return async (a: AppointmentRow) => {
-    await checkInAppointment(a.uuid);
-    await refresh();
-    showToast(t('checkedInToast', '{{name}} checked in.', { name: a.patient.name }));
+    await atSpot({ item: `check-in:${a.uuid}`, what: t('checkIn', 'Check in'), patientUuid: a.patient.uuid, patientName: a.patient.name, record: `/patient/${encodeURIComponent(a.patient.uuid)}/appointments` }, async (spot) => {
+      await checkInAppointment(a.uuid);
+      refresh();
+      spot.toast(t('checkedInToast', '{{name}} checked in.', { name: a.patient.name }));
+    });
   };
 }

@@ -121,7 +121,7 @@ $col: 560px;
   gap: 6px;
   padding: 8px;
   border-radius: var(--r-xl);
-  @include t.amrs-glass(true);
+  @include t.amrs-glass;
 }
 
 .attachment {

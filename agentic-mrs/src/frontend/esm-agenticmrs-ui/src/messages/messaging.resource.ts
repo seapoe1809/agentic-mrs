@@ -5,13 +5,16 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import { openmrsFetch, useSession } from '../utils/server-text';
 import { postMine, setMyUserProperty } from '../resources/session.resource';
 import type { AgenticConfig } from '../config-schema';
 import { type TrackedResult, useTrackedSWR } from '../resources/use-tracked-swr';
 import { type Identity, encodeNsec, identityFromNsec, newIdentity, pubkeyFromNpub } from './nostr';
+import { ClientUuidError, unknownOutcome } from '../utils/client-uuid';
+import { SETTLE_MS } from '../utils/settle';
+import { within } from '../utils/within';
 import { fetchMessagingKey, hasMessagingKey } from './messaging-key';
 
 /**
@@ -74,15 +77,174 @@ export function mapColleagues(raw: { results?: Array<RawProvider> }, nostrAttrUu
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-const DIRECTORY_URL =
-  `${restBaseUrl}/provider?v=custom:(uuid,identifier,retired,person:(uuid,display,attributes:(value,voided,attributeType:(uuid,display))),` +
-  `attributes:(value,voided,attributeType:(uuid)))&limit=100`;
+const DIRECTORY_FIELDS =
+  'custom:(uuid,identifier,retired,person:(uuid,display,attributes:(value,voided,attributeType:(uuid,display))),attributes:(value,voided,attributeType:(uuid)))';
+/** 100 is also the server's largest page. */
+const DIRECTORY_URL = `${restBaseUrl}/provider?v=${DIRECTORY_FIELDS}&limit=100`;
+/** BUG-0463: GET /provider?q= searches the names and the ID of all active staff; the same fields as the first page. */
+export const COLLEAGUE_SEARCH_LIMIT = 50;
+export const COLLEAGUE_MIN_CHARS = 2;
+export const COLLEAGUE_DEBOUNCE_MS = 250;
+export const colleagueSearchUrl = (q: string) => `${restBaseUrl}/provider?q=${encodeURIComponent(q)}&v=${DIRECTORY_FIELDS}&limit=${COLLEAGUE_SEARCH_LIMIT}`;
+
+interface RawDirectory {
+  results?: Array<RawProvider>;
+  links?: Array<{ rel?: string }>;
+}
+const hasNext = (raw: RawDirectory | undefined) => Boolean(raw?.links?.some((l) => l?.rel === 'next'));
+
+/** The first page of colleagues. `more`: the server has others, so this list is not complete (BUG-0463). */
+export interface ColleagueDirectory extends TrackedResult<Array<Colleague>> {
+  more?: boolean;
+}
+
+/**
+ * Colleagues found by a search and written to, so their conversation has a name and an email although they are not on the
+ * first page. In memory only: gone with the page (sign-out loads a new one).
+ */
+const met = new Map<string, Colleague>();
+export function rememberColleague(c: Colleague): void {
+  if (c.pubkey) {
+    met.set(c.pubkey, c);
+  }
+}
+export const rememberedColleague = (pubkey: string | undefined): Colleague | undefined => (pubkey ? met.get(pubkey) : undefined);
+/** Tests. */
+export const forgetColleagues = () => {
+  met.clear();
+  notInDirectory.clear();
+};
+
+/** Keys the whole directory was searched for without a match: a sender from outside. Not asked again until a reload. */
+const notInDirectory = new Set<string>();
+/** A clinic with more staff than this many pages of 100 needs a lookup by key on the server. */
+const MAX_PAGES = 20;
+const pageUrl = (n: number) => `${DIRECTORY_URL}&startIndex=${n * 100}`;
+
+/** `loading`: still looking. `failed`: could not look (`retry`). `unknown`: nobody in the directory has this key. */
+export type SenderName = 'loading' | 'failed' | 'unknown';
+
+/**
+ * The colleagues of these conversations who are not on the first page (after a reload nobody is remembered). The server
+ * can't search by key, so the next pages are read one by one, only until everyone is found; no one else is kept.
+ */
+export function useMissingColleagues(peers: Array<string>, first: ColleagueDirectory): { find: (peer: string) => Colleague | undefined; missing: (peer: string) => SenderName; failed: boolean; retry: () => void } {
+  const attr = useKeyAttribute();
+  const [, seen] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const here = useMemo(() => new Map((first.data ?? []).filter((c) => c.pubkey).map((c) => [c.pubkey!, c])), [first.data]);
+  const gone = first.data ? peers.filter((p) => p && !here.has(p) && !met.has(p) && !notInDirectory.has(p)) : [];
+  const wanted = first.more ? gone.sort().join(',') : '';
+  useEffect(() => {
+    if (!wanted) {
+      return;
+    }
+    const c = new AbortController();
+    setFailed(false);
+    (async () => {
+      const left = new Set(wanted.split(','));
+      let more = true;
+      for (let n = 1; more && left.size && n <= MAX_PAGES; n++) {
+        const raw = (await openmrsFetch<RawDirectory>(pageUrl(n), { signal: c.signal }))?.data;
+        if (c.signal.aborted) {
+          return;
+        }
+        for (const x of mapColleagues(raw ?? {}, attr)) {
+          if (x.pubkey && left.delete(x.pubkey)) {
+            rememberColleague(x);
+          }
+        }
+        more = hasNext(raw);
+      }
+      if (!more) {
+        left.forEach((p) => notInDirectory.add(p));
+      } else if (left.size) {
+        setFailed(true); // not everybody was looked at, so nobody is called unknown
+      }
+      seen((n) => n + 1);
+    })().catch(() => {
+      if (!c.signal.aborted) {
+        setFailed(true);
+      }
+    });
+    return () => c.abort();
+  }, [wanted, attr, attempt]);
+  const retry = useCallback(() => {
+    if (first.error) {
+      first.retry();
+    }
+    setAttempt((n) => n + 1);
+  }, [first]);
+  const noFirst = !first.data && Boolean(first.error);
+  return {
+    find: (p) => here.get(p) ?? met.get(p),
+    missing: (p) => (noFirst || (failed && wanted) ? 'failed' : !first.data || (first.more && !notInDirectory.has(p)) ? 'loading' : 'unknown'),
+    failed: noFirst || (failed && Boolean(wanted)),
+    retry,
+  };
+}
 
 // SEC[P3|PHI-ACCESS|SEC-0218]: whole provider directory (names, emails, keys) is fetched by any signed-in user with Get Providers; scope to the user's facility/team and page it before production
-export function useColleagues(): TrackedResult<Array<Colleague>> {
+export function useColleagues(): ColleagueDirectory {
+  const attr = useKeyAttribute();
+  const { data, ...rest } = useTrackedSWR<RawDirectory, { list: Array<Colleague>; more: boolean }>(DIRECTORY_URL, (raw) => ({ list: mapColleagues(raw, attr), more: hasNext(raw) }));
+  return { ...rest, data: data?.list, more: data?.more };
+}
+
+function useKeyAttribute(): string {
   const config = useConfig<AgenticConfig>();
-  const attr = config?.messaging?.nostrAttributeTypeUuid ?? 'a9e1c021-0000-4000-8000-000000000001';
-  return useTrackedSWR<{ results?: Array<RawProvider> }, Array<Colleague>>(DIRECTORY_URL, (raw) => mapColleagues(raw, attr));
+  return config?.messaging?.nostrAttributeTypeUuid ?? 'a9e1c021-0000-4000-8000-000000000001';
+}
+
+export interface ColleagueSearch {
+  status: 'idle' | 'loading' | 'ready' | 'error' | 'offline';
+  results: Array<Colleague>;
+  /** More people match than the server sent. */
+  more: boolean;
+  retry: () => void;
+}
+
+/**
+ * BUG-0463: one GET per pause in typing, from 2 letters on. A new text cancels the request before it, and an answer for an
+ * older text is never shown. `enabled` false (the first page is everybody): nothing is asked.
+ */
+export function useColleagueSearch(query: string, { enabled, online }: { enabled: boolean; online: boolean }): ColleagueSearch {
+  const attr = useKeyAttribute();
+  const q = query.trim();
+  const active = enabled && q.length >= COLLEAGUE_MIN_CHARS;
+  const [answer, setAnswer] = useState<{ q: string; list?: Array<Colleague>; more: boolean } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const attrRef = useRef(attr);
+  attrRef.current = attr;
+  useEffect(() => {
+    setAnswer(null);
+    if (!active || !online) {
+      return;
+    }
+    const c = new AbortController();
+    const tid = window.setTimeout(() => {
+      openmrsFetch<RawDirectory>(colleagueSearchUrl(q), { signal: c.signal })
+        .then((r) => {
+          if (!c.signal.aborted) {
+            setAnswer({ q, list: mapColleagues(r?.data ?? {}, attrRef.current), more: hasNext(r?.data) });
+          }
+        })
+        .catch(() => {
+          if (!c.signal.aborted) {
+            setAnswer({ q, more: false });
+          }
+        });
+    }, COLLEAGUE_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(tid);
+      c.abort();
+    };
+  }, [q, active, online, attempt]);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const now = answer?.q === q ? answer : null;
+  const status = !active ? 'idle' : !online ? 'offline' : !now ? 'loading' : now.list ? 'ready' : 'error';
+  return { status, results: (status === 'ready' && now?.list) || [], more: status === 'ready' && Boolean(now?.more), retry };
 }
 
 export interface MyIdentity {
@@ -137,7 +299,13 @@ export function useMyIdentity(): MyIdentity {
   };
 }
 
-export type CreateResult = { identity: Identity; listed: boolean };
+/** `listed` 'unsure': the reply about the public key was lost twice. */
+export type CreateResult = { identity: Identity; listed: boolean | 'unsure' };
+
+/** One key per user while the app is open: two screens, or a second tap, never make two. A key whose reply was lost is sent again as it is. */
+const made = new Map<string, { identity: Identity; run?: Promise<CreateResult> }>();
+/** Tests. */
+export const forgetMadeKeys = () => made.clear();
 
 /**
  * First open of Messages without a key: generate on the phone, keep the secret in the user property, publish the npub
@@ -145,19 +313,62 @@ export type CreateResult = { identity: Identity; listed: boolean };
  * key still works for reading, and `make seed-nostr` copies it to the provider record (it trusts the user property).
  */
 // SEC[P1|SECRETS|SEC-0219]: the phone-generated secret key is sent to and stored by the server as a plaintext user property (same dev custody as SEC-0213; since episodes 1.8.2 it is not in /session but comes back from GET /agenticmrs/me/messaging-key, SEC-1786 / SEC-1790) — device keystore / NIP-46 remote signer before production
-export async function createMyIdentity(providerUuid: string | undefined, nostrAttrUuid: string): Promise<CreateResult> {
-  const identity = newIdentity();
+export function createMyIdentity(providerUuid: string | undefined, nostrAttrUuid: string, userUuid?: string): Promise<CreateResult> {
+  const mine = (userUuid && made.get(userUuid)) || { identity: newIdentity(), run: undefined };
+  if (mine.run) {
+    return mine.run;
+  }
+  const run = storeIdentity(mine.identity, providerUuid, nostrAttrUuid);
+  if (userUuid) {
+    made.set(userUuid, { identity: mine.identity, run });
+    run.catch((e) => {
+      // no answer: the same key again next time. Refused: a new one
+      if (e instanceof ClientUuidError) {
+        made.set(userUuid, { identity: mine.identity });
+      } else {
+        made.delete(userUuid);
+      }
+    });
+  }
+  return run;
+}
+
+async function storeIdentity(ours: Identity, providerUuid: string | undefined, nostrAttrUuid: string): Promise<CreateResult> {
+  let identity = ours;
   // Own-property endpoint (TASK-0058): one key, no Edit Users. Any error throws (key not kept; Messages shows "try again").
-  await setMyUserProperty(NSEC_USER_PROPERTY, encodeNsec(identity));
-  // no session reload: since episodes 1.8.2 the session never carries the key; the next open reads /me/messaging-key
-  let listed = false;
-  if (providerUuid) {
+  try {
+    await setMyUserProperty(NSEC_USER_PROPERTY, encodeNsec(identity));
+  } catch (e) {
+    if (unknownOutcome(e) !== 'transport') {
+      throw e;
+    }
+    // BUG-0475: the reply was lost: the stored key says it. A key that is there is used, never replaced.
+    let stored: Identity | null;
     try {
-      // Own provider(s) only, server-side (TASK-0058): no Manage Providers needed
-      await postMine('npub', { npub: identity.npub, attributeType: nostrAttrUuid });
-      listed = true;
+      const reply = await within(fetchMessagingKey(), SETTLE_MS);
+      stored = hasMessagingKey(reply) ? identityFromNsec(reply.nsec) : null;
+      if (!stored && reply.set) {
+        throw new Error('a key that this phone cannot read');
+      }
     } catch {
-      listed = false;
+      throw new ClientUuidError('not-saved', true);
+    }
+    if (!stored) {
+      throw new ClientUuidError('not-saved');
+    }
+    identity = stored;
+  }
+  // no session reload: since episodes 1.8.2 the session never carries the key; the next open reads /me/messaging-key
+  let listed: CreateResult['listed'] = false;
+  if (providerUuid) {
+    // Own provider(s) only, server-side (TASK-0058): no Manage Providers needed
+    const publish = () => postMine('npub', { npub: identity.npub, attributeType: nostrAttrUuid });
+    try {
+      // the same key twice changes nothing on the server, so a lost reply is asked once more
+      await publish().catch((e) => (unknownOutcome(e) === 'transport' ? publish() : Promise.reject(e)));
+      listed = true;
+    } catch (e) {
+      listed = unknownOutcome(e) === 'transport' ? 'unsure' : false;
     }
   }
   return { identity, listed };

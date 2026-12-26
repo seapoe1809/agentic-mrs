@@ -311,7 +311,7 @@ describe('#1 / #14 patient header variants', () => {
     expect(fetchMock).not.toHaveBeenCalled(); // the screen passed its chip: no allergy request from the banner
   });
 
-  it('compact without a chip from the screen: the banner shows severe allergies by name itself', async () => {
+  it('compact without a chip from the screen: the banner names every allergy itself, the severe one first (TASK-0089 H5)', async () => {
     fetchMock.mockImplementation(() =>
       Promise.resolve({
         data: {
@@ -325,8 +325,7 @@ describe('#1 / #14 patient header variants', () => {
     );
     renderInApp(isolated(<PatientHeader patientUuid={PATIENT_UUID} patient={fakePatient} />));
     const banner = screen.getByTestId('patient-banner-compact');
-    await waitFor(() => expect(banner).toHaveTextContent('Allergies: Penicillin'));
-    expect(banner).not.toHaveTextContent('Dust');
+    await waitFor(() => expect(banner).toHaveTextContent('Allergies: Penicillin (severe), Dust'));
     expect(banner.querySelector('[data-level="critical"]')).toBeInTheDocument();
   });
 });

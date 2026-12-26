@@ -7,6 +7,7 @@
  */
 import { useCallback } from 'react';
 import { fhirBaseUrl, restBaseUrl } from '@openmrs/esm-framework';
+import { rowKey, rowWait, useWriteClock } from './list-currency';
 import type { VitalsConceptConfig } from '../config-schema';
 import {
   type Bundle,
@@ -18,6 +19,7 @@ import {
   entries,
 } from './fhir-types';
 import { type TrackedResult, useTrackedSWR } from './use-tracked-swr';
+import { useKnownAllergies } from './allergies.resource';
 import { conditionListUrl, mapRestConditions } from './conditions.resource';
 import { PAGE_SIZE, type PagedResult, usePagedSWR } from './paging';
 
@@ -65,10 +67,11 @@ export function mapAllergies(bundle: Bundle<FhirAllergy>): Array<AllergyItem> {
 export const allergiesUrl = (patientUuid: string) => `${fhirBaseUrl}/AllergyIntolerance?patient=${patientUuid}&_summary=data`;
 
 export function useAllergies(patientUuid: string) {
-  return useTrackedSWR<Bundle<FhirAllergy>, Array<AllergyItem>>(
+  const read = useTrackedSWR<Bundle<FhirAllergy>, Array<AllergyItem>>(
     patientUuid ? allergiesUrl(patientUuid) : null,
     mapAllergies,
   );
+  return useKnownAllergies(patientUuid, read, (a) => a.id, (c) => c.item);
 }
 
 export interface ObservationItem {
@@ -355,6 +358,18 @@ export function mapActiveVisit(raw: RestVisitResponse | undefined): ActiveVisit 
   return v ? { uuid: v.uuid, type: v.visitType?.display ?? '', started: v.startDatetime } : null;
 }
 
-export function useActiveVisit(patientUuid: string) {
-  return useTrackedSWR<RestVisitResponse, ActiveVisit | null>(patientUuid ? activeVisitUrl(patientUuid) : null, mapActiveVisit);
+export function useActiveVisit(patientUuid: string): TrackedResult<ActiveVisit | null> {
+  useWriteClock();
+  return withoutEndedVisit(patientUuid, useTrackedSWR<RestVisitResponse, ActiveVisit | null>(patientUuid ? activeVisitUrl(patientUuid) : null, mapActiveVisit));
+}
+
+/**
+ * BUG-0478: a visit that was ended from this phone is not the active visit any more, whatever an old list says: until a
+ * list asked for after that has answered, the active visit is not known (loading), so nothing can end it again or record
+ * in it. The same for "no active visit" after one was started here: Start visit is not offered from the old list.
+ * `listReadAt` = `readAt` of the list itself, when `r` keeps an older answer.
+ */
+export function withoutEndedVisit(patientUuid: string, r: TrackedResult<ActiveVisit | null>, listReadAt = r.readAt): TrackedResult<ActiveVisit | null> {
+  const old = r.data ? rowWait(rowKey.visit(r.data.uuid), listReadAt) : r.data === null && rowWait(rowKey.visitOf(patientUuid), listReadAt);
+  return old ? { ...r, data: undefined, isLoading: !r.error } : r;
 }

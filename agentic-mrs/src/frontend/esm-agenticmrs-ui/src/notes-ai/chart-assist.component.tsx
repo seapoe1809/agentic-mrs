@@ -43,6 +43,15 @@ export function DraftWithAi({
   const abort = useRef<AbortController | null>(null);
   const id = useId();
   useEffect(() => () => abort.current?.abort(), []);
+  // the note is being saved: a draft that comes now would change the boxes of a note that is already sent
+  useEffect(() => {
+    if (disabled) {
+      abort.current?.abort();
+      setState((s) => (s === 'drafting' ? 'idle' : s));
+    }
+  }, [disabled]);
+  const onDraftNow = useRef(onDraft); // the boxes as they are when the draft comes, not when it was asked for
+  onDraftNow.current = onDraft;
   const show = useShowButton();
 
   const draft = async () => {
@@ -60,7 +69,7 @@ export function DraftWithAi({
       }
       if (d.source === 'llm' && d.sections) {
         setState('idle');
-        onDraft(d, words.trim());
+        onDraftNow.current(d, words.trim());
       } else {
         setState(d.source === 'off' ? 'off' : 'unavailable');
       }

@@ -216,6 +216,7 @@ public class CredentialingController extends BaseRestController {
 		r.add("provider", providerRep(p));
 		r.add("summary", summaryRep(s.getProviderSummary(p)));
 		r.add("ordering", orderingRep(s.getOrdering(p)));
+		r.add("persona", s.getPersona(p)); // BUG-0435: role key as in the add-staff answer, null when not certain
 		List<SimpleObject> c = new ArrayList<SimpleObject>();
 		for (Credential x : s.getCredentials(p)) {
 			c.add(credentialRep(x, cfg, today));

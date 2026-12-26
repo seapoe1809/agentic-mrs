@@ -5,6 +5,12 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { RowWaitBadge } from '../components/row-wait.component';
+import { ending, useEnded } from '../resources/list-currency';
+import { useNone } from '../hooks/useNone';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { type SaveSpot, useSaveSpot } from '../hooks/useSaveSpot';
 import { saveOnceAndRenew } from '../utils/client-uuid';
 import { serverErrorCodes } from '../utils/errors';
 import { useKeyedClientUuids, useSaveOutcomeCopy } from '../hooks/useClientUuid';
@@ -28,7 +34,7 @@ import { useShowButton } from '../shell/buttons';
 import PatientHeader from '../screens/patient-header.component';
 import { type ActiveVisit, useActiveVisit } from '../resources/patient-summary.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
 import {
   type EnrolInput,
   type EnrolmentRow,
@@ -95,7 +101,7 @@ function useSave(onClose: () => void) {
 
 // ---------------- enrol ----------------
 
-export function EnrolSheet({
+function EnrolSheetBody({
   open,
   onClose,
   online,
@@ -105,6 +111,7 @@ export function EnrolSheet({
   onEnrol,
   now,
   hidden = [],
+  enrolledNow,
 }: {
   open: boolean;
   onClose: () => void;
@@ -116,6 +123,8 @@ export function EnrolSheet({
   now?: Date;
   /** TASK-0041 #10: program uuids never offered (episode / care-plan programs + config programs.hidden). */
   hidden?: Array<string>;
+  /** BUG-0478: enrolled from here a moment ago, not in `enrolments` yet. */
+  enrolledNow?: (programUuid: string) => boolean;
 }) {
   const { t } = useTranslation();
   const words = useDateWords();
@@ -136,7 +145,7 @@ export function EnrolSheet({
     }
   }, [open, today, setError]);
 
-  const options = programs.data ? availablePrograms(programs.data, enrolments, hidden) : undefined;
+  const options = programs.data ? availablePrograms(programs.data, enrolments, hidden).filter((x) => !enrolledNow?.(x.uuid)) : undefined;
   const program = options?.find((p) => p.uuid === programUuid);
   const dp = dateProblem(date, { max: today });
   const submit = () => {
@@ -212,9 +221,9 @@ export function EnrolSheet({
       title={t('enrolInProgram', 'Enrol in a program')}
       footer={
         <>
-          <Button onClick={onClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={submit} disabled={saving || !online || !options?.length}>
             {saving ? t('saving', 'Saving…') : t('enrol', 'Enrol')}
           </Button>
@@ -234,9 +243,12 @@ export function EnrolSheet({
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const EnrolSheet = perOpening(EnrolSheetBody, (p) => ({ open: p.open }));
+
 // ---------------- complete ----------------
 
-export function CompleteSheet({
+function CompleteSheetBody({
   enrolment,
   onClose,
   online,
@@ -288,9 +300,9 @@ export function CompleteSheet({
       kicker={enrolment ? t('enrolledOn', 'Enrolled {{date}}', { date: day(enrolment.enrolled) }) : undefined}
       footer={
         <>
-          <Button onClick={onClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={submit} disabled={saving || !online}>
             {saving ? t('saving', 'Saving…') : t('completeProgram', 'Complete program')}
           </Button>
@@ -326,9 +338,12 @@ export function CompleteSheet({
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const CompleteSheet = perOpening(CompleteSheetBody, (p) => ({ open: Boolean(p.enrolment), item: p.enrolment?.uuid }));
+
 // ---------------- change state ----------------
 
-export function StateSheet({
+function StateSheetBody({
   enrolment,
   onClose,
   online,
@@ -378,9 +393,9 @@ export function StateSheet({
       kicker={enrolment?.program}
       footer={
         <>
-          <Button onClick={onClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={submit} disabled={saving || !online}>
             {saving ? t('saving', 'Saving…') : t('changeState', 'Change status')}
           </Button>
@@ -429,6 +444,9 @@ export function StateSheet({
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const StateSheet = perOpening(StateSheetBody, (p) => ({ open: Boolean(p.enrolment), item: p.enrolment?.uuid }));
+
 // ---------------- screen ----------------
 
 export interface ProgramsViewProps {
@@ -471,12 +489,14 @@ export function ProgramsView({
   hiddenPrograms,
 }: ProgramsViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const [enrolling, setEnrolling] = useState(false);
   const [completing, setCompleting] = useState<EnrolmentRow | null>(null);
   const [changing, setChanging] = useState<EnrolmentRow | null>(null);
   const programs = useProgramList(enrolling);
   const name = patient ? displayName(patient) : '';
   const rows = enrolments.data ?? [];
+  const ended = useEnded(enrolments.readAt); // BUG-0478
   const active = rows.filter((e) => !e.completed);
   const past = rows.filter((e) => e.completed);
 
@@ -519,7 +539,9 @@ export function ProgramsView({
             ))}
           </dl>
         ) : null}
-        {!e.completed && ((can.changeState && movable) || can.complete) ? (
+        {ended(e.uuid) ? (
+          <RowWaitBadge wait="saved" />
+        ) : !e.completed && ((can.changeState && movable) || can.complete) ? (
           <div className={editStyles.actions}>
             {can.changeState && movable ? (
               <Button size="sm" onClick={() => setChanging(e)} aria-label={t('changeStateOf', 'Change status, {{program}}', { program: e.program, interpolation: { escapeValue: false } })}>
@@ -559,7 +581,7 @@ export function ProgramsView({
   } else {
     body = (
       <>
-        <Section title={t('activePrograms', 'Active programs')} meta={String(active.length)}>
+        <Section title={t('activePrograms', 'Active programs')} meta={none.count(active.length)}>
           {active.length ? (
             <div style={{ display: 'grid', gap: 12 }}>{active.map(card)}</div>
           ) : (
@@ -597,6 +619,7 @@ export function ProgramsView({
         online={online}
         programs={programs}
         enrolments={rows}
+        enrolledNow={(uuid) => Boolean(ended(`${patientUuid}|${uuid}`))}
         locationName={locationName}
         onEnrol={onEnrol}
         now={now}
@@ -610,6 +633,7 @@ export function ProgramsView({
 
 export default function ProgramsScreen({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const { patient, isLoading } = usePatient(patientUuid);
   const session = useSession();
   const config = useConfig<AgenticConfig>();
@@ -620,9 +644,9 @@ export default function ProgramsScreen({ patientUuid }: { patientUuid: string })
   // TASK-0052 (ADR 0014): one enrolment uuid per program being enrolled in, the same on every retry
   const enrolIds = useKeyedClientUuids(patientUuid);
   const outcome = useSaveOutcomeCopy();
-  const after = async (msg: string) => {
-    await revalidate(patientUuid);
-    showToast(msg);
+  const after = (msg: string, say: SaveSpot['toast']) => {
+    revalidate(patientUuid, ALLERGIES_STAY);
+    say(msg);
   };
   return (
     <ProgramsView
@@ -636,26 +660,29 @@ export default function ProgramsScreen({ patientUuid }: { patientUuid: string })
       online={online}
       locationName={session?.sessionLocation?.display}
       can={{ enrol: show('program.enrol'), complete: show('program.complete'), changeState: show('program.changeState') }}
-      onEnrol={async (i) => {
+      onEnrol={(i) =>
+        atSpot({ item: `enrol:${i.programUuid}`, what: t('enrolInProgram', 'Enrol in a program'), record: `/patient/${encodeURIComponent(patientUuid)}/programs` }, async (spot) => {
         const uuid = enrolIds.get(i.programUuid);
-        const res = await saveOnceAndRenew(() => enrolIds.renew(i.programUuid), {
+        const res = await ending(`${patientUuid}|${i.programUuid}`, saveOnceAndRenew(() => enrolIds.renew(i.programUuid), {
           uuid,
           post: () => enrolInProgram(patientUuid, { ...i, locationUuid: session?.sessionLocation?.uuid, uuid }),
           verify: verifyEnrolment,
           sameRecord: ownedBy(patientUuid),
-        });
-        await revalidate(patientUuid);
-        outcome.announce(res.outcome, false, t('enrolledToast', 'Enrolled.'));
-      }}
-      onComplete={async (e, date) => {
+        }));
+        revalidate(patientUuid, ALLERGIES_STAY);
+        outcome.on(spot).announce(res.outcome, false, t('enrolledToast', 'Enrolled.'));
+      })}
+      onComplete={(e, date) =>
+        atSpot({ item: `enrolment:${e.uuid}`, what: t('leftProgramComplete', 'Complete the program'), record: `/patient/${encodeURIComponent(patientUuid)}/programs` }, async (spot) => {
         // BUG-0221: a same-day completion carries a time not earlier than the enrolment's
         await completeEnrolment(e.uuid, completionDateFor(date, e.enrolled, new Date(), todayIso()));
-        await after(t('programCompletedToast', 'Program completed.'));
-      }}
-      onChangeState={async (e, stateUuid, date) => {
+        after(t('programCompletedToast', 'Program completed.'), spot.toast);
+      })}
+      onChangeState={(e, stateUuid, date) =>
+        atSpot({ item: `enrolment:${e.uuid}`, what: t('leftProgramState', 'Program status change'), record: `/patient/${encodeURIComponent(patientUuid)}/programs` }, async (spot) => {
         await changeProgramState(e.uuid, stateUuid, date);
-        await after(t('stateChangedToast', 'Status changed.'));
-      }}
+        after(t('stateChangedToast', 'Status changed.'), spot.toast);
+      })}
     />
   );
 }

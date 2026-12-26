@@ -5,9 +5,15 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { RowWaitBadge, RowWaitNotice } from '../components/row-wait.component';
+import { type RowWait, useEnded } from '../resources/list-currency';
+import { useNone } from '../hooks/useNone';
+import { rowInList, useRowFromUrl } from '../hooks/useRowFromUrl';
+import { LeaveButton } from '../components/leave-button.component';
+import { type Say, useSheetSave } from '../hooks/useSheetSave';
 import { renewAfter } from '../utils/client-uuid';
 import { useKeyedClientUuids, useSaveOutcomeCopy } from '../hooks/useClientUuid';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
@@ -22,7 +28,7 @@ import { useOnline } from '../hooks/useOnline';
 import AppShell from '../shell/app-shell.component';
 import { useShowButton } from '../shell/buttons';
 import type { PagedResult } from '../resources/paging';
-import { keyMentions, useRevalidate } from '../resources/revalidate';
+import { ALLERGIES_STAY, keyMentions, useRevalidate } from '../resources/revalidate';
 import {
   type CriticalEntry,
   type CriticalNotificationConfig,
@@ -112,15 +118,28 @@ export function ResultsSheet({
   online: boolean;
   useDefinition: (conceptUuid: string | undefined, patientUuid: string | undefined) => Def;
   onSave: (req: LabRequest, def: LabTestDefinition, values: LabValues) => Promise<void>;
-  onMarkDone: (req: LabRequest) => Promise<void>;
+  onMarkDone: (req: LabRequest, say?: Say) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const def = useDefinition(request?.conceptUuid, request?.patientUuid);
   const [values, setValues] = useState<LabValues>({});
   const [touched, setTouched] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<SaveError | null>(null);
   const [statusPending, setStatusPending] = useState(false);
+  const requestNow = useRef(request);
+  requestNow.current = request;
+  const { run: runSave, saving, error, setError } = useSheetSave(
+    request ? { key: request.uuid, patientUuid: request.patientUuid, patientName: request.patientName } : undefined,
+    online,
+    request ? rowInList('/lab', request.uuid) : '/lab',
+    onClose,
+    (e) => {
+      if (e instanceof LabStatusNotSaved) {
+        setStatusPending(true);
+        return true;
+      }
+      return false;
+    },
+  );
   const [trendOf, setTrendOf] = useState<string | null>(null);
   const settled = useDebounced(values);
 
@@ -150,33 +169,47 @@ export function ResultsSheet({
             }).trim()
           : undefined;
 
-  const run = async (write: () => Promise<void>) => {
-    setSaving(true);
-    setError(null);
-    try {
-      await write();
-      if (request && def.data) {
-        onSaved?.(request, def.data, values);
-      }
-      onClose();
-    } catch (e) {
-      if (e instanceof LabStatusNotSaved) {
-        setStatusPending(true);
-      } else {
-        setError(toSaveError(e));
-      }
-    } finally {
-      setSaving(false);
+  const run = (what: string, write: (say: Say) => Promise<void>) => {
+    if (!request) {
+      return;
     }
+    const mine = request;
+    const test = def.data;
+    const criticals = test ? criticalEntries(test, values).length : 0;
+    const tellNow = t('labCriticalSavedToast', 'Results saved. Critical value: tell {{who}} now.', {
+      who: mine.orderer || t('theOrderingClinician', 'the ordering clinician'),
+      interpolation: { escapeValue: false },
+    });
+    class CriticalToTell extends Error {}
+    runSave(
+      `${what}: ${mine.test}`,
+      async (say) => {
+        await write(say);
+        if (test && requestNow.current?.uuid === mine.uuid) {
+          onSaved?.(mine, test, values);
+        } else if (criticals) {
+          throw new CriticalToTell(); // BUG-0450: the user has gone on: this must stay on screen, not in a toast
+        }
+      },
+      {
+        typed: test ? test.fields.map((x) => (values[x.uuid]?.trim() ? `${x.name}: ${values[x.uuid]}` : '')).filter(Boolean).join('\n') : undefined,
+        tell: (e) =>
+          e instanceof CriticalToTell
+            ? { state: 'partly', detail: tellNow }
+            : e instanceof LabStatusNotSaved
+              ? { state: 'partly', detail: criticals ? tellNow : t('leftLabStatus', 'The results are saved. The request is not marked done yet: open it in Laboratory and tap Mark done.') }
+              : undefined,
+      },
+    );
   };
   const save = () => {
     setTouched(true);
     if (!request || !def.data || saving || !online || blocked || check.empty || Object.keys(check.problems).length) {
       return;
     }
-    run(() => onSave(request, def.data!, values));
+    run(t('labSaveResultsWhat', 'Results'), () => onSave(request, def.data!, values));
   };
-  const markDone = () => request && !saving && online && run(() => onMarkDone(request));
+  const markDone = () => request && !saving && online && run(t('labMarkDoneWhat', 'Mark done'), (say) => onMarkDone(request, say));
 
   /**
    * TASK-0027 item 1: the flag for the typed value from the server's ranges (impossible → critical → abnormal →
@@ -216,7 +249,7 @@ export function ResultsSheet({
   } else if (!def.data.fields.length) {
     body = (
       <Alert level="warning" role="status" title={t('labNoFields', "This test has no result fields set up, so it can't be entered on the phone.")}>
-        {t('labNoFieldsNext', 'Enter it in the full laboratory app, or ask your system admin to set up the test.')}
+        {t('labNoFieldsNext', 'Enter it in the full laboratory app, or ask your clinic admin to set up the test.')}
       </Alert>
     );
   } else {
@@ -271,9 +304,9 @@ export function ResultsSheet({
       kicker={request ? [request.patientName, request.patientId].filter(Boolean).join(' · ') : undefined}
       footer={
         <>
-          <Button onClick={onClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           {statusPending ? (
             <Button variant="primary" onClick={markDone} disabled={saving || !online}>
               {saving ? t('saving', 'Saving…') : t('labMarkDone', 'Mark done')}
@@ -315,6 +348,8 @@ export function ResultsSheet({
 
 function RequestSheet({
   request,
+  wait,
+  onRetry,
   onClose,
   online,
   can,
@@ -334,13 +369,16 @@ function RequestSheet({
   useNotices?: (patientUuid: string | undefined) => NoticesResult;
   now?: Date;
   request: LabRequest | null;
+  /** BUG-0478: a save on this request is confirmed and the list is still the old one: no buttons. */
+  wait?: RowWait;
+  onRetry: () => void;
   onClose: () => void;
   online: boolean;
   can: { start: boolean; decline: boolean; enterResults: boolean };
   /** TASK-0042 #14: false in the lab-only phone mode (the summary is not one of its screens). */
   canOpenPatient?: boolean;
-  onStart: (r: LabRequest) => Promise<void>;
-  onDecline: (r: LabRequest, reason: string) => Promise<void>;
+  onStart: (r: LabRequest, say?: Say) => Promise<void>;
+  onDecline: (r: LabRequest, reason: string, say?: Say) => Promise<void>;
   onEnterResults: (r: LabRequest) => void;
   /** BUG-0064: record one more person told about a critical value (opens the critical step). Absent = no button. */
   onRecordAgain?: (r: LabRequest) => void;
@@ -351,8 +389,7 @@ function RequestSheet({
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<SaveError | null>(null);
+  const { run: runSave, saving, error, setError } = useSheetSave(request ? { key: request.uuid, patientUuid: request.patientUuid, patientName: request.patientName } : undefined, online, request ? rowInList('/lab', request.uuid) : '/lab', onClose);
   // TASK-0046: only a done request can carry a critical-value notification
   const notices = useNotices(request?.status === 'done' ? request.patientUuid : undefined);
   const told = noticesForOrder(notices.data, request?.uuid);
@@ -363,21 +400,7 @@ function RequestSheet({
     setError(null);
   }, [request]);
 
-  const run = async (write: () => Promise<void>) => {
-    if (saving || !online) {
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    try {
-      await write();
-      onClose();
-    } catch (e) {
-      setError(toSaveError(e));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const run = (what: string, write: (say: Say) => Promise<void>, typed?: string) => runSave(`${what}: ${request?.test ?? ''}`, write, { typed });
 
   const r = request;
   // BUG-0064: a Done request with a critical value told (stored or an old note) can record another person told
@@ -385,19 +408,21 @@ function RequestSheet({
     r && onRecordAgain && notification && can.enterResults && r.status === 'done' && (told.length || isLegacyCriticalNote(r.fulfillerComment)),
   );
   let footer: React.ReactNode = null;
-  if (r && declining) {
+  if (r && wait) {
+    footer = null;
+  } else if (r && declining) {
     footer = (
       <>
-        <Button onClick={() => setDeclining(false)} disabled={saving}>
+        <LeaveButton saving={saving} onLeave={onClose} onClick={() => setDeclining(false)}>
           {t('back', 'Back')}
-        </Button>
+        </LeaveButton>
         <Button
           variant="danger"
           disabled={saving || !online}
           onClick={() => {
             setTouched(true);
             if (reason.trim()) {
-              run(() => onDecline(r, reason));
+              run(t('labDeclineConfirm', 'Decline request'), (say) => onDecline(r, reason, say), reason);
             }
           }}
         >
@@ -411,7 +436,7 @@ function RequestSheet({
     footer = (
       <>
         {can.start ? (
-          <Button variant={can.enterResults ? undefined : 'primary'} onClick={() => run(() => onStart(r))} disabled={saving || !online}>
+          <Button variant={can.enterResults ? undefined : 'primary'} onClick={() => run(t('labStart', 'Start test'), (say) => onStart(r, say))} disabled={saving || !online}>
             {saving ? t('saving', 'Saving…') : t('labStart', 'Start test')}
           </Button>
         ) : null}
@@ -454,6 +479,7 @@ function RequestSheet({
     >
       {r ? (
         <div className={editStyles.form}>
+          {wait ? <RowWaitNotice wait={wait} onRetry={onRetry} /> : null}
           <dl className={kitStyles.small} style={{ display: 'grid', gap: 6, margin: 0 }}>
             {row(t('labStatus', 'Status'), statusWord(r.status))}
             {row(t('labOrdered', 'Ordered'), formatClinicalDateTime(r.ordered, t))}
@@ -471,7 +497,7 @@ function RequestSheet({
             {row(t('labNoteRow', 'Lab note'), r.status === 'done' && !isLegacyCriticalNote(r.fulfillerComment) ? r.fulfillerComment : undefined)}
           </dl>
           {ack && ackable(r.status) ? (
-            <OrderAckControl feature={ack.feature} orderUuid={r.uuid} name={r.test} scope="lab" online={online} mode="lines" now={now} />
+            <OrderAckControl feature={ack.feature} orderUuid={r.uuid} name={r.test} scope="lab" online={online} mode="lines" now={now} patient={{ uuid: r.patientUuid, name: r.patientName }} />
           ) : null}
           {notices.error ? (
             <SectionError message={t('labToldFailed', "Couldn't check who was told about a critical value. Try again.")} onRetry={notices.retry} error={notices.error} />
@@ -487,14 +513,14 @@ function RequestSheet({
                   {t('labOpenPatient', 'Open patient')}
                 </Button>
               ) : null}
-              {r.status === 'todo' && can.decline && !declining ? (
+              {!wait && r.status === 'todo' && can.decline && !declining ? (
                 <Button variant="ghost" onClick={() => setDeclining(true)} disabled={saving}>
                   {t('labDecline', 'Decline')}
                 </Button>
               ) : null}
             </div>
           ) : null}
-          {declining ? (
+          {declining && !wait ? (
             <Field
               label={t('labDeclineWhy', 'Why is it declined?')}
               autoComplete="off"
@@ -538,13 +564,13 @@ export interface LabViewProps {
   online: boolean;
   can: { start: boolean; decline: boolean; enterResults: boolean };
   useDefinition: (conceptUuid: string | undefined, patientUuid: string | undefined) => Def;
-  onStart: (r: LabRequest) => Promise<void>;
-  onDecline: (r: LabRequest, reason: string) => Promise<void>;
+  onStart: (r: LabRequest, say?: Say) => Promise<void>;
+  onDecline: (r: LabRequest, reason: string, say?: Say) => Promise<void>;
   onSaveResults: (r: LabRequest, def: LabTestDefinition, values: LabValues) => Promise<void>;
-  onMarkDone: (r: LabRequest) => Promise<void>;
+  onMarkDone: (r: LabRequest, say?: Say) => Promise<void>;
   now?: Date;
   /** TASK-0042 #2 / TASK-0046: record who was told about a critical value (one obs-group write). */
-  onRecordCritical?: (r: LabRequest, input: CriticalNotificationInput) => Promise<void>;
+  onRecordCritical?: (r: LabRequest, input: CriticalNotificationInput, say?: Say) => Promise<void>;
   /** TASK-0042 #2: open Messages about this patient. */
   onMessage?: (r: LabRequest) => void;
   /** TASK-0046: served config `criticalNotification` (normalised); null = recording is not set up. */
@@ -590,13 +616,19 @@ export function LabView({
   ack,
 }: LabViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const statusWord = useLabStatusWord();
   const [tab, setTab] = useState<LabStatus>('todo');
   const [open, setOpen] = useState<LabRequest | null>(null);
   const [entering, setEntering] = useState<LabRequest | null>(null);
   const [critical, setCritical] = useState<{ request: LabRequest; criticals: Array<CriticalEntry>; again?: boolean } | null>(null);
   const [query, setQuery] = useState('');
+  const linked = useRowFromUrl(worklist.data, (r) => r.uuid, (r) => r.status, (r) => {
+    setTab(r.status);
+    setOpen(r);
+  });
   const all = worklist.data ?? [];
+  const ended = useEnded(worklist.readAt); // BUG-0478
   // TASK-0042 #13: search by patient name, ID or order number once the list is long; the chip counts follow the search
   const searchable = all.length > LAB_SEARCH_FROM;
   const q = searchable ? query.trim() : '';
@@ -647,11 +679,16 @@ export function LabView({
               title={r.test}
               subtitle={[r.patientName, r.patientId, sexAge(r)].filter(Boolean).join(' · ')}
               end={formatClinicalDateTime(r.ordered, t, now)}
-              extra={r.urgency === 'STAT' ? <AlertBadge level="warning">{t('stat', 'STAT')}</AlertBadge> : undefined}
+              extra={
+                <>
+                  {r.urgency === 'STAT' ? <AlertBadge level="warning">{t('stat', 'STAT')}</AlertBadge> : null}
+                  {ended(r.uuid) ? <RowWaitBadge wait="saved" /> : null}
+                </>
+              }
               onClick={() => setOpen(r)}
               trailing={
                 ack && ackable(r.status) && ack.pending?.has(r.uuid) ? (
-                  <OrderAckControl feature={ack.feature} orderUuid={r.uuid} name={r.test} scope="lab" online={online} mode="pending" pending />
+                  <OrderAckControl feature={ack.feature} orderUuid={r.uuid} name={r.test} scope="lab" online={online} mode="pending" pending patient={{ uuid: r.patientUuid, name: r.patientName }} />
                 ) : undefined
               }
               ariaLabel={t('openLabRequest', 'Open {{test}} for {{patient}}', { test: r.test, patient: r.patientName, interpolation: { escapeValue: false } })}
@@ -680,13 +717,17 @@ export function LabView({
       <ChipFilter<LabStatus>
         label={t('labFilter', 'Lab request status')}
         value={tab}
-        onChange={setTab}
+        onChange={(k) => {
+          linked.clear();
+          setTab(k);
+        }}
         options={(['todo', 'inProgress', 'done', 'declined'] as const).map((k) => ({
           key: k,
           label: statusWord(k),
-          count: worklist.data ? count(k) : undefined,
+          count: worklist.data ? none.count(count(k)) : undefined,
         }))}
       />
+      {linked.missing ? <Alert level="info" role="status" title={t('rowNotInList', 'It is not in this list. This list has the last {{count}} days.', { count: days })} onDismiss={linked.clear} /> : null}
       {body}
       {onShowOlder && worklist.data && olderDays ? (
         <Button variant="ghost" block onClick={onShowOlder}>
@@ -695,7 +736,12 @@ export function LabView({
       ) : null}
       <RequestSheet
         request={open}
-        onClose={() => setOpen(null)}
+        wait={ended(open?.uuid)}
+        onRetry={worklist.retry}
+        onClose={() => {
+          linked.clear();
+          setOpen(null);
+        }}
         online={online}
         can={can}
         canOpenPatient={canOpenPatient}
@@ -787,9 +833,9 @@ export default function LabScreen() {
   const ackFeature = useOrderAckFeature();
   const labAck = ackFeature.on && ackFeature.keys.includes('lab');
   const pendingLab = usePendingSet(ackFeature.path, 'lab', labAck);
-  const refresh = async (patientUuid: string, msg: string) => {
-    await revalidate((key) => keyMentions(key, '/order?') || keyMentions(key, patientUuid));
-    showToast(msg);
+  const refresh = (patientUuid: string, msg: string, say: Say = showToast) => {
+    revalidate((key) => keyMentions(key, '/order?') || keyMentions(key, patientUuid), ALLERGIES_STAY); // BUG-0415: in the background
+    say(msg);
   };
   return (
     <LabView
@@ -798,13 +844,13 @@ export default function LabScreen() {
       online={online}
       can={{ start: show('lab.start'), decline: show('lab.decline'), enterResults: show('lab.enterResults') }}
       useDefinition={useLabTestDefinition}
-      onStart={async (r) => {
+      onStart={async (r, say) => {
         await setLabStatus(r.uuid, 'IN_PROGRESS');
-        await refresh(r.patientUuid, t('labStartedToast', 'Test started. It is under In progress.'));
+        refresh(r.patientUuid, t('labStartedToast', 'Test started. It is under In progress.'), say);
       }}
-      onDecline={async (r, reason) => {
+      onDecline={async (r, reason, say) => {
         await setLabStatus(r.uuid, 'DECLINED', reason);
-        await refresh(r.patientUuid, t('labDeclinedToast', 'Request declined.'));
+        refresh(r.patientUuid, t('labDeclinedToast', 'Request declined.'), say);
       }}
       onSaveResults={async (r, def, values) => {
         try {
@@ -817,13 +863,13 @@ export default function LabScreen() {
           throw e;
         } finally {
           // results may be saved even when the status call failed: refresh either way
-          await revalidate((key) => keyMentions(key, '/order?') || keyMentions(key, r.patientUuid));
+          revalidate((key) => keyMentions(key, '/order?') || keyMentions(key, r.patientUuid), ALLERGIES_STAY);
         }
         // the saved toast is shown by LabView (BUG-0066: none while the critical step is open)
       }}
-      onMarkDone={async (r) => {
+      onMarkDone={async (r, say) => {
         await setLabStatus(r.uuid, 'COMPLETED');
-        await refresh(r.patientUuid, t('labMarkedDone', 'Marked done.'));
+        refresh(r.patientUuid, t('labMarkedDone', 'Marked done.'), say);
       }}
       onShowOlder={!older && baseDays < LAB_OLDER_DAYS ? () => setOlder(true) : undefined}
       olderDays={LAB_OLDER_DAYS}
@@ -831,7 +877,7 @@ export default function LabScreen() {
       canOpenPatient={access.allowed('/patient/x/summary')}
       notification={notification}
       useNotices={useLabNotices}
-      onRecordCritical={async (r, input) => {
+      onRecordCritical={async (r, input, say = showToast) => {
         // TASK-0046: one obs group on the lab order. Not an acknowledgement: no /criticalresultack call (ADR 0009/0010)
         if (!notification) {
           throw new Error('criticalNotification is not configured');
@@ -840,9 +886,9 @@ export default function LabScreen() {
           () => noticeIds.renew(r.uuid),
           recordCriticalNotification(r, notification, input, (k) => noticeIds.get(r.uuid, k)),
         );
-        await revalidate((key) => keyMentions(key, '/order?') || keyMentions(key, r.patientUuid));
+        revalidate((key) => keyMentions(key, '/order?') || keyMentions(key, r.patientUuid), ALLERGIES_STAY);
         const done = res as { outcome?: 'saved' | 'already-saved' } | undefined;
-        outcome.announce(done?.outcome === 'already-saved' ? 'already-saved' : 'saved', false, t('labCriticalRecorded', 'Recorded: critical value told.'));
+        outcome.on({ toast: say }).announce(done?.outcome === 'already-saved' ? 'already-saved' : 'saved', false, t('labCriticalRecorded', 'Recorded: critical value told.'));
       }}
       onMessage={
         config.messaging?.enabled === false

@@ -20,6 +20,7 @@ import { OrdersView } from './chart/chart-lists.component';
 import { useStopOrder } from './chart/use-stop-order';
 import { discontinueOrderOnce } from './resources/orders.resource';
 import type { OrderItem } from './resources/chart-lists.resource';
+import { ALLERGIES_STAY } from './resources/revalidate';
 import { ok } from './design-gallery/fixtures';
 import { renderInApp } from './test-utils/render';
 
@@ -139,6 +140,6 @@ describe('BUG-0260 useStopOrder: the one stop flow', () => {
     expect(calls[0][2]).toBe('side effect');
     expect(calls[1][3].encounterUuid).toBe(calls[0][3].encounterUuid);
     expect(calls[1][3].orderUuid).toBe(calls[0][3].orderUuid);
-    expect(mockRevalidate).toHaveBeenCalledWith('p1');
+    expect(mockRevalidate).toHaveBeenCalledWith('p1', ALLERGIES_STAY); // BUG-0445: a stop cannot change allergies; all else counts as old
   });
 });

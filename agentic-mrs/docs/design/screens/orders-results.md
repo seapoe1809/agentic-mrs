@@ -12,7 +12,7 @@ Doctor, nurse. Reached from the menu → **This patient** → Orders / Results (
 Appointments. Allergies, Medicines, Visits and Open full chart stay as full-chart links (marked ↗).
 
 ## Orders (`patient/:uuid/orders`)
-Identity card with the allergy badge (safety first), then one section per order type ("Drug Order (2)", "Test Order
+Identity card with the shared allergy chip (safety first; Allergy state, below), then one section per order type ("Drug Order (2)", "Test Order
 (1)"), rows: name · the server's order text (dose, route, frequency, duration) · orderer; right: start date, "until
 <auto-expire date>"; non-routine urgency as a badge ("STAT"). Footer info alert: "View only. To place or stop an
 order, use the full chart." + link to the chart's orders dashboard (config `orders.chartDashboard`).
@@ -22,7 +22,7 @@ TASK-0073: active test / other rows can carry **Mark done** (1 tap, Undo in the 
 now reads `fulfillerComment`. Spec: `order-complete.md`.
 
 ## Lab results (`patient/:uuid/results`)
-Identity card + allergy badge, section "Newest first" with meta "Showing 50 of 233". Rows: test name, "Normal 3.5–5.1 ·
+Identity card + the shared allergy chip (Allergy state, below), section "Newest first" with meta "Showing 50 of 233". Rows: test name, "Normal 3.5–5.1 ·
 Today 08:31" (range from the FHIR `referenceRange`), value + unit on the right, flag badge (icon + word: "Critical high",
 "High", "Low") from the backend interpretation via `criticalInterpretationCodes`. "Show more results" fetches the next
 FHIR page (`link[next]`), 50 at a time. Footer: "Flags and normal ranges come from the lab system." + link to results
@@ -133,20 +133,19 @@ Card, Alert, BottomActionBar, NoActiveVisit (purpose "order").
 - On open, New order (Sign, Send for cosign, Edit and cosign) reads `GET /agenticmrs/ordering/status` (only when the
   module answers >= 1.9.1; nothing on older servers). **0 taps** to see why:
   - `canOrder: false`: a critical banner under the patient header, word "Ordering off", title "You can't sign new
-    orders" / "You can't send orders for cosign" / "You can't cosign orders now", then "An administrator marked you not
-    credentialed for ordering." or "An administrator deactivated your provider record.", "Reason: {reason}", "Stopping
-    an order still works." (send: "Request stop still works."), "Ask your medical staff office to turn ordering back on.
-    An expired licence doesn't do this." Sign / Send for cosign / Cosign are off; the action-bar note repeats the title
+    orders" / "You can't send orders for cosign" / "You can't cosign orders now", then "Your clinic marked you not
+    credentialed for ordering." or "Your clinic deactivated your provider record.", "Reason: {reason}", "Stopping
+    an order still works." (send: "Request stop still works."), "To turn ordering back on, ask your clinic admin." Sign / Send for cosign / Cosign are off; the action-bar note repeats the title
     and why. Stop and Request stop on the order rows are unchanged (DISCONTINUE is never refused). Save referral (a
     note) is unchanged.
   - Licence / DEA notices (`licenceExpired`, `licenceExpiring`, `deaExpired`, `deaExpiring`): an info note "Your licence
-    expired on 30 Nov 2026. … This doesn't stop ordering. Renew it with your medical staff office." Never blocks.
+    expired on 30 Nov 2026. … This doesn't stop ordering. When it is renewed, ask your clinic admin to update your record." Never blocks.
 - The server stays the authority. Every guard code on Sign / Send for cosign / Cosign shows the server's own sentence
-  (it names the provider); without one, the phone's: `providerNotCredentialed` "Order not signed. An administrator
+  (it names the provider); without one, the phone's: `providerNotCredentialed` "Order not signed. Your clinic
   marked you not credentialed for ordering. …", `providerDeactivated` "… deactivated your provider record. …",
-  `supervisorNotPrivileged` "Order not signed. Your supervising doctor can't sign orders now (set by an administrator).
-  Choose another supervising doctor. …" (the supervisor is asked again), `submitterNotPrivileged` "Not sent. An
-  administrator turned off ordering for you. Request stop still works. …", `cosignerNotPrivileged` "Not sent. The
+  `supervisorNotPrivileged` "Order not signed. Your supervising doctor can't sign orders now (set by your clinic).
+  Choose another supervising doctor. …" (the supervisor is asked again), `submitterNotPrivileged` "Not sent. Your
+  clinic turned off ordering for you. Request stop still works. …", `cosignerNotPrivileged` "Not sent. The
   cosigner you chose can't cosign orders now …" (send) / "Not cosigned. … The order is still waiting for cosign; you can
   return it." (cosign). Never "The server refused it". After a refusal the status is read again so the banner shows.
 - Cosign screen (`/cosign/:uuid`): the same banner for the signed-in cosigner when the request has new orders; Cosign and
@@ -176,3 +175,19 @@ Card, Alert, BottomActionBar, NoActiveVisit (purpose "order").
 - An empty list from the cache is never read as "No lab results recorded": the screen shows the loading skeleton until
   the server answers. Rows already on screen stay, with "Checking for new results…" above them.
 - The empty state has "Check again" next to "Add a result".
+
+## TASK-0089 (2026-12-25): New order
+- **Allergy state** is always said: header chip on every step; in full on Review; problems (failed, not recorded, could not be checked) above the form too. It blocks nothing (owner decision). The chip names every severe
+  allergy, then the others while they fit, then "+2 more". Review lists all.
+- **Ordering off:** Review order is off with "Ordering is off for you."; Refer and Request a consult still work (the server blocks orders only).
+- **Review** names the supervising doctor, with Change, when one is recorded on the order.
+- **Large-count dose notice (DRAFT, not clinically approved):** more than `large_count_notice.max_per_dose` (knowledgebase/clinical/order-defaults.json, 10) of the medicine's own counted form:
+  "1000 tablets per dose is 500,000 mg. Check the dose." No correction is offered, nothing is blocked. The strength notice wins when both match.
+- **Amounts** are shown exactly as ordered (BUG-0407, `utils/amount.ts`).
+
+## BUG-0415 to 0421 (2026-12-25): New order
+- **Result first:** "Order signed." and the Orders list as soon as the server has confirmed. Until the new list arrives Orders says it is loading; it never shows the old list as current.
+- **Each step opens at its top**, focus on the heading. A field that must be filled in next keeps the focus.
+- **Refused Sign / Send:** in the docked bar above the buttons, plain words, role alert.
+- **Large text:** a value that does not fit beside its label goes under it.
+- The referral form field is "Refer to".

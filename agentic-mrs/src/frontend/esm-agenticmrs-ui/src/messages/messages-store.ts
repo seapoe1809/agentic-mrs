@@ -8,6 +8,7 @@
 import { useSyncExternalStore } from 'react';
 import type { NostrEvent } from 'nostr-tools/core';
 import { type DirectMessage, type Identity, GIFT_WRAP_KIND, WRAP_JITTER_S, groupThreads, openWrap, sealMessage } from './nostr';
+import { ClientUuidError } from '../utils/client-uuid';
 import { setUnreadCount } from './unread';
 
 /**
@@ -21,7 +22,8 @@ export type RelayStatus = 'idle' | 'connecting' | 'connected' | 'offline';
 export interface RelayLike {
   subscribe(
     filters: Array<Record<string, unknown>>,
-    handlers: { onevent?: (e: NostrEvent) => void; oneose?: () => void; onclose?: (reason: string) => void },
+    /** `eoseTimeout`: nostr-tools calls `oneose` by itself after this long (4.4 s), also when the relay said nothing. */
+    handlers: { onevent?: (e: NostrEvent) => void; oneose?: () => void; onclose?: (reason: string) => void; eoseTimeout?: number },
   ): { close: () => void };
   publish(event: NostrEvent): Promise<string>;
   close(): void;
@@ -42,6 +44,64 @@ const defaultConnector: RelayConnector = async (url) => {
   const { Relay } = await import('nostr-tools/relay');
   return (await Relay.connect(url)) as unknown as RelayLike;
 };
+
+/** A changed text after an unanswered one: the first did arrive (it is in the conversation now); nothing was sent. */
+export class FirstMessageArrived extends ClientUuidError {
+  constructor() {
+    super('not-saved');
+  }
+}
+/** Surely not sent (the reason is for the console, not the screen). */
+class NotSentError extends ClientUuidError {
+  constructor(reason: string) {
+    super('not-saved');
+    this.message = reason;
+  }
+}
+
+/** The relay said no, or there was no connection to send on: surely not sent. Any other failure = no answer. */
+const surelyNotSent = (e: unknown) => {
+  const m = e instanceof Error ? e.message : String(e ?? '');
+  return /^(blocked|invalid|pow|rate-limited|restricted|auth-required|mute|error):/i.test(m) || /on a closed connection/i.test(m);
+};
+/** How long the relay may take to say whether it has a message. */
+export const RELAY_LOOK_MS = 5000;
+
+/** Sealed messages whose answer was lost, one per colleague: sent again as they are (same id), so never a second message. */
+const unanswered = new Map<string, { text: string; wraps: Array<NostrEvent> }>();
+
+/** The library must not answer for the relay (the longest a timer can wait). */
+const ONLY_THE_RELAY = 2 ** 31 - 1;
+
+/** Does the relay have this event? undefined = no answer. */
+function relayHas(r: RelayLike, id: string): Promise<boolean | undefined> {
+  return new Promise((resolve) => {
+    let look: { close: () => void } | undefined;
+    let over = false;
+    const end = (v: boolean | undefined) => {
+      if (over) {
+        return;
+      }
+      over = true;
+      clearTimeout(timer);
+      resolve(v);
+      try {
+        look?.close();
+      } catch {
+        // already closed
+      }
+    };
+    const timer = setTimeout(() => end(undefined), RELAY_LOOK_MS);
+    try {
+      look = r.subscribe([{ ids: [id] }], { onevent: (e) => e.id === id && end(true), oneose: () => end(false), onclose: () => end(undefined), eoseTimeout: ONLY_THE_RELAY });
+      if (over) {
+        look.close();
+      }
+    } catch {
+      end(undefined);
+    }
+  });
+}
 
 // SEC[P3|PHI-AT-REST|SEC-0217]: decrypted messages live in JS memory only (cleared on reload/sign-out); only per-colleague "last read" timestamps go to localStorage — any offline message cache needs encrypted per-user storage + wipe on sign-out
 let state: MessagesState = { status: 'idle', loaded: false, messages: [], lastRead: {} };
@@ -119,6 +179,7 @@ async function connect() {
     sub = r.subscribe([{ kinds: [GIFT_WRAP_KIND], '#p': [me.pubkey], ...(since ? { since } : {}) }], {
       onevent: (e) => add(openWrap(e, me)),
       oneose: () => set({ loaded: true }),
+      eoseTimeout: ONLY_THE_RELAY, // no answer is not "no messages"
     });
     set({ status: 'connected' });
   } catch {
@@ -151,6 +212,9 @@ export const messagesStore = {
       return;
     }
     teardown();
+    if (state.me !== id.pubkey) {
+      unanswered.clear();
+    }
     identity = id;
     url = relayUrl;
     retries = 0;
@@ -168,12 +232,54 @@ export const messagesStore = {
   /** Encrypt + publish. Resolves once the relay accepted the recipient's copy; the sent message shows at once. */
   async send(peer: string, text: string) {
     if (!identity || !relay || state.status !== 'connected') {
-      throw new Error('relay: not connected');
+      throw new NotSentError('relay: not connected');
     }
-    const wraps = sealMessage(identity, peer, text);
-    await relay.publish(wraps[0]);
-    add(openWrap(wraps[1], identity));
-    relay.publish(wraps[1]).catch(() => undefined); // my own copy (other devices); the message already reached the colleague
+    const me = identity;
+    const line = relay;
+    const arrived = (wraps: Array<NostrEvent>) => {
+      if (identity !== me) {
+        return; // signed out meanwhile
+      }
+      unanswered.delete(peer);
+      add(openWrap(wraps[1], me));
+      line.publish(wraps[1]).catch(() => undefined); // my own copy (other devices); the message already reached the colleague
+    };
+    // the last message to this colleague got no answer: look before anything is sent
+    const before = unanswered.get(peer);
+    if (before) {
+      const there = await relayHas(line, before.wraps[0].id);
+      if (there === undefined) {
+        throw new ClientUuidError('not-saved', true);
+      }
+      if (there) {
+        arrived(before.wraps);
+        if (before.text === text) {
+          return;
+        }
+        throw new FirstMessageArrived();
+      }
+    }
+    let wraps: Array<NostrEvent>;
+    try {
+      wraps = before?.text === text ? before.wraps : sealMessage(me, peer, text);
+    } catch {
+      throw new NotSentError('could not be encrypted');
+    }
+    try {
+      await line.publish(wraps[0]);
+    } catch (e) {
+      if (surelyNotSent(e)) {
+        throw new NotSentError(String((e as Error)?.message ?? e));
+      }
+      if (identity === me) {
+        unanswered.set(peer, { text, wraps });
+      }
+      const there = await relayHas(line, wraps[0].id);
+      if (!there) {
+        throw new ClientUuidError('not-saved', there === undefined);
+      }
+    }
+    arrived(wraps);
   },
   markRead(peer: string) {
     if (!state.me) {
@@ -197,6 +303,7 @@ export const messagesStore = {
   },
   stop() {
     teardown();
+    unanswered.clear();
     identity = null;
     url = '';
     state = { status: 'idle', loaded: false, messages: [], lastRead: {} };

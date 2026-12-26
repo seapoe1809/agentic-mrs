@@ -5,6 +5,16 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { RowWaitBadge } from '../components/row-wait.component';
+import { useEnded } from '../resources/list-currency';
+import { useNone } from '../hooks/useNone';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { ClientUuidError } from '../utils/client-uuid';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
 import { useDiscardGuard } from '../components/discard-guard.component';
 import { useLookBeforeResend } from '../hooks/useClientUuid';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -16,7 +26,7 @@ import { usePatient, useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Alert, AlertBadge, type AlertLevel } from '../components/alert.component';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
-import { EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
+import { NoneText, EmptyNote, Section, SectionError, SectionSkeleton } from '../components/section.component';
 import { StartVisitSheet, isDeceased, useVisitStart } from '../components/visit-sheets.component';
 import { Button, kitStyles } from '../kit/primitives.component';
 import { Field, List, ListRow, SkeletonList } from '../kit/collections.component';
@@ -160,7 +170,7 @@ export function matchAssistVaccines(
   return { keys, doses, missing };
 }
 
-export function GiveVaccinesSheet({ open, onClose, online, hasVisit, hasProvider, items, loading, onSave, onStartVisit, now = new Date(), preset }: GiveSheetProps) {
+function GiveVaccinesSheetBody({ open, onClose, online, hasVisit, hasProvider, items, loading, onSave, onStartVisit, now = new Date(), preset }: GiveSheetProps) {
   const { t } = useTranslation();
   const today = todayIso(now);
   const [picked, setPicked] = useState<Record<string, boolean>>({});
@@ -264,9 +274,9 @@ export function GiveVaccinesSheet({ open, onClose, online, hasVisit, hasProvider
       full
       footer={
         <>
-          <Button onClick={guard.requestClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={guard.requestClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={save} disabled={saving || blocked || !chosen.length || future} data-testid="give-save">
             {saving
               ? t('saving', 'Saving…')
@@ -373,9 +383,12 @@ export function GiveVaccinesSheet({ open, onClose, online, hasVisit, hasProvider
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const GiveVaccinesSheet = perOpening(GiveVaccinesSheetBody, (p) => ({ open: p.open }));
+
 // ---------------- edit / remove one dose ----------------
 
-export function EditDoseSheet({
+function EditDoseSheetBody({
   dose,
   onClose,
   online,
@@ -399,7 +412,7 @@ export function EditDoseSheet({
   const [lot, setLot] = useState('');
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<'forbidden' | 'failed' | null>(null);
+  const [error, setError] = useState<'forbidden' | 'failed' | 'unknown' | null>(null);
   useEffect(() => {
     if (dose) {
       setDate((dose.date ?? '').slice(0, 10));
@@ -418,7 +431,7 @@ export function EditDoseSheet({
       await fn();
       onClose();
     } catch (e) {
-      setError(isPermissionDenied(e) ? 'forbidden' : 'failed');
+      setError(isPermissionDenied(e) ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setBusy(false);
     }
@@ -432,18 +445,18 @@ export function EditDoseSheet({
       footer={
         confirmRemove ? (
           <>
-            <Button onClick={() => setConfirmRemove(false)} disabled={busy}>
+            <LeaveButton saving={busy} onLeave={onClose} onClick={() => setConfirmRemove(false)}>
               {t('keep', 'Keep')}
-            </Button>
+            </LeaveButton>
             <Button variant="danger" onClick={() => run(() => onDelete(dose!.id))} disabled={busy || !online} data-testid="remove-dose">
               {busy ? t('removing', 'Removing…') : t('removeDose', 'Remove dose')}
             </Button>
           </>
         ) : (
           <>
-            <Button onClick={onClose} disabled={busy}>
+            <LeaveButton saving={busy} onLeave={onClose}>
               {t('cancel', 'Cancel')}
-            </Button>
+            </LeaveButton>
             <Button
               variant="primary"
               onClick={() => run(() => onSave(dose!.id, { date, doseNumber: n, lot }))}
@@ -456,7 +469,9 @@ export function EditDoseSheet({
       }
     >
       <div className={styles.immForm}>
-        {error ? (
+        {error === 'unknown' ? (
+            <NotConfirmed />
+          ) : error ? (
           <Alert
             level="critical"
             role="alert"
@@ -507,6 +522,9 @@ export function EditDoseSheet({
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const EditDoseSheet = perOpening(EditDoseSheetBody, (p) => ({ open: Boolean(p.dose), item: p.dose?.id }));
+
 // ---------------- screen ----------------
 
 export interface ImmunizationsViewProps {
@@ -534,6 +552,7 @@ export interface ImmunizationsViewProps {
 
 export function ImmunizationsView(p: ImmunizationsViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const now = p.now ?? new Date();
   const words = useStatusWords();
   const [giving, setGiving] = useState(Boolean(p.initialGive) && p.canGive);
@@ -541,6 +560,7 @@ export function ImmunizationsView(p: ImmunizationsViewProps) {
   const history = p.history.data ?? [];
   const birth = p.patient?.birthDate;
   const applies = scheduleApplies(p.schedules.data, birth, now);
+  const ended = useEnded(p.history.readAt); // BUG-0478
   const vaccineUuids = useMemo(() => (p.vaccines.data ? new Set(p.vaccines.data.map((v) => v.uuid)) : undefined), [p.vaccines.data]);
   const sched = applies && p.schedules.data && p.history.data ? scheduleStatus(p.schedules.data, p.scheduleId, birth, history, now, vaccineUuids) : undefined;
   const overdue = sched?.rows.filter((r) => r.status === 'overdue').length ?? 0;
@@ -627,7 +647,7 @@ export function ImmunizationsView(p: ImmunizationsViewProps) {
           <p className={styles.immSummary} data-testid="imm-summary">
             {overdue ? <AlertBadge level="warning">{t('nOverdue', '{{n}} overdue', { n: overdue })}</AlertBadge> : null}
             {dueNow ? <AlertBadge level="info">{t('nDueNow', '{{n}} due now', { n: dueNow })}</AlertBadge> : null}
-            {!overdue && !dueNow ? <AlertBadge level="success">{t('immNothingDue', 'Nothing due today')}</AlertBadge> : null}
+            {!overdue && !dueNow ? <AlertBadge level="success"><NoneText>{t('immNothingDue', 'Nothing due today')}</NoneText></AlertBadge> : null}
           </p>
           <List>
             {sched.rows.map((r) => {
@@ -698,9 +718,10 @@ export function ImmunizationsView(p: ImmunizationsViewProps) {
               key={d.id}
               title={d.dose ? t('doseN', 'Dose {{n}}', { n: d.dose }) : t('doseUnnumbered', 'Dose')}
               subtitle={[dateOnly(d.date), d.lot ? t('lotN', 'Lot {{lot}}', { lot: d.lot }) : ''].filter(Boolean).join(' · ')}
-              onClick={p.canEdit ? () => setEditing(d) : undefined}
+              onClick={p.canEdit && !ended(d.id) ? () => setEditing(d) : undefined}
               ariaLabel={p.canEdit ? t('editDoseOf', 'Edit {{vaccine}} dose of {{date}}', { vaccine, date: dateOnly(d.date) }) : undefined}
-              end={p.canEdit ? t('edit', 'Edit') : undefined}
+              end={p.canEdit && !ended(d.id) ? t('edit', 'Edit') : undefined}
+              extra={ended(d.id) ? <RowWaitBadge wait="saved" /> : undefined}
             />
           ))}
         </List>
@@ -727,7 +748,7 @@ export function ImmunizationsView(p: ImmunizationsViewProps) {
           {scheduleBlock}
         </Section>
       ) : null}
-      <Section id="amrs-imm-recorded" title={t('immRecorded', 'Recorded')} count={p.history.data ? history.length : undefined} bare={Boolean(history.length)}>
+      <Section id="amrs-imm-recorded" title={t('immRecorded', 'Recorded')} count={p.history.data ? none.count(history.length) : undefined} bare={Boolean(history.length)}>
         {historyBlock}
       </Section>
       {p.canGive ? (
@@ -756,6 +777,7 @@ export function ImmunizationsView(p: ImmunizationsViewProps) {
 
 export default function ImmunizationsScreen({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const session = useSession();
   const online = useOnline();
@@ -763,6 +785,7 @@ export default function ImmunizationsScreen({ patientUuid }: { patientUuid: stri
   const { patient, isLoading } = usePatient(patientUuid);
   const visit = useActiveVisit(patientUuid);
   const history = useImmunizations(patientUuid);
+  const revalidate = useRevalidatePatient();
   const vaccines = useVaccineOptions(config.summaryEditing?.vaccinesConceptReference || 'CIEL:984', true);
   const schedules = useSchedules(true);
   const visitStart = useVisitStart(patientUuid);
@@ -791,10 +814,12 @@ export default function ImmunizationsScreen({ patientUuid }: { patientUuid: stri
         initialGive={params.get('give') === '1'}
         assist={assistEv?.draft.immunization ? { words: assistEv.draft.immunization, seq: assistEv.seq } : undefined}
         onStartVisit={show('visit.start') ? () => setStarting(true) : undefined}
-        onGive={async (picked, date) => {
+        onGive={(picked, date) =>
+        atSpot({ what: t('leftVaccines', 'Vaccines'), record: `/patient/${encodeURIComponent(patientUuid)}/immunizations`, typed: picked.map((x) => x.vaccine.display).join('\n') }, async (spot) => {
           // one at a time: the first POST creates the visit's Immunizations encounter, the rest reuse it
           const failed: Array<string> = [];
           let forbidden: unknown;
+          let notSaved: unknown = new ClientUuidError('not-saved');
           let firstTry = 0;
           for (const item of picked) {
             try {
@@ -812,33 +837,40 @@ export default function ImmunizationsScreen({ patientUuid }: { patientUuid: stri
               }
             } catch (e) {
               failed.push(item.key);
+              notSaved = isNotConfirmed(notSaved) ? notSaved : e;
               if (isPermissionDenied(e)) {
                 forbidden = e;
               }
             }
           }
-          await history.retry();
+          revalidate(patientUuid, ALLERGIES_STAY);
           if (forbidden && failed.length === picked.length) {
             throw forbidden;
           }
           const saved = picked.length - failed.length;
           if (saved && firstTry === saved) {
-            showToast(t('savedFirstTry', 'Saved. It reached the server the first time.'));
+            spot.toast(t('savedFirstTry', 'Saved. It reached the server the first time.'));
           } else if (saved) {
-            showToast(saved === 1 ? t('oneVaccineSaved', '1 vaccine saved.') : t('nVaccinesSaved', '{{n}} vaccines saved.', { n: saved }));
+            spot.toast(saved === 1 ? t('oneVaccineSaved', '1 vaccine saved.') : t('nVaccinesSaved', '{{n}} vaccines saved.', { n: saved }));
+          }
+          if (!spot.here() && failed.length) {
+            // BUG-0450: the sheet that would name them is gone: a lost reply is not a refusal
+            throw notSaved;
           }
           return failed;
-        }}
-        onEdit={async (id, change) => {
+        })}
+        onEdit={(id, change) =>
+        atSpot({ item: `dose:${id}`, what: t('leftDoseEdit', 'Vaccine dose change'), record: `/patient/${encodeURIComponent(patientUuid)}/immunizations` }, async (spot) => {
           await updateImmunization(id, change);
-          await history.retry();
-          showToast(t('doseUpdated', 'Dose updated.'));
-        }}
-        onDelete={async (id) => {
+          revalidate(patientUuid, ALLERGIES_STAY);
+          spot.toast(t('doseUpdated', 'Dose updated.'));
+        })}
+        onDelete={(id) =>
+        atSpot({ item: `dose:${id}`, what: t('leftDoseDelete', 'Remove vaccine dose'), record: `/patient/${encodeURIComponent(patientUuid)}/immunizations` }, async (spot) => {
           await deleteImmunization(id);
-          await history.retry();
-          showToast(t('doseRemoved', 'Dose removed.'));
-        }}
+          revalidate(patientUuid, ALLERGIES_STAY);
+          spot.toast(t('doseRemoved', 'Dose removed.'));
+        })}
       />
       <StartVisitSheet
         open={starting}

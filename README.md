@@ -16,7 +16,7 @@
 > | **Credentialing** | **Add staff member** | **Messages** | **Checkout** |
 > | <img src="agentic-mrs/docs/screenshots/credentialing/light-01-home.png" width="190"> | <img src="agentic-mrs/docs/screenshots/credentialing/light-04-add-staff.png" width="190"> | <img src="agentic-mrs/docs/screenshots/messenger/light-01-messages.png" width="190"> | <img src="agentic-mrs/docs/screenshots/billing/light-01-checkout.png" width="190"> |
 >
-> Phone screens with synthetic patients and staff, captured 2026-12-25. Every module has its own section with screenshots and
+> Phone screens with synthetic patients and staff, captured 2026-12-26. Every module has its own section with screenshots and
 > what's new in the [AgenticMRS README](agentic-mrs/README.md#contents), including [known issues](agentic-mrs/README.md#known-issues).
 
 This project holds the build configuration for the OpenMRS 3.0 reference application, found on

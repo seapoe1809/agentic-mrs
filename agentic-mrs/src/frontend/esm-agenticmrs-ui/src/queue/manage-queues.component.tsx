@@ -6,6 +6,12 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useMemo, useState } from 'react';
+import { RowWaitBadge } from '../components/row-wait.component';
+import { useEnded } from '../resources/list-currency';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useTranslation } from '../utils/i18n';
 import { useSession } from '../utils/server-text';
 import { Alert } from '../components/alert.component';
@@ -44,7 +50,7 @@ import styles from './manage-queues.scss';
 // TASK-0059 Manage queues (docs/design/screens/queue.md "Manage queues"): admins add, edit and retire queues on the
 // phone. Every write is one human tap on a Save / Retire button; nothing is changed by the assistant.
 
-type Loaded<T> = Pick<TrackedResult<T>, 'data' | 'error' | 'retry'>;
+type Loaded<T> = Pick<TrackedResult<T>, 'data' | 'error' | 'retry' | 'readAt'>;
 
 export interface ManageQueuesViewProps {
   queues: Loaded<Array<AdminQueue>>;
@@ -62,6 +68,7 @@ export function ManageQueuesView({ queues, services, locations, sessionLocation,
   const [editing, setEditing] = useState<Editing>(null);
   const [retiring, setRetiring] = useState<AdminQueue | null>(null);
   const list = queues.data ?? [];
+  const ended = useEnded(queues.readAt); // BUG-0478
   const canOpen = can.edit || can.retire;
 
   // the session location first (most admins set up the place they are standing in), then the others A-Z
@@ -87,9 +94,9 @@ export function ManageQueuesView({ queues, services, locations, sessionLocation,
 
   let body: React.ReactNode;
   if (!can.create && !canOpen) {
-    body = <EmptyLine>{t('noManageQueuesAccess', "You don't have access to manage queues. Ask your system admin.")}</EmptyLine>;
+    body = <EmptyLine always>{t('noManageQueuesAccess', "You don't have access to manage queues. Ask your clinic admin.")}</EmptyLine>;
   } else if (httpStatus(queues.error) === 404) {
-    body = <EmptyLine>{t('queueNotInstalled', 'Queues are not set up on this server.')}</EmptyLine>;
+    body = <EmptyLine always>{t('queueNotInstalled', 'Queues are not set up on this server.')}</EmptyLine>;
   } else if (queues.error) {
     body = <SectionError message={t('queuesFailed', "Queues didn't load. Try again.")} onRetry={queues.retry} error={queues.error} />;
   } else if (!queues.data) {
@@ -118,7 +125,8 @@ export function ManageQueuesView({ queues, services, locations, sessionLocation,
               title={q.name}
               subtitle={[q.serviceName, q.description].filter(Boolean).join(' · ') || undefined}
               ariaLabel={canOpen ? t('editQueueAria', 'Edit {{name}}', { name: q.name, interpolation: { escapeValue: false } }) : undefined}
-              onClick={canOpen ? () => setEditing({ mode: 'edit', queue: q }) : undefined}
+              extra={ended(q.uuid) ? <RowWaitBadge wait="saved" /> : undefined}
+              onClick={canOpen && !ended(q.uuid) ? () => setEditing({ mode: 'edit', queue: q }) : undefined}
             />
           ))}
         </List>
@@ -178,9 +186,10 @@ export interface QueueFormSheetProps {
   onRetire: (q: AdminQueue) => void;
 }
 
-export function QueueFormSheet({ queue, queues, services, locations, defaultLocationUuid, online, canEdit, canRetire, onClose, onRetire }: QueueFormSheetProps) {
+function QueueFormSheetBody({ queue, queues, services, locations, defaultLocationUuid, online, canEdit, canRetire, onClose, onRetire }: QueueFormSheetProps) {
   const { t } = useTranslation();
   const refreshLists = useRefreshQueueLists();
+  const atSpot = useSaveSpot(); // BUG-0475
   const outcome = useSaveOutcomeCopy();
   // TASK-0052 (ADR 0014): one queue uuid per "Add queue" sheet, the same on every Try again
   const [uuid, renew, ids] = useClientUuid();
@@ -217,10 +226,11 @@ export function QueueFormSheet({ queue, queues, services, locations, defaultLoca
     setBusy(true);
     setError(null);
     try {
+      await atSpot({ item: queue ? `queue:${queue.uuid}` : undefined, what: `${queue ? t('editQueue', 'Edit queue') : t('addQueue', 'Add queue')}: ${name}`, noPatient: true, record: '/queue/manage' }, async (spot) => {
       if (queue) {
         await updateQueue(queue.uuid, d);
-        await refreshLists();
-        showToast(t('queueSavedToast', 'Changes to {{name}} saved.', { name, interpolation: { escapeValue: false } }));
+        refreshLists();
+        spot.toast(t('queueSavedToast', 'Changes to {{name}} saved.', { name, interpolation: { escapeValue: false } }));
       } else {
         const edited = ids.editedSinceFirstTry(d);
         const res = await saveOnceAndRenew(renew, {
@@ -229,9 +239,10 @@ export function QueueFormSheet({ queue, queues, services, locations, defaultLoca
           verify: verifyQueue,
           sameRecord: (r) => r.uuid === uuid,
         });
-        await refreshLists();
-        outcome.announce(res.outcome, edited, t('queueAddedToast', '{{name}} added. Staff can add patients to it now.', { name, interpolation: { escapeValue: false } }));
+        refreshLists();
+        outcome.on(spot).announce(res.outcome, edited, t('queueAddedToast', '{{name}} added. Staff can add patients to it now.', { name, interpolation: { escapeValue: false } }));
       }
+      });
       onClose();
     } catch (e) {
       setError(toSaveError(e));
@@ -250,9 +261,9 @@ export function QueueFormSheet({ queue, queues, services, locations, defaultLoca
         title={title}
         footer={
           <>
-            <Button onClick={guard.requestClose} disabled={busy}>
+            <LeaveButton saving={busy} onLeave={guard.requestClose}>
               {canEdit ? t('cancel', 'Cancel') : t('close', 'Close')}
-            </Button>
+            </LeaveButton>
             {canEdit ? (
               <Button variant="primary" onClick={save} disabled={!canSave}>
                 {busy ? t('saving', 'Saving…') : queue ? t('saveChanges', 'Save changes') : t('addQueue', 'Add queue')}
@@ -264,7 +275,7 @@ export function QueueFormSheet({ queue, queues, services, locations, defaultLoca
         <div className={styles.form}>
           <SaveErrorAlert
             error={error}
-            forbidden={t('noManageQueuesAccess', "You don't have access to manage queues. Ask your system admin.")}
+            forbidden={t('noManageQueuesAccess', "You don't have access to manage queues. Ask your clinic admin.")}
             failed={t('queueSaveFailed', "The queue wasn't saved. Check your connection and try again.")}
           />
           {!online ? <Alert level="info" role="status" title={t('manageQueuesOffline', 'Offline. Connect to add or change queues.')} /> : null}
@@ -297,7 +308,7 @@ export function QueueFormSheet({ queue, queues, services, locations, defaultLoca
             <span className={kitStyles.label}>{t('queueService', 'Service')}</span>
             {services.error ? (
               isPermissionDenied(services.error) ? (
-                <Alert level="warning" title={t('queueServicesNoAccess', "You don't have access to the list of services. Ask your system admin.")} />
+                <Alert level="warning" title={t('queueServicesNoAccess', "You don't have access to the list of services. Ask your clinic admin.")} />
               ) : (
                 <SectionError message={t('queueServicesFailed', "Services didn't load. Try again.")} onRetry={services.retry} error={services.error} />
               )
@@ -306,7 +317,7 @@ export function QueueFormSheet({ queue, queues, services, locations, defaultLoca
             ) : !serviceOptions.length ? (
               <Alert
                 level="warning"
-                title={t('noQueueServices', 'No queue services are set up yet. Ask your system admin to add them (for example Triage, Consultation).')}
+                title={t('noQueueServices', 'No queue services are set up yet. Ask your clinic admin to add them (for example Triage, Consultation).')}
               />
             ) : (
               <ChoiceList<string>
@@ -351,14 +362,18 @@ export function QueueFormSheet({ queue, queues, services, locations, defaultLoca
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const QueueFormSheet = perOpening(QueueFormSheetBody, (p) => ({ open: true }));
+
 // ---------------- retire (confirm step) ----------------
 
-export function RetireQueueSheet({ queue, online, onClose }: { queue: AdminQueue; online: boolean; onClose: () => void }) {
+function RetireQueueSheetBody({ queue, online, onClose }: { queue: AdminQueue; online: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const refreshLists = useRefreshQueueLists();
+  const atSpot = useSaveSpot(); // BUG-0475
   const open = useQueueOpenCount(queue.uuid);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<'forbidden' | 'failed' | null>(null);
+  const [error, setError] = useState<'forbidden' | 'unknown' | 'failed' | null>(null);
   const waiting = open.data ?? 0;
   const ready = open.data !== undefined && !open.error;
   const name = { name: queue.name, interpolation: { escapeValue: false } };
@@ -370,12 +385,14 @@ export function RetireQueueSheet({ queue, online, onClose }: { queue: AdminQueue
     setBusy(true);
     setError(null);
     try {
-      await retireQueue(queue.uuid);
-      await refreshLists();
-      showToast(t('queueRetiredToast', '{{name}} retired.', name));
+      await atSpot({ item: `queue:${queue.uuid}`, what: `${t('retireQueue', 'Retire queue')}: ${queue.name}`, noPatient: true, record: '/queue/manage' }, async (spot) => {
+        await retireQueue(queue.uuid);
+        refreshLists();
+        spot.toast(t('queueRetiredToast', '{{name}} retired.', name));
+      });
       onClose();
     } catch (e) {
-      setError(isPermissionDenied(e) ? 'forbidden' : 'failed');
+      setError(isPermissionDenied(e) ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setBusy(false);
     }
@@ -389,9 +406,9 @@ export function RetireQueueSheet({ queue, online, onClose }: { queue: AdminQueue
       title={t('retireQueueQ', 'Retire {{name}}?', name)}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <LeaveButton saving={busy} onLeave={onClose}>
             {t('keepQueue', 'Keep queue')}
-          </Button>
+          </LeaveButton>
           <Button variant="danger" onClick={retire} disabled={busy || !ready || waiting > 0 || !online}>
             {busy ? t('retiring', 'Retiring…') : t('retireQueue', 'Retire queue')}
           </Button>
@@ -409,8 +426,10 @@ export function RetireQueueSheet({ queue, online, onClose }: { queue: AdminQueue
           level="critical"
           role="alert"
           title={
-            error === 'forbidden'
-              ? t('noManageQueuesAccess', "You don't have access to manage queues. Ask your system admin.")
+            error === 'unknown'
+              ? t('queueRetireNotConfirmed', 'Not confirmed. The server did not answer, so the queue may already be retired. Check the list, then try again.')
+              : error === 'forbidden'
+              ? t('noManageQueuesAccess', "You don't have access to manage queues. Ask your clinic admin.")
               : t('queueRetireFailed', "The queue wasn't retired. Check your connection and try again.")
           }
         />
@@ -435,6 +454,9 @@ export function RetireQueueSheet({ queue, online, onClose }: { queue: AdminQueue
     </Sheet>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const RetireQueueSheet = perOpening(RetireQueueSheetBody, (p) => ({ open: true, item: p.queue.uuid }));
 
 // ---------------- screen ----------------
 

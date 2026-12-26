@@ -7,6 +7,7 @@
  */
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
+import { currentCount } from '../hooks/useNone';
 import { useTranslation } from '../utils/i18n';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { EmptyLine, SectionError } from '../components/section.component';
@@ -17,7 +18,7 @@ import { httpStatus } from '../utils/errors';
 import { rememberPatient } from '../resources/patients.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { type CosignFeature, useLinesSummary, useStatusWord } from '../components/cosign.component';
-import { type PendingLine, type PendingList, type PendingOrderItem, STOP_ACTION, isStopRequest, patientPendingUrl, usePendingList } from '../resources/pending-order.resource';
+import { type PendingLine, type PendingList, type PendingOrderItem, STOP_ACTION, isStopRequest, patientPendingUrl, requestMix, usePendingList, withoutResent } from '../resources/pending-order.resource';
 
 // TASK-0070: the cosign lists that sit on other screens (light: Today and Tasks load this, not the detail screen):
 // Tasks "Awaiting your cosign" and "Sent for cosign", the returned-order alert, the Today tiles, and the chart Orders
@@ -46,7 +47,10 @@ export function PendingRow({ row, mode, now, onOpen, trailing }: { row: PendingO
   const { t } = useTranslation();
   const summary = useLinesSummary();
   const stopName = useStopLineName();
-  const status = useStatusWord()(row.status);
+  const word = useStatusWord()(row.status);
+  // H2: a medicine someone asked to stop is still active (and still given) until a doctor cosigns
+  const waitingStop = row.status === 'PENDING' && requestMix([row]) === 'stops';
+  const status = waitingStop ? { text: t('cosignStopStillActive', 'Still active, stop requested'), level: 'warning' as const } : word;
   const when = formatClinicalDateTime(row.submitted, t, now);
   const what = summary(row.lines.map((l) => ({ ...l, name: stopName(l) })));
   const whoTo = row.cosignerName ? t('cosignToName', 'To {{name}}', named(row.cosignerName)) : undefined;
@@ -62,7 +66,7 @@ export function PendingRow({ row, mode, now, onOpen, trailing }: { row: PendingO
       end={when || undefined}
       endSub={mode === 'inbox' ? row.submitterName : mode === 'sent' ? row.cosignerName : undefined}
       extra={
-        mode === 'inbox' && row.status === 'PENDING' ? undefined : (
+        mode === 'inbox' && row.status === 'PENDING' && !waitingStop ? undefined : (
           <>
             <AlertBadge level={status.level}>{status.text}</AlertBadge>
             {returned && row.returnReason ? (
@@ -76,7 +80,7 @@ export function PendingRow({ row, mode, now, onOpen, trailing }: { row: PendingO
       onClick={onOpen}
       trailing={trailing}
       ariaLabel={[
-        row.patientName,
+        row.patientName || t('patientUnknown', 'Patient details not available'),
         row.patientId,
         what,
         mode === 'inbox' ? whoFrom : whoTo,
@@ -129,7 +133,7 @@ export function CosignInboxSection({ feature, now }: { feature: CosignFeature; n
   if (!feature.inboxOn) {
     return null;
   }
-  const total = feature.inbox.data?.total;
+  const total = currentCount(feature.inbox, feature.inbox.data?.total);
   const SHOWN = 5;
   return (
     <div id="amrs-cosign">
@@ -148,7 +152,7 @@ export function CosignInboxSection({ feature, now }: { feature: CosignFeature; n
               </List>
               {(total ?? rows.length) > SHOWN ? (
                 <Button variant="ghost" onClick={() => navigate('/cosign')}>
-                  {t('cosignOpenAll', 'Open all {{count}}', { count: total ?? rows.length })}
+                  {total !== undefined ? t('cosignOpenAll', 'Open all {{count}}', { count: total }) : t('openAll', 'Open all')}
                 </Button>
               ) : null}
             </>
@@ -168,20 +172,35 @@ export function sentOrder(rows: Array<PendingOrderItem>): Array<PendingOrderItem
 export function ReturnedAlert({ feature }: { feature: CosignFeature }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const returned = feature.canSubmit ? (feature.sent.data?.rows ?? []).filter((r) => r.status === 'RETURNED') : [];
+  const returned = feature.canSubmit ? withoutResent(feature.sent.data?.rows ?? []).filter((r) => r.status === 'RETURNED') : [];
   if (!returned.length) {
     return null;
   }
   const one = returned.length === 1 ? returned[0] : undefined;
+  const mix = requestMix(returned);
+  const patient = { patient: one?.patientName ?? '', interpolation: { escapeValue: false } };
+  // BUG-0406: no usable name: a whole sentence without it, then the inbox's own fallback words
+  const unnamed = Boolean(one && !one.patientName);
+  const title = !one
+    ? mix === 'orders'
+      ? t('cosignNReturned', '{{count}} orders were returned to you. They were not placed.', { defaultValue_one: '{{count}} order was returned to you. It was not placed.', count: returned.length })
+      : t('cosignNRequestsReturned', '{{count}} requests were returned to you. Nothing was ordered or stopped.', { defaultValue_one: '{{count}} request was returned to you. Nothing was ordered or stopped.', count: returned.length })
+    : mix === 'stops'
+      ? unnamed
+        ? t('cosignStopReturnedUnnamed', 'A stop request was returned to you. Nothing was stopped.')
+        : t('cosignStopReturnedOne', 'A stop request for {{patient}} was returned to you. Nothing was stopped.', patient)
+      : mix === 'mixed'
+        ? unnamed
+          ? t('cosignMixedReturnedUnnamed', 'A request was returned to you. Nothing was ordered or stopped.')
+          : t('cosignMixedReturnedOne', 'A request for {{patient}} was returned to you. Nothing was ordered or stopped.', patient)
+        : unnamed
+          ? t('cosignOneReturnedUnnamed', 'An order was returned to you. It was not placed.')
+          : t('cosignOneReturned', 'An order for {{patient}} was returned to you. It was not placed.', patient);
   return (
     <Alert
       level="warning"
       role="status"
-      title={
-        one
-          ? t('cosignOneReturned', 'An order for {{patient}} was returned to you. It was not placed.', { patient: one.patientName, interpolation: { escapeValue: false } })
-          : t('cosignNReturned', '{{count}} orders were returned to you. They were not placed.', { defaultValue_one: '{{count}} order was returned to you. It was not placed.', count: returned.length })
-      }
+      title={unnamed ? `${title} ${t('patientUnknown', 'Patient details not available')}.` : title}
       actions={
         <Button variant="secondary" size="sm" onClick={() => (one ? navigate(cosignPath(one.uuid)) : document.getElementById('amrs-cosign-sent')?.scrollIntoView({ block: 'start' }))}>
           {one ? t('cosignSeeWhy', 'See why') : t('cosignSeeReturned', 'See them')}
@@ -200,8 +219,9 @@ export function SentForCosignSection({ feature, now }: { feature: CosignFeature;
   if (!feature.canSubmit) {
     return null;
   }
-  const rows = feature.sent.data ? sentOrder(feature.sent.data.rows) : undefined;
-  const total = feature.sent.data?.total;
+  const current = feature.sent.data ? withoutResent(feature.sent.data.rows) : undefined;
+  const rows = current ? sentOrder(current) : undefined;
+  const total = currentCount(feature.sent, feature.sent.data && current ? feature.sent.data.total - (feature.sent.data.rows.length - current.length) : undefined);
   return (
     <div id="amrs-cosign-sent">
       <Section title={t('cosignSent', 'Sent for cosign')} meta={total !== undefined ? String(total) : undefined}>
@@ -230,7 +250,11 @@ export function SentForCosignSection({ feature, now }: { feature: CosignFeature;
                           rememberPatient({ uuid: x.patientUuid, name: x.patientName });
                           navigate(editAndResendPath(x));
                         }}
-                        aria-label={t('cosignEditResendNamed', 'Edit and resend the order for {{name}}', named(x.patientName))}
+                        aria-label={
+                          x.patientName
+                            ? t('cosignEditResendNamed', 'Edit and resend the order for {{name}}', named(x.patientName))
+                            : `${t('cosignEditResend', 'Edit and resend')}. ${t('patientUnknown', 'Patient details not available')}`
+                        }
                       >
                         {t('cosignEditResend', 'Edit and resend')}
                       </Button>
@@ -254,14 +278,14 @@ export function CosignTiles({ feature }: { feature: CosignFeature }) {
   const dash = '–';
   const tiles: Array<React.ReactNode> = [];
   if (feature.inboxOn) {
-    const n = feature.inbox.data?.total;
+    const n = currentCount(feature.inbox, feature.inbox.data?.total);
     const oldest = feature.inbox.data?.rows[0]?.submitted;
     const when = formatClinicalDateTime(oldest, t);
     tiles.push(
       <Tile
         key="inbox"
         label={t('cosignAwaitingYours', 'Awaiting your cosign')}
-        value={feature.inbox.error ? dash : (n ?? dash)}
+        value={n ?? dash}
         tone="var(--olive)"
         aside={n ? <AlertBadge level="warning">{t('cosignWaitingWord', 'waiting')}</AlertBadge> : n === 0 ? <AlertBadge level="success">{t('none', 'None')}</AlertBadge> : undefined}
         onClick={() => navigate('/cosign')}
@@ -276,18 +300,18 @@ export function CosignTiles({ feature }: { feature: CosignFeature }) {
     );
   }
   if (feature.canSubmit) {
-    const rows = feature.sent.data?.rows ?? [];
+    const rows = withoutResent(feature.sent.data?.rows ?? []);
     const returned = rows.filter((r) => r.status === 'RETURNED').length;
-    const waiting = rows.filter((r) => r.status === 'PENDING').length;
+    const waiting = currentCount(feature.sent, feature.sent.data ? rows.filter((r) => r.status === 'PENDING').length : undefined) ?? dash;
     tiles.push(
       <Tile
         key="sent"
         label={t('cosignSent', 'Sent for cosign')}
-        value={feature.sent.error ? dash : feature.sent.data ? waiting : dash}
+        value={waiting}
         tone="var(--sage)"
         aside={returned ? <AlertBadge level="warning">{t('cosignNReturnedShort', '{{count}} returned', { count: returned })}</AlertBadge> : undefined}
         onClick={() => navigate('/tasks#cosign-sent')}
-        ariaLabel={t('cosignSentTile', 'Sent for cosign: {{waiting}} waiting, {{returned}} returned. Open tasks.', { waiting: feature.sent.data ? waiting : dash, returned })}
+        ariaLabel={t('cosignSentTile', 'Sent for cosign: {{waiting}} waiting, {{returned}} returned. Open tasks.', { waiting, returned })}
       >
         <span className={kitStyles.small}>{t('cosignWaitingForDoctor', 'Waiting for a doctor')}</span>
       </Tile>,
@@ -312,7 +336,7 @@ export function PatientPendingOrders({ patientUuid, feature, now }: { patientUui
   }
   return (
     <div data-testid="patient-pending-orders">
-      <Section title={t('cosignInbox', 'Awaiting cosign')} meta={list.data ? String(list.data.total) : undefined}>
+      <Section title={t('cosignInbox', 'Awaiting cosign')} meta={currentCount(list, list.data?.total)?.toString()}>
         <ListBody
           list={list}
           loadingLabel={t('cosignLoadingPatient', 'Loading orders waiting for cosign')}
@@ -321,7 +345,11 @@ export function PatientPendingOrders({ patientUuid, feature, now }: { patientUui
           render={(rows) => (
             <>
               <p className={kitStyles.small} style={{ margin: 0 }}>
-                {t('cosignNotActiveList', 'Not active yet. Nothing goes to the lab or pharmacy until a doctor cosigns.')}
+                {requestMix(rows) === 'stops'
+                  ? t('cosignStopsList', 'Stop requests. These orders are still active until a doctor cosigns.')
+                  : requestMix(rows) === 'mixed'
+                    ? t('cosignMixedList', 'New orders are not active yet. Orders with a stop request are still active. Both wait for a doctor to cosign.')
+                    : t('cosignNotActiveList', 'Not active yet. Nothing goes to the lab or pharmacy until a doctor cosigns.')}
               </p>
               <List label={t('cosignInbox', 'Awaiting cosign')}>
                 {rows.map((r) => (

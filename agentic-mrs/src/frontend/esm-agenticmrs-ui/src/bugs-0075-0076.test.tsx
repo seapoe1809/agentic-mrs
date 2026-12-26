@@ -8,6 +8,7 @@
 // BUG-0075 (leaving "Vitals saved" stacked the next screen on the vitals form's history entry) and BUG-0076 (the
 // loading shell's early safety reads skipped "2g", i.e. the slow line they are for; summary chunk fetched earlier).
 // Synthetic data only.
+import { allergyStatusUrl } from './resources/allergies.resource';
 import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -340,7 +341,10 @@ describe('BUG-0076: held early reads (loading shell) live while the chunk loads,
       );
       await new Promise((r) => setTimeout(r, 20));
       const safety = safetyReadsToStart(uuid, testConfig(), () => true);
-      expect(calls().filter((c) => safety.slice(1).includes(c))).toEqual([]);
+      // TASK-0089 H1: with an empty list the banner's own chip also asks for the recorded allergy status, once
+      const chipStatus = allergyStatusUrl(uuid);
+      expect(calls().filter((c) => safety.slice(1).includes(c) && c !== chipStatus)).toEqual([]);
+      expect(calls().filter((c) => c === chipStatus)).toHaveLength(1);
     });
   });
 });

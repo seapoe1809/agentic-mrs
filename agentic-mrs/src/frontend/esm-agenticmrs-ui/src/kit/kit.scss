@@ -620,6 +620,21 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+// BUG-0423: from the row's left edge to its right edge, so an order's text is not squeezed beside the avatar and the time
+.rowDetails {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+
+  > span:first-child {
+    color: var(--ink);
+    font-size: var(--fs-md);
+  }
+}
 .avatar {
   --tone: var(--clay);
   flex: none;
@@ -655,7 +670,8 @@
   gap: 8px;
   margin: 0 calc(-1 * var(--gutter)) -6px;
   padding: 8px var(--gutter) 14px;
-  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  // BUG-0497: 4.5:1 for the grey count over white and over black too
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   -webkit-mask-image: linear-gradient(#000 calc(100% - 10px), transparent);
@@ -694,6 +710,8 @@
 .fieldWrap {
   display: grid;
   grid-template-columns: minmax(0, 1fr); // BUG-0086: never wider than the screen at 200 % text
+  // BUG-0433: beside a taller field (a hint, an error) the label and the box stay at the top at their own height
+  align-content: start;
   gap: 6px;
   min-width: 0;
 }
@@ -905,7 +923,7 @@
 
 // ======================= glass, sheet, menu, toast =======================
 .glassStrong {
-  @include t.amrs-glass(true);
+  @include t.amrs-glass;
 }
 .scrim {
   position: fixed;
@@ -945,6 +963,7 @@
 .sheetHead {
   touch-action: none;
   display: grid;
+  grid-template-columns: minmax(0, 1fr); // BUG-0436: a long one-word name never makes the head wider than the sheet
   gap: 4px;
   margin-bottom: 12px;
 }
@@ -960,7 +979,11 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  overflow-wrap: anywhere; // BUG-0436: such a name wraps; the X keeps its size and its place
 
+  > button {
+    flex: none;
+  }
   h2 {
     @include t.amrs-title;
     flex: 1;
@@ -977,7 +1000,11 @@
   overflow: hidden;
   padding-bottom: 0;
 }
+// BUG-0430: every scrolling body is `position: relative`. Something hidden inside it with `position: absolute` (`.srOnly`,
+// such as the file input at the end of Add application) was otherwise placed against the sheet, outside the body's
+// scroller: the sheet itself became scrollable, and a drag on the footer took the title and Save away.
 .sheetBody {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -1011,6 +1038,7 @@
   }
 
   > .stack {
+    position: relative; // BUG-0430
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -1022,6 +1050,42 @@
 .sheetHeldFoot {
   flex: 0 0 auto;
   margin-top: 4px;
+}
+// H4 (TASK-0089): every other sheet. It keeps its own height; the body may shrink, so the title and the footer stay when the
+// content is taller than the sheet. `.sheetBodyLong` / `.sheetLongFoot` come from a measurement (useDockedWhenLong), so a
+// sheet that fits has no scroller, no line and no clipped shadow. The sheet keeps `overflow: auto` as the way out when
+// title + footer leave no room (very large text, low viewport): the body then has a minimum height (inline) and all scrolls.
+.sheetNatural {
+  display: flex;
+  flex-direction: column;
+
+  > * {
+    flex-shrink: 0;
+  }
+
+  > .stack {
+    position: relative; // BUG-0430
+    flex-shrink: 1;
+  }
+}
+// The 4px of padding that the margin takes back leaves room for a focus ring at the edges.
+.sheetBodyLong {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: -4px calc(var(--gutter) * -1);
+  padding: 4px var(--gutter);
+  align-content: start;
+  outline: none;
+
+  &:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--focus, var(--accent));
+  }
+}
+// 4 + 1 + 11 = the 16px gap above the footer of a short sheet: nothing moves when a sheet becomes long
+.sheetLongFoot {
+  margin: 4px calc(var(--gutter) * -1) 0;
+  padding: 11px var(--gutter) 0;
+  border-top: 1px solid var(--hairline);
 }
 .sheetDock {
   margin: 0 calc(var(--gutter) * -1);
@@ -1311,7 +1375,8 @@
   padding: 0 12px 12px 60px;
   margin-top: -4px;
 }
-.rowWithTrailing:has(.rowNoLead) .rowTrailing {
+.rowWithTrailing:has(.rowNoLead) .rowTrailing,
+.rowWithTrailing:has(.rowDetails) .rowTrailing {
   padding-left: 12px;
 }
 // TASK-0028: one compact action on the right of the row (Patients: "Queue"); the row button keeps the rest.

@@ -130,7 +130,7 @@ export default function Checkout({ patientUuid }: { patientUuid: string }) {
                   {l.priceMismatch ? (
                     <Alert
                       level="critical"
-                      title={t('priceMismatch', "The price for {{code}} doesn't match the current rate. Ask your billing admin before you take payment.", {
+                      title={t('priceMismatch', "The price for {{code}} doesn't match the current rate. Ask your clinic admin before you take payment.", {
                         code: l.code || l.name,
                       })}
                     />
@@ -255,7 +255,7 @@ export default function Checkout({ patientUuid }: { patientUuid: string }) {
         ) : modes.isLoading || !modes.data ? (
           <SectionSkeleton lines={2} label={t('loadingModes', 'Loading payment modes')} />
         ) : modes.data.length === 0 ? (
-          <EmptyLine>{t('noModes', 'No payment modes are set up. Ask your clinic admin.')}</EmptyLine>
+          <EmptyLine always>{t('noModes', 'No payment modes are set up. Ask your clinic admin.')}</EmptyLine>
         ) : (
           <>
             <ul className={`${screenStyles.modeChips} ${screenStyles.plainList}`}>

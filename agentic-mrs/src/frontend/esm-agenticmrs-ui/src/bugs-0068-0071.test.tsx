@@ -176,7 +176,8 @@ describe('BUG-0068 the phone back gesture / browser Back asks before dropping ty
       const pop = new PopStateEvent('popstate', { state: { idx: 0 } });
       await fire({ oldUrl: `${origin}/form`, newUrl: `${origin}/summary`, originalEvent: pop, cancelNavigation });
       expect(cancelNavigation).toHaveBeenCalledWith(true);
-      expect(await screen.findByRole('dialog', { name: 'Discard this note?' })).toBeInTheDocument();
+      // no popstate follows here (jsdom), so the guard's own 1000 ms fallback opens the sheet: wait longer than that
+      expect(await screen.findByRole('dialog', { name: 'Discard this note?' }, { timeout: 3000 })).toBeInTheDocument();
       expect(screen.getByLabelText('Note')).toHaveValue('Dizzy on standing.');
       expect(screen.getByTestId('location')).toHaveTextContent('/form');
     } finally {

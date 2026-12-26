@@ -6,6 +6,10 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from './leave-button.component';
+import { NotConfirmed } from './not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useTranslation } from '../utils/i18n';
 import { Alert, AlertBadge } from './alert.component';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -18,6 +22,7 @@ import { useConfig } from '@openmrs/esm-framework';
 import type { AgenticConfig } from '../config-schema';
 import { showToast } from '../kit/overlays.component';
 import { type VisitType, useVisitChecklist } from '../resources/visit.resource';
+import { within } from '../utils/within';
 import { endVisitQueueEntries, useRefreshQueue } from '../resources/queue.resource';
 import { usePatientAppointments } from '../resources/appointments.resource';
 import { httpStatus } from '../utils/errors';
@@ -44,7 +49,7 @@ export function reviewedThisVisit(r: { visitUuid?: string; dateReviewed?: string
   return at(r.dateReviewed) >= at(visit.started);
 }
 
-type WriteError = 'forbidden' | 'failed' | 'conflict' | null;
+type WriteError = 'forbidden' | 'failed' | 'unknown' | 'conflict' | null;
 
 function useWriteErrorText() {
   const { t } = useTranslation();
@@ -67,7 +72,7 @@ function useWriteErrorText() {
  * "Start a visit?" (W-08, J4.6, vitals-capture.md): visit type picker (config default pre-selected), at the
  * session location. One tap on "Start visit" creates it. Nothing happens until that tap.
  */
-export function StartVisitSheet({
+function StartVisitSheetBody({
   open,
   onClose,
   purpose,
@@ -136,7 +141,7 @@ export function StartVisitSheet({
       await onStart(picked);
       onClose();
     } catch (e) {
-      setError(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : 'failed');
+      setError(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setBusy(false);
     }
@@ -152,9 +157,9 @@ export function StartVisitSheet({
       ready={Boolean(visitTypes.data || visitTypes.error)}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <LeaveButton saving={busy} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={start} disabled={busy || Boolean(reason)}>
             {busy ? t('starting', 'Starting…') : t('startVisit', 'Start visit')}
           </Button>
@@ -166,7 +171,7 @@ export function StartVisitSheet({
           ? t('visitStartsNowAt', 'The visit starts now at {{location}}. Vitals and notes are saved to it.', { location: locationName })
           : t('visitStartsNow', 'The visit starts now. Vitals and notes are saved to it.')}
       </p>
-      {error ? <Alert level="critical" role="alert" title={errText(error, 'start')} /> : null}
+      {error === 'unknown' ? <NotConfirmed safeAgain /> : error ? <Alert level="critical" role="alert" title={errText(error, 'start')} /> : null}
       {visitTypes.error ? (
         <SectionError message={t('visitTypesFailed', "Visit types didn't load. Try again.")} onRetry={visitTypes.retry} error={visitTypes.error} />
       ) : !visitTypes.data ? (
@@ -184,6 +189,12 @@ export function StartVisitSheet({
   );
 }
 
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const StartVisitSheet = perOpening(StartVisitSheetBody, (p) => ({ open: p.open }));
+
+/** BUG-0448: how long the queue clean-up after Finish visit is waited for before the screen says it is not confirmed. */
+export const QUEUE_TIDY_MS = 10_000;
+
 /**
  * TASK-0041 #7 "Finish visit" (was "End this visit?", W-08). One sheet: a short checklist of what usually closes a
  * visit (note, diagnoses, follow-up, prescription), each missing item a link, none blocking; then one confirm that
@@ -191,7 +202,7 @@ export function StartVisitSheet({
  * Props unchanged (mounted by the summary); the sheet reads its own checklist data. Destructive-ish: the danger
  * button is never bottom-right of the screen.
  */
-export function EndVisitSheet({
+function EndVisitSheetBody({
   open,
   onClose,
   visit,
@@ -233,30 +244,36 @@ export function EndVisitSheet({
       setError(null);
     }
   }, [open]);
+  // BUG-0450: the queue answers after the sheet has closed, maybe on the next patient's chart: then the name is said
+  const page = () => window.location.pathname;
+  const say = (from: string, text: string, ms: number) =>
+    showToast(page() === from || !patientName ? text : t('leftNamed', '{{name}}: {{text}}', { name: patientName, text, interpolation: { escapeValue: false } }), 'warning', ms);
   const end = async () => {
     setBusy(true);
     setError(null);
     try {
       await onEnd();
     } catch (e) {
-      setError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setError(httpStatus(e) === 403 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
       setBusy(false);
       return;
     }
-    // the visit has ended; now the queue (a failure here never undoes the visit end: it says what to do)
+    // the visit has ended and that is said: the sheet closes. BUG-0448: the queue is tidied in the background, with a
+    // time limit, and only what was really seen is said (a failure here never undoes the visit end)
+    setBusy(false);
+    onClose();
+    const from = page();
     try {
-      const q = patientUuid ? await endVisitQueueEntries(patientUuid, visitUuid) : { ended: 0, failed: 0 };
+      const q = patientUuid ? await within(endVisitQueueEntries(patientUuid, visitUuid), QUEUE_TIDY_MS) : { ended: 0, failed: 0 };
       if (q.failed) {
-        showToast(t('finishQueueLeft', 'Visit ended. The queue entry is still open: mark it Done on the Queue screen.'), 'warning', 6000);
+        say(from, t('finishQueueLeft', 'Visit ended. The queue entry is still open: mark it Done on the Queue screen.'), 6000);
       }
       if (q.ended) {
         void mutateQueue();
       }
     } catch {
-      showToast(t('finishQueueLeft', 'Visit ended. The queue entry is still open: mark it Done on the Queue screen.'), 'warning', 6000);
-    } finally {
-      setBusy(false);
-      onClose();
+      void mutateQueue();
+      say(from, t('finishQueueUnknown', "Visit ended. The queue didn't answer, so this patient may still be in it. Check the Queue screen."), 8000);
     }
   };
   const now = Date.now();
@@ -333,9 +350,9 @@ export function EndVisitSheet({
           <Button variant="danger" onClick={end} disabled={busy || !online} data-testid="finish-visit">
             {busy ? t('ending', 'Ending…') : t('finishVisitAction', 'Finish visit')}
           </Button>
-          <Button variant="primary" onClick={onClose} disabled={busy}>
+          <LeaveButton variant="primary" saving={busy} onLeave={onClose}>
             {t('keepVisitOpen', 'Keep visit open')}
-          </Button>
+          </LeaveButton>
         </>
       }
     >
@@ -399,10 +416,13 @@ export function EndVisitSheet({
       ) : null}
       <FinishHint show={hint} />
       {!online ? <Alert level="info" role="status" title={t('offlineEndVisit', 'Offline. Connect to end the visit.')} /> : null}
-      {error ? <Alert level="critical" role="alert" title={errText(error, 'end')} /> : null}
+      {error === 'unknown' ? <NotConfirmed /> : error ? <Alert level="critical" role="alert" title={errText(error, 'end')} /> : null}
     </Sheet>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const EndVisitSheet = perOpening(EndVisitSheetBody, (p) => ({ open: p.open, item: (p.visit as { uuid?: string } | null | undefined)?.uuid }));
 
 /** BUG-0161 (2026-12-18e): one answer cell of a Finish visit row (the hidden reserve and the shown answer share it). */
 const finishCell: React.CSSProperties = {

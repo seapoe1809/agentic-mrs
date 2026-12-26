@@ -5,6 +5,12 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { RowWaitBadge, RowWaitNotice } from '../components/row-wait.component';
+import { useEnded } from '../resources/list-currency';
+import { useNone } from '../hooks/useNone';
+import { useItemRun } from '../hooks/useItemRun';
+import { LeaveButton } from '../components/leave-button.component';
+import { type SaveSpot, useSaveSpot } from '../hooks/useSaveSpot';
 import { useCardUuid } from '../assistant/card-uuid';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
@@ -26,7 +32,8 @@ import { useShowButton } from '../shell/buttons';
 import PatientHeader from '../screens/patient-header.component';
 import { type ActiveVisit, type AllergyItem, useActiveVisit } from '../resources/patient-summary.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
+import { allergyWasSaved } from '../resources/allergy-changes';
 import {
   type AllergenOption,
   type AllergyDraft,
@@ -57,7 +64,7 @@ import {
   useDiagnosisSearch,
 } from '../resources/conditions.resource';
 import AllergySheet, { type AllergyPrefill, useAllergenTypeWord } from '../patient-summary/allergy-sheet.component';
-import { isSaveConflict, saveOnce } from '../utils/client-uuid';
+import { isSaveConflict, saveOnce, unknownOutcome } from '../utils/client-uuid';
 import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { ownedBy, verifyAllergy } from '../resources/verify.resource';
 import { useAssistantDraftEvent } from '../assistant/use-assistant-draft';
@@ -73,25 +80,25 @@ const day = (iso: string | undefined) => formatCalendarDate(iso);
 const SEV_ORDER: Record<string, number> = { severe: 0, moderate: 1, mild: 2 };
 
 /** One confirm-tap write inside a sheet: busy flag, error kept, sheet closes on success. */
-function useWrite(onDone: () => void) {
-  const [busy, setBusy] = useState(false);
+function useWrite(item: string | undefined, onDone: () => void) {
+  // BUG-0475: busy, the error and closing belong to the record that was saved: another one may be open by then
+  const { saving, run: runItem } = useItemRun(item);
   const [error, setError] = useState<SaveError | null>(null);
-  const run = async (write: () => Promise<void>) => {
-    if (busy) {
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await write();
-      onDone();
-    } catch (e) {
-      setError(toSaveError(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, error, setError, run };
+  const run = (write: () => Promise<void>) =>
+    runItem(async (stillOpen) => {
+      setError(null);
+      try {
+        await write();
+        if (stillOpen()) {
+          onDone();
+        }
+      } catch (e) {
+        if (stillOpen()) {
+          setError(toSaveError(e));
+        }
+      }
+    });
+  return { busy: saving, error, setError, run };
 }
 
 /** TASK-0041 #3: one detail row per code: the configured sources first, then SNOMED CT (clinicians search it). */
@@ -194,7 +201,7 @@ export function AllergiesView({
     setAdding(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per assistant draft
   }, [assistantDraft?.seq]);
-  const { busy, error, setError, run } = useWrite(() => setOpen(null));
+  const { busy, error, setError, run } = useWrite(open?.uuid, () => setOpen(null));
   const options = useOptions(adding || Boolean(editing));
   const rows = records.data ?? [];
   const sevWord = (r: AllergyRecord) =>
@@ -282,9 +289,9 @@ export function AllergiesView({
   if (open && confirming) {
     footer = (
       <>
-        <Button onClick={() => setConfirming(false)} disabled={busy}>
+        <LeaveButton saving={busy} onLeave={() => setOpen(null)} onClick={() => setConfirming(false)}>
           {t('cancel', 'Cancel')}
-        </Button>
+        </LeaveButton>
         <Button variant="danger" onClick={() => run(() => onDelete(open))} disabled={busy || !online}>
           {busy ? t('saving', 'Saving…') : t('deleteAllergy', 'Delete allergy')}
         </Button>
@@ -381,6 +388,7 @@ export function AllergiesView({
 
 export function AllergiesScreen({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const { patient, isLoading } = usePatient(patientUuid);
   const online = useOnline();
@@ -399,6 +407,17 @@ export function AllergiesScreen({ patientUuid }: { patientUuid: string }) {
   // TASK-0052 (ADR 0014): one allergy uuid per new allergy, the same on every retry; renewed after a confirmed save
   const [allergyUuid, renewUuid, uuids] = useClientUuid(patientUuid, cardUuid); // a card's uuid when a card opened it
   const outcome = useSaveOutcomeCopy();
+  // BUG-0445: an edit or delete whose reply was lost may be on the server: the list counts as old until it is read again
+  const reloadIfUnknown = async (write: () => Promise<unknown>) => {
+    try {
+      await write();
+    } catch (e) {
+      if (unknownOutcome(e)) {
+        revalidate(patientUuid);
+      }
+      throw e;
+    }
+  };
   return (
     <AllergiesView
       assistantDraft={a && typeof a.allergen === 'string' && a.allergen.trim() ? { ...a, seq: ev.seq } : undefined}
@@ -413,7 +432,8 @@ export function AllergiesScreen({ patientUuid }: { patientUuid: string }) {
       allergyStatusRead={allergyStatus}
       can={{ add: show('allergy.add'), edit: show('allergy.edit'), delete: show('allergy.delete') }}
       useOptions={useOptions}
-      onAdd={async (d) => {
+      onAdd={(d) =>
+        atSpot({ what: t('leftAllergy', 'Allergy'), record: `/patient/${encodeURIComponent(patientUuid)}/allergies`, typed: [d.allergen?.display ?? d.freeText, ...d.reactions.map((x) => x.display), d.otherReaction, d.severity, d.comment].filter(Boolean).join(', ') }, async (spot) => {
         const edited = uuids.editedSinceFirstTry(buildAllergyPayload(d, editing));
         let result: Awaited<ReturnType<typeof saveOnce>>;
         try {
@@ -430,20 +450,25 @@ export function AllergiesScreen({ patientUuid }: { patientUuid: string }) {
           throw e;
         }
         renewUuid();
-        await revalidate(patientUuid);
+        if (result.outcome === 'already-saved') {
+          allergyWasSaved(patientUuid, allergyUuid, edited ? undefined : d); // BUG-0445: known at once; after an edit only "still loading"
+        }
+        revalidate(patientUuid);
         // the list on this screen is the saved record: after "the first version was saved" it shows what is on the server
-        outcome.announce(result.outcome, edited, t('allergySaved', 'Allergy saved.'));
-      }}
-      onUpdate={async (r, d) => {
-        await updateAllergy(patientUuid, r.uuid, buildAllergyPayload(d, editing));
-        await revalidate(patientUuid);
-        showToast(t('allergyUpdated', 'Allergy updated.'));
-      }}
-      onDelete={async (r) => {
-        await deleteAllergy(patientUuid, r.uuid);
-        await revalidate(patientUuid);
-        showToast(t('allergyDeleted', 'Allergy deleted.'));
-      }}
+        outcome.on(spot).announce(result.outcome, edited, t('allergySaved', 'Allergy saved.'));
+      })}
+      onUpdate={(r, d) =>
+        atSpot({ what: t('leftAllergyEdit', 'Allergy change: {{name}}', { name: r.name, interpolation: { escapeValue: false } }), record: `/patient/${encodeURIComponent(patientUuid)}/allergies`, typed: [d.allergen?.display ?? d.freeText, ...d.reactions.map((x) => x.display), d.otherReaction, d.severity, d.comment].filter(Boolean).join(', ') }, async (spot) => {
+        await reloadIfUnknown(() => updateAllergy(patientUuid, r.uuid, buildAllergyPayload(d, editing)));
+        revalidate(patientUuid);
+        spot.toast(t('allergyUpdated', 'Allergy updated.'));
+      })}
+      onDelete={(r) =>
+        atSpot({ what: t('leftAllergyDelete', 'Delete allergy: {{name}}', { name: r.name, interpolation: { escapeValue: false } }), record: `/patient/${encodeURIComponent(patientUuid)}/allergies` }, async (spot) => {
+        await reloadIfUnknown(() => deleteAllergy(patientUuid, r.uuid));
+        revalidate(patientUuid);
+        spot.toast(t('allergyDeleted', 'Allergy deleted.'));
+      })}
     />
   );
 }
@@ -543,6 +568,8 @@ export interface ProblemsViewProps extends ChartScreenBase {
  */
 export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit, online, records, can, onResolve, onReactivate, onDelete, onEdit, codeSources = ['ICD-10-WHO'], onAddClick, children, now, procedures }: ProblemsViewProps) {
   const { t } = useTranslation();
+  const ended = useEnded(records.readAt); // BUG-0478
+  const none = useNone(); // BUG-0496
   const today = todayIso(now);
   const [open, setOpen] = useState<ConditionRecord | null>(null);
   const [mode, setMode] = useState<'view' | 'resolve' | 'delete' | 'edit'>('view');
@@ -550,7 +577,7 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
   const [touched, setTouched] = useState(false);
   const [editOnset, setEditOnset] = useState<string | undefined>(undefined);
   const [editStatus, setEditStatus] = useState<'ACTIVE' | 'INACTIVE'>('ACTIVE');
-  const { busy, error, setError, run } = useWrite(() => setOpen(null));
+  const { busy, error, setError, run } = useWrite(open?.uuid, () => setOpen(null));
   useEffect(() => {
     setMode('view');
     setDate(today);
@@ -589,6 +616,7 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
               .join(' · ') || undefined
           }
           onClick={() => setOpen(c)}
+          extra={ended(c.uuid) ? <RowWaitBadge wait="saved" /> : undefined}
           ariaLabel={t('openProblem', 'Open {{name}}', { name: c.name, interpolation: { escapeValue: false } })}
         />
       ))}
@@ -617,7 +645,7 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
   } else {
     body = (
       <>
-        <Section title={t('activeProblems', 'Active problems')} meta={String(active.length)}>
+        <Section title={t('activeProblems', 'Active problems')} meta={none.count(active.length)}>
           {active.length ? list(active, t('activeProblems', 'Active problems')) : <EmptyLine>{t('noActiveConditions', 'No active problems.')}</EmptyLine>}
         </Section>
         {resolved.length ? (
@@ -633,9 +661,9 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
   if (open && mode === 'edit' && onEdit) {
     footer = (
       <>
-        <Button onClick={() => setMode('view')} disabled={busy}>
+        <LeaveButton saving={busy} onLeave={() => setOpen(null)} onClick={() => setMode('view')}>
           {t('cancel', 'Cancel')}
-        </Button>
+        </LeaveButton>
         <Button
           variant="primary"
           disabled={busy || !online || !editChanged}
@@ -653,9 +681,9 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
   } else if (open && mode === 'delete') {
     footer = (
       <>
-        <Button onClick={() => setMode('view')} disabled={busy}>
+        <LeaveButton saving={busy} onLeave={() => setOpen(null)} onClick={() => setMode('view')}>
           {t('cancel', 'Cancel')}
-        </Button>
+        </LeaveButton>
         <Button variant="danger" onClick={() => run(() => onDelete(open))} disabled={busy || !online}>
           {busy ? t('saving', 'Saving…') : t('deleteProblem', 'Delete problem')}
         </Button>
@@ -664,9 +692,9 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
   } else if (open && mode === 'resolve') {
     footer = (
       <>
-        <Button onClick={() => setMode('view')} disabled={busy}>
+        <LeaveButton saving={busy} onLeave={() => setOpen(null)} onClick={() => setMode('view')}>
           {t('cancel', 'Cancel')}
-        </Button>
+        </LeaveButton>
         <Button
           variant="primary"
           disabled={busy || !online}
@@ -681,7 +709,7 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
         </Button>
       </>
     );
-  } else if (open && (can.edit || can.delete)) {
+  } else if (open && (can.edit || can.delete) && !ended(open.uuid)) {
     footer = (
       <>
         {can.delete && !(can.edit && onEdit) ? (
@@ -736,6 +764,7 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
       >
         {open ? (
           <div className={editStyles.form}>
+            {ended(open.uuid) ? <RowWaitNotice wait="saved" onRetry={records.retry} /> : null}
             <Detail
               rows={[
                 [t('onset', 'Onset'), formatOnset(open.onset)],
@@ -820,6 +849,7 @@ export function ProblemsView({ patientUuid, patient, patientLoading, activeVisit
 
 export function ProblemsScreen({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const session = useSession();
   const { patient, isLoading } = usePatient(patientUuid);
@@ -831,9 +861,9 @@ export function ProblemsScreen({ patientUuid }: { patientUuid: string }) {
   const [adding, setAdding] = useState(false);
   const useSearch = (q: string) => useDiagnosisSearch(q, config.summaryEditing?.diagnosisConceptClassUuid);
   const saveOutcome = useSaveOutcomeCopy();
-  const done = async (msg: string) => {
-    await revalidate(patientUuid);
-    showToast(msg);
+  const done = (msg: string, say: SaveSpot['toast']) => {
+    revalidate(patientUuid, ALLERGIES_STAY);
+    say(msg);
   };
   return (
     <ProblemsView
@@ -845,22 +875,26 @@ export function ProblemsScreen({ patientUuid }: { patientUuid: string }) {
       records={records}
       procedures={procedures}
       can={{ add: show('diagnosis.add'), edit: show('condition.edit'), delete: show('condition.delete') }}
-      onResolve={async (c, endDate) => {
+      onResolve={(c, endDate) =>
+        atSpot({ what: `${t('leftProblemResolve', 'Mark resolved')}: ${c.name}`, record: `/patient/${encodeURIComponent(patientUuid)}/problems` }, async (spot) => {
         await setConditionStatus(c.uuid, 'INACTIVE', endDate);
-        await done(t('problemResolvedToast', 'Marked resolved.'));
-      }}
-      onReactivate={async (c) => {
+        done(t('problemResolvedToast', 'Marked resolved.'), spot.toast);
+      })}
+      onReactivate={(c) =>
+        atSpot({ what: `${t('leftProblemReactivate', 'Mark active again')}: ${c.name}`, record: `/patient/${encodeURIComponent(patientUuid)}/problems` }, async (spot) => {
         await setConditionStatus(c.uuid, 'ACTIVE');
-        await done(t('problemActiveToast', 'Marked active again.'));
-      }}
-      onDelete={async (c) => {
+        done(t('problemActiveToast', 'Marked active again.'), spot.toast);
+      })}
+      onDelete={(c) =>
+        atSpot({ what: `${t('leftProblemDelete', 'Delete problem')}: ${c.name}`, record: `/patient/${encodeURIComponent(patientUuid)}/problems` }, async (spot) => {
         await deleteCondition(c.uuid);
-        await done(t('problemDeletedToast', 'Problem deleted.'));
-      }}
-      onEdit={async (c, patch) => {
+        done(t('problemDeletedToast', 'Problem deleted.'), spot.toast);
+      })}
+      onEdit={(c, patch) =>
+        atSpot({ what: `${t('leftProblemEdit', 'Problem change')}: ${c.name}`, record: `/patient/${encodeURIComponent(patientUuid)}/problems` }, async (spot) => {
         await updateCondition(c.uuid, patch);
-        await done(t('problemEditedToast', 'Problem updated.'));
-      }}
+        done(t('problemEditedToast', 'Problem updated.'), spot.toast);
+      })}
       codeSources={config.problems?.codeSources?.length ? config.problems.codeSources : ['ICD-10-WHO']}
       onAddClick={() => setAdding(true)}
     >
@@ -870,19 +904,23 @@ export function ProblemsScreen({ patientUuid }: { patientUuid: string }) {
         online={online}
         existingNames={(records.data ?? []).filter((c) => c.active).map((c) => c.name)}
         useSearch={useSearch}
-        onSave={async (items: Array<ConditionInput>): Promise<AddConditionsResult> => {
+        onSave={(items: Array<ConditionInput>) =>
+        atSpot({ what: t('leftDiagnoses', 'Diagnoses'), record: `/patient/${encodeURIComponent(patientUuid)}/problems`, typed: items.map((x) => x.concept?.display ?? x.freeText ?? '').join('\n') }, async (spot) => {
           const res = await addConditions(patientUuid, items, { recorderProviderUuid: session?.currentProvider?.uuid });
           if (res.saved.length) {
-            await revalidate(patientUuid);
+            revalidate(patientUuid, ALLERGIES_STAY);
             // S4 copy (VERIFY14): a retry whose first try had reached the server says so (copy guide §3.1)
-            saveOutcome.announce(
+            saveOutcome.on(spot).announce(
               conditionsOutcome(res),
               false,
               res.saved.length === 1 ? t('diagnosisSaved', 'Diagnosis saved.') : t('diagnosesSaved', '{{count}} diagnoses saved.', { defaultValue_one: '{{count}} diagnosis saved.', count: res.saved.length }),
             );
           }
+          if (!spot.here() && res.failed.length) {
+            throw res.failed[0].error; // BUG-0450: the list that would name them is gone
+          }
           return res;
-        }}
+        })}
       />
     </ProblemsView>
   );

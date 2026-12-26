@@ -5,6 +5,9 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { readFresh, saveAndSettle } from '../utils/settle';
+import { ending } from './list-currency';
+import { isNotConfirmed } from '../utils/settle';
 import { withinWindow } from '../utils/client-uuid';
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
@@ -84,8 +87,20 @@ export function buildRecordCaption(type: RecordType | undefined, documentDate: s
 // SEC[P2|AUTHZ|SEC-1041]: "Delete record" voids the attachment obs with the server's obs privileges only (buttons are display only); no reason is asked and nothing beyond core's void audit is kept. Review with W-20 (audit) before production
 // SEC[P3|PHI-AT-REST|SEC-1422]: a void keeps the scanned file in /openmrs/data/storage/complex_obs and leaves one more copy with no obs row (ui-tester VERIFY25 note a, VERIFY26 cleanup), so a "deleted" record stays on disk twice and only an admin purge removes the file — define retention / purge of voided complex obs with SEC-0472 before production (owner: setup/schema)
 /** TASK-0041 #9: the ONE write of "Delete record" (DELETE /attachment/{uuid} voids the obs; verified live 2026-12-10). */
-export function deleteAttachment(uuid: string) {
-  return openmrsFetch(`${restBaseUrl}/attachment/${uuid}`, { method: 'DELETE' });
+export function deleteAttachment(uuid: string, patientUuid: string) {
+  // a lost reply is read back from the patient's list (a deleted record is not in it); a second tap looks first
+  return ending(uuid, saveAndSettle({
+    key: `attachment-delete|${uuid}`,
+    post: () => openmrsFetch(`${restBaseUrl}/attachment/${uuid}`, { method: 'DELETE' }),
+    read: async () => {
+      const list = (await readFresh<{ results?: Array<RawAttachment> }>(attachmentsUrl(patientUuid)))?.results;
+      if (!Array.isArray(list)) {
+        throw new Error('no attachment list in the reply');
+      }
+      return list;
+    },
+    done: (list) => Boolean(list) && !list!.some((a) => a.uuid === uuid),
+  }));
 }
 
 export interface AttachmentRules {
@@ -203,7 +218,7 @@ export function clampCaption(caption: string, max = CAPTION_MAX): string {
 }
 
 /** BUG-0211: what a refused upload means for the person (copy guide 3.1: never the server's own words). */
-export type UploadFailure = 'tooLarge' | 'badFile' | 'forbidden' | 'failed';
+export type UploadFailure = 'tooLarge' | 'badFile' | 'forbidden' | 'unknown' | 'failed';
 
 export function uploadFailure(error: unknown): UploadFailure {
   const status = httpStatus(error);
@@ -223,7 +238,7 @@ export function uploadFailure(error: unknown): UploadFailure {
       return 'badFile';
     }
   }
-  return 'failed';
+  return isNotConfirmed(error) ? 'unknown' : 'failed';
 }
 
 const MIME_BY_EXT: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf', heic: 'image/heic', heif: 'image/heif', webp: 'image/webp' };

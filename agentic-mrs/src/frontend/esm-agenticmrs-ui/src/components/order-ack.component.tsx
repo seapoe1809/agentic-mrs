@@ -7,6 +7,9 @@
  */
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useConfig } from '@openmrs/esm-framework';
+import { ClientUuidError } from '../utils/client-uuid';
+import { isNotConfirmed } from '../utils/settle';
+import { type SpotInfo, useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
@@ -133,6 +136,11 @@ export interface AckAction {
   note: Note | null;
 }
 
+export interface AckPatient {
+  uuid?: string;
+  name?: string;
+}
+
 /**
  * One order's Acknowledge tap (ADR 0014): the client uuid is minted on the first tap and kept until the outcome is known.
  * An unknown outcome (no answer, 5xx, sign-in ended) keeps it, so the next tap re-POSTs the SAME uuid and the server
@@ -144,10 +152,13 @@ export function useAckAction(args: {
   scope: AckScopeKey;
   name: string;
   online: boolean;
+  /** Whose order, on a list over all patients (BUG-0450: a message after leaving names the patient). */
+  patient?: AckPatient;
   /** Called after a save or an undo (e.g. drop the row from a pending list). */
   onChanged?: () => void;
 }): AckAction {
-  const { feature, orderUuid, scope, name, online, onChanged } = args;
+  const { feature, orderUuid, scope, name, online, patient, onChanged } = args;
+  const atSpot = useSaveSpot();
   const { t } = useTranslation();
   const revalidate = useRevalidate();
   const uuid = useRef<string | null>(null);
@@ -173,8 +184,16 @@ export function useAckAction(args: {
     setBusy(true);
     setNote(null);
     uuid.current = uuid.current ?? newClientUuid();
+    const info: SpotInfo = {
+      item: `ack:${orderUuid}`,
+          what: t('acknowledgeNamed', 'Acknowledge {{name}}', { name, interpolation: { escapeValue: false } }),
+      patientUuid: patient?.uuid,
+      patientName: patient?.name,
+      record: patient?.uuid ? `/patient/${encodeURIComponent(patient.uuid)}/orders` : undefined,
+    };
     try {
-      const res = await acknowledgeOrder(feature.path, orderUuid, scope, uuid.current);
+      await atSpot(info, async (spot) => {
+      const res = await acknowledgeOrder(feature.path, orderUuid, scope, uuid.current!);
       if (res.kind === 'saved') {
         uuid.current = null;
         setDone(true);
@@ -192,16 +211,16 @@ export function useAckAction(args: {
               }),
               'info',
             );
-          } catch {
+          } catch (e) {
             refresh();
             showToast(
-              t('orderAckUndoFailed', "Couldn't undo, so the acknowledgement is still saved. Check the connection and try again from the order."),
+              isNotConfirmed(e) ? t('undoNotConfirmed', 'Undo not confirmed. The server did not answer. Check the list, then try again.') : t('orderAckUndoFailed', "Couldn't undo, so the acknowledgement is still saved. Check the connection and try again from the order."),
               'warning',
               6000,
             );
           }
         };
-        showToast(t('orderAckSaved', 'Acknowledged. Saved with your name and the time.'), 'success', undefined, {
+        spot.toast(t('orderAckSaved', 'Acknowledged. Saved with your name and the time.'), 'success', undefined, {
           label: t('undo', 'Undo'),
           ariaLabel: t('undoOrderAck', 'Undo acknowledgement of {{name}}', {
             name,
@@ -216,12 +235,18 @@ export function useAckAction(args: {
           uuid.current = null; // never resend a uuid the server says is someone else's
         }
         setNote({ kind: res.kind });
+        if (!spot.here()) {
+          throw new ClientUuidError('not-saved', res.kind === 'unknown'); // said by the spot, with the patient's name
+        }
       }
+      });
+    } catch {
+      // the user had left: it is on screen for them (left saves)
     } finally {
       inFlight.current = false;
       setBusy(false);
     }
-  }, [feature.path, orderUuid, scope, name, online, refresh, t]);
+  }, [feature.path, orderUuid, scope, name, online, refresh, t, atSpot, patient?.uuid, patient?.name]);
 
   return { run, busy, done, gone, note };
 }
@@ -249,6 +274,7 @@ function AckNote({ note }: { note: Note | null }) {
 }
 
 export interface OrderAckControlProps {
+  patient?: AckPatient;
   feature: OrderAckFeature;
   orderUuid: string;
   /** Spoken name of the order ("Acknowledge Complete blood count"). */
@@ -268,11 +294,11 @@ export interface OrderAckControlProps {
 }
 
 /** Acknowledge button + "Acknowledged by …" lines for one order row. Renders nothing when the feature is off. */
-export function OrderAckControl({ feature, orderUuid, name, scope, online, mode, pending, onChanged, now }: OrderAckControlProps) {
+export function OrderAckControl({ patient, feature, orderUuid, name, scope, online, mode, pending, onChanged, now }: OrderAckControlProps) {
   const { t } = useTranslation();
   const line = useAckLine();
   const acks = useOrderAcks(feature.path, orderUuid, feature.on && mode === 'lines');
-  const action = useAckAction({ feature, orderUuid, scope, name, online, onChanged });
+  const action = useAckAction({ feature, orderUuid, scope, name, online, patient, onChanged });
   if (!feature.on || action.gone) {
     return null;
   }
@@ -342,12 +368,12 @@ export function OrderAckLines({ feature, orderUuid, now }: { feature: OrderAckFe
  * PERSONAS.md §7: Dispense warns while a drug order has no pharmacist acknowledgement (= verification). A warning, never
  * a block: the Dispense button stays. A user who acknowledges in the pharmacist scope can verify from here (1 tap).
  */
-export function DispenseAckWarning({ feature, orderUuid, name, online }: { feature: OrderAckFeature; orderUuid: string; name: string; online: boolean }) {
+export function DispenseAckWarning({ feature, orderUuid, name, online, patient }: { feature: OrderAckFeature; orderUuid: string; name: string; online: boolean; patient?: AckPatient }) {
   const { t } = useTranslation();
   const line = useAckLine();
   const acks = useOrderAcks(feature.path, orderUuid, feature.on);
   const canVerify = feature.keys.includes('pharmacist');
-  const action = useAckAction({ feature, orderUuid, scope: 'pharmacist', name, online });
+  const action = useAckAction({ feature, orderUuid, scope: 'pharmacist', name, online, patient });
   if (!feature.on || action.gone || !acks.data) {
     return null; // not known yet (or the feature is off): no warning rather than a wrong one
   }

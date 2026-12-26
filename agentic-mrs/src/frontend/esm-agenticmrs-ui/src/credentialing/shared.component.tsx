@@ -36,6 +36,33 @@ export function credStatusChip(status: CredStatus | null | undefined, t: T): { l
   }
 }
 
+/**
+ * H17: "Active" said of one record, in a word that is true for its type ("Licence active" only for a licence), so it is
+ * not read as "works here" or "may order". Types the phone has no word for stay "Active".
+ */
+export function recordStatusChip(status: CredStatus | null | undefined, type: string, t: T): { level: AlertLevel; text: string } {
+  const chip = credStatusChip(status, t);
+  if (status !== 'active') {
+    return chip;
+  }
+  const text = /licen[cs]e/.test(type)
+    ? t('credActiveLicence', 'Licence active')
+    : /registration|^dea$|^state_csr$/.test(type)
+      ? t('credActiveRegistration', 'Registration active')
+      : /certification|^bls$|^acls$|^pals$/.test(type)
+        ? t('credActiveCertification', 'Certification active')
+        : /insurance/.test(type)
+          ? t('credActiveInsurance', 'Insurance active')
+          : chip.text;
+  return { ...chip, text };
+}
+
+/** H17: the staff list's status is the worst of ALL the person's records, so active = "Records active" (not one licence). */
+export function staffStatusChip(status: CredStatus | null | undefined, t: T): { level: AlertLevel; text: string } {
+  const chip = credStatusChip(status, t);
+  return status === 'active' ? { ...chip, text: t('credActiveRecords', 'Records active') } : chip;
+}
+
 export function appStatusChip(status: string | null | undefined, t: T): { level: AlertLevel; text: string } {
   switch (status) {
     case 'approved':
@@ -66,10 +93,11 @@ export function refStatusChip(status: RefStatus | string | null | undefined, t: 
   }
 }
 
-export function alertLevelChip(level: AlertLevelKey | null | undefined, t: T): { level: AlertLevel; text: string } | null {
+/** H10: an application has no expiry, it has a due date: past it is "Overdue", never "Expired" (words only, same level). */
+export function alertLevelChip(level: AlertLevelKey | null | undefined, t: T, kind: 'credential' | 'application' = 'credential'): { level: AlertLevel; text: string } | null {
   switch (level) {
     case 'expired':
-      return { level: 'critical', text: t('credExpired', 'Expired') };
+      return { level: 'critical', text: kind === 'application' ? t('appOverdue', 'Overdue') : t('credExpired', 'Expired') };
     case '30':
       return { level: 'warning', text: t('credWithin30', 'Within 30 days') };
     case '60':
@@ -99,6 +127,9 @@ export function dueWords(daysLeft: number | null | undefined, kind: 'credential'
   return daysLeft === 0 ? t('credExpiresToday', 'Expires today') : daysLeft === 1 ? t('credExpiresTomorrow', 'Expires tomorrow') : t('credExpiresIn', 'Expires in {{n}} days', { n });
 }
 
+/** "1 application overdue" / "2 applications overdue" (H10). */
+export const overdueAppsWords = (n: number, t: T): string => (n === 1 ? t('credOneAppOverdue', '1 application overdue') : t('credNAppsOverdue', '{{n}} applications overdue', { n }));
+
 /** The alert line in plain words: "DEA registration for Test Doctor-Two expires in 22 days." */
 export function alertSentence(a: AlertItem, t: T): string {
   const what = a.record.label || a.record.type || a.record.kind || t('credRecord', 'Record');
@@ -106,11 +137,13 @@ export function alertSentence(a: AlertItem, t: T): string {
   const n = Math.abs(a.daysLeft);
   if (a.kind === 'application') {
     if (a.daysLeft < 0) {
-      return t('alertAppOverdue', '{{what}} for {{who}} was due {{n}} days ago.', { what, who, n });
+      return n === 1 ? t('alertAppYesterday', '{{what}} for {{who}} was due yesterday.', { what, who }) : t('alertAppOverdue', '{{what}} for {{who}} was due {{n}} days ago.', { what, who, n });
     }
     return a.daysLeft === 0
       ? t('alertAppToday', '{{what}} for {{who}} is due today.', { what, who })
-      : t('alertAppSoon', '{{what}} for {{who}} is due in {{n}} days.', { what, who, n });
+      : a.daysLeft === 1
+        ? t('alertAppTomorrow', '{{what}} for {{who}} is due tomorrow.', { what, who })
+        : t('alertAppSoon', '{{what}} for {{who}} is due in {{n}} days.', { what, who, n });
   }
   if (a.daysLeft < 0) {
     return n === 1 ? t('alertExpiredYesterday', '{{what}} for {{who}} expired yesterday.', { what, who }) : t('alertExpired', '{{what}} for {{who}} expired {{n}} days ago.', { what, who, n });
@@ -153,6 +186,8 @@ export function issueText(i: CheckIssue, t: T, fallback?: string): string {
     _notFound: t('credNotFound', 'This record was removed. Close and reload.'),
     _signIn: t('credSignIn', 'Sign in again, then press Save.'),
     _failed: t('credSaveFailed', "Didn't save. Check the connection and try again."),
+    // BUG-0451: the reply was lost, so the server may have it: never "not saved"
+    _unsure: t('credNotConfirmed', 'Not confirmed. The server did not answer, so this may already be saved. Your entries are kept. Tap the button again: it checks first and never saves twice.'),
     _chooseKind: t('credChooseKind', 'Choose what the application is for.'),
     _refereeName: t('credRefNameRequired', 'Enter the referee’s name.'),
     invalid: invalidText(i.field, t),
@@ -219,6 +254,7 @@ export function SelectField({
   disabled,
   error,
   hint,
+  below,
 }: {
   label: string;
   value: string;
@@ -228,6 +264,8 @@ export function SelectField({
   disabled?: boolean;
   error?: React.ReactNode;
   hint?: React.ReactNode;
+  /** Extra node under the field (as `Field` below). */
+  below?: React.ReactNode;
 }) {
   const id = useId();
   return (
@@ -260,6 +298,7 @@ export function SelectField({
           {hint}
         </span>
       ) : null}
+      {below}
     </div>
   );
 }

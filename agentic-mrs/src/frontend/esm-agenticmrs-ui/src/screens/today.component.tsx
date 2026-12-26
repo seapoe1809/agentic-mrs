@@ -7,6 +7,7 @@
  */
 import React, { useMemo, useState } from 'react';
 import dayjs from 'dayjs';
+import { useNone } from '../hooks/useNone';
 import { useTranslation } from '../utils/i18n';
 import { useNavigate } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
@@ -83,6 +84,7 @@ export interface TodayViewProps {
  */
 export function TodayView({ locationName, visits, queue, history, bills, critical, criticalSource, statusNames, now = new Date(), scopeChips, appointmentsSection, cosignTiles }: TodayViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>('all');
   const queueMissing = httpStatus(queue.error) === 404;
@@ -122,12 +124,12 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
           .join(' · ')
       : visits.isLoading
         ? t('loading', 'Loading…')
-        : t('noVisitsYet', 'No visits yet today');
+        : none.say(t('noVisitsYet', 'No visits yet today'));
 
   // ---- tiles ----
   const total = model?.total ?? 0;
   const dash = '–';
-  const queueValue = (n: number | undefined) => (queueMissing || queue.error ? dash : n === undefined ? dash : `${n}${more(queue)}`);
+  const queueValue = (n: number | undefined) => (queueMissing || queue.error ? dash : none.count(n) === undefined ? dash : `${n}${more(queue)}`);
   const more = (r: PagedResult<unknown>) => (r.page && !r.page.complete ? '+' : '');
   const billCount = bills.data ? `${bills.data.length}${more(bills)}` : undefined;
   // BUG-0227: a read refused for this role (or not sent: the session lacks the privilege) is not "didn't load"
@@ -139,7 +141,7 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
   const hours = useCriticalWindowHours();
   const critPatients = new Set((critical.data ?? []).map((c) => c.patientUuid)).size;
   const unacked = criticalSource === 'ack';
-  const critN = critCount ?? dash;
+  const critN = none.count(critCount) ?? dash;
   const patientsWords = critPatients === 1 ? t('onePatient', '1 patient') : t('nPatients', '{{count}} patients', { defaultValue_one: '{{count}} patient', count: critPatients });
   // TASK-0040: say what the number is (not acknowledged yet), with correct plurals, and where the tap goes
   const critAria = critIncomplete
@@ -160,7 +162,7 @@ export function TodayView({ locationName, visits, queue, history, bills, critica
   // ---- list ----
   const order: Array<TodayStatus> = ['waiting', 'consult', 'visit', 'finished'];
   const chips = [
-    { key: 'all' as Filter, label: t('all', 'All'), count: total },
+    { key: 'all' as Filter, label: t('all', 'All'), count: none.count(total) },
     ...order
       .filter((k) => (model?.counts[k] ?? 0) > 0)
       .map((k) => ({ key: k as Filter, label: statusWord[k], count: model?.counts[k], tone: TONE[k] })),

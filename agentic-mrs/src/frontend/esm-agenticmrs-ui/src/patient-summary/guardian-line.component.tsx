@@ -8,6 +8,7 @@
 import React from 'react';
 import { type TFunction } from 'i18next';
 import { useConfig } from '@openmrs/esm-framework';
+import { useNone } from '../hooks/useNone';
 import { useTranslation } from '../utils/i18n';
 import type { AgenticConfig } from '../config-schema';
 import { useFamily } from '../resources/relationships.resource';
@@ -72,6 +73,7 @@ export function GuardianHeaderLine({
   onLink: () => void;
 }) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const config = useConfig<AgenticConfig>();
   const cfg = normaliseGuardian(config.guardian);
   const child = isChild(birthDate, cfg.childUnderYears);
@@ -87,12 +89,12 @@ export function GuardianHeaderLine({
           type="button"
           className={chartStyles.t41aHeadLine}
           onClick={onLink}
-          aria-label={t('headerNoGuardianAria', 'No parent or guardian linked. Go to Family to link one.')}
+          aria-label={none.unsure ? undefined : t('headerNoGuardianAria', 'No parent or guardian linked. Go to Family to link one.')}
         >
           <span className={chartStyles.t41aHeadKey}>{t('headerGuardian', 'Parent/guardian')}</span>
           {/* BUG-0070: the visible line says the whole fact (TASK-0044 #9 acceptance), then the action */}
           <span className={chartStyles.t41aHeadVal}>
-            {t('headerNoGuardian', 'No parent or guardian linked.')} · {t('headerGuardianLink', 'Link')}
+            {none.say(t('headerNoGuardian', 'No parent or guardian linked.'))} · {t('headerGuardianLink', 'Link')}
           </span>
           <span aria-hidden="true" className={chartStyles.t41aHeadChevron}>
             ›

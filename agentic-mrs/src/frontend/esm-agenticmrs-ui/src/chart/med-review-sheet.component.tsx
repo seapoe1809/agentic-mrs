@@ -5,6 +5,10 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useDiscardGuard } from '../components/discard-guard.component';
 import { isSaveConflict } from '../utils/client-uuid';
 import React, { useEffect, useState } from 'react';
@@ -53,7 +57,7 @@ const FROM_WORD: Record<OutsideRow['from'], string> = {
 // TASK-0056 part 2: the stamp helpers and MedReviewStrip are in ./med-review-strip.component (shown in the summary's
 // Medicines head at once); this sheet is loaded when Review is first tapped.
 
-export function MedReviewSheet({
+function MedReviewSheetBody({
   open,
   onClose,
   patientName,
@@ -82,7 +86,7 @@ export function MedReviewSheet({
   const [source, setSource] = useState<MedReviewSource>('PATIENT');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<'failed' | 'forbidden' | 'conflict' | null>(null);
+  const [error, setError] = useState<'failed' | 'unknown' | 'forbidden' | 'conflict' | null>(null);
   const [nextKey, setNextKey] = useState(1);
   useEffect(() => {
     if (!open) {
@@ -148,7 +152,7 @@ export function MedReviewSheet({
       await onSave(items, source, note);
       onClose();
     } catch (e) {
-      setError(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : 'failed');
+      setError(httpStatus(e) === 403 ? 'forbidden' : isSaveConflict(e) ? 'conflict' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setSaving(false);
     }
@@ -169,9 +173,9 @@ export function MedReviewSheet({
       title={t('reviewMedicines', 'Review medicines')}
       footer={
         <>
-          <Button onClick={guard.requestClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={guard.requestClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={save} disabled={saving || !online || !medicines.data || badOutside}>
             {saving ? t('saving', 'Saving…') : t('saveReview', 'Save review')}
           </Button>
@@ -315,7 +319,9 @@ export function MedReviewSheet({
           </p>
         ) : null}
         {!online ? <p className={kitStyles.small}>{t('medReviewOffline', 'Offline. Connect to save the review.')}</p> : null}
-        {error === 'forbidden' ? (
+        {error === 'unknown' ? (
+          <NotConfirmed safeAgain />
+        ) : error === 'forbidden' ? (
           <Alert level="critical" role="alert" title={t('medReviewForbidden', "You don't have access to record a medicine review. Ask your clinic admin.")} />
         ) : error === 'conflict' ? (
           <Alert
@@ -332,3 +338,6 @@ export function MedReviewSheet({
     </>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const MedReviewSheet = perOpening(MedReviewSheetBody, (p) => ({ open: p.open }));

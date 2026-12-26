@@ -76,12 +76,29 @@
     overflow-wrap: normal;
   }
 }
+// BUG-0418: one row = <div><dt/><dd/></div>. Side by side while the value keeps 8.5em of room, else the value goes under
+// its label. Everything is in em, so it follows the text size (enlarged text, long labels), not the screen width.
 .review {
   margin: 0;
   display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 8px 14px;
+  gap: 8px;
   font: 400 15px / 1.4 var(--font-sans);
+
+  > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 14px;
+    min-width: 0;
+  }
+  dt {
+    flex: 0 1 auto;
+    width: 9.6em;
+    max-width: 100%;
+  }
+  dd {
+    flex: 1 1 8.5em;
+    min-width: min(100%, 8.5em);
+  }
 
   dt {
     color: var(--ink-3);
@@ -91,6 +108,18 @@
     color: var(--ink);
     font-weight: 600;
     overflow-wrap: anywhere;
+  }
+}
+// the quieter list on Order for cosign (short labels)
+.reviewSmall {
+  gap: 4px;
+  font: inherit;
+
+  dt {
+    width: 5.5em;
+  }
+  dd {
+    font-weight: inherit;
   }
 }
 .results {

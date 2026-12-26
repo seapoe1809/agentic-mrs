@@ -6,10 +6,11 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useCallback, useState } from 'react';
-import useSWR from 'swr';
+import { ending, readAt, useCurrentSWR } from './list-currency';
 import dayjs from 'dayjs';
 import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import type { AgenticConfig } from '../config-schema';
+import { formatAmount } from '../utils/amount';
 import { openmrsFetch } from '../utils/server-text';
 import { httpStatus, serverErrorCodes, serverMessage } from '../utils/errors';
 import { ClientUuidError, saveOnce } from '../utils/client-uuid';
@@ -527,7 +528,11 @@ export function doseLine(item: MarItem): string {
   return [dose, item.route?.display, item.frequency?.display].filter(Boolean).join(' · ') || (item.dosingInstructions ?? '').trim();
 }
 
-export const formatNumber = (n: number) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000));
+/**
+ * A dose as ordered. BUG-0407: exactly (0.0625, not 0.063), the same rule as the order screens. For showing only: what is
+ * sent, compared or saved is always the number itself.
+ */
+export const formatNumber = (n: number): string => formatAmount(n);
 
 /** The next entry to give after a save (Overdue first, then Due now): the "Next due" button. */
 export function nextDue(groups: Record<DueGroupKey, Array<DueEntry>>, except?: string): DueEntry | undefined {
@@ -604,6 +609,9 @@ export interface MarRead<T> {
   /** When the list last loaded (shown while offline: "the last list from {time}"). */
   savedAt: Date | undefined;
   retry: () => void;
+  /** BUG-0447: which write this list was asked for after (list-currency.ts). */
+  readAt?: number;
+  behind?: boolean;
 }
 
 /** Refresh the due list every minute while it is on screen (statuses move with the clock). */
@@ -626,7 +634,7 @@ function useMarRead<T>(url: string | null, path: string | undefined, who: string
   // the key holds the lookback, not the clock (a new key every render would load again and again); `from` is worked out
   // at each load, so every refresh reads the last `hours` up to now. The Due screen, the summary row and the counts
   // share one key per patient / ward.
-  const { data, error, mutate } = useSWR<T, unknown>(
+  const { data, error, mutate, behind } = useCurrentSWR<T, unknown>(
     enabled && !missing && url ? [url, hours] : null,
     ([u, h]: [string, number]) =>
       openmrsFetch(marFromUrl(u, h, new Date())).then(
@@ -658,7 +666,7 @@ function useMarRead<T>(url: string | null, path: string | undefined, who: string
           : error
             ? 'error'
             : 'checking';
-  return { availability, data, error, savedAt, retry };
+  return { availability, data, error, savedAt, retry, readAt: readAt(data), behind };
 }
 
 /** The patient's due list. `enabled` = the session may read it (Get Orders + Get Observations) and the chart asks. */
@@ -895,7 +903,7 @@ export type VoidOutcome = { kind: 'done' } | { kind: 'forbidden' } | { kind: 're
 /** Undo / Entered in error: void with a reason (the record stays, struck through). */
 export async function voidDose(uuid: string, reason: string): Promise<VoidOutcome> {
   try {
-    await openmrsFetch(`${restBaseUrl}/encounter/${encodeURIComponent(uuid)}?reason=${encodeURIComponent(reason.trim().slice(0, 255))}`, { method: 'DELETE' });
+    await ending(uuid, openmrsFetch(`${restBaseUrl}/encounter/${encodeURIComponent(uuid)}?reason=${encodeURIComponent(reason.trim().slice(0, 255))}`, { method: 'DELETE' }));
     return { kind: 'done' };
   } catch (e) {
     const s = httpStatus(e);

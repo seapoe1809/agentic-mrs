@@ -88,6 +88,9 @@ export function useLastAnswered<R extends { data?: unknown; error?: unknown; isL
     kept.current = { for: patientUuid, r };
     return r;
   }
+  if ((r as { updating?: boolean }).updating) {
+    return r; // BUG-0445: an empty list behind a write is loading; the old "none" is not brought back
+  }
   if (!r.error && kept.current && kept.current.for === patientUuid && patientUuid) {
     return { ...kept.current.r, isLoading: false, retry: r.retry ?? kept.current.r.retry } as R;
   }

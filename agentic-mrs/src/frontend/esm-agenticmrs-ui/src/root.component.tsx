@@ -126,7 +126,8 @@ function ScreenFrame({ children }: { children: React.ReactNode }) {
 
 function WithPatient({ render }: { render: (uuid: string) => React.ReactElement }) {
   const { patientUuid } = useParams();
-  return render(patientUuid ?? '');
+  // BUG-0450: a new patient is a new screen: nothing typed or half-saved for one patient is ever shown under another
+  return <React.Fragment key={patientUuid}>{render(patientUuid ?? '')}</React.Fragment>;
 }
 
 function WithProvider() {
@@ -136,7 +137,7 @@ function WithProvider() {
 
 function WithFormFill() {
   const { patientUuid, formUuid } = useParams();
-  return <FormFillScreen key={formUuid} patientUuid={patientUuid ?? ''} formUuid={formUuid ?? ''} />;
+  return <FormFillScreen key={`${patientUuid}|${formUuid}`} patientUuid={patientUuid ?? ''} formUuid={formUuid ?? ''} />;
 }
 
 /**

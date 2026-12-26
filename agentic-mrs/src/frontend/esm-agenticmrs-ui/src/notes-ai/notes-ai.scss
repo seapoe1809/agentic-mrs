@@ -20,6 +20,13 @@
     display: none;
   }
 }
+// H13: Try again / Discard for a recording that could not be sent, on their own line under the status
+.dictateKept {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .recDot {
   width: 10px;
   height: 10px;

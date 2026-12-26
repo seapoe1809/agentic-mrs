@@ -7,6 +7,7 @@
  */
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
+import { readFresh, saveAndSettle } from '../utils/settle';
 import { useTrackedSWR } from './use-tracked-swr';
 
 // Patient contact details (TASK-0020, connection C-081): phone (person attribute, type from config) and the
@@ -85,19 +86,30 @@ export function contactDiff(before: ContactDetails, after: { phone: string; addr
 /** Saves the changed parts. Called ONLY from the edit sheet's Save tap. */
 export async function saveContact(patientUuid: string, phoneTypeUuid: string, before: ContactDetails, change: ContactChange) {
   const post = (url: string, body: unknown) => openmrsFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+  // each part is settled by itself: a lost reply for the phone, found saved, still sends the address
+  const settled = (url: string, body: unknown, done: (now: ContactDetails) => boolean) =>
+    saveAndSettle({
+      key: `contact|${url}`,
+      post: () => post(url, body),
+      read: () => readFresh<RawPerson>(contactUrl(patientUuid)),
+      done: (raw) => Boolean(raw) && done(mapContact(raw, phoneTypeUuid)),
+    });
+  const phoneSaved = (now: ContactDetails) => (now.phone ?? '') === (change.phone ?? '');
   if (change.phone !== undefined) {
     if (before.phoneAttributeUuid) {
-      await post(`${restBaseUrl}/person/${patientUuid}/attribute/${before.phoneAttributeUuid}`, { value: change.phone });
+      await settled(`${restBaseUrl}/person/${patientUuid}/attribute/${before.phoneAttributeUuid}`, { value: change.phone }, phoneSaved);
     } else if (change.phone) {
-      await post(`${restBaseUrl}/person/${patientUuid}/attribute`, { attributeType: phoneTypeUuid, value: change.phone });
+      await settled(`${restBaseUrl}/person/${patientUuid}/attribute`, { attributeType: phoneTypeUuid, value: change.phone }, phoneSaved);
     }
   }
   if (change.address) {
+    const wanted = Object.entries(change.address);
+    const addressSaved = (now: ContactDetails) => wanted.every(([k, v]) => (now.address[k as AddressField] ?? '') === (v ?? ''));
     const body = Object.fromEntries(Object.entries(change.address).map(([k, v]) => [k, v || null]));
     if (before.addressUuid) {
-      await post(`${restBaseUrl}/person/${patientUuid}/address/${before.addressUuid}`, body);
+      await settled(`${restBaseUrl}/person/${patientUuid}/address/${before.addressUuid}`, body, addressSaved);
     } else {
-      await post(`${restBaseUrl}/person/${patientUuid}/address`, { ...body, preferred: true });
+      await settled(`${restBaseUrl}/person/${patientUuid}/address`, { ...body, preferred: true }, addressSaved);
     }
   }
   // BUG-0001: the caller revalidates with useRevalidatePatient (the global swr mutate misses O3's provider cache).

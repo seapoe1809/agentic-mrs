@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { useSession } from '../utils/server-text';
 import { type QueueRef, addToQueue, useRefreshQueue } from '../resources/queue.resource';
@@ -19,6 +20,7 @@ import { ownedBy, verifyQueueEntry, verifyVisit } from '../resources/verify.reso
 /** Container wiring for the summary: start the visit if needed, then POST /visit-queue-entry. */
 export function useAddToQueue(patientUuid: string, activeVisitUuid: string | undefined) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const session = useSession();
   const refreshQueue = useRefreshQueue();
   const refreshVisits = useRefreshVisits();
@@ -38,6 +40,7 @@ export function useAddToQueue(patientUuid: string, activeVisitUuid: string | und
     statusUuid: string;
     visitTypeUuid?: string;
   }) => {
+    await atSpot({ what: t('leftAddTo', 'Add to {{queue}}', { queue: queue.name, interpolation: { escapeValue: false } }), record: '/queue' }, async (spot) => {
     let visitUuid = activeVisitUuid;
     if (!visitUuid) {
       // the visit uuid is kept until the queue entry is saved too (a retry then finds this visit, not a second one)
@@ -53,7 +56,7 @@ export function useAddToQueue(patientUuid: string, activeVisitUuid: string | und
         throw e;
       });
       visitUuid = newVisitUuid;
-      await refreshVisits(patientUuid);
+      refreshVisits(patientUuid);
     }
     const entryUuid = entryIds.get(queue.uuid, 'entry');
     const res = await saveOnceAndRenew(() => entryIds.renew(queue.uuid), {
@@ -64,7 +67,8 @@ export function useAddToQueue(patientUuid: string, activeVisitUuid: string | und
       sameRecord: ownedBy(patientUuid),
     });
     renewVisit();
-    await refreshQueue();
-    outcome.announce(res.outcome, false, t('addedToQueueToast', 'Added to {{queue}}.', { queue: queue.name }));
+    refreshQueue();
+    outcome.on(spot).announce(res.outcome, false, t('addedToQueueToast', 'Added to {{queue}}.', { queue: queue.name }));
+    });
   };
 }

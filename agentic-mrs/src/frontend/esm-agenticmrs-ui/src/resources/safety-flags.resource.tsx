@@ -6,7 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { createContext, useContext, useMemo } from 'react';
-import useSWR from 'swr';
+import { useCurrentSWR } from './list-currency';
 import { fhirBaseUrl } from '@openmrs/esm-framework';
 import type { FhirAllergy } from './fhir-types';
 import { PAGE_SIZE, fetchFhirPages } from './paging';
@@ -96,11 +96,12 @@ export function SafetyFlagsProvider({
 }) {
   const list = useMemo(() => [...new Set(uuids.filter(Boolean))].sort(), [uuids]);
   const key = ready && list.length ? ['amrs-allergy-flags', list.join(',')] : null;
-  const { data, isLoading } = useSWR(key, () => fetchAllergyFlags(list), { shouldRetryOnError: false, revalidateOnFocus: false });
+  const { data, isLoading, behind } = useCurrentSWR(key, () => fetchAllergyFlags(list), { shouldRetryOnError: false, revalidateOnFocus: false });
   const criticalSet = useMemo(() => new Set((critical ?? []).map((c) => c.patientUuid)), [critical]);
   const value = useMemo<SafetyFlags>(
-    () => ({ allergies: data?.allergies ?? {}, checked: data?.checked ?? new Set(), critical: criticalSet, loading: !ready || (Boolean(key) && isLoading) }),
-    [data, criticalSet, key, isLoading, ready],
+    () => ({ allergies: data?.allergies ?? {}, checked: (behind ? undefined : data?.checked) ?? new Set(), // BUG-0445: behind a write = not checked
+      critical: criticalSet, loading: !ready || (Boolean(key) && isLoading) }),
+    [data, behind, criticalSet, key, isLoading, ready],
   );
   return <SafetyFlagsContext.Provider value={value}>{children}</SafetyFlagsContext.Provider>;
 }

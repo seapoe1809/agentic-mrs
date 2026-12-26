@@ -208,7 +208,10 @@ public interface PendingOrderService extends OpenmrsService {
 	@Authorized(value = { PRIV_COSIGN, PRIV_ADD_ORDERS }, requireAll = true)
 	PendingOrder returnToSubmitter(PendingOrder pendingOrder, String reason);
 
-	/** The submitter takes it back while PENDING. Already WITHDRAWN = unchanged. */
+	/**
+	 * The submitter takes it back while PENDING, or drops it after a return (BUG-0419: RETURNED and not sent again).
+	 * COSIGNED or already sent again = 400. Already WITHDRAWN = unchanged. Never touches a real order.
+	 */
 	@Authorized({ PRIV_SUBMIT })
 	PendingOrder withdraw(PendingOrder pendingOrder, String reason);
 

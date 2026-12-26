@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useSaveSpot } from '../hooks/useSaveSpot';
 import { useSummaryLoadPhase } from './summary-load-phase';
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from '../utils/i18n';
@@ -23,7 +24,7 @@ import { type CareTeam, createPersonOnce, setCareTeamLinkOnce, useCareTeam, useP
 import { renewAfter } from '../utils/client-uuid';
 import { useKeyedClientUuids, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
 import type { ChartFacts } from '../notes-ai/charting-client';
 import { useShowButton } from '../shell/buttons';
 import { AiSummary } from './ai-summary.component';
@@ -58,6 +59,7 @@ export default function CarePlanCard({
   near?: boolean;
 }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const session = useSession();
   const show = useShowButton();
@@ -144,11 +146,12 @@ export default function CarePlanCard({
         plan={completing}
         onClose={() => setCompleting(null)}
         online={online}
-        onConfirm={async (p, date) => {
+        onConfirm={(p, date) =>
+        atSpot({ item: `enrolment:${p.uuid}`, what: `${t('markCompleted', 'Mark completed')}: ${p.title || p.type}`, record: `/patient/${encodeURIComponent(patientUuid)}/summary` }, async (spot) => {
           await endEnrollment(p.uuid, date);
-          await revalidate(patientUuid);
-          showToast(t('carePlanCompleted', 'Care plan marked completed.'));
-        }}
+          revalidate(patientUuid, ALLERGIES_STAY);
+          spot.toast(t('carePlanCompleted', 'Care plan marked completed.'));
+        })}
       />
       <AddCarePlanSheet
         open={addingPlan}
@@ -158,7 +161,8 @@ export default function CarePlanCard({
         // BUG-0104: a plan with the uuid this sheet holds is its own lost-reply save, not "already active"
         pendingUuid={(programUuid) => planIds.peek(programUuid)}
         online={online}
-        onSave={async (d) => {
+        onSave={(d) =>
+        atSpot({ what: t('addCarePlan', 'Add care plan'), record: `/patient/${encodeURIComponent(patientUuid)}/summary`, typed: [d.description, ...d.goals].filter(Boolean).join('\n') }, async (spot) => {
           // BUG-0018: re-read the patient's plans right before the POST; an active plan of this type = nothing written
           let res: { outcome: 'saved' | 'already-saved' };
           try {
@@ -168,12 +172,12 @@ export default function CarePlanCard({
               addCarePlanChecked({ patientUuid, cfg: pc ?? {}, programUuid: d.programUuid, date: d.date, locationUuid: session?.sessionLocation?.uuid, description: d.description, goals: d.goals, uuid: planIds.get(d.programUuid) }),
             );
           } catch (e) {
-            await revalidate(patientUuid);
+            revalidate(patientUuid, ALLERGIES_STAY);
             throw e;
           }
-          await revalidate(patientUuid);
-          outcome.announce(res.outcome, false, t('carePlanSaved', 'Care plan saved.'));
-        }}
+          revalidate(patientUuid, ALLERGIES_STAY);
+          outcome.on(spot).announce(res.outcome, false, t('carePlanSaved', 'Care plan saved.'));
+        })}
       />
       {role ? (
         <CareRoleSheet
@@ -186,11 +190,12 @@ export default function CarePlanCard({
           // TASK-0034: an outside doctor as PCP, or a relative as proxy, who is not in the record yet
           // BUG-0223: not offered to a session that may not create a person (Add People)
           onCreatePerson={role === 'specialist' || !personAddAllowed(session?.user as SessionUserLike | undefined) ? undefined : (input, uuid) => createPersonOnce(input, config.patientDetails?.phoneAttributeTypeUuid, uuid)}
-          onSave={async (p, uuid) => {
+          onSave={(p, uuid) =>
+        atSpot({ what: t('leftCareTeam', 'Care team'), record: `/patient/${encodeURIComponent(patientUuid)}/summary`, typed: p.name }, async (spot) => {
             const res = await setCareTeamLinkOnce({ patientUuid, personUuid: p.personUuid, typeUuid: roleType!, replace: current?.uuid, startDate: todayIso(), uuid });
-            await revalidate(patientUuid);
-            outcome.announce(res.outcome, false, t('careTeamSaved', 'Saved.'));
-          }}
+            revalidate(patientUuid, ALLERGIES_STAY);
+            outcome.on(spot).announce(res.outcome, false, t('careTeamSaved', 'Saved.'));
+          })}
         />
       ) : null}
     </>

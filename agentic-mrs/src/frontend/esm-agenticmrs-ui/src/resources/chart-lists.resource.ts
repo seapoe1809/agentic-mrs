@@ -6,7 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useCallback, useState } from 'react';
-import useSWRInfinite from 'swr/infinite';
+import { useCurrentSWRInfinite } from './list-currency';
 import { fhirBaseUrl, restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
 import type { FhirObservation } from './fhir-types';
@@ -166,6 +166,8 @@ export interface ResultsPages {
    * focus, reconnect). An empty cached list must not be read as "no results" while this is true.
    */
   refreshing?: boolean;
+  /** BUG-0445: older than a write from this phone, not answered since. */
+  updating?: boolean;
   /** Another page exists on the server. */
   hasMore: boolean;
   loadMore: () => void;
@@ -183,7 +185,7 @@ export const RESULTS_FOCUS_THROTTLE_MS = 10_000;
 export function usePatientLabResults(patientUuid: string, pageSize = 50): ResultsPages {
   const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
   const first = `${fhirBaseUrl}/Observation?patient=${patientUuid}&category=laboratory&_sort=-date&_count=${pageSize}&_summary=data`;
-  const { data, error, isLoading, isValidating, size, setSize, mutate } = useSWRInfinite<Bundle, Error>(
+  const { data, error, isLoading, isValidating, size, setSize, mutate, updating } = useCurrentSWRInfinite<Bundle, Error>(
     (index, prev: Bundle | null) => {
       if (!patientUuid) {
         return null;
@@ -230,6 +232,7 @@ export function usePatientLabResults(patientUuid: string, pageSize = 50): Result
     loadMore,
     retry,
     savedAt,
+    updating,
   };
 }
 

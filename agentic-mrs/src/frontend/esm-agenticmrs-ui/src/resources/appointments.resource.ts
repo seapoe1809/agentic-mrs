@@ -7,11 +7,13 @@
  */
 import { useCallback, useState } from 'react';
 import dayjs from 'dayjs';
-import useSWR, { type ScopedMutator, useSWRConfig } from 'swr';
+import { ending, readAt, useCurrentSWR } from './list-currency';
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
+import { readFresh, saveAndSettle } from '../utils/settle';
 import { omrsDate, type PersonLite } from './today.resource';
-import { type TrackedResult, useTrackedSWR } from './use-tracked-swr';
+import { emptyAndBehind, type TrackedResult, useTrackedSWR } from './use-tracked-swr';
+import { useRevalidate } from './revalidate';
 import { readFetchInit } from './early-fetch';
 
 // Appointments (W-09, connections C-082/C-083), openmrs-module-appointments REST, same calls as
@@ -99,14 +101,26 @@ export const patientAppointmentsBody = (patientUuid: string, now: Date = new Dat
 
 function useAppointmentSearch(key: string | null, body: Record<string, string>, map: (rows: Array<AppointmentRow>) => Array<AppointmentRow>): TrackedResult<Array<AppointmentRow>> {
   const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
-  const { data, error, isLoading, mutate } = useSWR<Array<AppointmentRow>, Error>(key ? ['amrs-appointments', key] : null, () => searchAppointments(body), {
+  const { data, error, isLoading, mutate, updating, behind } = useCurrentSWR<Array<AppointmentRow>, Error>(key ? ['amrs-appointments', key] : null, () => searchAppointments(body), {
     onSuccess: () => setSavedAt(new Date()),
     shouldRetryOnError: false,
   });
   const retry = useCallback(() => {
     mutate();
   }, [mutate]);
-  return { data: data ? map(data) : undefined, error, isLoading: Boolean(key) && isLoading, savedAt, retry };
+  // BUG-0496: as useTrackedSWR: "no appointments" from before a booking is not an answer
+  const mapped = data ? map(data) : undefined;
+  const unknown = emptyAndBehind(behind, mapped);
+  return {
+    data: unknown ? undefined : mapped,
+    error,
+    isLoading: Boolean(key) && (isLoading || (unknown && !error)),
+    savedAt,
+    retry,
+    updating,
+    behind,
+    readAt: readAt(data),
+  };
 }
 
 /** Appointments on one local day; `location` (W-05 scope) filters on the phone (the server ignores it). */
@@ -195,14 +209,20 @@ export async function findBookedAppointment(args: BookArgs): Promise<{ uuid: str
 
 /** Checks a patient in (status change to CheckedIn, as the appointments app). Human tap only. */
 export async function checkInAppointment(uuid: string, now: Date = new Date()) {
-  return openmrsFetch(`${restBaseUrl}/appointments/${uuid}/status-change`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: { toStatus: 'CheckedIn', onDate: now.toISOString() },
-  });
+  return ending(uuid, saveAndSettle({
+    key: `check-in|${uuid}`,
+    post: () =>
+      openmrsFetch(`${restBaseUrl}/appointments/${uuid}/status-change`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: { toStatus: 'CheckedIn', onDate: now.toISOString() },
+      }),
+    read: () => readFresh<{ status?: string }>(`${restBaseUrl}/appointments/${uuid}`),
+    done: (a) => a?.status === 'CheckedIn',
+  }));
 }
 
 export function useRefreshAppointments() {
-  const { mutate } = useSWRConfig();
-  return useCallback(() => (mutate as ScopedMutator)((key) => Array.isArray(key) && key[0] === 'amrs-appointments'), [mutate]);
+  const revalidate = useRevalidate(); // BUG-0415: in the background, nothing to await
+  return useCallback(() => revalidate((key) => Array.isArray(key) && key[0] === 'amrs-appointments'), [revalidate]);
 }

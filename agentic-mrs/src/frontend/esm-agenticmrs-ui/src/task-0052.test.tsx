@@ -29,6 +29,9 @@ import { buildVitalsPayload } from './resources/vitals.resource';
 import { buildRestCodedCondition } from './resources/conditions.resource';
 import { buildAddToQueuePayload } from './resources/queue.resource';
 
+// BUG-0451: a lost reply whose read-back fails too is "not confirmed", never "not saved"
+const NOT_CONFIRMED = 'The server did not answer, so this may already be saved. Your entries are kept. Tap the button again: it checks first and never saves twice.';
+
 jest.mock('./kit/overlays.component', () => ({ ...jest.requireActual('./kit/overlays.component'), showToast: jest.fn() }));
 const revalidateSpy = jest.fn(async () => undefined);
 jest.mock('./resources/revalidate', () => ({ ...jest.requireActual('./resources/revalidate'), useRevalidatePatient: () => revalidateSpy }));
@@ -143,7 +146,7 @@ describe('TASK-0052 vitals', () => {
     const save = () => userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save vitals' })).toBeEnabled());
     await save();
-    expect(await screen.findByText('Vitals not saved. The server did not respond. Your entries are kept. Try again.')).toBeInTheDocument();
+    expect(await screen.findByText(NOT_CONFIRMED)).toBeInTheDocument();
     expect(s.posts).toHaveLength(1);
     await save();
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Saved. It reached the server the first time.'));
@@ -178,7 +181,7 @@ describe('TASK-0052 vitals', () => {
     await userEvent.type(pulse, '72');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save vitals' })).toBeEnabled());
     await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
-    await screen.findByText(/Vitals not saved/);
+    await screen.findByText(NOT_CONFIRMED);
     await userEvent.clear(pulse);
     await userEvent.type(pulse, '74');
     await userEvent.click(screen.getByRole('button', { name: 'Save vitals' }));
@@ -224,7 +227,7 @@ describe('TASK-0052 start visit', () => {
     const start = await screen.findByRole('button', { name: 'Start visit' });
     await waitFor(() => expect(start).toBeEnabled());
     await userEvent.click(start);
-    expect(await screen.findByText("The visit didn't start. Check your connection and try again.")).toBeInTheDocument();
+    expect(await screen.findByText(NOT_CONFIRMED)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Start visit' }));
     await screen.findByText('closed');
     expect(toast).toHaveBeenCalledWith('Saved. It reached the server the first time.');
@@ -251,7 +254,7 @@ describe('TASK-0052 register patient', () => {
     const register = screen.getByRole('button', { name: 'Register patient' });
     await waitFor(() => expect(register).toBeEnabled());
     await userEvent.click(register);
-    expect(await screen.findByText('Patient not registered. The server did not respond. Your entries are kept. Try again.')).toBeInTheDocument();
+    expect(await screen.findByText(NOT_CONFIRMED)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Register patient' }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Saved. It reached the server the first time. ID TEST-1'));
     const idgenCalls = fetchMock.mock.calls.filter(([u, i]) => String(u).includes('/idgen/identifiersource/') && i?.method === 'POST');
@@ -317,7 +320,7 @@ describe('TASK-0052 order sign', () => {
     const sign = await screen.findByRole('button', { name: 'Sign order' });
     await waitFor(() => expect(sign).toBeEnabled());
     await userEvent.click(sign);
-    expect(await screen.findByText('Order not signed. The server did not respond. Your entries are kept. Try again.')).toBeInTheDocument();
+    expect(await screen.findByText('Not confirmed. The server did not answer, so the order may already be signed. Your entries are kept. Tap Sign again: it checks first and never orders twice.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Sign order' }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Saved. It reached the server the first time.'));
     sameUuidOnEveryPost(s.posts);

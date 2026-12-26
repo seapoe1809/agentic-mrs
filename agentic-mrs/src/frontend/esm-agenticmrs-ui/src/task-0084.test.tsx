@@ -9,6 +9,7 @@ import React from 'react';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { openmrsFetch, useSession } from '@openmrs/esm-framework';
+import { resetCurrencyForTests } from './resources/list-currency';
 import { NewOrderView, type NewOrderViewProps } from './chart/order-new.component';
 import type { DrugItem, LabTest, OrderEntryConfig } from './resources/orders.resource';
 import { KB_ORDER_DEFAULTS, type OrderDefaults } from './resources/order-defaults';
@@ -291,6 +292,8 @@ describe('TASK-0084 form checks (deterministic, before Save)', () => {
     expect(f).toMatchObject({ dose: '1', doseUnits: '', frequency: 'f-tds', duration: '5', durationUnits: DAYS });
   });
 });
+
+beforeEach(resetCurrencyForTests); // "saved, updating" marks are kept for the whole session
 
 /** A TemplateApi double: by default no other template uses the name (BUG-0386 reads every name before a save). */
 const fakeApi = (over: Partial<TemplateApi> = {}, names: Array<{ uuid: string; name: string; retired: boolean }> = []): TemplateApi => ({
@@ -628,7 +631,7 @@ describe('TASK-0084 Settings › Order templates', () => {
 
   it('no privilege: says so, nothing to add', () => {
     homeSetup({ canManage: false });
-    expect(screen.getByText(/Only a system administrator can manage order templates/)).toBeInTheDocument();
+    expect(screen.getByText(/Only a clinic admin can manage order templates/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'New template' })).not.toBeInTheDocument();
   });
 
@@ -812,7 +815,7 @@ describe('BUG-0386 template names are unique on the server (retired rows too)', 
     expect((api.rename as jest.Mock).mock.calls.map((c) => c[1])).toEqual([`${OLD_NAME} (old version 2026-12-24 tpl-para)`, OLD_NAME]);
     expect(api.retire).not.toHaveBeenCalled();
     const net = fakeApi({ create: jest.fn().mockRejectedValue(new Error('net')) });
-    await expect(saveTemplate(net, { form: sameName(), cfg }, parsed(drugRow()), NOW)).rejects.toThrow('net');
+    await expect(saveTemplate(net, { form: sameName(), cfg }, parsed(drugRow()), NOW)).rejects.toMatchObject({ kind: 'not-saved', unchecked: false }); // looked for after the lost reply: not there
   });
 
   it('retry-safe: the old row was already renamed by an earlier try -> renamed again by uuid, created, retired', async () => {
@@ -836,6 +839,7 @@ describe('BUG-0386 template names are unique on the server (retired rows too)', 
     await waitFor(() => expect(api.retire).toHaveBeenCalledWith('tpl-para-1', 'replaced by new-1'));
     expect(api.rename).toHaveBeenCalledTimes(1);
 
+    resetCurrencyForTests(); // a new session
     const second = fakeApi({ create: jest.fn().mockRejectedValue(dup()) });
     document.body.innerHTML = '';
     homeSetup({ api: second });

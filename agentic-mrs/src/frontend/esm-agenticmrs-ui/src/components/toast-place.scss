@@ -1,0 +1,19 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at http://mozilla.org/MPL/2.0/. AgenticMRS is also distributed
+ * under the terms of the Healthcare Disclaimer in the LICENSE file.
+ * Copyright (C) AgenticMRS contributors.
+ */
+.place {
+  position: fixed;
+  z-index: 9500; // over sheets, as the kit's own toasts
+  left: 0;
+  right: 0;
+  bottom: var(--toast-bottom, 90px);
+  pointer-events: none;
+}
+// the kit places its toasts under the app bar, over the patient's name: here they follow this box instead
+.place > div {
+  position: static;
+}

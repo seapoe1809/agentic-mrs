@@ -133,6 +133,7 @@ describe('BUG-0064: record another person told, from the Done request', () => {
     expect((props.onRecordCritical as jest.Mock).mock.calls[0]).toEqual([
       expect.objectContaining({ uuid: '2' }),
       expect.objectContaining({ person: 'Dr On Call', methodUuid: 'm-tel', readBack: true }),
+      expect.any(Function),
     ]);
     expect(screen.queryByRole('dialog', { name: 'Critical result' })).not.toBeInTheDocument();
   });

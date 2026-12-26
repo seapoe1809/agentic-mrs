@@ -7,6 +7,7 @@
  */
 import dayjs from 'dayjs';
 import { restBaseUrl } from '@openmrs/esm-framework';
+import { ending } from './list-currency';
 import { openmrsFetch } from '../utils/server-text';
 import { useTrackedSWR } from './use-tracked-swr';
 import { usernameFallback } from './user-names.resource';
@@ -201,9 +202,9 @@ export type UnlinkReason = 'ended' | 'mistake';
 /** "No longer their guardian" ends the link today (history kept); "Linked by mistake" voids it with the reason. */
 export async function unlinkGuardian(relationshipUuid: string, reason: UnlinkReason, today: string) {
   if (reason === 'ended') {
-    return openmrsFetch(`${restBaseUrl}/relationship/${relationshipUuid}`, { method: 'POST', headers: json, body: { endDate: today } });
+    return ending(relationshipUuid, openmrsFetch(`${restBaseUrl}/relationship/${relationshipUuid}`, { method: 'POST', headers: json, body: { endDate: today } }));
   }
-  return openmrsFetch(`${restBaseUrl}/relationship/${relationshipUuid}?reason=${encodeURIComponent('Linked by mistake')}`, { method: 'DELETE' });
+  return ending(relationshipUuid, openmrsFetch(`${restBaseUrl}/relationship/${relationshipUuid}?reason=${encodeURIComponent('Linked by mistake')}`, { method: 'DELETE' }));
 }
 
 /** Add (no attribute yet) or change the guardian's own Telephone Number attribute. */

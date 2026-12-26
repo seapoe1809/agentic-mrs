@@ -11,12 +11,17 @@ import { ChipChoices } from '../components/chip-pick.component';
 import { useDiscardGuard } from '../components/discard-guard.component';
 import { SectionError } from '../components/section.component';
 import { Button, kitStyles } from '../kit/primitives.component';
-import { Field, SkeletonList } from '../kit/collections.component';
+import { Field, List, ListRow, SkeletonList } from '../kit/collections.component';
 import { Sheet } from '../kit/overlays.component';
 import type { TrackedResult } from '../resources/use-tracked-swr';
 import { type AddStaffBody, type AddStaffReply, type CheckIssue, type StaffDuplicate, type StaffPersona, CredError, addStaff, suggestUsername, todayIso } from '../resources/credentialing.resource';
+import { ChevronIcon } from '../shell/icons.component';
 import { newClientUuid } from '../utils/client-uuid';
+import { useRoleOrdering } from './role-ordering';
 import { dateText, issueText, useCredT } from './shared.component';
+import { isNotConfirmed } from '../utils/settle';
+import { unsureCloseCopy } from './credential-sheets.component';
+import { PartlySaved, staffPage, typedLines, useStaffSave } from './staff-save';
 import styles from './credentialing.scss';
 
 // TASK-0088 (docs/design/screens/credentialing.md §8): Settings › Credentialing › Add staff member. One sheet makes the
@@ -141,13 +146,17 @@ export interface AddStaffSheetProps {
   api: AddStaffApi;
   /** The stored staff member (with the one-time password). The caller shows NewLoginSheet. */
   onAdded: (reply: AddStaffReply) => void;
+  /** The user closed the sheet before the answer and the person was added: the lists only. Never with the password. */
+  onAddedLater?: (reply: AddStaffReply) => void;
+  /** H19: open a possible duplicate's page (asked first: the form is dropped). Absent = the matches are only listed. */
+  onOpenPerson?: (providerUuid: string) => void;
 }
 
 export function AddStaffSheet(props: AddStaffSheetProps) {
   return props.open ? <AddStaffSheetBody {...props} /> : null;
 }
 
-function AddStaffSheetBody({ onClose, personas, api, onAdded }: AddStaffSheetProps) {
+function AddStaffSheetBody({ onClose, personas, api, onAdded, onAddedLater, onOpenPerson }: AddStaffSheetProps) {
   const t = useCredT();
   // ADR 0014: one client uuid per sheet; a lost answer + Save again = the same staff member, never two
   const [uuid, setUuid] = useState(() => newClientUuid());
@@ -185,7 +194,30 @@ function AddStaffSheetBody({ onClose, personas, api, onAdded }: AddStaffSheetPro
     },
     [],
   );
-  const guard = useDiscardGuard(Object.values(f).some((v) => v.trim() !== '') && !busy, onClose);
+  const dirty = Object.values(f).some((v) => v.trim() !== '');
+  const [unsure, setUnsure] = useState(false); // an earlier tap may have added them
+  const save = useStaffSave(`${f.givenName.trim()} ${f.familyName.trim()}`.trim(), staffPage(uuid));
+  // H3 / BUG-0475: leaving is always possible. Closing drops the reply, and with it the one-time password, so it asks first
+  const guard = useDiscardGuard(
+    dirty,
+    onClose,
+    busy
+      ? {
+          title: t('staffLeaveSavingQ', 'Close before the answer?'),
+          body: t('staffLeaveSavingNote', 'The temporary password is shown only here, once. If you close now, nobody will see it, and your clinic admin must reset it.'),
+          keep: t('staffKeepWaiting', 'Keep waiting'),
+          leave: t('close', 'Close'),
+          leaveSpoken: t('staffCloseNoPassword', 'Close without the password'),
+        }
+      : unsure
+        ? unsureCloseCopy(t)
+        : undefined,
+  );
+  const requestClose = guard.requestClose;
+  // H19: "tap one to check": the same question before the form is dropped
+  const match = useRef('');
+  const openGuard = useDiscardGuard(dirty, () => onOpenPerson?.(match.current), unsure ? unsureCloseCopy(t) : undefined);
+  const ordering = useRoleOrdering(f.persona);
   const set = (k: FieldKey, v: string) => {
     setF((x) => ({ ...x, [k]: v }));
     setIssues((l) => l.filter((i) => i.field !== k));
@@ -249,14 +281,35 @@ function AddStaffSheetBody({ onClose, personas, api, onAdded }: AddStaffSheetPro
       }).filter(([, x]) => x !== undefined),
     ) as unknown as AddStaffBody;
     try {
-      const r = await api.add(body);
-      if (live.current) {
-        onAdded(r);
-      }
+      await save(
+        {
+          key: `staff:${uuid}`,
+          what: t('staffNew', 'New staff member'),
+          typed: typedLines([`${body.givenName} ${body.familyName}`, body.identifier, body.username, body.email, body.phone, body.birthdate ? dateText(body.birthdate) : null]),
+          unsure: t('staffUnsureLeft', 'The server did not answer, so the login may exist. Look for them on the staff list before you add them again. If they are there, ask your clinic admin to reset their password.'),
+        },
+        async () => {
+          const r = await api.add(body);
+          if (live.current) {
+            onAdded(r);
+            return;
+          }
+          // The user left: the password is dropped here and now. It goes into no message, list or memory.
+          const { username } = r.account;
+          onAddedLater?.({ ...r, account: { ...r.account, temporaryPassword: null } });
+          throw new PartlySaved(
+            username
+              ? t('staffLeftReset', 'The login {{username}} was created, but its temporary password was not shown and is gone. Ask your clinic admin to reset the password.', { username })
+              : t('staffLeftResetNoName', 'The login was created, but its temporary password was not shown and is gone. Ask your clinic admin to reset the password.'),
+          );
+        },
+        () => live.current,
+      );
     } catch (e) {
       if (!live.current) {
         return;
       }
+      setUnsure((u) => u || isNotConfirmed(e));
       const ce = e instanceof CredError ? e : new CredError('failed');
       if (ce.kind !== 'signIn') {
         setFailure({ at: 'alert' }); // signed out: the sign-in sheet is on top and keeps the focus
@@ -301,10 +354,12 @@ function AddStaffSheetBody({ onClose, personas, api, onAdded }: AddStaffSheetPro
         setDuplicates(null);
         setTop(
           ce.kind === 'forbidden'
-            ? t('staffErrForbidden', "You don't have access to add staff. Ask your system administrator.")
+            ? t('staffErrForbidden', "You don't have access to add staff. Ask your clinic admin.")
             : ce.kind === 'signIn'
               ? t('staffErrSignIn', "Sign in again, then tap Add staff member again. It is sent once, so they won't be added twice.")
-              : t('credSaveFailed', "Didn't save. Check the connection and try again."),
+              : isNotConfirmed(e)
+                ? t('staffErrUnsure', 'Not confirmed. The server did not answer, so they may already be added. Your entries are kept. Tap Add staff member again: it checks first and never adds them twice.')
+                : t('credSaveFailed', "Didn't save. Check the connection and try again."),
         );
       }
     } finally {
@@ -321,13 +376,13 @@ function AddStaffSheetBody({ onClose, personas, api, onAdded }: AddStaffSheetPro
     <>
       <Sheet
         open
-        onClose={guard.requestClose}
+        onClose={requestClose}
         title={t('staffAdd', 'Add staff member')}
         kicker={t('credentialing', 'Credentialing')}
         footer={
           <>
-            <Button onClick={guard.requestClose} disabled={busy}>
-              {t('cancel', 'Cancel')}
+            <Button onClick={requestClose}>
+              {busy ? t('close', 'Close') : t('cancel', 'Cancel')}
             </Button>
             <Button variant="primary" onClick={() => send(false)} disabled={busy || !personas.data}>
               {busy ? t('saving', 'Saving…') : t('staffAdd', 'Add staff member')}
@@ -336,7 +391,11 @@ function AddStaffSheetBody({ onClose, personas, api, onAdded }: AddStaffSheetPro
         }
       >
         <div className={styles.form} ref={formRef}>
-          <p className={kitStyles.small}>{t('staffAddNote', 'This makes their staff record and their sign-in. They can’t order until you mark them credentialed.')}</p>
+          <p className={kitStyles.small}>
+            {ordering === 'none'
+              ? t('staffAddNoteNoOrders', 'This makes their staff record and their sign-in. This role doesn’t place orders.')
+              : t('staffAddNote', 'This makes their staff record and their sign-in. They can’t order until you mark them credentialed.')}
+          </p>
           {top || storeFailed || duplicates ? (
             <div className={styles.form} ref={alerts}>
               {top ? <Alert level="critical" role="alert" tabIndex={-1} title={top} /> : null}
@@ -355,7 +414,7 @@ function AddStaffSheetBody({ onClose, personas, api, onAdded }: AddStaffSheetPro
                 >
                   <p>
                     {storeFailed === 'password'
-                      ? t('staffErrPasswordRules', "This server's password rules refused the temporary password it made. Try again. If it happens again, ask your system administrator to check the password settings.")
+                      ? t('staffErrPasswordRules', "This server's password rules refused the temporary password it made. Try again. If it happens again, ask your clinic admin to check the password settings.")
                       : t('staffErrSaveFailedNext', "Try again. It is sent once, so they won't be added twice. If it happens again, ask your system administrator.")}
                   </p>
                 </Alert>
@@ -373,21 +432,44 @@ function AddStaffSheetBody({ onClose, personas, api, onAdded }: AddStaffSheetPro
                     </Button>
                   }
                 >
-                  <p>{t('staffDupNote', 'Staff with the same name and date of birth. Nothing was added. Open Credentialing to check them, or add anyway if this is a different person.')}</p>
-                  <ul className={styles.issues}>
-                    {duplicates.map((d) => (
-                      <li key={d.provider.uuid}>
-                        {[
-                          d.provider.display,
-                          d.provider.identifier,
-                          d.birthdate ? t('staffBorn', 'born {{date}}', { date: dateText(d.birthdate) }) : null,
-                          d.active === false ? t('credFilterInactive', 'Inactive') : t('credFilterActive', 'Active'),
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </li>
-                    ))}
-                  </ul>
+                  <p>
+                    {onOpenPerson && duplicates.length
+                      ? t('staffDupNoteTap', 'Staff with the same name and date of birth. Nothing was added. Tap one to check, or add anyway if this is a different person.')
+                      : t('staffDupNoteCheck', 'Staff with the same name and date of birth. Nothing was added. Add anyway if this is a different person.')}
+                  </p>
+                  {duplicates.length ? (
+                    <List label={t('staffDupList', 'Possible matches')}>
+                      {duplicates.map((d) => (
+                        <ListRow
+                          key={d.provider.uuid}
+                          title={d.provider.display}
+                          subtitle={[
+                            d.provider.identifier,
+                            d.birthdate ? t('staffBorn', 'born {{date}}', { date: dateText(d.birthdate) }) : null,
+                            d.active === false ? t('credOrderingDeactivated', 'Deactivated') : t('credWorkingHere', 'Working here'),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                          extra={
+                            d.active === false ? (
+                              <span className={kitStyles.small}>{t('staffDupInactive', 'They were deactivated. You may only need to reactivate them.')}</span>
+                            ) : undefined
+                          }
+                          end={onOpenPerson ? <ChevronIcon /> : undefined}
+                          onClick={
+                            onOpenPerson
+                              ? () => {
+                                  if (!busy) {
+                                    match.current = d.provider.uuid;
+                                    openGuard.requestClose();
+                                  }
+                                }
+                              : undefined
+                          }
+                        />
+                      ))}
+                    </List>
+                  ) : null}
                 </Alert>
               ) : null}
             </div>
@@ -510,6 +592,7 @@ function AddStaffSheetBody({ onClose, personas, api, onAdded }: AddStaffSheetPro
         </div>
       </Sheet>
       {guard.prompt}
+      {openGuard.prompt}
     </>
   );
 }
@@ -519,6 +602,7 @@ function AddStaffSheetBody({ onClose, personas, api, onAdded }: AddStaffSheetPro
 /**
  * Shown once, right after Add staff member: the username and the temporary password, with Copy. The password is only
  * in `reply` (the caller's state, dropped on Done / close); it is never put in storage, the URL, the SWR cache or a log.
+ * H3: while it is on screen only Done closes at once; X, a tap outside, a swipe, Escape and system Back ask first.
  */
 // SEC[P2|SECRETS|SEC-1862]: Copy password puts the temporary password on the system clipboard, where other apps and clipboard history can read it and nothing clears it; the sheet also shows it in clear (screenshots, shoulder surfing). Decide clipboard auto-clear / no-copy and FLAG_SECURE (Capacitor) for this sheet before production (owner: security + humanizer)
 export function NewLoginSheet({ reply, onDone }: { reply: AddStaffReply; onDone: () => void }) {
@@ -526,6 +610,14 @@ export function NewLoginSheet({ reply, onDone }: { reply: AddStaffReply; onDone:
   const [copied, setCopied] = useState<'no' | 'yes' | 'failed'>('no');
   const pwd = reply.account.temporaryPassword;
   const name = reply.provider.display;
+  const guard = useDiscardGuard(Boolean(pwd), onDone, {
+    title: t('staffLosePasswordQ', 'Close without the password?'),
+    keep: t('keepItOpen', 'Keep it open'),
+    leave: t('close', 'Close'),
+    leaveSpoken: t('staffCloseNoPassword', 'Close without the password'),
+    body: t('staffLosePasswordNote', "It can't be shown again. Copy it or write it down first."),
+  });
+  const ordering = useRoleOrdering(reply.account.persona);
   const copy = async () => {
     try {
       if (!pwd || !navigator.clipboard?.writeText) {
@@ -539,53 +631,63 @@ export function NewLoginSheet({ reply, onDone }: { reply: AddStaffReply; onDone:
   };
   const contactLost = reply.warnings.some((w) => w.code === 'contactNotStored');
   return (
-    <Sheet
-      open
-      onClose={onDone}
-      title={reply.created ? t('staffAddedTitle', '{{name}} is added', { name }) : t('staffAlreadyTitle', '{{name}} was already added', { name })}
-      kicker={t('credentialing', 'Credentialing')}
-      footer={
-        <Button variant="primary" block onClick={onDone}>
-          {t('staffOpenPage', 'Done, open their page')}
-        </Button>
-      }
-    >
-      <div className={styles.form}>
-        {pwd ? (
-          <>
-            <p className={kitStyles.small}>{t('staffGiveLogin', 'Give them this sign-in in person.')}</p>
-            <dl className={styles.facts}>
-              <div>
-                <dt>{t('staffUsername', 'Username')}</dt>
-                <dd>{reply.account.username}</dd>
-              </div>
-              <div>
-                <dt>{t('staffTempPassword', 'Temporary password')}</dt>
-                <dd className={styles.secret} translate="no" data-private="">
-                  {pwd}
-                </dd>
-              </div>
-            </dl>
-            <Button variant="secondary" block onClick={copy}>
-              {copied === 'yes' ? t('staffCopied', 'Copied') : t('staffCopy', 'Copy password')}
-            </Button>
-            {copied === 'failed' ? <p className={kitStyles.small} role="status">{t('staffCopyFailed', "Couldn't copy. Write it down instead.")}</p> : null}
-            <Alert level="info" title={t('staffMustChange', 'They must change it at first sign-in.')}>
-              {t('staffShownOnce', 'The password is shown only this once. It is not kept on this phone. If it is lost, ask your system administrator to reset it.')}
+    <>
+      <Sheet
+        open
+        onClose={guard.requestClose}
+        title={reply.created ? t('staffAddedTitle', '{{name}} is added', { name }) : t('staffAlreadyTitle', '{{name}} was already added', { name })}
+        kicker={t('credentialing', 'Credentialing')}
+        footer={
+          <Button variant="primary" block onClick={onDone}>
+            {t('staffOpenPage', 'Done, open their page')}
+          </Button>
+        }
+      >
+        <div className={styles.form}>
+          {pwd ? (
+            <>
+              <p className={kitStyles.small}>{t('staffGiveLogin', 'Give them this sign-in in person.')}</p>
+              <dl className={styles.facts}>
+                <div>
+                  <dt>{t('staffUsername', 'Username')}</dt>
+                  <dd>{reply.account.username}</dd>
+                </div>
+                <div>
+                  <dt>{t('staffTempPassword', 'Temporary password')}</dt>
+                  <dd className={styles.secret} translate="no" data-private="">
+                    {pwd}
+                  </dd>
+                </div>
+              </dl>
+              <Button variant="secondary" block onClick={copy}>
+                {copied === 'yes' ? t('staffCopied', 'Copied') : t('staffCopy', 'Copy password')}
+              </Button>
+              {copied === 'failed' ? <p className={kitStyles.small} role="status">{t('staffCopyFailed', "Couldn't copy. Write it down instead.")}</p> : null}
+              <Alert level="info" title={t('staffMustChange', 'They must change it at first sign-in.')}>
+                {t('staffShownOnce', 'The password is shown only this once. It is not kept on this phone. If it is lost, ask your clinic admin to reset it.')}
+              </Alert>
+            </>
+          ) : (
+            <Alert level="info" title={t('staffAlreadyAdded', 'This staff member was already added: your first tap reached the server.')}>
+              {!reply.account.username
+                ? t('staffNoPasswordNoName', 'The temporary password can’t be shown again. Ask your clinic admin to reset it and to tell you the username.')
+                : t('staffNoPasswordAgain', 'Username {{username}}. The temporary password can’t be shown again. Ask your clinic admin to reset it.', {
+                username: reply.account.username,
+              })}
             </Alert>
-          </>
-        ) : (
-          <Alert level="info" title={t('staffAlreadyAdded', 'This staff member was already added: your first tap reached the server.')}>
-            {t('staffNoPasswordAgain', 'Username {{username}}. The temporary password can’t be shown again. Ask your system administrator to reset it.', {
-              username: reply.account.username,
-            })}
-          </Alert>
-        )}
-        <p className={kitStyles.small}>
-          {t('staffOrderingOff', 'Ordering: Not credentialed. They can’t sign or send orders until you mark them credentialed.')}
-        </p>
-        {contactLost ? <p className={kitStyles.small}>{t('staffContactNotStored', "The email and phone weren't stored on this server. Add them later in their account.")}</p> : null}
-      </div>
-    </Sheet>
+          )}
+          <p className={kitStyles.small}>
+            {ordering === 'none'
+              ? t('staffRoleNoOrders', 'This role doesn’t place orders.')
+              : t('staffOrderingOff', 'Ordering: Not credentialed. They can’t sign or send orders until you mark them credentialed.')}
+          </p>
+          {reply.changedSince ? (
+            <Alert level="warning" title={t('staffChangedSince', 'What you changed after the first tap is not saved. Check their details with your clinic admin.')} />
+          ) : null}
+          {contactLost ? <p className={kitStyles.small}>{t('staffContactNotStored', "The email and phone weren't stored on this server. Add them later in their account.")}</p> : null}
+        </div>
+      </Sheet>
+      {guard.prompt}
+    </>
   );
 }

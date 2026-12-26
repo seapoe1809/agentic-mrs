@@ -219,7 +219,7 @@ describe('BUG-0388a a search finds deactivated staff too (Reactivate in 6 taps)'
     const log: Array<string> = ['Settings', 'Credentialing'];
     await user.click(screen.getByRole('searchbox'));
     await user.keyboard('nurse');
-    expect(screen.getByRole('button', { name: 'Active' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Working here' })).toHaveAttribute('aria-pressed', 'true');
     expect(within(staff()).getByText('Test Nurse-Five')).toBeInTheDocument();
     const off = within(staff()).getByText('Test Nurse-Four').closest('button')!;
     expect(within(off).getByText('Deactivated')).toBeInTheDocument();
@@ -231,10 +231,10 @@ describe('BUG-0388a a search finds deactivated staff too (Reactivate in 6 taps)'
     expect(log).toHaveLength(6);
   });
 
-  it('Inactive with a search still shows deactivated staff only', async () => {
+  it('Deactivated with a search still shows deactivated staff only', async () => {
     renderInApp(<CredentialingHomeView alerts={alerts as never} providers={ok(ROWS)} onOpen={jest.fn()} orderingOn />, '/settings/credentialing');
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Inactive' }));
+    await user.click(screen.getByRole('button', { name: 'Deactivated' }));
     await user.click(screen.getByRole('searchbox'));
     await user.keyboard('nurse');
     const staff = screen.getByRole('list', { name: 'Staff' });

@@ -9,6 +9,9 @@ import React, { useState } from 'react';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useTranslation } from '../utils/i18n';
 import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
@@ -52,6 +55,7 @@ export interface AfterVitalsProps {
 
 export default function AfterVitals({ patientUuid, patient, visit, entry, critical, savedAt }: AfterVitalsProps) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const navigate = useNavigate();
   const config = useConfig<AgenticConfig>();
   const session = useSession();
@@ -60,7 +64,7 @@ export default function AfterVitals({ patientUuid, patient, visit, entry, critic
   const live = usePatientQueueEntries(patientUuid);
   const send = useSendToQueue();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<'forbidden' | 'failed' | null>(null);
+  const [error, setError] = useState<'forbidden' | 'failed' | 'unknown' | null>(null);
   const [other, setOther] = useState(false);
   const name = patient ? displayName(patient) : entry.patient.name;
   // where the patient is now (refreshed after a send or an Undo from the toast)
@@ -79,10 +83,12 @@ export default function AfterVitals({ patientUuid, patient, visit, entry, critic
     setBusy(true);
     setError(null);
     try {
-      await send({ ...now, patient: { ...now.patient, name } }, { queue: target, statusUuid: waiting, priorityUuid: priority });
+      await atSpot({ what: t('leftSendTo', 'Send to {{queue}}', { queue: target.name, interpolation: { escapeValue: false } }), patientName: name, record: '/queue' }, (spot) =>
+        send({ ...now, patient: { ...now.patient, name } }, { queue: target, statusUuid: waiting, priorityUuid: priority }, spot.toast),
+      );
       live.retry();
     } catch (e) {
-      setError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setError(httpStatus(e) === 403 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setBusy(false);
     }
@@ -177,7 +183,9 @@ export default function AfterVitals({ patientUuid, patient, visit, entry, critic
         {stillHere && queues.data && !target ? (
           <Alert level="warning" title={t('noOtherQueue', 'There is no other queue at this location. Ask your clinic admin to set one up.')} />
         ) : null}
-        {error ? (
+        {error === 'unknown' ? (
+            <NotConfirmed safeAgain />
+          ) : error ? (
           <Alert
             level="critical"
             role="alert"

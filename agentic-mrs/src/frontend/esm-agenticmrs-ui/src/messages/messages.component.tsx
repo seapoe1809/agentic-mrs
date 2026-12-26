@@ -17,13 +17,16 @@ import { Alert, AlertBadge } from '../components/alert.component';
 import { EmptyLine, SectionError } from '../components/section.component';
 import { Field, List, ListRow, Section, SkeletonList } from '../kit/collections.component';
 import { Avatar, Button, Card, kitStyles } from '../kit/primitives.component';
-import { Sheet, showToast } from '../kit/overlays.component';
+import { Sheet } from '../kit/overlays.component';
 import { useOnline } from '../hooks/useOnline';
 import AppShell from '../shell/app-shell.component';
 import { MailIcon, PlusIcon, SendIcon } from '../shell/icons.component';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { type RelayStatus, messagesStore, useMessagesState } from './messages-store';
-import { type Colleague, createMyIdentity, useColleagues, useMyIdentity } from './messaging.resource';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { ClientUuidError } from '../utils/client-uuid';
+import { isNotConfirmed } from '../utils/settle';
+import { FirstMessageArrived, type RelayStatus, messagesStore, useMessagesState } from './messages-store';
+import { type Colleague, type ColleagueDirectory, COLLEAGUE_MIN_CHARS, type SenderName, createMyIdentity, rememberColleague, rememberedColleague, useColleagueSearch, useColleagues, useMissingColleagues, useMyIdentity } from './messaging.resource';
 import { type DirectMessage, type Thread, MAX_TEXT, chartLink, groupThreads, mailtoHref, npubFromPubkey, pubkeyFromNpub, relayWsUrl, splitChartLinks } from './nostr';
 import styles from './messages.scss';
 import { useShowButton } from '../shell/buttons';
@@ -39,11 +42,15 @@ export interface MessageDraftState {
   messageDraft?: { text?: string; patientUuid?: string; fromAssistant?: boolean };
 }
 
-export type IdentityState = 'ready' | 'creating' | 'no-provider' | 'failed';
+/** `unsure`: the reply about the new key was lost, so messaging may be set up already. */
+export type IdentityState = 'ready' | 'creating' | 'no-provider' | 'failed' | 'unsure';
 
-const timeLabel = (at: number, now: Date) => {
+const nameWords = (m: SenderName, t: ReturnType<typeof useTranslation>['t']) =>
+  m === 'loading' ? t('senderLoading', 'Loading name…') : m === 'failed' ? t('senderFailed', "Name didn't load") : t('unknownSender', 'Unknown sender');
+
+const timeLabel = (at: number, now: Date, t: ReturnType<typeof useTranslation>['t']) => {
   const d = dayjs.unix(at);
-  return d.isSame(now, 'day') ? d.format('HH:mm') : d.isSame(dayjs(now).subtract(1, 'day'), 'day') ? 'Yesterday' : d.format('D MMM');
+  return d.isSame(now, 'day') ? d.format('HH:mm') : d.isSame(dayjs(now).subtract(1, 'day'), 'day') ? t('yesterday', 'Yesterday') : d.format('D MMM');
 };
 
 function RelayLine({ status, online, onRetry }: { status: RelayStatus; online: boolean; onRetry: () => void }) {
@@ -83,13 +90,16 @@ export function ColleaguePicker({
   open,
   onClose,
   colleagues,
+  online = true,
   me,
   initialQuery = '',
   onPick,
 }: {
   open: boolean;
   onClose: () => void;
-  colleagues: TrackedResult<Array<Colleague>>;
+  /** The first page; `more` when there are others: then typing searches on the server (BUG-0463). */
+  colleagues: ColleagueDirectory;
+  online?: boolean;
   me?: string;
   initialQuery?: string;
   onPick: (c: Colleague) => void;
@@ -103,15 +113,43 @@ export function ColleaguePicker({
   }, [open, initialQuery]);
   const list = (colleagues.data ?? []).filter((c) => c.pubkey !== me);
   const needle = q.trim().toLowerCase().replace(/^dr\.?\s+/, '');
-  const shown = needle ? list.filter((c) => `${c.name} ${c.identifier} ${c.category ?? ''}`.toLowerCase().includes(needle)) : list;
+  // the first page is everybody: search in it, ask nothing. Not everybody, or not here (yet): the server searches too
+  const partial = !colleagues.data || Boolean(colleagues.more);
+  const search = useColleagueSearch(needle, { enabled: open && partial, online });
+  const here = needle ? list.filter((c) => `${c.name} ${c.identifier} ${c.category ?? ''}`.toLowerCase().includes(needle)) : list;
+  const found = search.results.filter((c) => c.pubkey !== me);
+  const foundIds = new Set(found.map((c) => c.providerUuid));
+  const shown = found.length ? [...found, ...here.filter((c) => !foundIds.has(c.providerUuid))].sort((a, b) => a.name.localeCompare(b.name)) : here;
+  // the server searches names and IDs; a role is found on the first page only
+  const roleGap = Boolean(colleagues.more) && search.status === 'ready' && here.some((c) => !foundIds.has(c.providerUuid));
+  const asking = needle.length >= COLLEAGUE_MIN_CHARS && partial;
+  const note =
+    search.status === 'loading' && colleagues.data
+      ? t('searching', 'Searching…')
+      : search.status === 'offline'
+        ? t('colleagueOffline', 'You are offline, so only the colleagues already on this phone are searched.')
+        : search.more
+          ? t('colleagueMoreMatch', 'More people match. Type more of the name or the ID.')
+          : roleGap || (colleagues.more && search.status === 'ready' && !shown.length)
+            ? t('colleagueRoleNote', 'Roles are searched in the first {{n}} colleagues only. To find anyone else, type a name or an ID.', { n: list.length })
+            : colleagues.more && !asking
+              ? t('colleagueFirstPage', 'Only the first {{n}} colleagues are listed. To find anyone else, type at least 2 letters of a name or an ID.', { n: list.length })
+              : null;
   return (
     <Sheet open={open} onClose={onClose} title={t('newMessage', 'New message')} kicker={t('chooseColleague', 'Choose a colleague')}>
       <Field label={t('searchColleagues', 'Search colleagues')} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('colleaguePh', 'Name, ID or role')} autoComplete="off" />
-      {colleagues.error ? (
+      {/* always there, so a screen reader hears the change */}
+      <p className={note ? kitStyles.small : kitStyles.srOnly} role="status" data-testid="colleague-note">
+        {note}
+      </p>
+      {search.status === 'error' ? (
+        <SectionError message={t('colleagueSearchFailed', "The search didn't work, so someone may be missing. Try again.")} onRetry={search.retry} />
+      ) : null}
+      {colleagues.error && !asking ? (
         <SectionError message={t('colleaguesFailed', "The staff list didn't load. Try again.")} onRetry={colleagues.retry} error={colleagues.error} />
-      ) : !colleagues.data ? (
+      ) : !shown.length && ((!colleagues.data && !asking) || search.status === 'loading' || (colleagues.behind && !colleagues.error)) ? (
         <SkeletonList rows={3} label={t('loadingColleagues', 'Loading colleagues')} />
-      ) : shown.length === 0 ? (
+      ) : !shown.length && (search.status === 'error' || (search.status === 'offline' && !colleagues.data)) ? null : shown.length === 0 ? (
         <EmptyLine>{t('noColleagues', 'No colleague matches.')}</EmptyLine>
       ) : (
         <List label={t('colleagues', 'Colleagues')}>
@@ -121,8 +159,13 @@ export function ColleaguePicker({
               lead={<Avatar name={c.name} toneKey={c.providerUuid} />}
               title={c.name}
               subtitle={[c.category, c.identifier].filter(Boolean).join(' · ')}
-              extra={c.pubkey ? undefined : <AlertBadge level="neutral">{t('emailOnly', 'Email only')}</AlertBadge>}
-              onClick={() => onPick(c)}
+              extra={
+                c.pubkey ? undefined : (
+                  <AlertBadge level="neutral">{c.email ? t('emailOnly', 'Email only') : t('cantReachYet', "Can't be reached here yet")}</AlertBadge>
+                )
+              }
+              // BUG-0432: no messages and no email = nothing to open, so the row is plain text, not a button
+              onClick={c.pubkey || c.email ? () => onPick(c) : undefined}
             />
           ))}
         </List>
@@ -135,12 +178,14 @@ export function ColleaguePicker({
 
 export interface InboxViewProps {
   identity: IdentityState;
-  listed?: boolean;
+  listed?: boolean | 'unsure';
   threads: Array<Thread>;
   loaded: boolean;
   status: RelayStatus;
   online: boolean;
   colleagues: TrackedResult<Array<Colleague>>;
+  /** People who are not on the first page (useMissingColleagues). Absent = the first page is everybody. */
+  others?: Pick<ReturnType<typeof useMissingColleagues>, 'find' | 'missing' | 'failed' | 'retry'>;
   me?: string;
   onOpen: (peer: string) => void;
   onCompose: () => void;
@@ -149,7 +194,7 @@ export interface InboxViewProps {
   now?: Date;
 }
 
-export function MessagesInboxView({ identity, listed = true, threads, loaded, status, online, colleagues, onOpen, onCompose, onRetry, onRetryIdentity, now = new Date() }: InboxViewProps) {
+export function MessagesInboxView({ identity, listed = true, threads, loaded, status, online, colleagues, others, onOpen, onCompose, onRetry, onRetryIdentity, now = new Date() }: InboxViewProps) {
   const { t } = useTranslation();
   const showButton = useShowButton();
   const byKey = useMemo(() => new Map((colleagues.data ?? []).filter((c) => c.pubkey).map((c) => [c.pubkey!, c])), [colleagues.data]);
@@ -175,6 +220,19 @@ export function MessagesInboxView({ identity, listed = true, threads, loaded, st
         <Alert level="info" title={t('needProvider', 'Messaging is for clinic staff with a provider record.')}>
           {t('needProviderBody', 'Ask your clinic admin to add one for your account.')}
         </Alert>
+      ) : identity === 'unsure' ? (
+        <Alert
+          level="warning"
+          role="alert"
+          title={t('identityUnsure', 'Not confirmed. The server did not answer.')}
+          actions={
+            <Button size="sm" onClick={onRetryIdentity}>
+              {t('tryAgain', 'Try again')}
+            </Button>
+          }
+        >
+          {t('identityUnsureBody', 'Messaging may already be set up for your account. Try again: the phone checks first.')}
+        </Alert>
       ) : identity === 'failed' ? (
         <Alert
           level="warning"
@@ -190,15 +248,24 @@ export function MessagesInboxView({ identity, listed = true, threads, loaded, st
         </Alert>
       ) : (
         <>
-          {!listed ? (
+          {listed === 'unsure' ? (
+            <Alert level="info" role="status" title={t('listedUnsure', 'It is not confirmed that colleagues can find you.')}>
+              {t('notListedBody', 'You can read and send messages. So colleagues can write to you first, ask your clinic admin to turn on messages for you.')}
+            </Alert>
+          ) : !listed ? (
             <Alert level="info" role="status" title={t('notListed', 'Colleagues can’t find you yet.')}>
-              {t('notListedBody', 'You can read and send messages. Ask your clinic admin to add your messaging key to your staff record.')}
+              {t('notListedBody', 'You can read and send messages. So colleagues can write to you first, ask your clinic admin to turn on messages for you.')}
             </Alert>
           ) : null}
           <RelayLine status={status} online={online} onRetry={onRetry} />
           <p className={styles.e2e}>{t('e2eNote', 'Texts are end-to-end encrypted. Share only what your colleague needs; link a chart instead of copying it.')}</p>
           <Section title={t('conversations', 'Conversations')} meta={threads.length ? String(threads.length) : undefined}>
-            {!loaded && threads.length === 0 && status !== 'offline' ? (
+            {others?.failed && threads.length ? (
+              <SectionError message={t('senderNamesFailed', "Some names didn't load. Try again.")} onRetry={others.retry} />
+            ) : null}
+            {threads.length === 0 && (!online || status === 'offline') ? (
+              <EmptyLine always>{t('messagesNotLoaded', "Your messages can't be shown until the connection is back.")}</EmptyLine>
+            ) : threads.length === 0 && (!loaded || status !== 'connected') ? (
               <SkeletonList rows={3} label={t('loadingMessages', 'Loading messages')} />
             ) : threads.length === 0 ? (
               <EmptyLine
@@ -215,8 +282,8 @@ export function MessagesInboxView({ identity, listed = true, threads, loaded, st
             ) : (
               <List label={t('conversations', 'Conversations')}>
                 {threads.map((th) => {
-                  const c = byKey.get(th.peer);
-                  const name = c?.name ?? t('unknownSender', 'Unknown sender');
+                  const c = byKey.get(th.peer) ?? rememberedColleague(th.peer) ?? others?.find(th.peer);
+                  const name = c?.name ?? nameWords(others?.missing(th.peer) ?? 'unknown', t);
                   const preview = `${th.last.mine ? t('youPrefix', 'You: ') : ''}${th.last.text.replace(/\s+/g, ' ')}`;
                   return (
                     <ListRow
@@ -224,7 +291,7 @@ export function MessagesInboxView({ identity, listed = true, threads, loaded, st
                       lead={<Avatar name={name} toneKey={c?.providerUuid ?? th.peer} />}
                       title={name}
                       subtitle={preview.length > 80 ? `${preview.slice(0, 77)}…` : preview}
-                      end={timeLabel(th.last.at, now)}
+                      end={timeLabel(th.last.at, now, t)}
                       extra={th.unread ? <AlertBadge level="info">{t('unreadCount', '{{count}} unread', { count: th.unread })}</AlertBadge> : undefined}
                       onClick={() => onOpen(th.peer)}
                       ariaLabel={`${name}${th.unread ? `, ${t('unreadCount', '{{count}} unread', { count: th.unread })}` : ''}: ${preview}`}
@@ -262,6 +329,10 @@ function MessageText({ text, onOpenChart }: { text: string; onOpenChart: (uuid: 
 export interface ThreadViewProps {
   peer: string;
   colleague?: Colleague;
+  /** Why there is no `colleague`. */
+  nameless?: SenderName;
+  /** The history from the relay is here: only then "no messages yet" is true. */
+  loaded?: boolean;
   messages: Array<DirectMessage>;
   status: RelayStatus;
   online: boolean;
@@ -273,16 +344,16 @@ export interface ThreadViewProps {
   now?: Date;
 }
 
-export function ThreadView({ peer, colleague, messages, status, online, myName, draft, onSend, onRetry, onOpenChart, now = new Date() }: ThreadViewProps) {
+export function ThreadView({ peer, colleague, nameless = 'unknown', loaded = true, messages, status, online, myName, draft, onSend, onRetry, onOpenChart, now = new Date() }: ThreadViewProps) {
   const { t } = useTranslation();
   const showButton = useShowButton();
   const [text, setText] = useState(draft?.text ?? '');
   const [patientUuid, setPatientUuid] = useState(draft?.patientUuid);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<'not-sent' | 'unsure' | 'first' | null>(null);
   const fieldId = useId();
   const end = useRef<HTMLDivElement>(null);
-  const name = colleague?.name ?? t('unknownSender', 'Unknown sender');
+  const name = colleague?.name ?? nameWords(nameless, t);
   const canSend = online && status === 'connected' && !sending && (text.trim().length > 0 || Boolean(patientUuid));
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'end' });
@@ -294,17 +365,17 @@ export function ThreadView({ peer, colleague, messages, status, online, myName, 
     }
     const body = [text.trim(), patientUuid ? chartLink(patientUuid) : ''].filter(Boolean).join('\n');
     if (body.length > MAX_TEXT) {
-      setError(true);
+      setError('not-sent');
       return;
     }
     setSending(true);
-    setError(false);
+    setError(null);
     try {
       await onSend(body);
       setText('');
       setPatientUuid(undefined);
-    } catch {
-      setError(true);
+    } catch (e) {
+      setError(e instanceof FirstMessageArrived ? 'first' : e instanceof ClientUuidError && e.unchecked ? 'unsure' : 'not-sent');
     } finally {
       setSending(false);
     }
@@ -349,25 +420,34 @@ export function ThreadView({ peer, colleague, messages, status, online, myName, 
         </div>
       }
     >
-      <div className={styles.threadHead}>
-        {colleague?.email ? (
+      {/* H26: no email on file = nothing here (it said so at the top of every chat, and nobody can act on it) */}
+      {colleague?.email ? (
+        <div className={styles.threadHead}>
           <a className={styles.emailBtn} href={mailtoHref(colleague.email, subject)}>
             <MailIcon />
             {t('email', 'Email')}
           </a>
-        ) : (
-          <span className={kitStyles.small}>{t('noEmail', 'No email on file')}</span>
-        )}
-      </div>
+        </div>
+      ) : null}
       {draft?.fromAssistant ? (
         <Alert level="info" role="status" title={t('draftFromAssistantMsg', 'Draft from Assistant: check it, then tap Send')}>
           {t('draftMsgBody', 'Nothing is sent until you tap Send.')}
         </Alert>
       ) : null}
       <RelayLine status={status} online={online} onRetry={onRetry} />
-      {error ? <Alert level="critical" role="alert" title={t('notSent', 'Not sent. Your text is kept. Try again.')} /> : null}
+      {error === 'unsure' ? (
+        <Alert level="warning" role="alert" title={t('sentUnsure', 'Not confirmed. There was no answer, so your message may already be sent. Your text is kept. Tap Send again: it checks first and never sends it twice.')} />
+      ) : error === 'first' ? (
+        <Alert level="warning" role="alert" title={t('sentFirst', 'Your first message did arrive: it is in the conversation. The changed text is not sent. Tap Send to send it too.')} />
+      ) : error ? (
+        <Alert level="critical" role="alert" title={t('notSent', 'Not sent. Your text is kept. Try again.')} />
+      ) : null}
       <Card flat className={styles.thread}>
-        {messages.length === 0 ? (
+        {messages.length === 0 && (!online || status === 'offline') ? (
+          <EmptyLine always>{t('messagesNotLoaded', "Your messages can't be shown until the connection is back.")}</EmptyLine>
+        ) : messages.length === 0 && (!loaded || status !== 'connected') ? (
+          <SkeletonList rows={2} label={t('loadingMessages', 'Loading messages')} />
+        ) : messages.length === 0 ? (
           <EmptyLine>{t('noMessagesWith', 'No messages with {{name}} yet.', { name })}</EmptyLine>
         ) : (
           <ol className={styles.bubbles} aria-label={t('conversationWith', 'Conversation with {{name}}', { name })}>
@@ -377,7 +457,7 @@ export function ThreadView({ peer, colleague, messages, status, online, myName, 
                   <MessageText text={m.text} onOpenChart={onOpenChart} />
                 </span>
                 <span className={styles.meta}>
-                  {m.mine ? t('you', 'You') : name} · {timeLabel(m.at, now)}
+                  {m.mine ? t('you', 'You') : name} · {timeLabel(m.at, now, t)}
                 </span>
               </li>
             ))}
@@ -397,7 +477,7 @@ function useIdentityState() {
   const my = useMyIdentity();
   const { identity, providerUuid, loaded, failed } = my;
   const [state, setState] = useState<IdentityState>(identity ? 'ready' : providerUuid ? 'creating' : 'no-provider');
-  const [listed, setListed] = useState(true);
+  const [listed, setListed] = useState<boolean | 'unsure'>(true);
   const [attempt, setAttempt] = useState(0);
   const started = useRef(-1);
   useEffect(() => {
@@ -425,16 +505,19 @@ function useIdentityState() {
     }
     started.current = attempt;
     setState('creating');
-    createMyIdentity(providerUuid, config?.messaging?.nostrAttributeTypeUuid ?? 'a9e1c021-0000-4000-8000-000000000001')
+    createMyIdentity(providerUuid, config?.messaging?.nostrAttributeTypeUuid ?? 'a9e1c021-0000-4000-8000-000000000001', session.user.uuid)
       .then((r) => {
         setListed(r.listed);
         messagesStore.start(r.identity, relayWsUrl(config?.messaging?.relayUrl ?? '/relay'));
         setState('ready');
       })
-      .catch(() => setState('failed'));
+      .catch((e) => setState(isNotConfirmed(e) ? 'unsure' : 'failed'));
   }, [identity, providerUuid, session?.user, loaded, failed, attempt, config?.messaging?.relayUrl, config?.messaging?.nostrAttributeTypeUuid]);
-  // "Try again": a failed read reads the key again; a failed create creates again
-  const retry = () => (failed ? my.reload() : setAttempt((n) => n + 1));
+  // "Try again" always reads the stored key first; only when that read says "no key" is one made
+  const retry = () => {
+    setAttempt((n) => n + 1);
+    my.reload();
+  };
   return { state, listed, retry };
 }
 
@@ -452,6 +535,10 @@ export default function MessagesScreen() {
   const about = params.get('about') ?? undefined;
   const [picker, setPicker] = useState<{ query: string } | null>(incoming.current || about || params.get('compose') ? { query: incoming.current?.to ?? '' } : null);
   const threads = useMemo(() => groupThreads(s.messages, s.lastRead), [s.messages, s.lastRead]);
+  const others = useMissingColleagues(
+    threads.map((th) => th.peer),
+    colleagues,
+  );
 
   useEffect(() => {
     if (location.state) {
@@ -467,7 +554,8 @@ export default function MessagesScreen() {
   // Assistant: exactly one colleague with a key matches "to" -> straight to the thread, prefilled (still needs Send).
   useEffect(() => {
     const d = incoming.current;
-    if (!d?.to || !colleagues.data) {
+    // BUG-0463: one match on an incomplete list may not be the only one: the picker shows them all, the user chooses
+    if (!d?.to || !colleagues.data || colleagues.more) {
       return;
     }
     const needle = d.to.toLowerCase().replace(/^dr\.?\s+/, '');
@@ -477,7 +565,7 @@ export default function MessagesScreen() {
       openThread(hits[0].pubkey!, { text: d.text, fromAssistant: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colleagues.data]);
+  }, [colleagues.data, colleagues.more]);
 
   return (
     <>
@@ -489,6 +577,7 @@ export default function MessagesScreen() {
         status={s.status}
         online={online}
         colleagues={colleagues}
+        others={others}
         me={s.me}
         onOpen={(peer) => openThread(peer)}
         onCompose={() => setPicker({ query: '' })}
@@ -499,6 +588,7 @@ export default function MessagesScreen() {
         open={Boolean(picker) && id.state === 'ready'}
         onClose={() => setPicker(null)}
         colleagues={colleagues}
+        online={online}
         me={s.me}
         initialQuery={picker?.query}
         onPick={(c) => {
@@ -506,6 +596,7 @@ export default function MessagesScreen() {
           incoming.current = undefined;
           setPicker(null);
           if (c.pubkey) {
+            rememberColleague(c);
             openThread(c.pubkey, { text: d?.text, patientUuid: about, fromAssistant: Boolean(d) });
           } else if (c.email) {
             window.location.href = mailtoHref(c.email, t('emailSubjectShort', 'Message'));
@@ -540,7 +631,9 @@ export function ThreadScreen() {
       messagesStore.markRead(peer);
     }
   }, [peer, messages.length]);
-  const colleague = colleagues.data?.find((c) => c.pubkey === peer);
+  const others = useMissingColleagues(peer ? [peer] : [], colleagues);
+  const colleague = others.find(peer);
+  const atSpot = useSaveSpot();
   if (!peer) {
     return (
       <AppShell title={t('messages', 'Messages')} back={{ label: t('backToMessages', 'Back to messages'), to: '/messages' }}>
@@ -550,16 +643,37 @@ export function ThreadScreen() {
   }
   return (
     <ThreadView
+      key={peer} // another conversation never keeps this one's text
       peer={peer}
       colleague={colleague}
+      nameless={others.missing(peer)}
+      loaded={s.loaded}
       messages={messages}
       status={s.status}
       online={online}
       myName={session?.user?.person?.display ?? ''}
       draft={draft}
-      onSend={async (text) => {
-        await messagesStore.send(peer, text);
-        showToast(t('messageSent', 'Sent.'));
+      onSend={(text) => {
+        const name = colleague?.name ?? nameWords(others.missing(peer), t);
+        return atSpot(
+          {
+            what: t('messageWhat', 'Message'),
+            patientName: name,
+            record: `/messages/${npubFromPubkey(peer)}`,
+            typed: text,
+            item: peer,
+            tell: (e) =>
+              e instanceof FirstMessageArrived
+                ? { detail: t('sentFirstLeft', 'Your first message did arrive. The changed text is not sent.') }
+                : isNotConfirmed(e)
+                  ? { detail: t('sentUnsureLeft', 'It may already be sent. To check, open the conversation and send the same text again: it is never sent twice.') }
+                  : { detail: t('notSentLeft', 'Your message was not sent.') },
+          },
+          async (spot) => {
+            await messagesStore.send(peer, text);
+            spot.toast(spot.here() ? t('messageSent', 'Sent.') : t('messageSentTo', 'Message sent to {{name}}.', { name }));
+          },
+        );
       }}
       onRetry={() => messagesStore.retry()}
       onOpenChart={(uuid) => navigate(`/patient/${encodeURIComponent(uuid)}/summary`)}

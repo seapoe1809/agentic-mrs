@@ -1138,7 +1138,7 @@ Fix rather than accept: the signed label token is bound to the order + patient (
 - **Quantity after a correction:** one worked out from the old dose is worked out again or cleared, never kept; any other typed quantity is kept.
 - **Known limits to judge:** it also shows for small strengths where the count can be right (2 tablets of 2 mg, half a 0.5 mg tablet). It does not catch near misses (250 or 1000 "Tablet" of a 500 mg tablet). Dispensing doesn't show it.
 - **Update 2026-12-24 (source only, live retest pending): still DRAFT, NOT CLINICALLY APPROVED; the rule itself is unchanged.** "Order for cosign" now shows the same notice, display only (no buttons, never blocks Cosign), for a waiting request. List rows have no Cosign button, so they carry none.
-- **Evidence for the decision (ui-tester VERIFY45, live 1.9.4).** Possible false alarms, where the count may be meant: Glyburide 3mg dose 3, Salbutamol 4mg dose 4, Lisinopril 2.5mg dose 2.5 (Tablet). Misses: Amoxicillin 500mg with dose 250 or 1000 "Tablet" gives no notice, so no notice does not mean the dose is safe. Options to judge: a minimum strength or count before it shows, and a limit on tablets per dose for the misses. Neither is built.
+- **Evidence for the decision (ui-tester VERIFY45, live 1.9.4).** Possible false alarms, where the count may be meant: Glyburide 3mg dose 3, Salbutamol 4mg dose 4, Lisinopril 2.5mg dose 2.5 (Tablet). Misses: Amoxicillin 500mg with dose 250 or 1000 "Tablet" gives no notice, so no notice does not mean the dose is safe. Options to judge: a minimum strength or count before it shows, and a limit on tablets per dose for the misses. Neither is built. **Update 2026-12-25:** the per-dose limit is now built (owner: yes, TASK-0089), draft value 10 and draft form list in `order-defaults.json`; both need a clinician.
 - **Alternatives:** (a) prefill the strength unit (Milligram) instead of the form; (b) prefill no unit, the clinician always picks (+1 tap); (c) a hard stop or required reason; (d) a general maximum-dose / dose-range check (needs an approved dose source). None is built.
 
 
@@ -1152,3 +1152,32 @@ Fix rather than accept: the signed label token is bound to the order + patient (
 
 ## 2026-12-25 BUG-0403 (schema): pending orders and consults after a patient merge (owner to decide)
 - Core's merge leaves them on the voided losing record. Built (1.9.5, BUG-0402): pending orders of a merged patient stay listed. Not built: refusing cosign on a voided patient, and moving the open rows to the winner (or refusing the merge while there are any). Clinical logic, so owner approval. Best guess: refuse the cosign first, then move the rows.
+
+## 2026-12-25 Owner decisions on the humanizer review (TASK-0089)
+- O1 closed: owner said **no** to turning Sign / Cosign off while allergies have not loaded. Show the state only.
+- O5: owner said **yes** to a large-amount dose notice. Limit value is a draft best guess (10 units per dose) in `order-defaults.json`; **needs a clinician to set it**. Never blocks.
+- O2, O3, O4, O6, O7: still open.
+
+## 2026-12-25 Visit / discharge summary, after BUG-0409 (owner to decide; not built)
+- **Shared text (phone share sheet):** still only flagged tests, as before. A repeated test with one flagged value now lists all its values. Sending every result to the patient is a PHI choice: needs the owner.
+- **Repeated vitals:** only one value per vital sign shows on the summary (and a lab value filed in a Vitals encounter follows the same rule). Show the latest, first and latest, or all?
+- **Text results without a flag** ("Positive") are on the clinician part, not in the patient's plain-language part.
+
+## 2026-12-25 BUG-0437: messages for staff without a licence (owner to decide; not changed)
+- A clinic admin can't turn on messages for a clerk added on the phone: the old provider record demands licence number, authority and expiry.
+- They were not made optional, because the account tool (`make accounts`) reads the same setting to refuse a clinician without a licence.
+- Proposal: give the account tool its own rule first (licence required for roles that need one), then make the three old fields optional. Existing values stay.
+
+## 2026-12-26 "Deactivate" in Credentialing does not stop sign-in (owner to decide; not changed)
+- Deactivate retires the provider record and blocks ordering. The login stays active, so the person can still sign in and read what their role allows. Same in 1.9.7 and 1.9.8.
+- Turning the login off is a separate step (account tool `make accounts ARGS="retire ..."`, or the admin page).
+- Options: leave it and say so on the Deactivate sheet; or also turn the login off, and on again at Reactivate. Authentication: needs the owner.
+
+## 2026-12-26 Server check against a second dispense or admission (SEC-1951; owner to decide; not started)
+- The phone fix (BUG-0447, 0451) stops a repeat from the same phone session. A second phone, or a page reload before the list answers, can still record the same dispense or admission twice.
+- Proposal: the server refuses a dispense when the prescription is no longer open for that quantity, unless the phone sends the dispensed total it saw and it still matches; and refuses an admission for a visit already admitted, or a transfer / discharge for one that is not.
+- Clinical logic, so it needs the owner's yes.
+
+## 2026-12-26 Late allergy warning when the signer is gone (BUG-0476; owner to decide)
+- If allergies load only after Sign, the signer is warned on that phone. Best guess being built: never shown to another user; shown again when the signer is signed in on that phone without a reload.
+- If the signer never comes back to that phone, nobody is warned. Option: the server checks active orders against new or late allergies and puts a task in the signer's list. Clinical logic, so it needs the owner's yes.

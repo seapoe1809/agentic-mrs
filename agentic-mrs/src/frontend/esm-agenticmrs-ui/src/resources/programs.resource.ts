@@ -6,7 +6,9 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { restBaseUrl } from '@openmrs/esm-framework';
+import { ending } from './list-currency';
 import { openmrsFetch } from '../utils/server-text';
+import { readFresh, saveAndSettle } from '../utils/settle';
 import { useTrackedSWR } from './use-tracked-swr';
 
 // Programs (TASK-0026 P3; desktop @openmrs/esm-patient-programs-app). Existing REST resources only:
@@ -289,12 +291,35 @@ export function completionDateFor(day: string, enrolled: string | undefined, now
   return restTime(enrolledMs);
 }
 
+/** After a lost reply: an enrolment with a completion date is completed (also used for care plans and episodes). */
+export const endedOnce = (enrolmentUuid: string, write: () => Promise<unknown>) =>
+  ending(enrolmentUuid, saveAndSettle({
+    key: `enrolment-end|${enrolmentUuid}`,
+    post: write,
+    read: () => readFresh<{ dateCompleted?: string | null }>(`${restBaseUrl}/programenrollment/${enrolmentUuid}?v=custom:(uuid,dateCompleted)`),
+    done: (e) => Boolean(e?.dateCompleted),
+  }));
+
 /** The ONE write of the Complete sheet (the server ends the open states on that date). */
 export function completeEnrolment(enrolmentUuid: string, dateCompleted: string) {
-  return post(`${restBaseUrl}/programenrollment/${enrolmentUuid}`, { dateCompleted });
+  return endedOnce(enrolmentUuid, () => post(`${restBaseUrl}/programenrollment/${enrolmentUuid}`, { dateCompleted }));
 }
 
 /** The ONE write of the Change state sheet (the server closes the workflow's previous state). */
 export function changeProgramState(enrolmentUuid: string, stateUuid: string, startDate: string) {
-  return post(`${restBaseUrl}/programenrollment/${enrolmentUuid}`, { states: [{ state: stateUuid, startDate }] });
+  return ending(enrolmentUuid, saveAndSettle({
+    key: `enrolment-state|${enrolmentUuid}`,
+    post: () => post(`${restBaseUrl}/programenrollment/${enrolmentUuid}`, { states: [{ state: stateUuid, startDate }] }),
+    read: () =>
+      readFresh<{ dateCompleted?: string | null; states?: Array<{ voided?: boolean; startDate?: string | null; endDate?: string | null; state?: { uuid?: string } }> }>(
+        `${restBaseUrl}/programenrollment/${enrolmentUuid}?v=custom:(uuid,dateCompleted,states:(uuid,voided,startDate,endDate,state:(uuid)))`,
+      ),
+    // BUG-0477: a last state ("transferred out") completes the program, and the server ends it at once: its end date does
+    // not mean that it was not saved. In a completed program the same status from the same day is this change; in an open
+    // one an ended status is an earlier change (A, B, then A again on one day).
+    done: (e) =>
+      (e?.states ?? []).some(
+        (x) => !x.voided && x.state?.uuid === stateUuid && (!x.endDate || (Boolean(e?.dateCompleted) && (x.startDate ?? '').slice(0, 10) === startDate.slice(0, 10))),
+      ),
+  }));
 }

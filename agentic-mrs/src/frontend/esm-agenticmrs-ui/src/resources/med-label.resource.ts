@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { formatAmount } from '../utils/amount';
 import useSWR from 'swr';
 import { openmrsFetch } from '../utils/server-text';
 import { httpStatus } from '../utils/errors';
@@ -204,7 +205,7 @@ export function strengthText(s: LabelFields['strength']): string {
   const { value, unit } = s as { value?: unknown; unit?: unknown };
   const v =
     typeof value === 'number' && Number.isFinite(value)
-      ? String(Number.isInteger(value) ? value : Math.round(value * 1000) / 1000)
+      ? formatAmount(value)
       : typeof value === 'string'
         ? value.trim()
         : '';

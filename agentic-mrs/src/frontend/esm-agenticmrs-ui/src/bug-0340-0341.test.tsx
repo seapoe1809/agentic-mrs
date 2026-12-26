@@ -200,7 +200,7 @@ describe('SEC-REVIEW-2026-12-22 S1: the row never reads as "nothing due" when th
     fetchMock.mockImplementation((url: string) => Promise.resolve(url.includes('/agenticmrs/mar') ? answer({}, { configured: false }) : { data: { entry: [], results: [] } }));
     const Panel = () => <MedicinesDue patientUuid={PATIENT_UUID} visit={null} feature={useMarFeature(PATIENT_UUID)} online />;
     renderInApp(swr(<Panel />));
-    expect(await screen.findByText('Recording doses is not set up on this server yet. Ask your admin.')).toBeInTheDocument();
+    expect(await screen.findByText('Recording doses is not set up on this server yet. Ask your system administrator.')).toBeInTheDocument();
     expect(screen.getByText("Doses due can't be shown here. See All medicines for the active orders.")).toBeInTheDocument();
     expect(screen.queryByText(/No active medicines/)).not.toBeInTheDocument();
   });

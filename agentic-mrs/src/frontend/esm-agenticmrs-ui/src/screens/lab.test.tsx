@@ -136,7 +136,7 @@ describe('Laboratory worklist (TASK-0026 P4)', () => {
     expect(within(sheet).getByText('Dr Test')).toBeInTheDocument();
     await userEvent.click(within(sheet).getByRole('button', { name: 'Start test' }));
     expect(props.onStart).toHaveBeenCalledTimes(1);
-    expect(props.onStart).toHaveBeenCalledWith(expect.objectContaining({ uuid: '1' }));
+    expect(props.onStart).toHaveBeenCalledWith(expect.objectContaining({ uuid: '1' }), expect.any(Function));
   });
 
   it('Decline needs a reason, then one write', async () => {
@@ -147,9 +147,9 @@ describe('Laboratory worklist (TASK-0026 P4)', () => {
     await userEvent.click(within(sheet).getByRole('button', { name: 'Decline request' }));
     expect(within(sheet).getByText(/Enter the reason/)).toBeInTheDocument();
     expect(props.onDecline).not.toHaveBeenCalled();
-    await userEvent.type(within(sheet).getByLabelText('Why is it declined?'), 'Sample haemolysed');
+    await userEvent.type(within(sheet).getByLabelText('Why is it declined?'), 'Sample haemolysed', expect.any(Function));
     await userEvent.click(within(sheet).getByRole('button', { name: 'Decline request' }));
-    expect(props.onDecline).toHaveBeenCalledWith(expect.objectContaining({ uuid: '1' }), 'Sample haemolysed');
+    expect(props.onDecline).toHaveBeenCalledWith(expect.objectContaining({ uuid: '1' }), 'Sample haemolysed', expect.any(Function));
   });
 
   it('In progress → Enter results: normal range hint from the server, entry checks, one Save', async () => {

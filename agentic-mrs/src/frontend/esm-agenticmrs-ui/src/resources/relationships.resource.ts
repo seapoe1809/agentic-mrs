@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { restBaseUrl } from '@openmrs/esm-framework';
+import { ending } from './list-currency';
 import { openmrsFetch } from '../utils/server-text';
 import { useTrackedSWR } from './use-tracked-swr';
 import { saveOnce } from '../utils/client-uuid';
@@ -377,7 +378,7 @@ export async function createPerson(
 
 /** Unlink = void the relationship (DELETE without purge), only from the confirm tap. */
 export async function removeRelationship(uuid: string) {
-  return openmrsFetch(`${restBaseUrl}/relationship/${uuid}`, { method: 'DELETE' });
+  return ending(uuid, openmrsFetch(`${restBaseUrl}/relationship/${uuid}`, { method: 'DELETE' }));
 }
 
 // ---------------- TASK-0052 (ADR 0014): the same writes with client uuids, read back by uuid after a lost reply ----------------

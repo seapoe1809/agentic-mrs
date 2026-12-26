@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { restBaseUrl } from '@openmrs/esm-framework';
+import { formatAmount } from '../utils/amount';
 import { openmrsFetch } from '../utils/server-text';
 import { useTrackedSWR } from './use-tracked-swr';
 import { calendarDay } from '../utils/calendar-date';
@@ -230,7 +231,8 @@ export interface ReviewMedicine {
   supply: ReturnType<typeof supplyEstimate>;
 }
 
-const num = (n: number) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
+/** BUG-0407: exactly as ordered (0.125 mg must never read 0.13 mg). */
+const num = (n: number) => formatAmount(n);
 
 export function mapReviewMedicines(raw: { results?: Array<RawActiveOrder> } | undefined): Array<ReviewMedicine> {
   return (raw?.results ?? [])

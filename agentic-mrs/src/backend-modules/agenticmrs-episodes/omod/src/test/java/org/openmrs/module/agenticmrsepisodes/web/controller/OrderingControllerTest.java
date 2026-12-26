@@ -178,6 +178,11 @@ public class OrderingControllerTest {
 		service.setDao(new CredentialingDao() {
 
 			@Override
+			public List<User> getUsersOfPerson(Person person) {
+				return new ArrayList<User>(logins);
+			}
+
+			@Override
 			public Provider getProvider(String uuid) {
 				for (Provider p : providers) {
 					if (p.getUuid().equals(uuid)) {
@@ -403,5 +408,32 @@ public class OrderingControllerTest {
 		assertSame("the code reaches error.globalErrors[0].code", v, PendingOrderController.badRequest(v));
 		assertTrue(PendingOrderController.badRequest(new ValidationException("plain")) instanceof IllegalRequestException);
 		assertTrue(PendingOrderController.cosignWarnings(null).isEmpty());
+	}
+
+	final List<User> logins = new ArrayList<User>();
+
+	static User login(String... roleUuids) {
+		User u = new User();
+		for (String r : roleUuids) {
+			org.openmrs.Role role = new org.openmrs.Role(r);
+			role.setUuid(r);
+			u.addRole(role);
+		}
+		return u;
+	}
+
+	/** BUG-0435: the key is always there; a role key only when it is certain. */
+	@Test
+	public void bug0435_detailSendsThePersona_orNull() {
+		String clerk = org.openmrs.module.agenticmrsepisodes.api.credentialing.StaffAccounts.persona("clerk").roleUuid;
+		SimpleObject none = controller.provider("prov-12");
+		assertTrue(none.containsKey("persona"));
+		assertEquals(null, none.get("persona"));
+		logins.add(login(clerk));
+		assertEquals("clerk", controller.provider("prov-12").get("persona"));
+		logins.set(0, login("some-other-role"));
+		assertEquals(null, controller.provider("prov-12").get("persona"));
+		logins.set(0, login(clerk, "some-other-role"));
+		assertEquals(null, controller.provider("prov-12").get("persona"));
 	}
 }

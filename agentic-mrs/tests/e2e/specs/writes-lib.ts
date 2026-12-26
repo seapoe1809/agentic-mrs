@@ -16,7 +16,11 @@ import { BASE, FHIR, LOCATION, REST, RUN_OUT, SPA, expect, test, type APIRequest
 import { assertSynthetic } from '../data';
 import { LOGINS, OUT, append, newCtx, personaFile, shot } from './persona-lib';
 
-export const PREFIX = 'Zzwa';
+/** SWEEP_ALL=1: also void (and purge attachments of) every test patient on the server. Only when no other tester runs. */
+const SWEEP_ALL = process.env.SWEEP_ALL === '1' && !process.env.SWEEP_OWN_ONLY;
+
+// E2E_PREFIX: a second tester at the same time uses another family name, so a sweep by name never meets the other's patients
+export const PREFIX = process.env.E2E_PREFIX || 'Zzwa';
 // admin REST that also accepts the :8443 dev certificate (fixtures.adminApi does not)
 // SEC[P2|SECRETS|SEC-0185]: dev default admin credentials for test data setup/cleanup (dev server only, same as fixtures.ts); CI must inject them from a secret store
 export const adminApi = () =>
@@ -145,6 +149,10 @@ export async function voidPatient(api: APIRequestContext, uuid: string): Promise
   }
   for (const a of (await j(api, `${REST}/attachment?patient=${uuid}&includeEncounterless=true&v=custom:(uuid)`)).results ?? []) {
     // purge = obs + its stored file (ComplexObsHandler.purgeComplexData); void if purge is refused
+    if (!SWEEP_ALL) {
+      done.push(`void attachment ${(await api.delete(`${REST}/attachment/${a.uuid}`)).status()}`); // no purge in a shared run
+      continue;
+    }
     const pr = await api.delete(`${REST}/attachment/${a.uuid}?purge=true`);
     done.push(`purge attachment ${pr.status()}`);
     if (!pr.ok()) done.push(`delete attachment ${(await api.delete(`${REST}/attachment/${a.uuid}`)).status()}`);
@@ -188,9 +196,16 @@ export async function voidPatient(api: APIRequestContext, uuid: string): Promise
   return Object.entries(tally).map(([k, n]) => `${k} x${n}`);
 }
 export async function sweep(api: APIRequestContext, tag: string) {
+  // default: only this run's own patients, another tester may be running (VERIFY49-B voided 139 of VERIFY49-A's)
+  const own = [...toClean];
   for (const u of toClean) {
     append('cleanup.jsonl', { run: RUN, tag, patient: u, done: await voidPatient(api, u) });
     toClean.delete(u);
+  }
+  if (!SWEEP_ALL) {
+    let left = 0;
+    for (const u of own) if ((await j(api, `${REST}/person/${u}?v=custom:(voided)`))?.voided === false) left++;
+    return left;
   }
   // persons / patients the phone made (register, family link): every Zzwa left
   for (const x of (await j(api, `${REST}/person?q=${PREFIX}&v=custom:(uuid,display,voided)&limit=100`)).results ?? []) {

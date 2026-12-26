@@ -12,6 +12,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { openmrsFetch, useConfig, usePatient, useSession } from '@openmrs/esm-framework';
+import { resetCurrencyForTests } from './resources/list-currency';
 import { testConfig } from './test-utils/fixtures';
 import { renderInApp } from './test-utils/render';
 import { Sheet, showToast } from './kit/overlays.component';
@@ -79,6 +80,7 @@ const ADMIN = { authenticated: true, user: { uuid: 'u-admin', display: 'admin', 
 const DOCTOR = { authenticated: true, user: { uuid: 'u-doc', display: 'doc', person: { display: 'Test Doctor' }, roles: [] }, sessionLocation: { uuid: 'loc-1', display: 'Test OPD' }, currentProvider: { uuid: 'prov-2' } };
 
 beforeEach(() => {
+  resetCurrencyForTests(); // BUG-0447: a discharged patient stays locked for the session, so also from one test to the next
   toast.mockClear();
   fetchMock.mockReset();
   fetchMock.mockResolvedValue({ data: { results: [], entry: [] } });
@@ -267,9 +269,9 @@ describe('BUG-0131 (related): lab critical step, the re-read finds the record af
     const step = screen.getByRole('dialog', { name: 'Critical result' });
     await userEvent.type(within(step).getByLabelText('Who you told'), 'Dr Test');
     await userEvent.click(within(step).getByRole('button', { name: 'I told them' }));
-    expect(await within(step).findByText('Not saved. The result is saved; tap I told them again.')).toBeInTheDocument();
+    expect(await within(step).findByText('The server did not answer, so this may already be saved. Your entries are kept. Tap the button again: it checks first and never saves twice.')).toBeInTheDocument();
     act(() => reread!()); // the re-read now shows this tap's record
-    expect(within(step).queryByText(/Not saved/)).toBeNull(); // never flips to "Tap I told someone else again."
+    expect(within(step).queryByText(/Not confirmed|Not saved/)).toBeNull(); // never flips to "Tap I told someone else again."
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(toast).toHaveBeenCalledWith('Saved. It reached the server the first time.');
     expect(toast).not.toHaveBeenCalledWith('Recorded: critical value told.');
@@ -364,7 +366,7 @@ describe('BUG-0150: retry after "Sign in again" as another user', () => {
     await userEvent.type(await screen.findByLabelText('Assessment'), 'Test assessment');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save note' })).toBeEnabled());
     await userEvent.click(screen.getByRole('button', { name: 'Save note' }));
-    await screen.findByText(/Note not saved/);
+    await screen.findByText(/may already be saved/);
     return view;
   }
 

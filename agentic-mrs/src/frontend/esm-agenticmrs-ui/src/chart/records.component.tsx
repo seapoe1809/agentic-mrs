@@ -6,6 +6,8 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useState } from 'react';
+import { useNone } from '../hooks/useNone';
+import { useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { usePatient } from '../utils/server-text';
 import type { BannerPatient } from '../components/patient-banner-compact.component';
@@ -27,7 +29,7 @@ import {
   useAttachments,
 } from '../resources/attachments.resource';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
 import { AttachmentList, AttachSheet, useRecordTypeLabel } from '../notes-ai/attachments.component';
 import { isPermissionDenied } from '../utils/errors';
 import styles from './chart.scss';
@@ -52,6 +54,7 @@ export interface RecordsViewProps {
 
 export function RecordsView({ patientUuid, patient, patientLoading, activeVisit, records, online, can, onDelete, onUploaded }: RecordsViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const typeLabel = useRecordTypeLabel();
   const [filter, setFilter] = useState<Filter>('all');
   const [adding, setAdding] = useState(false);
@@ -59,7 +62,7 @@ export function RecordsView({ patientUuid, patient, patientLoading, activeVisit,
   const count = (k: Filter) => (k === 'all' ? rows.length : rows.filter((r) => (k === 'untyped' ? !r.type : r.type === k)).length);
   // chips only for types that exist (plus "All"), so the row stays short
   const chips: Array<{ key: Filter; label: string; count: number }> = [
-    { key: 'all' as Filter, label: t('all', 'All'), count: rows.length },
+    { key: 'all' as Filter, label: t('all', 'All'), count: none.count(rows.length) },
     ...RECORD_TYPES.filter((k) => count(k) > 0).map((k) => ({ key: k as Filter, label: typeLabel(k), count: count(k) })),
     ...(count('untyped') && count('untyped') < rows.length
       ? [{ key: 'untyped' as Filter, label: t('recordTypeNone', 'No type'), count: count('untyped') }]
@@ -103,6 +106,7 @@ export function RecordsView({ patientUuid, patient, patientLoading, activeVisit,
 
 export default function RecordsScreen({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const { patient, isLoading } = usePatient(patientUuid);
   const online = useOnline();
   const show = useShowButton();
@@ -111,13 +115,7 @@ export default function RecordsScreen({ patientUuid }: { patientUuid: string }) 
   const visit = useActiveVisit(patientUuid);
   const b = patient as BannerPatient | undefined;
   const deceased = Boolean(b?.deceasedBoolean || b?.deceasedDateTime);
-  const refresh = async () => {
-    try {
-      await revalidate(patientUuid);
-    } catch {
-      // saved; the list loads again next time
-    }
-  };
+  const refresh = async () => revalidate(patientUuid, ALLERGIES_STAY); // in the background (BUG-0415)
   return (
     <RecordsView
       patientUuid={patientUuid}
@@ -128,11 +126,12 @@ export default function RecordsScreen({ patientUuid }: { patientUuid: string }) 
       online={online}
       // Delete has its own button id record.delete (TASK-0042 #12; 1/0 per persona in knowledgebase/ui/<persona>.json)
       can={{ add: !deceased && show('record.add'), delete: show('record.delete') }}
-      onDelete={async (a) => {
-        await deleteAttachment(a.uuid);
-        await refresh();
-        showToast(t('recordDeletedToast', 'Record deleted.'));
-      }}
+      onDelete={(a) =>
+        atSpot({ item: `record:${a.uuid}`, what: t('leftRecordDelete', 'Delete record'), record: `/patient/${encodeURIComponent(patientUuid)}/records` }, async (spot) => {
+        await deleteAttachment(a.uuid, patientUuid);
+        void refresh();
+        spot.toast(t('recordDeletedToast', 'Record deleted.'));
+      })}
       onUploaded={refresh}
     />
   );

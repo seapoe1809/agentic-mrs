@@ -562,15 +562,16 @@ test.describe(`VERIFY43 credentialing ${LOGIN} ${CFG}`, () => {
     await ax(page, 'V40-V', 'document sheet (image shown)');
     rec('BUG-0381', 'View (JPG): the picture shows in the sheet from a data:image/jpeg URL, no blob: URL, no CSP console error, no "Couldn\'t open"',
       imgOk && !anyBlob && !csp.length && !viewFailed, { imgOk, anyBlob, csp, viewFailed });
-    rec('V40-V', 'Download: same bytes as the upload; "AI suggestions kept by … (model)"; no notKept line (the phone sent only kept fields)',
-      sha(dlBytes) === sha(fs.readFileSync(path.join(DOCS, 'dea20.jpg'))) && (await daySpan(tdDea)).some((dd) => kept.includes(' on ' + dayLabel(dd)) && /AI suggestions kept by .+ on /.test(kept)) && notKeptLine === 0 && (deaDoc?.extraction?.notKept ?? []).length === 0,
+    rec('V40-V', 'Download: same bytes as the upload; "Read by AI. Checked by … on …"; no notKept line (the phone sent only kept fields)',
+      sha(dlBytes) === sha(fs.readFileSync(path.join(DOCS, 'dea20.jpg'))) && (await daySpan(tdDea)).some((dd) => kept.includes(' on ' + dayLabel(dd)) && /Read by AI\. Checked by .+ on /.test(kept)) && notKeptLine === 0 && (deaDoc?.extraction?.notKept ?? []).length === 0,
       { dl: dlf?.suggestedFilename(), size: dlBytes.length, kept: kept.slice(0, 300), notKept: deaDoc?.extraction?.notKept, sha256: deaDoc?.extraction?.sha256 });
     // remove with a reason
     await d.getByRole('button', { name: 'Remove document' }).click();
     const vs = page.getByRole('dialog').filter({ hasText: /^Remove / }).last();
     await vs.waitFor();
     const offFirst = await vs.getByRole('button', { name: 'Remove', exact: true }).isDisabled();
-    await vs.getByLabel('Reason').fill('VERIFY40 test: wrong scan (synthetic)');
+    await vs.getByRole('group', { name: 'Reason' }).getByRole('button', { name: /Other$/ }).click();
+    await vs.getByLabel('Other reason').fill('VERIFY40 test: wrong scan (synthetic)');
     await sh(page, 'V40-doc-remove');
     await ax(page, 'V40-V', 'Remove document sheet');
     await vs.getByRole('button', { name: 'Remove', exact: true }).click();
@@ -634,7 +635,8 @@ test.describe(`VERIFY43 credentialing ${LOGIN} ${CFG}`, () => {
     await d.getByRole('button', { name: 'Remove document' }).click();
     const vs2 = page.getByRole('dialog').filter({ hasText: /^Remove / }).last();
     await vs2.waitFor();
-    await vs2.getByLabel('Reason').fill('VERIFY41 test: kept-check probe (synthetic)');
+    await vs2.getByRole('group', { name: 'Reason' }).getByRole('button', { name: /Other$/ }).click();
+    await vs2.getByLabel('Other reason').fill('VERIFY41 test: kept-check probe (synthetic)');
     await vs2.getByRole('button', { name: 'Remove', exact: true }).click();
     await page.getByText('Removed. It stays in the audit history.').first().waitFor({ timeout: 15_000 }).catch(() => undefined);
     await page.waitForTimeout(1500);

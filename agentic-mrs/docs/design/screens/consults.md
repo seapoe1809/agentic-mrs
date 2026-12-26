@@ -76,7 +76,7 @@ Refer tab) and one form. Finish visit is not touched (best guess; the summary se
 
 Banner first (BUG-0280 pattern): the Patient read is mounted once the consult names the patient, keyed on that uuid; every
 action stays off until the banner shows the name ("Loading the patient's name and ID…"; failed: "The patient's name and
-ID didn't load. Try again before you act on this consult." + Try again). Allergy chip in the banner.
+ID didn't load. Try again before you act on this consult." + Try again). Shared allergy chip in the banner (every state in words).
 
 Card: urgency badge + status badge (icon + word), **Question** (bold), Context, Asked by · when, Service or Colleague,
 "Taken by" for a service ("Nobody yet: the first member to accept takes it"). Outcome alerts: declined (who, when,

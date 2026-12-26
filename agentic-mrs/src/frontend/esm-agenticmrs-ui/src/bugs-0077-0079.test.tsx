@@ -70,7 +70,8 @@ describe('BUG-0077: Results never says "No lab results" from a stale cache', () 
   const common = {
     patientUuid: P,
     patient: { name: [{ given: ['Ezra'], family: 'Fixture' }], gender: 'male', birthDate: '1990-01-01', identifier: [{ value: 'TEST-0077' }] },
-    allergies: tracked({ data: [] }),
+    // TASK-0089: a recorded allergy, so the header chip asks nothing itself (an empty list asks for the recorded status)
+    allergies: tracked({ data: [{ id: 'a', allergen: 'Dust', reactions: [], severity: 'mild' as const, highCriticality: false }] }),
     chartBasePath: '${openmrsSpaBase}patient/${patientUuid}/chart',
     dashboard: 'results',
     criticalCodes: ['HH', 'LL'],

@@ -7,6 +7,7 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import dayjs from 'dayjs';
+import { useNone } from '../hooks/useNone';
 import { useTranslation } from '../utils/i18n';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
@@ -87,6 +88,7 @@ export function PatientsView({
   onQueue,
 }: PatientsViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const navigate = useNavigate();
   const showButton = useShowButton();
   const input = useRef<HTMLInputElement>(null);
@@ -232,7 +234,7 @@ export function PatientsView({
         ) : (
           <Section
             title={t('withVisitToday', 'With a visit today')}
-            meta={today.data ? `${visits.length}${today.page && !today.page.complete ? '+' : ''}` : undefined}
+            meta={today.data && none.count(visits.length) !== undefined ? `${visits.length}${today.page && !today.page.complete ? '+' : ''}` : undefined}
           >
             {today.error ? (
               <SectionError

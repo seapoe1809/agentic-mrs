@@ -138,22 +138,14 @@ $amrs-ease-spring: var(--ease-spring);
 }
 
 // =================== surfaces ===================
-@mixin amrs-glass($strong: false) {
-  @if $strong {
-    background: var(--glass-bg-strong);
-  } @else {
-    background: var(--glass-bg);
-  }
+// BUG-0497: every glass surface holds text and floats over content that scrolls under it, so it always has the fill
+// that keeps 4.5:1 over white and over black (bug-0497.test.ts). `--glass-bg` is for round icon buttons only.
+@mixin amrs-glass {
+  background: var(--glass-bg-strong);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-hi), var(--sh-sm);
   border: 1px solid var(--glass-edge);
-
-  & {
-    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-      background: var(--glass-bg-strong);
-    }
-  }
 }
 @mixin amrs-card {
   background: var(--surface);

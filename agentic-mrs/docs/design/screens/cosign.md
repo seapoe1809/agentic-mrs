@@ -196,3 +196,18 @@ The stop line is a drugorder DISCONTINUE. After the send (or from the pending li
 for {name}" under the dosing line, is in the row's accessible name, and the ⋮ sheet no longer offers Request stop (no ⋮ at
 all when nothing else is in it). A screen with a direct Stop never shows Request stop. Summary: the visit is read only for a
 user who may request a stop. Errors, offline and blocked states as on chart Orders (the same sheet).
+
+## TASK-0089 (2026-12-25): stops, allergies, dose notice
+- **Words follow what is asked** (`requestMix`): only orders, only stops, or both, for the inbox, chart Orders, the request, the toasts and the returned alert. A waiting stop row says "Still active, stop requested".
+- **Stop only:** title "Stop request", button "Cosign stop". A mix keeps "Order for cosign" / "Cosign".
+- **Allergies** (`components/allergy-state.component.tsx`): above the lines for whoever decides on new orders: the full list, "No known allergies", "Allergies not recorded. Ask the patient before you cosign.",
+  "Allergies didn't load. Try again before you cosign.", or loading. Display only: Cosign is never turned off by it (owner decision).
+- **Dose notice** says how to correct it: "To correct it, tap Edit and cosign. Or return it to {name}." It also covers a large count (orders-results.md).
+- **No usable patient name** (BUG-0406): "An order was returned to you. It was not placed. Patient details not available."
+
+## BUG-0415 to 0420 (2026-12-25)
+- **Result first:** the toast and the return to the list come as soon as the server has confirmed; lists reload in the background (orders-results.md).
+- **Refused:** the reason is in the docked bar, right above the buttons, role alert: "Not cosigned. This medicine is already active for the patient. Edit it or return it." Never a server code.
+- **Returned, by its sender:** stop: "Got it, remove from my list". Order: "Edit and resend" and "Don't resend". Both ask once more, no reason needed. 2 taps from the request.
+- **Sent again:** the replaced request is left out of the alert, count and list only when a newer request on the list names it.
+- **Return a stop:** the example is "Still needed until the review."; the Request stop sheet names the patient.

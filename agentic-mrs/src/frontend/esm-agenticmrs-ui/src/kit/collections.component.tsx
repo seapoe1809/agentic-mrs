@@ -5,8 +5,9 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useId } from 'react';
+import React, { useContext, useId } from 'react';
 import classNames from 'classnames';
+import { MenuContext } from './menu-context';
 import styles from './kit.scss';
 
 // ---------------- chips ----------------
@@ -116,6 +117,8 @@ interface ListRowProps {
   endSub?: React.ReactNode;
   /** Badges under the text (safety indicators: icon + word). */
   extra?: React.ReactNode;
+  /** BUG-0423: longer text (an order's dose, route, instructions) under everything else, as wide as the whole row. */
+  details?: React.ReactNode;
   onClick?: () => void;
   href?: string;
   ariaLabel?: string;
@@ -154,7 +157,7 @@ export function breakAtSlash(text: React.ReactNode): React.ReactNode {
   ));
 }
 
-export function ListRow({ lead, title, subtitle, end, endSub, extra, onClick, href, ariaLabel, trailing, trailingSide, id, highlight }: ListRowProps) {
+export function ListRow({ lead, title, subtitle, end, endSub, extra, details, onClick, href, ariaLabel, trailing, trailingSide, id, highlight }: ListRowProps) {
   const inner = (
     <>
       {lead}
@@ -171,6 +174,7 @@ export function ListRow({ lead, title, subtitle, end, endSub, extra, onClick, hr
         <span />
       )}
       {extra ? <span className={styles.rowExtra}>{extra}</span> : null}
+      {details ? <span className={styles.rowDetails}>{details}</span> : null}
     </>
   );
   const cls = classNames(styles.row, { [styles.rowNoLead]: !lead });
@@ -314,9 +318,14 @@ export const TextAreaField = React.forwardRef<HTMLTextAreaElement, TextAreaField
 
 // ---------------- toggles ----------------
 
+/**
+ * An on/off row. BUG-0405: a menu may hold only menuitem roles, so inside a GlassMenu it is a `menuitemcheckbox`; the
+ * state is said through `aria-checked` in both. Everywhere else it stays a switch.
+ */
 export function SwitchRow({ label, checked, onChange }: { label: React.ReactNode; checked: boolean; onChange: (next: boolean) => void }) {
+  const inMenu = useContext(MenuContext);
   return (
-    <button type="button" role="switch" aria-checked={checked} className={styles.menuItem} onClick={() => onChange(!checked)}>
+    <button type="button" role={inMenu ? 'menuitemcheckbox' : 'switch'} aria-checked={checked} className={styles.menuItem} onClick={() => onChange(!checked)}>
       <span>{label}</span>
       <span className={styles.switch} aria-hidden="true" />
     </button>

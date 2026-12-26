@@ -123,7 +123,7 @@ describe('#1 a screen whose code failed to load', () => {
         <Boom />
       </ScreenBoundary>,
     );
-    expect(screen.getByRole('alert')).toHaveTextContent('This screen hit a problem. Tap Try again. If it happens again, go back and tell your admin.');
+    expect(screen.getByRole('alert')).toHaveTextContent('This screen hit a problem. Tap Try again. If it happens again, go back and tell your clinic admin.');
     rerender(
       <ScreenBoundary resetKey="/b">
         <p>Other screen</p>

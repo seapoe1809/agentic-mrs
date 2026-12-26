@@ -458,7 +458,7 @@ public class MarServiceImpl extends BaseOpenmrsService implements MarService {
 		Provider giver = null;
 		List<Provider> mine = me.getPerson() == null ? Collections.<Provider> emptyList() : dao.getProvidersOf(me.getPerson());
 		if (mine.isEmpty()) {
-			throw fail(CODE_WHO, "Your account has no provider record, so it cannot record doses. Ask an administrator. "
+			throw fail(CODE_WHO, "Your account has no provider record, so it cannot record doses. Ask your clinic admin. "
 			        + "Nothing was saved.");
 		}
 		int checkers = 0;

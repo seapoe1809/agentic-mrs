@@ -7,6 +7,8 @@
  */
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { unstable_serialize, useSWRConfig } from 'swr';
+import { markRowSaved, rowKey } from '../resources/list-currency';
+import { useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { type PatientStay, bedOfPatient, usePatientStay, useWardBeds } from '../resources/ward.resource';
@@ -33,6 +35,7 @@ import AppShell from '../shell/app-shell.component';
 import {
   useActiveMedications,
   useActiveVisit,
+  withoutEndedVisit,
   useAllergies,
   useConditions,
   useCriticalResults,
@@ -77,10 +80,11 @@ import VitalsSection from './vitals-section.component';
 import type { GrowthPatient } from '../chart/growth.component';
 import { growthApplies } from '../chart/growth-lms';
 import { useVisitStart } from '../components/visit-start';
-import { endVisit, useRefreshVisits } from '../resources/visit.resource';
+import { endVisit } from '../resources/visit.resource';
 import { showToast } from '../kit/overlays.component';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
 import { addConditions, conditionsOutcome, useDiagnosisSearch } from '../resources/conditions.resource';
+import { allergyWasSaved } from '../resources/allergy-changes';
 import { buildAllergyPayload, saveAllergy, useAllergenOptions, useAllergyStatus, useReactionOptions } from '../resources/allergies.resource';
 import { buildImmunizationPayload, findSavedImmunization, immunizationKey, saveImmunization, useImmunizations, useVaccineOptions } from '../resources/immunizations.resource';
 import { useVisitNotes } from '../resources/notes.resource';
@@ -349,6 +353,7 @@ function SlotBox({ slot, shown, note, children }: { slot: BelowSlot; shown: bool
  */
 export default function PatientSummary({ patientUuid }: { patientUuid: string }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const show = useShowButton();
   const policy = usePersonaPolicy();
@@ -408,7 +413,8 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
   const vitals = useLastAnswered(useLatestVitals(patientUuid, config.vitals), patientUuid);
   const conditions = useLastAnswered(useConditions(patientUuid), patientUuid);
   const allergyStatus = useLastAnswered(useAllergyStatus(patientUuid), patientUuid);
-  const visit = useLastAnswered(useActiveVisit(patientUuid), patientUuid);
+  const visitRead = useActiveVisit(patientUuid);
+  const visit = withoutEndedVisit(patientUuid, useLastAnswered(visitRead, patientUuid), visitRead.readAt); // BUG-0478
   // the strip's acknowledgements, read here (same SWR key as the strip's own read) so the page knows when the strip is final
   const acks = useCriticalAcks(patientUuid, config?.criticalAck?.path);
   // BUG-0090: the patient the dock row has answered for (latched; see dockReady)
@@ -446,7 +452,6 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
     .filter((e) => !e.completed && !hiddenPrograms.includes(e.programUuid))
     .map((e) => ({ name: e.program, enrolled: e.enrolled }));
   const visitStart = useVisitStart(patientUuid);
-  const refreshVisits = useRefreshVisits();
   const [starting, setStarting] = useState(false);
   const [ending, setEnding] = useState(false);
   const [queueing, setQueueing] = useState(false);
@@ -984,11 +989,14 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
           visit: visit.data,
           patientName: name,
           online,
-          onEnd: async () => {
-            await endVisit(visit.data!.uuid);
-            await refreshVisits(patientUuid);
-            showToast(t('visitEndedToast', 'Visit ended.'));
-          },
+          onEnd: () =>
+        atSpot({ what: t('leftEndVisit', 'End visit'), record: `/patient/${encodeURIComponent(patientUuid)}/visits` }, async (spot) => {
+            const ending = visit.data!.uuid;
+            await endVisit(ending);
+            markRowSaved(rowKey.visit(ending));
+            revalidate(patientUuid, ALLERGIES_STAY);
+            spot.toast(t('visitEndedToast', 'Visit ended.'));
+          }),
         }}
       />
       <SafetyStrip
@@ -1227,7 +1235,8 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
         pendingUuid={allergyUuid}
         allergens={allergenOptions}
         reactions={reactionOptions}
-        onSave={async (d) => {
+        onSave={(d) =>
+        atSpot({ what: t('leftAllergy', 'Allergy'), record: `/patient/${encodeURIComponent(patientUuid)}/allergies`, typed: [d.allergen?.display ?? d.freeText, ...d.reactions.map((x) => x.display), d.otherReaction, d.severity, d.comment].filter(Boolean).join(', ') }, async (spot) => {
           const edited = allergyIds.editedSinceFirstTry(buildAllergyPayload(d, editing));
           const res = await saveOnceAndRenew(renewAllergy, {
             uuid: allergyUuid,
@@ -1235,10 +1244,13 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
             verify: verifyAllergy(patientUuid),
             sameRecord: ownedBy(patientUuid),
           });
-          await revalidate(patientUuid);
+          if (res.outcome === 'already-saved') {
+            allergyWasSaved(patientUuid, allergyUuid, edited ? undefined : d); // BUG-0445: known at once; after an edit only "still loading"
+          }
+          revalidate(patientUuid);
           // the allergy strip shows the saved record (after "the first version was saved": what is on the server)
-          outcome.announce(res.outcome, edited, t('allergySaved', 'Allergy saved.'));
-        }}
+          outcome.on(spot).announce(res.outcome, edited, t('allergySaved', 'Allergy saved.'));
+        })}
       />
       {assistBooking ? (
         <LazyOpenSheet
@@ -1261,13 +1273,14 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
         hasProvider={Boolean(providerUuid)}
         vaccines={vaccineOptions}
         history={immunizations.data ?? []}
-        onSave={async (d) => {
+        onSave={(d) =>
+        atSpot({ what: t('leftImmunization', 'Immunization'), record: `/patient/${encodeURIComponent(patientUuid)}/immunizations` }, async (spot) => {
           // TASK-0052: FHIR Immunization cannot take a client id: after a lost reply, look before resending
           const body = buildImmunizationPayload({ patientUuid, visitUuid: visit.data!.uuid, locationUuid: session?.sessionLocation?.uuid, providerUuid, draft: d });
           const res = await immunizationLook.run({ post: () => saveImmunization(body), lookup: (since) => findSavedImmunization(body, since) }, immunizationKey(body));
-          await revalidate(patientUuid);
-          outcome.announce(res.outcome, false, t('immunizationSaved', 'Immunization saved.'));
-        }}
+          revalidate(patientUuid, ALLERGIES_STAY);
+          outcome.on(spot).announce(res.outcome, false, t('immunizationSaved', 'Immunization saved.'));
+        })}
       />
       <DiagnosesSheet
         open={addingDiagnoses}
@@ -1275,19 +1288,23 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
         online={online}
         existingNames={(conditions.data?.active ?? []).map((c) => c.name)}
         useSearch={useSearchDiagnoses}
-        onSave={async (items) => {
+        onSave={(items) =>
+        atSpot({ what: t('leftDiagnoses', 'Diagnoses'), record: `/patient/${encodeURIComponent(patientUuid)}/problems`, typed: items.map((x) => x.concept?.display ?? x.freeText ?? '').join('\n') }, async (spot) => {
           const res = await addConditions(patientUuid, items, { recorderProviderUuid: providerUuid });
           if (res.saved.length) {
-            await revalidate(patientUuid);
+            revalidate(patientUuid, ALLERGIES_STAY);
             // S4 copy (VERIFY14): a retry whose first try had reached the server says so (copy guide §3.1)
-            outcome.announce(
+            outcome.on(spot).announce(
               conditionsOutcome(res),
               false,
               res.saved.length === 1 ? t('diagnosisSaved', 'Diagnosis saved.') : t('diagnosesSaved', '{{count}} diagnoses saved.', { defaultValue_one: '{{count}} diagnosis saved.', count: res.saved.length }),
             );
           }
+          if (!spot.here() && res.failed.length) {
+            throw res.failed[0].error; // BUG-0450: the list that would name them is gone
+          }
           return res;
-        }}
+        })}
       />
       <AttachmentsSection patientUuid={patientUuid} visitUuid={visit.data?.uuid} online={online} deceased={deceased} savedAtStamp={offlineStamp} />
       <FamilySection patientUuid={patientUuid} patientName={name} online={online} birthDate={banner?.birthDate} />
@@ -1308,7 +1325,8 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
         canEditName={show('patient.edit')}
         canEditContact={!deceased && show('contact.edit')}
         canEditPcp={!deceased && show('pcp.edit')}
-        onSavePhoto={async (file) => {
+        onSavePhoto={(file) =>
+        atSpot({ what: t('leftPhoto', 'Photo'), record: `/patient/${encodeURIComponent(patientUuid)}/summary` }, async (spot) => {
           const small = await shrinkImage(file, pc?.photoMaxPx ?? 1024);
           if (small.size > Math.round((pc?.photoMaxMb ?? 5) * 1048576)) {
             throw new Error('photo-too-big');
@@ -1320,9 +1338,9 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
             verify: verifyObs,
             sameRecord: ownedBy(patientUuid),
           });
-          await revalidate(patientUuid);
-          outcome.announce(res.outcome, edited, t('photoSaved', 'Photo saved.'));
-        }}
+          revalidate(patientUuid, ALLERGIES_STAY);
+          outcome.on(spot).announce(res.outcome, edited, t('photoSaved', 'Photo saved.'));
+        })}
         onEditName={() => navigate(`/patient/${encodeURIComponent(patientUuid)}/edit`)}
         onEditContact={() => {
           setIdentityOpen(false);
@@ -1344,11 +1362,12 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
           useSearch={searchProviders}
           // BUG-0223: "Add an outside doctor" only for a session that may create a person (Add People)
           onCreatePerson={personAddAllowed(session?.user as SessionUserLike | undefined) ? (input, uuid) => createPersonOnce(input, config.patientDetails?.phoneAttributeTypeUuid, uuid) : undefined}
-          onSave={async (p, uuid) => {
+          onSave={(p, uuid) =>
+        atSpot({ what: t('leftCareTeam', 'Care team'), record: `/patient/${encodeURIComponent(patientUuid)}/summary`, typed: p.name }, async (spot) => {
             const res = await setCareTeamLinkOnce({ patientUuid, personUuid: p.personUuid, typeUuid: pc!.pcpRelationshipTypeUuid, replace: careTeam.data?.pcp?.uuid, startDate: todayIso(), uuid });
-            await revalidate(patientUuid);
-            outcome.announce(res.outcome, false, t('careTeamSaved', 'Saved.'));
-          }}
+            revalidate(patientUuid, ALLERGIES_STAY);
+            outcome.on(spot).announce(res.outcome, false, t('careTeamSaved', 'Saved.'));
+          })}
         />
       ) : null}
       {pc?.episodeProgramUuid ? (
@@ -1365,28 +1384,31 @@ export default function PatientSummary({ patientUuid }: { patientUuid: string })
           online={online}
           canStart={!deceased && show('episode.start')}
           canEnd={show('episode.end')}
-          onStart={async ({ date, title, replacing }) => {
+          onStart={({ date, title, replacing }) =>
+        atSpot({ what: t('leftEpisodeStart', 'Start episode of care'), record: `/patient/${encodeURIComponent(patientUuid)}/summary`, typed: title }, async (spot) => {
             // BUG-0017: re-read the open episodes right before the write; refuse (nothing written) if they changed
             // TASK-0052: the episode's client uuid; a retry after a lost reply finds it (open, ours) instead of refusing
             let res: { outcome: 'saved' | 'already-saved' };
             try {
               res = await renewAfter(renewEpisode, startEpisodeChecked({ patientUuid, cfg: pc, date, title, replacing, locationUuid: session?.sessionLocation?.uuid, uuid: episodeUuid }));
             } catch (e) {
-              await revalidate(patientUuid);
+              revalidate(patientUuid, ALLERGIES_STAY);
               throw e;
             }
-            await revalidate(patientUuid);
-            outcome.announce(res.outcome, false, t('episodeStarted', 'Episode of care started.'));
-          }}
-          onChangeStart={async (e, date) => {
+            revalidate(patientUuid, ALLERGIES_STAY);
+            outcome.on(spot).announce(res.outcome, false, t('episodeStarted', 'Episode of care started.'));
+          })}
+          onChangeStart={(e, date) =>
+        atSpot({ what: t('leftEpisodeDate', 'Episode start date'), record: `/patient/${encodeURIComponent(patientUuid)}/summary` }, async (spot) => {
             await changeEpisodeStart(e.uuid, date);
-            await revalidate(patientUuid);
-            showToast(t('episodeDateSaved', 'Start date saved.'));
-          }}
-          onEnd={async (e, date) => {
+            revalidate(patientUuid, ALLERGIES_STAY);
+            spot.toast(t('episodeDateSaved', 'Start date saved.'));
+          })}
+          onEnd={(e, date) =>
+        atSpot({ what: t('leftEpisodeEnd', 'End episode of care'), record: `/patient/${encodeURIComponent(patientUuid)}/summary` }, async (spot) => {
             await endEnrollment(e.uuid, date);
-            await revalidate(patientUuid);
-          }}
+            revalidate(patientUuid, ALLERGIES_STAY);
+          })}
         />
       ) : null}
       </SlotBox>

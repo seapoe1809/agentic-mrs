@@ -926,6 +926,7 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 			if (!sameUser(previous.getSubmittedBy(), me)) {
 				throw new APIAuthenticationException("only the submitter can resend a returned order");
 			}
+			previous = dao.lock(previous); // BUG-0419: resend and withdraw of the same request, one after the other
 			if (!PendingOrder.RETURNED.equals(previous.getStatus())) {
 				throw new ValidationException("only a returned order can be resent");
 			}
@@ -1134,7 +1135,12 @@ public class PendingOrderServiceImpl extends BaseOpenmrsService implements Pendi
 		if (PendingOrder.WITHDRAWN.equals(p.getStatus())) {
 			return p;
 		}
-		if (!PendingOrder.PENDING.equals(p.getStatus())) {
+		if (PendingOrder.RETURNED.equals(p.getStatus())) {
+			// BUG-0419: "seen, I drop it". The return (who, when, why) stays in the events; return_reason stays on the row
+			if (dao.hasResend(p)) {
+				throw new ValidationException("this order was already sent again and cannot be withdrawn; open the new request");
+			}
+		} else if (!PendingOrder.PENDING.equals(p.getStatus())) {
 			throw new ValidationException("this order was " + p.getStatus().toLowerCase() + " and cannot be withdrawn");
 		}
 		p.setStatus(PendingOrder.WITHDRAWN);

@@ -7,12 +7,14 @@
  */
 import { useCallback, useMemo, useRef } from 'react';
 import { useConfig } from '@openmrs/esm-framework';
+import { ending } from '../resources/list-currency';
+import { useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { useKeyedClientUuids, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { buildDiscontinuePayload, discontinueOrderOnce } from '../resources/orders.resource';
-import { keyMentions, useRevalidate, useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
 import { type OrderItem, type OrderKindConfig, orderKind } from '../resources/chart-lists.resource';
 import { fingerprint, isSaveConflict, saveOnce } from '../utils/client-uuid';
 import { useShowButton } from '../shell/buttons';
@@ -20,12 +22,14 @@ import { useOrderBlocker } from './order-blocker';
 import {
   type Cosigner,
   type PendingStop,
+  type RawPendingOrder,
   fetchPendingOrder,
   patientPendingUrl,
   pendingStopsByOrder,
   stopRequestBasket,
   submitPendingOrder,
   usePendingList,
+  usePendingOrderWritten,
   useStopRequestSupport,
 } from '../resources/pending-order.resource';
 
@@ -40,22 +44,25 @@ export function useStopOrder(patientUuid: string, visitUuid: string | undefined)
   const config = useConfig<AgenticConfig>();
   const session = useSession();
   const revalidate = useRevalidatePatient();
+  const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const stopIds = useKeyedClientUuids(patientUuid);
   const outcome = useSaveOutcomeCopy();
   const providerUuid = session?.currentProvider?.uuid;
   const locationUuid = session?.sessionLocation?.uuid;
   return useCallback(
-    async (orderUuid: string, reason: string, savedText: string) => {
-      const res = await discontinueOrderOnce(
+    (orderUuid: string, reason: string, savedText: string) =>
+      atSpot({ item: `stop:${orderUuid}`, what: t('leftStop', 'Stop an order'), record: `/patient/${encodeURIComponent(patientUuid)}/orders`, typed: reason }, async (spot) => {
+      const res = await ending(orderUuid, discontinueOrderOnce(
         { patientUuid, visitUuid: visitUuid!, providerUuid: providerUuid!, locationUuid, cfg: config.orders },
         orderUuid,
         reason,
         { encounterUuid: stopIds.get(orderUuid, 'enc'), orderUuid: stopIds.get(orderUuid, 'order'), renew: () => stopIds.renew(orderUuid) },
-      );
-      await revalidate(patientUuid);
-      outcome.announce(res?.outcome ?? 'saved', false, savedText);
-    },
-    [patientUuid, visitUuid, providerUuid, locationUuid, config.orders, stopIds, revalidate, outcome],
+      ));
+      revalidate(patientUuid, ALLERGIES_STAY); // in the background (BUG-0415)
+      outcome.on(spot).announce(res?.outcome ?? 'saved', false, savedText);
+    }),
+    [atSpot, t, patientUuid, visitUuid, providerUuid, locationUuid, config.orders, stopIds, revalidate, outcome],
   );
 }
 
@@ -70,7 +77,8 @@ export function useRequestStop(patientUuid: string, visitUuid: string | undefine
   const { t } = useTranslation();
   const config = useConfig<AgenticConfig>();
   const session = useSession();
-  const revalidate = useRevalidate();
+  const written = usePendingOrderWritten();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const ids = useKeyedClientUuids(patientUuid);
   const firstTry = useRef(new Map<string, string>());
   const outcome = useSaveOutcomeCopy();
@@ -80,7 +88,8 @@ export function useRequestStop(patientUuid: string, visitUuid: string | undefine
   // drug orders are stopped as drugorder; test and "Other" orders (TestOrder subtype in this distro) as testorder
   const drugType = kinds ? kinds.drugOrderTypeUuid : config?.orders?.drugOrderTypeUuid;
   return useCallback(
-    async (o: OrderItem, reason: string, cosigner: Pick<Cosigner, 'uuid' | 'name'>) => {
+    (o: OrderItem, reason: string, cosigner: Pick<Cosigner, 'uuid' | 'name'>) =>
+      atSpot({ item: `stop:${o.uuid}`, what: t('leftRequestStop', 'Stop request: {{name}}', { name: o.name, interpolation: { escapeValue: false } }), record: '/tasks', typed: reason }, async (spot) => {
       const uuid = ids.get(o.uuid, 'stopRequest');
       const type = orderKind(o, { drugOrderTypeUuid: drugType }) === 'meds' ? 'drugorder' : 'testorder';
       const basket = stopRequestBasket(
@@ -117,13 +126,15 @@ export function useRequestStop(patientUuid: string, visitUuid: string | undefine
         throw e;
       }
       renew();
-      await revalidate((key) => keyMentions(key, '/pendingorder'));
+      // BUG-0415: the server's answer goes into the cached lists at once (the row reads "Stop requested"), nothing waits
+      const rep = (result.response ?? result.record) as RawPendingOrder | undefined;
+      written({ ...rep, uuid }, { mine: true });
       const named = { name: cosigner.name, interpolation: { escapeValue: false } };
-      outcome.announce(result.outcome, edited, t('stopRequestSent', 'Stop request sent to {{name}}. The order stays active until they cosign.', named), {
+      outcome.on(spot).announce(result.outcome, edited, t('stopRequestSent', 'Stop request sent to {{name}}. The order stays active until they cosign.', named), {
         firstTryText: t('stopRequestSentFirstTry', 'Stop request sent to {{name}}. It reached the server the first time. The order stays active until they cosign.', named),
       });
-    },
-    [patientUuid, visitUuid, providerUuid, locationUuid, config.orders, path, ids, revalidate, outcome, t, drugType],
+    }),
+    [atSpot, patientUuid, visitUuid, providerUuid, locationUuid, config.orders, path, ids, written, outcome, t, drugType],
   );
 }
 
@@ -173,7 +184,7 @@ export function useRequestStopFeature(patientUuid: string, visitUuid: string | n
             visitUuid: visitUuid ?? undefined,
             blocked,
             onSend: send,
-            onStale: () => void revalidate(patientUuid),
+            onStale: () => void revalidate(patientUuid, ALLERGIES_STAY),
           }
         : undefined,
     [on, pending, path, visitUuid, blocked, send, revalidate, patientUuid],

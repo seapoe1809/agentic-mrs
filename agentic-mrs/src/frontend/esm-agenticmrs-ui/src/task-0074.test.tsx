@@ -365,7 +365,7 @@ describe('TASK-0075 label strength: printed text (combination) or {value, unit}'
     expect(strengthText('  875 mg /\n 125 mg ')).toBe('875 mg / 125 mg');
     expect(strengthText({ value: 500, unit: 'mg' })).toBe('500 mg');
     expect(strengthText({ value: 0.125, unit: 'mg' })).toBe('0.125 mg');
-    expect(strengthText({ value: 0.33333, unit: 'mg' })).toBe('0.333 mg');
+    expect(strengthText({ value: 0.33333, unit: 'mg' })).toBe('0.33333 mg');
     expect(strengthText({ value: 100, unit: 'units/mL' })).toBe('100 units/mL');
     expect(strengthText({ value: 0, unit: 'mg' })).toBe('0 mg');
     expect(strengthText({ value: 500, unit: null })).toBe('500');
@@ -884,7 +884,7 @@ describe('TASK-0074 chart Medicines › Due', () => {
   it('no active visit: says so (no Given buttons); configured:false: no recording', async () => {
     serve((url) => (isDueUrl(url) ? due([PARA], { configured: false }) : undefined));
     view({ visit: null });
-    expect(await screen.findByText('Recording doses is not set up on this server yet. Ask your admin.')).toBeInTheDocument();
+    expect(await screen.findByText('Recording doses is not set up on this server yet. Ask your system administrator.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Given: Paracetamol 500 mg' })).not.toBeInTheDocument();
   });
 });

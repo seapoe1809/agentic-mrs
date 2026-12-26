@@ -78,20 +78,56 @@ export function decodeServerText<T>(value: T): T {
 /** Is this data already a decoded copy? (tests) */
 export const isDecoded = (v: unknown) => Boolean(v && typeof v === 'object' && decoded.has(v as object));
 
+/** Reads (GET) sent and not answered yet, by path. */
+const flying = new Map<string, number>();
+
 /** The framework's openmrsFetch, with REST/FHIR JSON decoded once (see above). */
 export async function openmrsFetch<T = any>(path: string, init?: Parameters<typeof frameworkFetch>[1]): Promise<FetchResponse<T>> {
-  // same arguments as the caller gave (tests and the framework see exactly the original call)
-  const res = await (init === undefined ? frameworkFetch<T>(path) : frameworkFetch<T>(path, init));
+  // same arguments as the caller gave (tests and the framework see exactly the original call), but for one case.
+  // BUG-0445: Chromium does not send a GET while the same GET is still open (its HTTP cache waits up to 20 s for the
+  // first answer). A list that hangs would hold up the reload after a save, and "Try again" would do nothing. A read
+  // asked again while the first is open goes round that cache; every other read is unchanged (ETag / 304 still work).
+  const read = !init?.method || init.method.toUpperCase() === 'GET';
+  const open = read ? (flying.get(path) ?? 0) : 0;
+  const send = open && !init?.cache ? { ...init, cache: 'no-store' as RequestCache } : init;
+  let res: FetchResponse<T>;
+  if (read) {
+    flying.set(path, open + 1);
+  }
+  try {
+    res = await (send === undefined ? frameworkFetch<T>(path) : frameworkFetch<T>(path, send));
+  } finally {
+    if (read) {
+      const left = (flying.get(path) ?? 1) - 1;
+      if (left > 0) {
+        flying.set(path, left);
+      } else {
+        flying.delete(path);
+      }
+    }
+  }
   if (res && SERVER_TEXT_PATH.test(path) && res.data && typeof res.data === 'object' && !decoded.has(res.data as object)) {
     res.data = decodeServerText(res.data);
   }
   return res;
 }
 
+/** BUG-0450: the names this phone has shown, so a message about a save says whose it is after that screen is gone. */
+const shownNames = new Map<string, string>();
+export const shownPatientName = (uuid: string | undefined) => (uuid ? shownNames.get(uuid) : undefined);
+function remember(p: fhir.Patient | null | undefined) {
+  const n = p?.name?.[0];
+  const name = n ? (n.text ?? [...(n.given ?? []), n.family].filter(Boolean).join(' ')).trim() : '';
+  if (p?.id && name) {
+    shownNames.set(p.id, name);
+  }
+}
+
 /** The framework's usePatient (FHIR Patient), with names and other text decoded once. */
 export function usePatient(patientUuid?: string): ReturnType<typeof frameworkUsePatient> {
   const r = frameworkUsePatient(patientUuid);
   const patient = useMemo(() => (r?.patient ? decodeServerText(r.patient) : r?.patient), [r?.patient]);
+  remember(patient as fhir.Patient | null | undefined);
   return r ? { ...r, patient } : r;
 }
 
@@ -115,6 +151,7 @@ export function usePatientByUuid(patientUuid: string | null | undefined): {
     frameworkFetch<fhir.Patient>(`${fhirBaseUrl}/Patient/${encodeURIComponent(uuid!)}`).then((r) => r?.data ?? null),
   );
   const patient = useMemo(() => (data ? decodeServerText(data) : data), [data]);
+  remember(patient);
   return { patient, isLoading: Boolean(uuid) && isValidating && !error && !data, error: error ?? undefined, patientUuid: uuid };
 }
 

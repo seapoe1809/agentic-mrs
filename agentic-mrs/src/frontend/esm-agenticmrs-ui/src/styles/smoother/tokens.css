@@ -131,7 +131,7 @@
 
   /* ---- glass ---- */
   --glass-bg: rgb(251 248 242 / 0.62);
-  --glass-bg-strong: rgb(251 248 242 / 0.82);
+  --glass-bg-strong: rgb(251 248 242 / 0.92);
   --glass-edge: rgb(255 255 255 / 0.55);
   --glass-hi: inset 0 1px 0 rgb(255 255 255 / 0.75), inset 0 0 0 1px rgb(255 255 255 / 0.18);
   --glass-blur: blur(18px) saturate(160%);
@@ -256,7 +256,7 @@
   --tone-soft: color-mix(in srgb, var(--tone) 22%, var(--surface));
 
   --glass-bg: rgb(33 26 21 / 0.58);
-  --glass-bg-strong: rgb(33 26 21 / 0.82);
+  --glass-bg-strong: rgb(33 26 21 / 0.92);
   --glass-edge: rgb(255 240 225 / 0.1);
   --glass-hi: inset 0 1px 0 rgb(255 240 225 / 0.09), inset 0 0 0 1px rgb(255 240 225 / 0.04);
   --scrim: rgb(0 0 0 / 0.45);
@@ -323,7 +323,7 @@
     --tone-soft: color-mix(in srgb, var(--tone) 22%, var(--surface));
 
     --glass-bg: rgb(33 26 21 / 0.58);
-    --glass-bg-strong: rgb(33 26 21 / 0.82);
+    --glass-bg-strong: rgb(33 26 21 / 0.92);
     --glass-edge: rgb(255 240 225 / 0.1);
     --glass-hi: inset 0 1px 0 rgb(255 240 225 / 0.09), inset 0 0 0 1px rgb(255 240 225 / 0.04);
     --scrim: rgb(0 0 0 / 0.45);

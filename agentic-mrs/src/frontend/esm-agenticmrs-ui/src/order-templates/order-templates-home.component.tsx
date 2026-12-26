@@ -5,12 +5,17 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useConfig } from '@openmrs/esm-framework';
+import { RowWaitBadge } from '../components/row-wait.component';
+import { isNotConfirmed } from '../utils/settle';
+import { useEnded } from '../resources/list-currency';
+import { useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
-import { Alert } from '../components/alert.component';
+import { Alert, AlertBadge } from '../components/alert.component';
 import { EmptyLine, Section, SectionError } from '../components/section.component';
 import { Button } from '../kit/primitives.component';
 import { Field, List, ListRow, SkeletonList } from '../kit/collections.component';
@@ -32,11 +37,14 @@ import {
   type TemplateApi,
   type TemplateKind,
   canManageOrderTemplates,
+  replacedReason,
+  retireTemplate,
+  supersededTemplates,
   useRevalidateOrderTemplates,
   templateApi,
   useOrderTemplates,
 } from '../resources/order-templates.resource';
-import { TemplateFormSheet } from './template-form-sheet.component';
+import { type KeptTemplate, TemplateFormSheet, keptTemplate } from './template-form-sheet.component';
 import { RetireTemplateSheet, TemplateDetailSheet, TemplateHistorySheet } from './template-sheets.component';
 
 // TASK-0084 Settings › Order templates (docs/design/screens/order-templates.md). Admin-built standard order templates
@@ -49,7 +57,7 @@ export interface OrderTemplatesViewProps {
   canManage: boolean;
   online: boolean;
   /** Active templates. */
-  templates: Loaded<Array<OrderTemplate>>;
+  templates: Loaded<Array<OrderTemplate>> & Pick<TrackedResult<unknown>, 'readAt'>;
   /** Every version (includeAll), read only while History is open. */
   useHistory: (enabled: boolean) => Loaded<Array<OrderTemplate>>;
   orderConfig: Loaded<OrderEntryConfig>;
@@ -63,8 +71,9 @@ export interface OrderTemplatesViewProps {
 }
 
 type Open =
-  | { mode: 'detail' | 'retire' | 'history' | 'edit'; template: OrderTemplate }
-  | { mode: 'new' }
+  | { mode: 'detail' | 'retire' | 'history'; template: OrderTemplate }
+  | { mode: 'edit'; template: OrderTemplate; draft?: KeptTemplate }
+  | { mode: 'new'; draft?: KeptTemplate }
   | null;
 
 const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
@@ -77,6 +86,22 @@ export function OrderTemplatesView(props: OrderTemplatesViewProps) {
   const [q, setQ] = useState('');
   const history = useHistory(open?.mode === 'history');
   const list = templates.data ?? [];
+  const ended = useEnded(templates.readAt); // BUG-0478
+  const superseded = supersededTemplates(list);
+  // "Open the form" of a template that was not saved after its sheet was closed: opened with what was entered
+  const me = useSession()?.user?.uuid;
+  const [params, setParams] = useSearchParams();
+  const draftId = params.get('draft');
+  useEffect(() => {
+    if (!draftId) {
+      return;
+    }
+    const draft = keptTemplate(draftId, me);
+    if (draft && canManage) {
+      setOpen(draft.editing ? { mode: 'edit', template: draft.editing, draft } : { mode: 'new', draft });
+    }
+    setParams((p) => (p.delete('draft'), p), { replace: true });
+  }, [draftId, me, canManage, setParams]);
   const shown = useMemo(() => {
     const needle = norm(q.trim());
     const rows = needle
@@ -96,7 +121,7 @@ export function OrderTemplatesView(props: OrderTemplatesViewProps) {
 
   let body: React.ReactNode;
   if (!canManage) {
-    body = <EmptyLine>{t('otForbidden', 'Only a system administrator can manage order templates.')}</EmptyLine>;
+    body = <EmptyLine always>{t('otForbidden', 'Only a clinic admin can manage order templates.')}</EmptyLine>;
   } else if (templates.error) {
     body = <SectionError message={t('otListFailed', "Order templates didn't load. Try again.")} onRetry={templates.retry} error={templates.error} />;
   } else if (!templates.data) {
@@ -116,6 +141,9 @@ export function OrderTemplatesView(props: OrderTemplatesViewProps) {
   } else {
     body = (
       <>
+        {superseded.map((x) => (
+          <OldVersionAlert key={x.old.uuid} {...x} api={api} online={online} onSaved={onSaved} waiting={Boolean(ended(x.old.uuid))} />
+        ))}
         <Field label={t('otSearch', 'Search templates')} type="search" autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} />
         {GROUPS.map((k) => {
           const rows = shown.filter((x) => x.kind === k);
@@ -128,6 +156,13 @@ export function OrderTemplatesView(props: OrderTemplatesViewProps) {
                     title={x.name}
                     subtitle={x.description || undefined}
                     end={<ChevronIcon />}
+                    extra={
+                      ended(x.uuid) ? (
+                        <RowWaitBadge wait={ended(x.uuid)!} />
+                      ) : superseded.some((s) => s.old.uuid === x.uuid) ? (
+                        <AlertBadge level="warning">{t('otOldVersionWord', 'Old version')}</AlertBadge>
+                      ) : undefined
+                    }
                     onClick={() => setOpen({ mode: 'detail', template: x })}
                   />
                 ))}
@@ -151,6 +186,8 @@ export function OrderTemplatesView(props: OrderTemplatesViewProps) {
       {open?.mode === 'detail' ? (
         <TemplateDetailSheet
           template={open.template}
+          wait={ended(open.template.uuid)}
+          onRetryList={templates.retry}
           canEdit={online && (open.template.kind !== 'drug' || Boolean(orderConfig.data))}
           onClose={() => setOpen(null)}
           onEdit={() => setOpen({ mode: 'edit', template: open.template })}
@@ -160,7 +197,8 @@ export function OrderTemplatesView(props: OrderTemplatesViewProps) {
       ) : null}
       {open?.mode === 'new' || open?.mode === 'edit' ? (
         <TemplateFormSheet
-          key={open.mode === 'edit' ? open.template.uuid : 'new'}
+          key={open.draft?.id ?? (open.mode === 'edit' ? open.template.uuid : 'new')}
+          draft={open.draft}
           editing={open.mode === 'edit' ? open.template : undefined}
           active={list}
           orderConfig={orderConfig}
@@ -180,14 +218,59 @@ export function OrderTemplatesView(props: OrderTemplatesViewProps) {
           api={api}
           online={online}
           onClose={() => setOpen(null)}
-          onDone={() => {
-            onSaved();
-            setOpen(null);
-          }}
+          onSaved={onSaved}
         />
       ) : null}
       {open?.mode === 'history' ? <TemplateHistorySheet template={open.template} all={history} onClose={() => setOpen(null)} /> : null}
     </AppShell>
+  );
+}
+
+/** An Edit whose second step (retire the old version) did not finish, whoever made it and whenever: said until it is done. */
+function OldVersionAlert({ old, newer, api, online, onSaved, waiting }: { old: OrderTemplate; newer: OrderTemplate; api: TemplateApi; online: boolean; onSaved: () => void; waiting: boolean }) {
+  const { t } = useTranslation();
+  const atSpot = useSaveSpot();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<'unknown' | 'failed' | null>(null);
+  const name = { name: old.name, interpolation: { escapeValue: false } };
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await atSpot({ what: t('otSpotOld', 'Old version of "{{name}}"', name), noPatient: true, item: `order-template|${old.uuid}`, record: '/settings/order-templates' }, async (spot) => {
+        await retireTemplate(api, old.uuid, replacedReason(newer.uuid));
+        onSaved();
+        spot.toast(t('otOldRetired', 'Old version retired.'));
+      });
+    } catch (e) {
+      setError(isNotConfirmed(e) ? 'unknown' : 'failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (waiting) {
+    return null;
+  }
+  return (
+    <Alert
+      level="warning"
+      role="status"
+      title={t('otTwoActive', 'Two versions of "{{name}}" are active. Clinicians see both.', name)}
+      actions={
+        <Button variant="secondary" onClick={go} disabled={busy || !online}>
+          {busy ? t('retiring', 'Retiring…') : t('otRetireOld', 'Retire the old version')}
+        </Button>
+      }
+    >
+      <p style={{ margin: 0 }}>{t('otTwoActiveLines', 'New: {{newer}}. Old: {{old}}.', { newer: newer.description || newer.name, old: old.description || old.name, interpolation: { escapeValue: false } })}</p>
+      {error ? (
+        <p role="alert" style={{ margin: '4px 0 0' }}>
+          {error === 'unknown'
+            ? t('otOldUnknown', 'Not confirmed. The server did not answer. Tap again: it checks first.')
+            : t('otRetireFailed', "The template wasn't retired. Check your connection and try again.")}
+        </p>
+      ) : null}
+    </Alert>
   );
 }
 

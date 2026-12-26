@@ -6,6 +6,8 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { useEnded } from '../resources/list-currency';
+import { useNone } from '../hooks/useNone';
 import { useTranslation } from '../utils/i18n';
 import { useConfig } from '@openmrs/esm-framework';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -119,6 +121,7 @@ export function MedicinesView({
   online = true,
 }: MedicinesViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const ask = useMedicineStopRequest(onStop ? undefined : requestStop, online);
   const rows = withInpatient(medicines.data ?? [], inpatient?.data);
   // TASK-0074: Due · All medicines. The first choice follows `defaultDue` once the segment appears; then the user's.
@@ -131,6 +134,7 @@ export function MedicinesView({
   const [stopFromAssistant, setStopFromAssistant] = useState(false);
   // Stopped here: "Stopped" without a Stop button until the list reloads (no second discontinue, BUG-0001)
   const [stoppedIds, setStoppedIds] = useState<Array<string>>([]);
+  const ended = useEnded(medicines.readAt); // BUG-0478
   const [focusIds, setFocusIds] = useState<Array<string>>([]);
   const [focusNote, setFocusNote] = useState<{ kind: 'none' | 'many' | 'noStop'; name: string } | null>(null);
   const handled = useRef(0);
@@ -139,7 +143,7 @@ export function MedicinesView({
       return;
     }
     handled.current = assistantFocus.seq;
-    const hits = matchMedicine(medicines.data, assistantFocus).filter((m) => !stoppedIds.includes(m.uuid));
+    const hits = matchMedicine(medicines.data, assistantFocus).filter((m) => !stoppedIds.includes(m.uuid) && !ended(m.uuid));
     setFocusIds(hits.map((m) => m.uuid));
     const stop = assistantFocus.change === 'stop';
     setFocusNote(!hits.length ? { kind: 'none', name: assistantFocus.name } : hits.length > 1 ? { kind: 'many', name: assistantFocus.name } : stop && !onStop ? { kind: 'noStop', name: hits[0].name } : null);
@@ -175,7 +179,7 @@ export function MedicinesView({
         ? t('medStartedOn', 'Started {{date}}', { date: formatDisplayDate(m.activated) })
         : undefined;
     const name = { name: m.name, interpolation: { escapeValue: false } };
-    const stopped = stoppedIds.includes(m.uuid);
+    const stopped = stoppedIds.includes(m.uuid) || Boolean(ended(m.uuid));
     const focused = focusIds.includes(m.uuid);
     const live = !m.past && !stopped && !m.inpatient;
     const askable = live && ask.canAsk(m.uuid);
@@ -258,13 +262,13 @@ export function MedicinesView({
   } else {
     body = (
       <>
-        <Section title={t('activeMedicines', 'Active medicines')} meta={String(active.length)}>
+        <Section title={t('activeMedicines', 'Active medicines')} meta={none.count(active.length)}>
           {active.length ? <List label={t('activeMedicines', 'Active medicines')}>{active.map(row)}</List> : inpatient?.error ? null : <EmptyNote>{t('noActiveMedicines', 'No active medicines.')}</EmptyNote>}
           {active.some((m) => m.inpatient) && (onRenew || onChangeDose || onStop) ? (
-            <EmptyNote>{t('inpatientReadOnly', "Inpatient orders are shown to read. They can't be renewed, changed or stopped here.")}</EmptyNote>
+            <EmptyNote always>{t('inpatientReadOnly', "Inpatient orders are shown to read. They can't be renewed, changed or stopped here.")}</EmptyNote>
           ) : null}
         </Section>
-        <Section title={t('pastMedicines', 'Past medicines')} meta={String(past.length)}>
+        <Section title={t('pastMedicines', 'Past medicines')} meta={none.count(past.length)}>
           {past.length ? <List label={t('pastMedicines', 'Past medicines')}>{past.map(row)}</List> : <EmptyNote>{t('noPastMedicines', 'No past medicines.')}</EmptyNote>}
         </Section>
         <ListCapNotice page={medicines.page} onRetry={medicines.retry} what={t('medicinesWord', 'medicines')} />

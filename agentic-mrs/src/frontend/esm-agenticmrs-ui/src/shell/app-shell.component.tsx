@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import ToastPlace from '../components/toast-place.component';
 import { useTranslation } from '../utils/i18n';
 import { useLocation, useNavigate } from 'react-router-dom';
 import classNames from 'classnames';
@@ -14,8 +15,11 @@ import { useSession } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
 import { Button, initials, kitStyles } from '../kit/primitives.component';
 import { SwitchRow } from '../kit/collections.component';
-import { GlassMenu, MenuItem, MenuNote, MenuSeparator, SheetSkeleton, ToastHost } from '../kit/overlays.component';
+import { GlassMenu, MenuItem, MenuNote, MenuSeparator, SheetSkeleton } from '../kit/overlays.component';
 import OfflineBanner from '../components/offline-banner.component';
+import UpdatingStrip, { useUpdatingWord } from '../components/updating-strip.component';
+import LeftSaves from '../components/left-saves.component';
+import LateAllergyChecks from '../components/late-allergy-check.component';
 import { SectionError } from '../components/section.component';
 import { useOnline } from '../hooks/useOnline';
 import { uiStore, useUiStore } from '../assistant/assistant-store';
@@ -92,7 +96,26 @@ function observe(els: Array<Element | null | undefined>, cb: () => void): () => 
   return () => ro.disconnect();
 }
 
-/** Keeps <html> marked while the shell is mounted, and the O3 nav height in a CSS var (0 on phones). */
+/**
+ * BUG-0422: is there anything in the host's top nav container? On our route the stock header is not mounted, but the
+ * container keeps its fixed height (and maybe an empty wrapper <div> of an app that left). Anything else counts as content.
+ */
+function navHasContent(nav: HTMLElement): boolean {
+  const walk = document.createTreeWalker(nav, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const n = walk.currentNode;
+    const holder = n.nodeType === Node.TEXT_NODE ? n.parentElement : (n as Element);
+    if (holder?.closest('style, script, template')) {
+      continue;
+    }
+    if (n.nodeType === Node.TEXT_NODE ? n.textContent?.trim() : (n as Element).tagName !== 'DIV') {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Keeps <html> marked while the shell is mounted, and the O3 nav height in a CSS var (0 on phones and without a nav). */
 function useShellChrome() {
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -101,13 +124,21 @@ function useShellChrome() {
     applyTheme();
     const measure = () => {
       const nav = document.getElementById('omrs-top-nav-app-container');
+      // an empty container is taken out of the layout too (shell.scss): it pushed the page down by its own height
+      root.toggleAttribute('data-amrs-no-top-nav', !nav || !navHasContent(nav));
       const h = nav && getComputedStyle(nav).display !== 'none' ? nav.getBoundingClientRect().height : 0;
       root.style.setProperty('--amrs-nav-h', `${Math.round(h)}px`);
     };
     measure();
     window.addEventListener('resize', measure);
+    // a header that arrives (or leaves) while the screen is open
+    const host = document.getElementById('omrs-top-nav-app-container');
+    const mo = host && typeof MutationObserver !== 'undefined' ? new MutationObserver(measure) : null;
+    mo?.observe(host!, { childList: true, subtree: true, characterData: true });
     return () => {
       window.removeEventListener('resize', measure);
+      mo?.disconnect();
+      root.removeAttribute('data-amrs-no-top-nav');
       root.removeAttribute('data-amrs-shell');
       root.removeAttribute('data-amrs-auto-theme');
       root.style.removeProperty('--amrs-nav-h');
@@ -215,6 +246,7 @@ export function AppBar({ title, crumb, back }: Pick<AppShellProps, 'title' | 'cr
       window.matchMedia('(prefers-color-scheme: dark)').matches);
   const person = session?.user?.person?.display ?? session?.user?.display ?? '';
   const access = useAppAccess();
+  const updating = useUpdatingWord(); // BUG-0445: in the bar, so it is in view at every scroll position and moves nothing
   // BUG-0044: O3's desktop sends a session without user.person to its sign-in page (the role can't read People, so
   // the session leaves the person out). In limited mode that is a dead end: no "Full system", one plain line instead.
   const desktopBlocked = access.mode === 'limited' && Boolean(session?.authenticated) && !session?.user?.person;
@@ -244,7 +276,17 @@ export function AppBar({ title, crumb, back }: Pick<AppShellProps, 'title' | 'cr
         <MenuButton />
       )}
       <div className={styles.titles}>
-        {crumb ? <span className={styles.crumb}>{crumb}</span> : null}
+        {updating || crumb ? (
+          <span className={styles.crumb}>
+            {updating ? (
+              <span role="status" data-testid="updating-word">
+                {updating}
+              </span>
+            ) : null}
+            {updating && crumb ? ' · ' : null}
+            {crumb}
+          </span>
+        ) : null}
         {/* TASK-0038 #3: the title wraps to 2 lines at large text instead of ending in "…" */}
         <h1>{title}</h1>
       </div>
@@ -613,6 +655,8 @@ export default function AppShell({ title, crumb, back, fab, dock, actionBar, off
             tabIndex={-1}
           >
             {!online ? (offlineBanner ?? <OfflineBanner />) : null}
+            <LeftSaves />
+            <UpdatingStrip />
             {children}
           </main>
           {fab ? (
@@ -631,7 +675,8 @@ export default function AppShell({ title, crumb, back, fab, dock, actionBar, off
       <NavDrawer />
       <Messaging />
       <LazyAssistantSheet />
-      <ToastHost />
+      <LateAllergyChecks />
+      <ToastPlace />
     </>
   );
 }

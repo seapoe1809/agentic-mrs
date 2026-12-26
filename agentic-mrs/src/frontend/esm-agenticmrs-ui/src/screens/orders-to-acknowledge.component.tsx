@@ -5,8 +5,10 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useNone } from '../hooks/useNone';
+import { ACTION_TOAST_MS } from '../kit/overlays.component';
 import { useTranslation } from '../utils/i18n';
 import { Alert, AlertBadge } from '../components/alert.component';
 import { EmptyLine, SectionError } from '../components/section.component';
@@ -14,7 +16,7 @@ import { ChipFilter, List, ListRow, Section, SkeletonList } from '../kit/collect
 import { Avatar, Button, kitStyles } from '../kit/primitives.component';
 import { type OrderAckFeature, OrderAckControl } from '../components/order-ack.component';
 import { type AckScopeKey } from '../shell/persona-policy';
-import { type PendingOrders, usePendingOrderAcks } from '../resources/order-ack.resource';
+import { type PendingOrder, type PendingOrders, usePendingOrderAcks } from '../resources/order-ack.resource';
 import { rememberPatient } from '../resources/patients.resource';
 import { httpStatus } from '../utils/errors';
 import { formatClinicalDateTime } from '../utils/format';
@@ -39,6 +41,37 @@ export interface OrdersToAcknowledgeViewProps {
   now?: Date;
 }
 
+/**
+ * BUG-0479: an order leaves this list as soon as it is acknowledged, often before "Acknowledged" was seen on its row. The
+ * row stays in its place as long as the message with Undo does.
+ */
+function useJustAcknowledged(rows: Array<PendingOrder> | undefined, scope: AckScopeKey) {
+  const [held, setHeld] = useState<Array<{ row: PendingOrder; at: number; scope: AckScopeKey }>>([]);
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const all = timers.current;
+    return () => all.forEach(clearTimeout);
+  }, []);
+  const hold = (row: PendingOrder) => {
+    const at = rows?.findIndex((x) => x.uuid === row.uuid) ?? -1;
+    if (at < 0) {
+      return; // Undo on a row that is held already
+    }
+    setHeld((xs) => [...xs.filter((x) => x.row.uuid !== row.uuid), { row, at, scope }]);
+    const id = setTimeout(() => {
+      timers.current.delete(id);
+      setHeld((xs) => xs.filter((x) => x.row.uuid !== row.uuid));
+    }, ACTION_TOAST_MS);
+    timers.current.add(id);
+  };
+  const shown = rows && [...rows];
+  held
+    .filter((x) => x.scope === scope && !rows?.some((r) => r.uuid === x.row.uuid))
+    .sort((a, b) => a.at - b.at)
+    .forEach((x) => shown?.splice(Math.min(x.at, shown.length), 0, x.row));
+  return { shown, hold };
+}
+
 export function useScopeTitle() {
   const { t } = useTranslation();
   return (s: AckScopeKey) =>
@@ -51,10 +84,42 @@ export function useScopeTitle() {
           : t('ackScopeTitleNurse', 'Nurse');
 }
 
+/**
+ * What is being acknowledged, one entry per line (TASK-0089 H7): "Amlodipine 5 mg · oral · once daily", the product when
+ * it says more, extra instructions, who ordered. A dose is shown only when it is complete; otherwise the prescriber's own
+ * text, else "Dose not given". A server that does not send dosing keeps the old line plus where to find the dose.
+ */
+export function useOrderLines() {
+  const { t } = useTranslation();
+  const plain = { interpolation: { escapeValue: false } };
+  return (o: PendingOrder): Array<string> => {
+    const d = o.dosing;
+    const lines: Array<string | undefined> = [];
+    if (d) {
+      const s = d.structured;
+      const prn = !d.asNeeded ? undefined : d.asNeededFor ? t('otAsNeededFor', 'as needed for {{reason}}', { reason: d.asNeededFor, ...plain }) : t('asNeededShort', 'as needed');
+      const how = s ? [`${o.name} ${s.dose}`, s.route, s.frequency, s.duration] : [o.name, d.text ?? t('ackDoseNotGiven', 'Dose not given')];
+      const more = [s ? d.text : undefined, d.note].filter(Boolean).join(' · ');
+      lines.push(
+        [...how, prn].filter(Boolean).join(' · '),
+        d.product && t('ackProduct', 'Product: {{name}}', { name: d.product, ...plain }),
+        more && t('ackInstructions', 'Instructions: {{text}}', { text: more, ...plain }),
+      );
+    } else {
+      lines.push([o.name, o.orderType].filter(Boolean).join(' · '), o.isDrug ? t('ackDoseInChart', 'The dose is in the chart.') : undefined);
+    }
+    lines.push(o.orderer && t('orderedByName', 'Ordered by {{name}}', { name: o.orderer, ...plain }));
+    return lines.filter((l): l is string => Boolean(l));
+  };
+}
+
 export function OrdersToAcknowledgeView({ feature, scope, onScope, list, online, locationName, needsLocation, referralOrdersSetUp, now }: OrdersToAcknowledgeViewProps) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const navigate = useNavigate();
   const scopeTitle = useScopeTitle();
+  const linesOf = useOrderLines();
+  const { shown, hold } = useJustAcknowledged(list.data, scope);
   const status = httpStatus(list.error);
   if (status === 404) {
     return null; // older module: the feature is not there (no message, nothing to do)
@@ -96,9 +161,9 @@ export function OrdersToAcknowledgeView({ feature, scope, onScope, list, online,
     body = <Alert level="warning" role="status" title={t('notForRole', 'Not available for your role.')} />;
   } else if (list.error && !list.data) {
     body = <SectionError message={t('ackListFailed', "Orders to acknowledge didn't load. Try again.")} onRetry={list.retry} error={list.error} />;
-  } else if (!list.data) {
+  } else if (!list.data || !shown) {
     body = <SkeletonList rows={2} label={t('loadingAckList', 'Loading orders to acknowledge')} />;
-  } else if (!list.data.length) {
+  } else if (!shown.length) {
     body = <EmptyLine>{empty}</EmptyLine>;
   } else {
     body = (
@@ -107,18 +172,22 @@ export function OrdersToAcknowledgeView({ feature, scope, onScope, list, online,
           {hint}
         </p>
         <List label={t('ordersToAcknowledge', 'Orders to acknowledge')}>
-          {list.data.map((o) => {
+          {shown.map((o) => {
             const when = formatClinicalDateTime(o.activated, t, now);
-            const what = [o.name, o.orderType].filter(Boolean).join(' · ');
+            const lines = linesOf(o);
             const stat = o.urgency === 'STAT';
             return (
               <ListRow
                 key={o.uuid}
                 lead={<Avatar name={o.patientName || '?'} toneKey={o.patientUuid} />}
                 title={o.patientName || t('patientUnknown', 'Patient details not available')}
-                subtitle={what}
-                end={when || undefined}
-                endSub={o.patientId}
+                // BUG-0423: time and ID under the name, the order below at the full width of the row
+                subtitle={[when, o.patientId].filter(Boolean).join(' · ') || undefined}
+                details={lines.map((l, i) => (
+                  <span key={i} style={{ display: 'block' }}>
+                    {l}
+                  </span>
+                ))}
                 extra={stat ? <AlertBadge level="warning">{t('stat', 'STAT')}</AlertBadge> : undefined}
                 onClick={
                   o.patientUuid
@@ -128,9 +197,9 @@ export function OrdersToAcknowledgeView({ feature, scope, onScope, list, online,
                       }
                     : undefined
                 }
-                ariaLabel={[o.patientName, o.patientId, what, stat ? t('stat', 'STAT') : '', when, t('ackOpenOrders', 'open orders')].filter(Boolean).join(', ')}
+                ariaLabel={[o.patientName, o.patientId, ...lines, stat ? t('stat', 'STAT') : '', when, t('ackOpenOrders', 'open orders')].filter(Boolean).join(', ')}
                 trailing={
-                  <OrderAckControl feature={feature} orderUuid={o.uuid} name={o.name || what} scope={scope} online={online} mode="pending" pending />
+                  <OrderAckControl feature={feature} orderUuid={o.uuid} name={o.name || lines[0]} scope={scope} online={online} mode="pending" pending onChanged={() => hold(o)} patient={{ uuid: o.patientUuid, name: o.patientName }} />
                 }
               />
             );
@@ -148,7 +217,7 @@ export function OrdersToAcknowledgeView({ feature, scope, onScope, list, online,
   }
   const total = list.total;
   return (
-    <Section title={t('ordersToAcknowledge', 'Orders to acknowledge')} meta={!needsLocation && total !== undefined ? String(total) : undefined}>
+    <Section title={t('ordersToAcknowledge', 'Orders to acknowledge')} meta={!needsLocation ? none.count(total) : undefined}>
       {feature.keys.length > 1 ? (
         <ChipFilter<AckScopeKey>
           label={t('ackScopePicker', 'Whose orders to acknowledge')}

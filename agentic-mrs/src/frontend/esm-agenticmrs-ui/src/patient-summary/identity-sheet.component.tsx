@@ -6,6 +6,10 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
 import { Avatar, Button, kitStyles } from '../kit/primitives.component';
@@ -57,7 +61,7 @@ function DetailRow({ label, value, action }: { label: string; value: React.React
   );
 }
 
-export function IdentitySheet(props: IdentitySheetProps) {
+function IdentitySheetBody(props: IdentitySheetProps) {
   const { open, onClose, name, meta, photo, contact, pcp, online, rules, onSavePhoto } = props;
   const { t } = useTranslation();
   const cameraRef = useRef<HTMLInputElement>(null);
@@ -65,7 +69,7 @@ export function IdentitySheet(props: IdentitySheetProps) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [problem, setProblem] = useState<PhotoProblem | null>(null);
-  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'forbidden'>('idle');
+  const [state, setState] = useState<'idle' | 'saving' | 'failed' | 'unknown' | 'forbidden'>('idle');
 
   useEffect(() => {
     if (!open) {
@@ -107,7 +111,7 @@ export function IdentitySheet(props: IdentitySheetProps) {
         setProblem('size');
         setState('idle');
       } else {
-        setState(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+        setState(httpStatus(e) === 403 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
       }
     }
   };
@@ -133,9 +137,9 @@ export function IdentitySheet(props: IdentitySheetProps) {
       footer={
         file ? (
           <>
-            <Button onClick={() => setFile(null)} disabled={saving}>
+            <LeaveButton saving={saving} onLeave={onClose} onClick={() => setFile(null)}>
               {t('cancel', 'Cancel')}
-            </Button>
+            </LeaveButton>
             <Button variant="primary" onClick={save} disabled={saving || !online}>
               {saving ? t('saving', 'Saving…') : t('savePhoto', 'Save photo')}
             </Button>
@@ -184,6 +188,7 @@ export function IdentitySheet(props: IdentitySheetProps) {
         {!online && props.canPhoto ? <p className={kitStyles.small}>{t('photoOffline', 'Offline. Connect to save a photo.')}</p> : null}
         {photo.error && !current ? <p className={kitStyles.small}>{t('photoFailed', "The photo didn't load.")}</p> : null}
         {problem ? <Alert level="warning" role="alert" title={problemText[problem]} /> : null}
+        {state === 'unknown' ? <NotConfirmed safeAgain /> : null}
         {state === 'failed' ? <Alert level="critical" role="alert" title={t('photoNotSaved', 'Photo not saved. The server did not respond. Try again.')} /> : null}
         {state === 'forbidden' ? (
           <Alert level="critical" role="alert" title={t('photoForbidden', "You don't have access to change the photo. Ask your clinic admin.")} />
@@ -234,3 +239,6 @@ export function IdentitySheet(props: IdentitySheetProps) {
     </Sheet>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const IdentitySheet = perOpening(IdentitySheetBody, (p) => ({ open: p.open }));

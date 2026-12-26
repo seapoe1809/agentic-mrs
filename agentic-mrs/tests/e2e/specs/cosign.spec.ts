@@ -755,7 +755,7 @@ test(`@cosign ${CFG}`, async ({ browser }) => {
       const t = await bodyText(A.page);
       const listed = await A.page.getByRole('button', { name: new RegExp(`^${PE.name},`) }).count();
       const s = await shot(A.page, `cosign-${CFG}-E-admin-inbox`);
-      return /As an admin you can also cosign orders sent to another doctor/.test(t) && listed === 0 ? { adminNote: true, listedOther: listed, shot: s } : fail('admin inbox', { text: t.slice(0, 300), listed, shot: s });
+      return /As a clinic admin you can also cosign orders sent to another doctor/.test(t) && listed === 0 ? { adminNote: true, listedOther: listed, shot: s } : fail('admin inbox', { text: t.slice(0, 300), listed, shot: s });
     }, A.page);
     await rec('E', 'super_admin: patient Orders -> "Awaiting cosign" -> request -> Cosign (override); orderer = super_admin', async () => {
       await go(A.page, `/patient/${PE.uuid}/orders`);

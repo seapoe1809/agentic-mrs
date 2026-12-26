@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React from 'react';
+import { useNone } from '../hooks/useNone';
 import { useTranslation } from '../utils/i18n';
 import dayjs from 'dayjs';
 import { Alert } from './alert.component';
@@ -111,19 +112,31 @@ export function SectionError({
  */
 export function SectionNoAccess() {
   const { t } = useTranslation();
-  return <EmptyNote>{t('notForYourRole', 'Not available for your role.')}</EmptyNote>;
+  return <EmptyNote always>{t('notForYourRole', 'Not available for your role.')}</EmptyNote>;
 }
 
-/** Empty state: why it is empty, plus the next action when there is one (neutral alert). */
-export function EmptyLine({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
-  return <Alert level="neutral" title={children} actions={action} />;
+/**
+ * Empty state: why it is empty, plus the next action when there is one (neutral alert). `always` (also on EmptyNote) =
+ * the words are not about records (not set up, no access, offline), so they stay while a list is being updated.
+ */
+export function EmptyLine({ children, action, always }: { children: React.ReactNode; action?: React.ReactNode; always?: boolean }) {
+  return <Alert level="neutral" title={<NoneText always={always}>{children}</NoneText>} actions={action} />;
 }
 
+/** BUG-0496: the claim that there is nothing, only while the lists on this screen are current. */
+export function NoneText({ children, always }: { children: React.ReactNode; always?: boolean }) {
+  const none = useNone();
+  return <>{always || !none.unsure ? children : none.say('')}</>;
+}
 
 /**
  * TASK-0036 #9: empty summary section = one plain grey line (empty is not a warning, so no alert box). The section's
  * action (Add, Record) sits in the head.
  */
-export function EmptyNote({ children }: { children: React.ReactNode }) {
-  return <p className={styles.empty}>{children}</p>;
+export function EmptyNote({ children, always }: { children: React.ReactNode; always?: boolean }) {
+  return (
+    <p className={styles.empty}>
+      <NoneText always={always}>{children}</NoneText>
+    </p>
+  );
 }

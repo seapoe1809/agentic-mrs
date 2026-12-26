@@ -47,7 +47,8 @@ describe('BUG-0211 error mapping: plain words, never the server text', () => {
     expect(uploadFailure(err(403))).toBe('forbidden');
     expect(uploadFailure(err(500, 'Privileges required: Add Observations'))).toBe('forbidden');
     expect(uploadFailure(err(500, 'Data too long for column comments'))).toBe('failed');
-    expect(uploadFailure(new Error('network'))).toBe('failed');
+    expect(uploadFailure(new Error('network'))).toBe('unknown'); // BUG-0451: no answer is not "Not uploaded"
+    expect(uploadFailure({ response: { status: 500 } })).toBe('failed');
   });
 });
 

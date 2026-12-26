@@ -10,6 +10,7 @@ import classNames from 'classnames';
 import { ConfigurableLink } from '@openmrs/esm-framework';
 import { useTranslation } from '../utils/i18n';
 import { AlertBadge } from '../components/alert.component';
+import { AllergyChip } from '../components/allergy-state.component';
 import { type BannerPatient, displayIdentifier, displayName } from '../components/patient-banner-compact.component';
 import { Avatar, Card } from '../kit/primitives.component';
 import { Skeleton } from '../kit/collections.component';
@@ -34,23 +35,12 @@ export function patientMetaShort(patient: BannerPatient, t: (k: string, d: strin
 }
 
 /**
- * TASK-0036 #14: the banner's own allergy chip, for screens that pass none (same words as the screens' chips:
- * severe ones by name in a critical chip, else all names in a warning chip). Reuses the summary's SWR key, so no
- * extra request when the chart is already open.
+ * TASK-0036 #14: the banner's own allergy chip, for screens that pass none. Reuses the summary's SWR key, so no extra
+ * request when the chart is already open. TASK-0089 H1 / H5: every state has words (loading, failed, not recorded, no
+ * known allergies), and a list names the severe ones first and says how many more there are.
  */
 function HeaderAllergyChip({ patientUuid }: { patientUuid: string }) {
-  const { t } = useTranslation();
-  const allergies = useAllergies(patientUuid);
-  const list = allergies.data ?? [];
-  if (!list.length) {
-    return null;
-  }
-  const severe = list.filter((a) => a.severity === 'severe' || a.highCriticality);
-  return (
-    <AlertBadge level={severe.length ? 'critical' : 'warning'}>
-      {t('allergiesShort', 'Allergies: {{list}}', { list: (severe.length ? severe : list).map((a) => a.allergen).join(', ') })}
-    </AlertBadge>
-  );
+  return <AllergyChip patientUuid={patientUuid} allergies={useAllergies(patientUuid)} />;
 }
 
 /**

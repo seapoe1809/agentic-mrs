@@ -5,6 +5,14 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useNone } from '../hooks/useNone';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
+import { type SaveSpot, useSaveSpot } from '../hooks/useSaveSpot';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
+import { markRowSaved, rowKey, rowWait, useWriteClock } from '../resources/list-currency';
+import { RowWaitBadge } from '../components/row-wait.component';
 import { useLookBeforeResend } from '../hooks/useClientUuid';
 import React, { useEffect, useRef, useState } from 'react';
 import dayjs from 'dayjs';
@@ -67,7 +75,7 @@ import { QueueVitalsLine, queueVitalsWords, useLargeText } from './queue-row-fac
 // picks who. Add to queue lives on the patient summary.
 
 // BUG-0041: 'refused' = the server answered but did not accept the change (4xx other than 403): not a connection problem.
-type WriteError = 'forbidden' | 'refused' | 'failed' | null;
+type WriteError = 'forbidden' | 'refused' | 'failed' | 'unknown' | null;
 
 function priorityBadge(priority: string | undefined) {
   return priority && !/^not urgent$/i.test(priority) ? <AlertBadge level="warning">{priority}</AlertBadge> : undefined;
@@ -81,8 +89,8 @@ export interface QueueViewProps {
   statusNames: AgenticConfig['queueStatus'];
   online: boolean;
   locationName?: string;
-  onCallIn: (e: QueueEntryRow, queue: QueueRef) => Promise<void>;
-  onDone: (e: QueueEntryRow) => Promise<void>;
+  onCallIn: (e: QueueEntryRow, queue: QueueRef, say?: SaveSpot['toast']) => Promise<void>;
+  onDone: (e: QueueEntryRow, say?: SaveSpot['toast']) => Promise<void>;
   /** TASK-0041 #6/#7: after Call in (row or Call next) open the patient's chart. Config queue.openChartOnCallIn. */
   openChartOnCallIn?: boolean;
   /** TASK-0041 #11: vitals taken today per patient uuid (undefined = still loading / failed: the line is not shown). */
@@ -96,7 +104,7 @@ export interface QueueViewProps {
   sendTo?: {
     handOff?: Record<string, string>;
     urgentNames?: Array<string>;
-    onSend: (e: QueueEntryRow, args: { queue: QueueRef; statusUuid: string; priorityUuid?: string; comment?: string }) => Promise<void>;
+    onSend: (e: QueueEntryRow, args: { queue: QueueRef; statusUuid: string; priorityUuid?: string; comment?: string }, say?: SaveSpot['toast']) => Promise<void>;
   };
   now?: Date;
 }
@@ -120,11 +128,14 @@ export function QueueView({
   now = new Date(),
 }: QueueViewProps) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(undefined); // BUG-0450
   const navigate = useNavigate();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<WriteError>(null);
   const [confirmNext, setConfirmNext] = useState(false);
   const [sending, setSending] = useState<QueueEntryRow | undefined>();
+  const sendingNow = useRef(sending);
+  sendingNow.current = sending;
   const [mineOnly, setMineOnly] = useState(false);
   const [largeText, textProbe] = useLargeText();
   const list = queues.data ?? [];
@@ -138,7 +149,12 @@ export function QueueView({
   const withStaff = mineOnly && me ? withStaffAll.filter((e) => createdBy(e) === me) : withStaffAll;
   const showButton = useShowButton();
   const canCallIn = Boolean(statusUuid(queue, statusNames.consult));
-  const next = waiting[0];
+  // BUG-0447: a row whose Call in / Done / Send to is saved stays, marked, and is not offered again from the old list
+  useWriteClock();
+  const none = useNone(); // BUG-0496
+  const waitOf = (e: QueueEntryRow) => rowWait(rowKey.queueEntry(e.uuid), entries.readAt);
+  const waitBadge = (e: QueueEntryRow) => (waitOf(e) && entries.behind !== false ? <RowWaitBadge wait={waitOf(e)!} /> : null);
+  const next = waiting.find((e) => !waitOf(e));
   // TASK-0041 #6: "Next patient" lands here with the first waiting row's Call in focused (one tap to call)
   useEffect(() => {
     if (focusNext && next) {
@@ -148,13 +164,20 @@ export function QueueView({
     }
   }, [focusNext, next?.uuid]);
   const callIn = (e: QueueEntryRow) =>
-    run(e.uuid, async () => {
-      await onCallIn(e, queue!);
-      setConfirmNext(false);
-      if (openChartOnCallIn) {
-        open(e.patient);
-      }
-    });
+    run(e.uuid, () =>
+      atSpot(
+        { what: t('callIn', 'Call in'), patientUuid: e.patient.uuid, patientName: e.patient.name, record: '/queue' },
+        async (spot) => {
+          await onCallIn(e, queue!, spot.toast);
+          setConfirmNext(false);
+          if (openChartOnCallIn) {
+            spot.leave(() => open(e.patient));
+          }
+        },
+        // BUG-0450: a sheet opened meanwhile (Send to, for someone else) is not closed over by a chart
+        () => !sendingNow.current,
+      ),
+    );
   const withWhom = (e: QueueEntryRow) => {
     const by = createdBy(e);
     if (!by) {
@@ -189,7 +212,7 @@ export function QueueView({
       await fn();
     } catch (e) {
       const status = httpStatus(e);
-      setError(status === 403 ? 'forbidden' : status && status >= 400 && status < 500 ? 'refused' : 'failed');
+      setError(status === 403 ? 'forbidden' : status && status >= 400 && status < 500 ? 'refused' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setBusy(null);
     }
@@ -199,7 +222,7 @@ export function QueueView({
 
   let body: React.ReactNode;
   if (httpStatus(queues.error) === 404 || httpStatus(entries.error) === 404) {
-    body = <EmptyLine>{t('queueNotInstalled', 'Queues are not set up on this server.')}</EmptyLine>;
+    body = <EmptyLine always>{t('queueNotInstalled', 'Queues are not set up on this server.')}</EmptyLine>;
   } else if (queues.error) {
     body = <SectionError message={t('queuesFailed', "Queues didn't load. Try again.")} onRetry={queues.retry} error={queues.error} />;
   } else if (!queues.data) {
@@ -207,7 +230,7 @@ export function QueueView({
   } else if (!list.length) {
     // TASK-0059: an admin gets the next action (set one up here); everyone else is told who can
     body = (
-      <EmptyLine action={<ManageQueuesLink variant="primary" label={t('setUpQueues', 'Set up queues')} />}>
+      <EmptyLine always action={<ManageQueuesLink variant="primary" label={t('setUpQueues', 'Set up queues')} />}>
         {t('noQueuesHere', 'No queues at this location. Ask your clinic admin to set one up.')}
       </EmptyLine>
     );
@@ -245,7 +268,9 @@ export function QueueView({
             ]}
           />
         ) : null}
-        {error ? (
+        {error === 'unknown' ? (
+            <NotConfirmed safeAgain />
+          ) : error ? (
           <Alert
             level="warning"
             role="alert"
@@ -267,7 +292,7 @@ export function QueueView({
           <SkeletonList rows={4} label={t('loadingQueue', 'Loading queue')} />
         ) : (
           <>
-            <Section title={mineOnly ? t('withYouTitle', 'With you') : t('withStaff', 'With staff')} meta={String(withStaff.length)}>
+            <Section title={mineOnly ? t('withYouTitle', 'With you') : t('withStaff', 'With staff')} meta={none.count(withStaff.length)}>
               {withStaff.length === 0 ? (
                 <EmptyLine>
                   {mineOnly
@@ -286,6 +311,7 @@ export function QueueView({
                       extra={
                         <>
                           {priorityBadge(e.priority)}
+                          {waitBadge(e)}
                           {vitals ? <QueueVitalsLine fact={vitals[e.patient.uuid]} t={t} /> : null}
                         </>
                       }
@@ -298,7 +324,7 @@ export function QueueView({
                               <Button
                                 variant="moss"
                                 size="sm"
-                                disabled={!online || busy !== null}
+                                disabled={!online || busy !== null || Boolean(waitOf(e))}
                                 onClick={() => setSending(e)}
                                 aria-label={t('sendToName', 'Send {{name}} to another queue', { name: e.patient.name })}
                               >
@@ -309,8 +335,8 @@ export function QueueView({
                               <Button
                                 variant="secondary"
                                 size="sm"
-                                disabled={!online || busy !== null}
-                                onClick={() => run(e.uuid, () => onDone(e))}
+                                disabled={!online || busy !== null || Boolean(waitOf(e))}
+                                onClick={() => run(e.uuid, () => atSpot({ what: t('leftQueueDone', 'Take out of the queue'), patientUuid: e.patient.uuid, patientName: e.patient.name, record: '/queue' }, (spot) => onDone(e, spot.toast)))}
                                 aria-label={t('doneName', 'Done with {{name}}', { name: e.patient.name })}
                               >
                                 {busy === e.uuid ? t('saving', 'Saving…') : t('queueDone', 'Done')}
@@ -324,7 +350,7 @@ export function QueueView({
                 </List>
               )}
             </Section>
-            <Section title={t('statusWaiting', 'Waiting')} meta={String(waiting.length)}>
+            <Section title={t('statusWaiting', 'Waiting')} meta={none.count(waiting.length)}>
               {waiting.length === 0 ? (
                 <EmptyLine>{t('nobodyWaitingHere', 'Nobody is waiting in this queue.')}</EmptyLine>
               ) : (
@@ -339,6 +365,7 @@ export function QueueView({
                       extra={
                         <>
                           {priorityBadge(e.priority)}
+                          {waitBadge(e)}
                           {vitals ? <QueueVitalsLine fact={vitals[e.patient.uuid]} t={t} /> : null}
                         </>
                       }
@@ -348,7 +375,7 @@ export function QueueView({
                           <Button
                             variant="moss"
                             size="sm"
-                            disabled={!online || busy !== null}
+                            disabled={!online || busy !== null || Boolean(waitOf(e))}
                             onClick={() => callIn(e)}
                             data-next-call-in={e.uuid === next?.uuid ? 'true' : undefined}
                             aria-label={t('callInName', 'Call in {{name}}', { name: e.patient.name })}
@@ -394,7 +421,7 @@ export function QueueView({
           urgentNames={sendTo.urgentNames}
           waitingNames={statusNames.waiting}
           online={online}
-          onSend={(args) => sendTo.onSend(sending!, args)}
+          onSend={(args, say) => sendTo.onSend(sending!, args, say)}
         />
       ) : null}
       <Sheet
@@ -404,9 +431,9 @@ export function QueueView({
         title={t('callNameQ', 'Call {{name}}?', { name: next?.patient.name ?? '' })}
         footer={
           <>
-            <Button onClick={() => setConfirmNext(false)} disabled={busy !== null}>
+            <LeaveButton saving={busy !== null} onLeave={() => setConfirmNext(false)}>
               {t('cancel', 'Cancel')}
-            </Button>
+            </LeaveButton>
             <Button
               variant="primary"
               disabled={busy !== null || !online}
@@ -430,7 +457,9 @@ export function QueueView({
               .join(' · ')}
           </p>
         ) : null}
-        {error ? (
+        {error === 'unknown' ? (
+            <NotConfirmed safeAgain />
+          ) : error ? (
           <Alert
             level="warning"
             role="alert"
@@ -499,7 +528,7 @@ export default function QueueScreen() {
         me={me}
         staffNames={staffNames.data}
         focusNext={Boolean(routeState?.nextPatient)}
-        onCallIn={async (e, q) => {
+        onCallIn={async (e, q, say = showToast) => {
           const to = statusUuid(q, config.queueStatus.consult);
           if (!to) {
             throw new Error('no in-service status on this queue');
@@ -512,22 +541,24 @@ export default function QueueScreen() {
             },
             e.uuid,
           );
-          await refresh();
           if (res.outcome === 'already-saved') {
-            showToast(t('savedFirstTry', 'Saved. It reached the server the first time.'));
+            say(t('savedFirstTry', 'Saved. It reached the server the first time.'));
           } else {
-            showToast(t('calledToast', '{{name}} called in.', { name: e.patient.name }));
+            say(t('calledToast', '{{name}} called in.', { name: e.patient.name }));
           }
+          markRowSaved(rowKey.queueEntry(e.uuid)); // not called in twice from the old row
+          refresh();
         }}
         sendTo={{
           handOff: config.queue?.handOff,
           urgentNames: config.queue?.urgentPriorityNames,
           onSend: send,
         }}
-        onDone={async (e) => {
+        onDone={async (e, say = showToast) => {
           await endQueueEntry(e.uuid, new Date(), e.startedAt);
-          await refresh();
-          showToast(t('doneToast', '{{name}} is out of the queue.', { name: e.patient.name }));
+          markRowSaved(rowKey.queueEntry(e.uuid)); // the row stays off until the new list answers, however long that takes
+          say(t('doneToast', '{{name}} is out of the queue.', { name: e.patient.name }));
+          refresh();
         }}
       />
     </SafetyFlagsProvider>
@@ -557,7 +588,7 @@ export interface AddToQueueSheetProps {
   assist?: { queue?: string; priority?: 'normal' | 'urgent' | 'emergency' };
 }
 
-export function AddToQueueSheet(props: AddToQueueSheetProps) {
+function AddToQueueSheetBody(props: AddToQueueSheetProps) {
   const {
     open,
     onClose,
@@ -662,7 +693,7 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
       });
       onClose();
     } catch (e) {
-      setError(httpStatus(e) === 403 ? 'forbidden' : 'failed');
+      setError(httpStatus(e) === 403 ? 'forbidden' : isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       setBusy(false);
     }
@@ -677,9 +708,9 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
       ready={Boolean((queues.data || queues.error) && (hasVisit || visitTypes.data || visitTypes.error))}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <LeaveButton saving={busy} onLeave={onClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={add} disabled={busy || Boolean(reason)}>
             {busy
               ? t('adding', 'Adding…')
@@ -690,7 +721,9 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
         </>
       }
     >
-      {error ? (
+      {error === 'unknown' ? (
+            <NotConfirmed safeAgain />
+          ) : error ? (
         <Alert
           level="critical"
           role="alert"
@@ -759,6 +792,9 @@ export function AddToQueueSheet(props: AddToQueueSheetProps) {
     </Sheet>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+export const AddToQueueSheet = perOpening(AddToQueueSheetBody, (p) => ({ open: p.open }));
 
 // TASK-0056 part 2: useAddToQueue is in ./add-to-queue (the summary needs the hook, not this screen); re-exported.
 export { useAddToQueue } from './add-to-queue';

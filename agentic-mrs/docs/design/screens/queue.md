@@ -75,9 +75,9 @@ write every queue list (`/queue?…`: board chips, Add to queue, Send to) revali
 |---|---|
 | Loading | skeleton "Loading queues" |
 | Empty | "No queues yet. Add one so staff can line patients up, for example Triage." + "Add the first queue" |
-| No access | "You don't have access to manage queues. Ask your system admin." |
+| No access | "You don't have access to manage queues. Ask your clinic admin." |
 | List error | "Queues didn't load. Try again." + Try again |
-| No services set up | warning "No queue services are set up yet. Ask your system admin to add them (for example Triage, Consultation)." |
+| No services set up | warning "No queue services are set up yet. Ask your clinic admin to add them (for example Triage, Consultation)." |
 | Save failed | critical "The queue wasn't saved. Check your connection and try again." (403: no-access line; conflict: copy guide 3.1) |
 | Retire failed | critical "The queue wasn't retired. Check your connection and try again." |
 | Offline | Add / Save / Retire off; info "Offline. Connect to add or change queues." |

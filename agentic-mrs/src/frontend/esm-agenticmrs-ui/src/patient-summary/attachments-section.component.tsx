@@ -14,7 +14,7 @@ import { ConfigurableLink } from '@openmrs/esm-framework';
 import { phonePatientPath } from '../utils/paths';
 import styles from './summary-sections.scss';
 import { useAttachments } from '../resources/attachments.resource';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
 import { AttachmentList, AttachSheet } from '../notes-ai/attachments.component';
 import { useShowButton } from '../shell/buttons';
 
@@ -69,13 +69,7 @@ export default function AttachmentsSection({
         patientUuid={patientUuid}
         visitUuid={visitUuid}
         online={online}
-        onUploaded={async () => {
-          try {
-            await revalidate(patientUuid);
-          } catch {
-            // uploaded; the list loads again on the next visit to the summary
-          }
-        }}
+        onUploaded={async () => revalidate(patientUuid, ALLERGIES_STAY)}
       />
     </Section>
   );

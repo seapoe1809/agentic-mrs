@@ -7,8 +7,11 @@
  */
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
+import { readFresh, saveAndSettle } from '../utils/settle';
 import type { AgenticConfig } from '../config-schema';
-import { useTrackedSWR } from './use-tracked-swr';
+import { type TrackedResult, useTrackedSWR } from './use-tracked-swr';
+import { allergyWasDeleted, allergyWasSaved, withAllergyChanges } from './allergy-changes';
+import { useWriteClock } from './list-currency';
 
 // Recording allergies from the phone (TASK-0022, W-15; owner go-ahead 2026-12-04). Same REST call as
 // @openmrs/esm-patient-allergies-app: POST /patient/{uuid}/allergy. Allergens and reactions are the members of the
@@ -74,6 +77,24 @@ export function useReactionOptions(cfg: EditingConfig | undefined, enabled: bool
   );
 }
 
+/**
+ * BUG-0445: an allergy list plus what this phone changed after the list was asked for. Until a newer list answers it is
+ * `updating`: never complete, never "none".
+ */
+export function useKnownAllergies<T>(
+  patientUuid: string,
+  read: TrackedResult<Array<T>>,
+  id: (x: T) => string,
+  of: Parameters<typeof withAllergyChanges<T>>[4],
+): TrackedResult<Array<T>> {
+  useWriteClock();
+  const { data, pending } = withAllergyChanges(patientUuid, read.data, read.readAt, id, of);
+  if (!pending) {
+    return read;
+  }
+  return { ...read, data, isLoading: !data && !read.error, updating: true };
+}
+
 export type AllergyStatus = 'unknown' | 'none' | 'list';
 
 export function mapAllergyStatus(raw: { allergyStatus?: string } | undefined): AllergyStatus {
@@ -127,6 +148,9 @@ export function allergyDraftUnchanged(a: AllergyDraft, b: AllergyDraft): boolean
 }
 
 /** REST body for POST /patient/{uuid}/allergy (verified live). `uuid`: TASK-0052 client uuid, new allergies only. */
+/** BUG-0445: what each body says in words, so a confirmed write is known here without asking any caller for it. */
+const draftOf = new WeakMap<object, AllergyDraft>();
+
 export function buildAllergyPayload(d: AllergyDraft, cfg: EditingConfig, uuid?: string) {
   const other = cfg.otherNonCodedConceptUuid;
   const allergen = d.allergen
@@ -136,24 +160,28 @@ export function buildAllergyPayload(d: AllergyDraft, cfg: EditingConfig, uuid?: 
   if (d.otherReaction?.trim()) {
     reactions.push({ reaction: { uuid: other }, reactionNonCoded: d.otherReaction.trim() });
   }
-  return {
+  const body = {
     ...(uuid ? { uuid } : {}),
     allergen,
     severity: { uuid: cfg.allergySeverityConceptUuids[d.severity!] },
     ...(d.comment?.trim() ? { comment: d.comment.trim() } : {}),
     reactions,
   };
+  draftOf.set(body, d);
+  return body;
 }
 
 /** The ONE write. Called only from the Add allergy sheet's Save tap; the caller revalidates (useRevalidatePatient). */
 // SEC[P2|AUTHZ|SEC-0341]: allergy writes rely on server privileges only ("Edit Allergies"); no persona check on the phone (owner: persona/security)
-export function saveAllergy(patientUuid: string, body: ReturnType<typeof buildAllergyPayload>, signal?: AbortSignal) {
-  return openmrsFetch(`${restBaseUrl}/patient/${patientUuid}/allergy`, {
+export async function saveAllergy(patientUuid: string, body: ReturnType<typeof buildAllergyPayload>, signal?: AbortSignal) {
+  const res = await openmrsFetch<{ uuid?: string }>(`${restBaseUrl}/patient/${patientUuid}/allergy`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body,
     signal,
   });
+  allergyWasSaved(patientUuid, body.uuid ?? res?.data?.uuid ?? 'new', draftOf.get(body));
+  return res;
 }
 
 // ---------------- edit / delete (TASK-0026 P5; desktop allergies "Edit" / "Delete") ----------------
@@ -218,10 +246,11 @@ export function mapAllergyRecords(raw: { results?: Array<RestAllergy> } | undefi
 
 /** Every recorded allergy with what editing needs (REST: severity and reaction uuids, free text). */
 export function useAllergyRecords(patientUuid: string, cfg: EditingConfig | undefined) {
-  return useTrackedSWR<{ results?: Array<RestAllergy> }, Array<AllergyRecord>>(
+  const read = useTrackedSWR<{ results?: Array<RestAllergy> }, Array<AllergyRecord>>(
     patientUuid ? `${restBaseUrl}/patient/${patientUuid}/allergy?v=${ALLERGY_REP}` : null,
     (raw) => mapAllergyRecords(raw, cfg),
   );
+  return useKnownAllergies(patientUuid, read, (r) => r.uuid, (c) => c.record);
 }
 
 /** A recorded allergy as the Add/Edit sheet's draft (free text and "Other" reactions stay free text). */
@@ -238,17 +267,50 @@ export function recordToDraft(r: AllergyRecord): AllergyDraft {
   };
 }
 
+/** BUG-0477: a patient without any allergy left is answered with 204 and no body, not with an empty list. */
+const readAllergyList = async (patientUuid: string): Promise<{ results?: Array<RestAllergy> }> =>
+  (await readFresh<{ results?: Array<RestAllergy> }>(`${restBaseUrl}/patient/${patientUuid}/allergy?v=${ALLERGY_REP}`)) || { results: [] };
+
 // SEC[P2|AUTHZ|SEC-0489]: allergy edit / delete from the phone rely on the server's "Edit Allergies" privilege only (buttons are display only); a delete is a void with no reason asked and no audit beyond core voided-by — review with W-20 (audit) before production
 /** The ONE write of the Edit allergy sheet. */
-export function updateAllergy(patientUuid: string, allergyUuid: string, body: ReturnType<typeof buildAllergyPayload>) {
-  return openmrsFetch(`${restBaseUrl}/patient/${patientUuid}/allergy/${allergyUuid}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body,
+export async function updateAllergy(patientUuid: string, allergyUuid: string, body: ReturnType<typeof buildAllergyPayload>) {
+  // BUG-0446 / 0450: after a lost reply the list is read (core may keep an edit as a new row): is this version in it?
+  const words = (xs: Array<{ reaction?: { uuid?: string }; reactionNonCoded?: string | null }> | undefined) =>
+    (xs ?? []).map((r) => r.reactionNonCoded?.trim() || r.reaction?.uuid || '').sort().join('|');
+  const res = await saveAndSettle({
+    key: `allergy-edit|${allergyUuid}`,
+    // the first version is saved as a new row: this uuid is no longer the allergy
+    replaced: (list) => Array.isArray(list?.results) && !list.results.some((a) => a.uuid === allergyUuid && !a.voided),
+    post: () =>
+      openmrsFetch(`${restBaseUrl}/patient/${patientUuid}/allergy/${allergyUuid}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      }),
+    read: () => readAllergyList(patientUuid),
+    done: (list) =>
+      (list?.results ?? []).some(
+        (a) =>
+          !a.voided &&
+          a.allergen?.codedAllergen?.uuid === body.allergen.codedAllergen.uuid &&
+          (a.allergen?.nonCodedAllergen ?? '').trim() === ('nonCodedAllergen' in body.allergen ? body.allergen.nonCodedAllergen : '') &&
+          a.severity?.uuid === body.severity.uuid &&
+          (a.comment ?? '').trim() === (body.comment ?? '') &&
+          words(a.reactions) === words(body.reactions as Parameters<typeof words>[0]),
+      ),
   });
+  allergyWasSaved(patientUuid, allergyUuid, draftOf.get(body));
+  return res;
 }
 
 /** The ONE write of the Delete confirm (the server voids the allergy). */
-export function deleteAllergy(patientUuid: string, allergyUuid: string) {
-  return openmrsFetch(`${restBaseUrl}/patient/${patientUuid}/allergy/${allergyUuid}`, { method: 'DELETE' });
+export async function deleteAllergy(patientUuid: string, allergyUuid: string) {
+  const res = await saveAndSettle({
+    key: `allergy-delete|${allergyUuid}`,
+    post: () => openmrsFetch(`${restBaseUrl}/patient/${patientUuid}/allergy/${allergyUuid}`, { method: 'DELETE' }),
+    read: () => readAllergyList(patientUuid),
+    done: (list) => Array.isArray(list?.results) && !list.results.some((a) => a.uuid === allergyUuid && !a.voided),
+  });
+  allergyWasDeleted(patientUuid, allergyUuid);
+  return res;
 }

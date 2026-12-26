@@ -10,7 +10,7 @@ import type { VitalsConceptConfig } from '../config-schema';
 import type { FhirObservation } from './fhir-types';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSWRConfig } from 'swr';
-import useSWRInfinite from 'swr/infinite';
+import { useCurrentSWRInfinite } from './list-currency';
 import { PAGE_SIZE, type PageInfo, type PagedResult, wsPath } from './paging';
 import { fetchClaimingEarly } from './early-fetch';
 import { RESULTS_FOCUS_THROTTLE_MS } from './chart-lists.resource';
@@ -158,7 +158,7 @@ export function useVitalsHistory(patientUuid: string, concepts: VitalsConceptCon
   const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
   const [extra, setExtra] = useState(0);
   const { mutate: mutateKey, cache } = useSWRConfig();
-  const { data, error, isLoading, size, setSize, mutate } = useSWRInfinite<FhirPage, Error>(
+  const { data, error, isLoading, size, setSize, mutate } = useCurrentSWRInfinite<FhirPage, Error>(
     (index, prev: FhirPage | null) => (!first ? null : index === 0 ? first : vitalsNextPage(prev)),
     fetchPage,
     { onSuccess: () => setSavedAt(new Date()), shouldRetryOnError: false, revalidateFirstPage: false },

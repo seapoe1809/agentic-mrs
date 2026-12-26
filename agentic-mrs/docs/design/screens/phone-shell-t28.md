@@ -20,7 +20,7 @@ Best-guess choices: `harness/board/DEFERRED.md` (2026-12-06 · TASK-0028). Data 
 
 ### Admin "Add location" (button `location.add`, admin 1)
 - At the end of the open list. Sheet "Add location": **Name** ("As staff say it, e.g. 'Ward 4' or 'Eye clinic'."), **Used for** = the existing location tags as toggle chips, **Login Location preselected** (otherwise it would not show in this list: an info line says so when it is turned off). **Add and use** = one POST /location {name, tags}; the new place is then chosen (session + default) and every location list refreshes.
-- Errors: 403/401 "You don't have access to add locations. Ask your system admin."; other "The location wasn't added. Check your connection and try again."
+- Errors: 403/401 "You don't have access to add locations. Ask your clinic admin."; other "The location wasn't added. Check your connection and try again."
 - Tap count: open list (1) + Add location (1) + type + Add and use (1) = 3.
 
 ## 3. Add to queue from the patient (button `queue.add`)

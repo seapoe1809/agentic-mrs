@@ -5,6 +5,8 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { readFresh, saveAndSettle } from '../utils/settle';
+import { SECOND_STEP_MS, within } from '../utils/within';
 import { saveOnce } from '../utils/client-uuid';
 import { ownedBy, verifyEncounter } from './verify.resource';
 import { useMemo } from 'react';
@@ -110,11 +112,12 @@ export function mapBeds(raw: { bedLayouts?: Array<RestBedLayout> } | undefined):
     .sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }));
 }
 
+const bedsUrl = (wardUuid: string) =>
+  `${restBaseUrl}/admissionLocation/${wardUuid}?v=custom:(bedLayouts:(bedNumber,bedId,bedUuid,status,patients:(uuid,person:(display))))`;
+
 export function useWardBeds(wardUuid: string | undefined, enabled: boolean) {
   return useTrackedSWR<{ bedLayouts?: Array<RestBedLayout> }, Array<Bed>>(
-    wardUuid && enabled
-      ? `${restBaseUrl}/admissionLocation/${wardUuid}?v=custom:(bedLayouts:(bedNumber,bedId,bedUuid,status,patients:(uuid,person:(display))))`
-      : null,
+    wardUuid && enabled ? bedsUrl(wardUuid) : null,
     mapBeds,
   );
 }
@@ -545,6 +548,26 @@ export function wardVitalsState(lastAt: string | undefined, dueHours: number, no
   return { state: hours >= dueHours ? 'due' : 'ok', hours };
 }
 
+/**
+ * Takes one patient out of a bed. BUG-0448: the discharge is saved already, so each step has a time limit. After a lost
+ * reply the ward's beds are read: the patient is not in the bed = freed. The same tap again looks first.
+ */
+export function freeBed(bedId: number, patientUuid: string, wardUuid: string) {
+  return saveAndSettle({
+    key: `free-bed|${bedId}|${patientUuid}`,
+    // SEC[P4|INPUT|SEC-1185]: patientUuid goes into the query string without encodeURIComponent (server-sourced uuid today); encode it like the other ward calls
+    post: () => within(openmrsFetch(`${restBaseUrl}/beds/${bedId}?patientUuid=${patientUuid}`, { method: 'DELETE' }), SECOND_STEP_MS),
+    read: async () => {
+      const raw = await within(readFresh<{ bedLayouts?: Array<RestBedLayout> }>(bedsUrl(wardUuid)), SECOND_STEP_MS);
+      if (!Array.isArray(raw?.bedLayouts)) {
+        throw new Error('no beds in the reply');
+      }
+      return mapBeds(raw);
+    },
+    done: (beds) => Boolean(beds) && !beds!.some((b) => b.id === bedId && b.patients.some((x) => x.uuid === patientUuid)),
+  });
+}
+
 /** ONE "Discharge" tap: the discharge encounter, then (only when the patient is in a bed) free the bed, as desktop. */
 export async function discharge(p: Inpatient, wardUuid: string, c: AdtConfig, who: AdtWho, bedId?: number, uuids?: WardUuids) {
   const outcome = await postEncounterOnce(buildDischargeBody(p, wardUuid, c, who), 'discharge', uuids);
@@ -552,8 +575,7 @@ export async function discharge(p: Inpatient, wardUuid: string, c: AdtConfig, wh
     return outcome;
   }
   try {
-    // SEC[P4|INPUT|SEC-1185]: patientUuid goes into the query string without encodeURIComponent (server-sourced uuid today); encode it like the other ward calls
-    await openmrsFetch(`${restBaseUrl}/beds/${bedId}?patientUuid=${p.patientUuid}`, { method: 'DELETE' });
+    await freeBed(bedId, p.patientUuid, wardUuid);
   } catch (e) {
     throw new BedNotFreed(e);
   }

@@ -161,10 +161,10 @@ export function orderingBlockedText(s: OrderingStatus | undefined, mode: Orderin
         : t('orderingBlockedSign', "You can't sign new orders");
   const why =
     s.state === 'deactivated'
-      ? t('orderingWhyDeactivated', 'An administrator deactivated your provider record.')
+      ? t('orderingWhyDeactivated', 'Your clinic deactivated your provider record.')
       : s.state === 'noProvider'
         ? t('orderingWhyNoProvider', 'Your account has no provider record.')
-        : t('orderingWhyNotCredentialed', 'An administrator marked you not credentialed for ordering.');
+        : t('orderingWhyNotCredentialed', 'Your clinic marked you not credentialed for ordering.');
   const still =
     mode === 'send'
       ? t('orderingStillSend', 'Request stop still works.')
@@ -177,10 +177,13 @@ export function orderingBlockedText(s: OrderingStatus | undefined, mode: Orderin
       why,
       s.reason ? t('orderingReasonLine', 'Reason: {{reason}}', raw({ reason: s.reason })) : '',
       still,
-      t('orderingAskOffice', "Ask your medical staff office to turn ordering back on. An expired licence doesn't do this."),
+      t('orderingAskAdmin', 'To turn ordering back on, ask your clinic admin.'),
     ].filter(Boolean),
   };
 }
+
+/** H8: the short line under the switched-off button (the banner above already gives the reason). */
+export const orderingOffNote = (t: T) => t('orderingOffNote', 'Ordering is off for you.');
 
 /** One non-blocking licence / DEA note. */
 export function orderingNoticeText(n: OrderingNotice, t: T): string {
@@ -196,7 +199,7 @@ export function orderingNoticeText(n: OrderingNotice, t: T): string {
       return t('orderingDeaExpiring', 'Your DEA registration expires on {{date}}.', raw({ date }));
   }
 }
-export const orderingNoticeTail = (t: T) => t('orderingNoticeTail', "This doesn't stop ordering. Renew it with your medical staff office.");
+export const orderingNoticeTail = (t: T) => t('orderingNoticeTail', "This doesn't stop ordering. When it is renewed, ask your clinic admin to update your record.");
 
 /** A guard refusal in plain words: the server's (it names the provider), else ours for that code and screen. */
 export function orderingRefusalText(r: { code: OrderingCode; message?: string }, mode: OrderingMode, t: T): string {
@@ -205,18 +208,18 @@ export function orderingRefusalText(r: { code: OrderingCode; message?: string },
   }
   switch (r.code) {
     case 'providerDeactivated':
-      return t('orderingRefusedDeactivated', 'Order not signed. An administrator deactivated your provider record. Stopping an order still works. Nothing was saved.');
+      return t('orderingRefusedDeactivated', 'Order not signed. Your clinic deactivated your provider record. Stopping an order still works. Nothing was saved.');
     case 'supervisorNotPrivileged':
-      return t('orderingRefusedSupervisor', "Order not signed. Your supervising doctor can't sign orders now (set by an administrator). Choose another supervising doctor. Nothing was saved.");
+      return t('orderingRefusedSupervisor', "Order not signed. Your supervising doctor can't sign orders now (set by your clinic). Choose another supervising doctor. Nothing was saved.");
     case 'submitterNotPrivileged':
-      return t('orderingRefusedSubmitter', 'Not sent. An administrator turned off ordering for you. Request stop still works. Nothing was sent.');
+      return t('orderingRefusedSubmitter', 'Not sent. Your clinic turned off ordering for you. Request stop still works. Nothing was sent.');
     case 'cosignerNotPrivileged':
       return mode === 'send'
-        ? t('orderingRefusedCosignerSend', "Not sent. The cosigner you chose can't cosign orders now (set by an administrator). Choose another cosigner. Nothing was sent.")
-        : t('orderingRefusedCosigner', 'Not cosigned. An administrator turned off ordering for you. The order is still waiting for cosign; you can return it.');
+        ? t('orderingRefusedCosignerSend', "Not sent. The cosigner you chose can't cosign orders now (set by your clinic). Choose another cosigner. Nothing was sent.")
+        : t('orderingRefusedCosigner', 'Not cosigned. Your clinic turned off ordering for you. The order is still waiting for cosign; you can return it.');
     default:
       return mode === 'cosign'
-        ? t('orderingRefusedCosigner', 'Not cosigned. An administrator turned off ordering for you. The order is still waiting for cosign; you can return it.')
-        : t('orderingRefusedNotCredentialed', 'Order not signed. An administrator marked you not credentialed for ordering. Stopping an order still works. Nothing was saved.');
+        ? t('orderingRefusedCosigner', 'Not cosigned. Your clinic turned off ordering for you. The order is still waiting for cosign; you can return it.')
+        : t('orderingRefusedNotCredentialed', 'Order not signed. Your clinic marked you not credentialed for ordering. Stopping an order still works. Nothing was saved.');
   }
 }

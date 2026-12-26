@@ -5,6 +5,7 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { markLeaving, previousEntry, samePath } from '../hooks/useLeaveGuard';
 
@@ -17,9 +18,22 @@ import { markLeaving, previousEntry, samePath } from '../hooks/useLeaveGuard';
  */
 export function useCloseLinkedSheet(): () => void {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  // BUG-0450: a save can close its sheet after the user has left the summary (or closed it): then there is no step to take
+  const now = useRef({ alive: false, search });
+  now.current.search = search;
+  useEffect(() => {
+    const at = now.current;
+    at.alive = true;
+    return () => {
+      at.alive = false;
+    };
+  }, []);
   const [, setSearch] = useSearchParams();
   return () => {
+    if (!now.current.alive || !/[?&]open=/.test(now.current.search)) {
+      return;
+    }
     const below = previousEntry();
     if (below && samePath(below, pathname) && !/[?&]open=/.test(below)) {
       // our own step back: a sheet still open on top (a Discard prompt) must not take it as the system Back

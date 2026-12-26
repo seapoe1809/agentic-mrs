@@ -8,6 +8,7 @@
 import React, { useState } from 'react';
 import { useConfig } from '@openmrs/esm-framework';
 import { Checkmark } from '@carbon/react/icons';
+import { useSaveSpot } from '../hooks/useSaveSpot';
 import { useTranslation } from '../utils/i18n';
 import { usePatient } from '../utils/server-text';
 import type { AgenticConfig } from '../config-schema';
@@ -18,7 +19,7 @@ import { useOnline } from '../hooks/useOnline';
 import { useShowButton } from '../shell/buttons';
 import { type BannerPatient, displayName } from '../components/patient-banner-compact.component';
 import { useActiveVisit } from '../resources/patient-summary.resource';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
 import { saveOnceAndRenew } from '../utils/client-uuid';
 import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
 import { ownedBy, verifyMedReview } from '../resources/verify.resource';
@@ -90,6 +91,7 @@ export function MedReviewStrip({
   variant?: 'strip' | 'head';
 }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const config = useConfig<AgenticConfig>();
   const online = useOnline();
   const show = useShowButton();
@@ -159,7 +161,8 @@ export function MedReviewStrip({
                   onChangeDose(id);
                 }
               : undefined,
-            onSave: async (items, source, note) => {
+            onSave: (items, source, note) =>
+        atSpot({ what: t('medReview', 'Medicine review'), record: `/patient/${encodeURIComponent(patientUuid)}/medicines`, typed: note }, async (spot) => {
               const input = { patientUuid, visitUuid: visit.data?.uuid, items, source, note };
               const edited = reviewIds.editedSinceFirstTry(input);
               const res = await saveOnceAndRenew(renewReview, {
@@ -168,11 +171,11 @@ export function MedReviewStrip({
                 verify: verifyMedReview,
                 sameRecord: ownedBy(patientUuid),
               });
-              await revalidate(patientUuid);
+              revalidate(patientUuid, ALLERGIES_STAY);
               latest.retry();
               // the stamp shows the saved review (after "the first version was saved": what is on the server)
-              outcome.announce(res.outcome, edited, t('medReviewSaved', 'Medicine review saved.'));
-            },
+              outcome.on(spot).announce(res.outcome, edited, t('medReviewSaved', 'Medicine review saved.'));
+            }),
           }}
           loading={<MedReviewFrame patientName={b ? displayName(b) : undefined} onClose={() => setOpen(false)} />}
           failed={(retry) => (

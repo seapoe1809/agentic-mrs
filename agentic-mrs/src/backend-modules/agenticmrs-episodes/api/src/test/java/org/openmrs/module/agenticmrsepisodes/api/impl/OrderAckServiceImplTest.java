@@ -66,6 +66,8 @@ public class OrderAckServiceImplTest {
 
 	private int saves;
 
+	private final List<List<Order>> dosingPages = new ArrayList<List<Order>>();
+
 	/** Last pending call: scope, classes, extra types, locations, byActiveVisit, start, limit. */
 	private Object[] lastPending;
 
@@ -201,6 +203,11 @@ public class OrderAckServiceImplTest {
 					}
 				}
 				return out;
+			}
+
+			@Override
+			public void fetchDosing(List<Order> page) {
+				dosingPages.add(new ArrayList<Order>(page));
 			}
 
 			@Override
@@ -398,6 +405,13 @@ public class OrderAckServiceImplTest {
 		catch (ValidationException expected) {
 			// 400
 		}
+	}
+
+	/** TASK-0089 H7: the page's dosing is loaded once per page, and only after the privilege check. */
+	@Test
+	public void pending_loadsTheDosingOfThePageOnce() {
+		List<Order> page = service.getPendingOrders("pharmacist", null, 0, 0);
+		assertEquals(Collections.singletonList(page), dosingPages);
 	}
 
 	// ── pending lists per scope ────────────────────────────────────────────────────────────────────────────────

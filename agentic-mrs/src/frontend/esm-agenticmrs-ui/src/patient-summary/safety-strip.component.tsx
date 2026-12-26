@@ -6,6 +6,8 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useState } from 'react';
+import { RowWaitBadge } from '../components/row-wait.component';
+import { useEnded } from '../resources/list-currency';
 import { useTranslation } from '../utils/i18n';
 import { ConfigurableLink, navigate, useConfig } from '@openmrs/esm-framework';
 import { Alert, AlertBadge, type AlertLevel } from '../components/alert.component';
@@ -20,7 +22,7 @@ import {
   useCriticalAcks,
 } from '../resources/results.resource';
 import { AcknowledgeSheet, useAckWord } from '../components/critical-ack.component';
-import { SectionError } from '../components/section.component';
+import { NoneText, SectionError } from '../components/section.component';
 import { isPermissionDenied } from '../utils/errors';
 import { Skeleton } from '../kit/collections.component';
 import { flagLevel, useFlagWord } from '../components/clinical-value.component';
@@ -41,6 +43,8 @@ export interface SafetyStripProps {
   criticalCodes: Array<string>;
   allergies: { data?: Array<AllergyItem>; error?: Error; isLoading: boolean; retry: () => void };
   criticalResults: {
+    /** BUG-0445 / 0496: the list is older than a save (use-tracked-swr). */
+    behind?: boolean;
     data?: Array<ObservationItem & { later?: ObservationItem }>;
     error?: Error;
     isLoading: boolean;
@@ -68,7 +72,7 @@ export interface SafetyStripProps {
    * TASK-0039 #5: acknowledgements (tests / gallery). Absent = read from the server (agenticmrs/criticalresult); a
    * failed read (module not deployed) = no Acknowledge button, the fold works as before.
    */
-  acks?: { data?: AckMap; error?: Error; retry?: () => void };
+  acks?: { data?: AckMap; error?: Error; retry?: () => void; readAt?: number };
   /** TASK-0039 #5: the Acknowledge tap (tests). Absent = POST agenticmrs/criticalresultack. */
   /** Test seam for the Undo DELETE (default: undoAcknowledgements). */
   onUndoAcknowledge?: (ackUuids: Array<string>) => Promise<void>;
@@ -148,7 +152,11 @@ export default function SafetyStrip(props: SafetyStripProps) {
   // The status only decides how an EMPTY list reads ("No known allergies" vs "Allergies not recorded"): recorded
   // allergies paint without it.
   const statusPending = Boolean(allergyStatusLoading) && (allergies.data?.length ?? 0) === 0;
-  const loading = allergies.isLoading || statusPending || criticalResults.isLoading;
+  // BUG-0496: after a save the critical results count as loading again when there were none. Allergies that are known stay
+  // on screen meanwhile, and also when a reload fails: the error is then said above them, not instead of them.
+  const known = Boolean(allergies.data?.length);
+  const reloading = Boolean(criticalResults.isLoading && criticalResults.behind);
+  const loading = allergies.isLoading || statusPending || (criticalResults.isLoading && !(known && reloading));
   const flagsLoading = flags.isLoading;
   const failed = allergies.error || criticalResults.error || flags.error;
   const slow = useSlowFlag(loading && !failed);
@@ -157,6 +165,7 @@ export default function SafetyStrip(props: SafetyStripProps) {
   const ackPath = config?.criticalAck?.path;
   const served = useCriticalAcks(props.acks ? '' : patientUuid, ackPath);
   const acks = props.acks ?? served;
+  const ended = useEnded(acks.readAt); // BUG-0478
   const ackReady = Boolean(acks.data) && !acks.error;
   const [acking, setAcking] = useState<CriticalTestRow | null>(null);
   const ackWord = useAckWord();
@@ -193,6 +202,14 @@ export default function SafetyStrip(props: SafetyStripProps) {
   const errors = [allergies.error, criticalResults.error, flags.error].filter(Boolean);
   const noRoleAccess = errors.length > 0 && errors.every((e) => isPermissionDenied(e));
 
+  const failure = (
+    <SectionError
+      blocking
+      message={t('safetyFailed', "Allergies and alerts didn't load. Don't rely on this screen until they do. Try again.")}
+      onRetry={retryAll}
+    />
+  );
+
   let body: React.ReactNode;
   if (noRoleAccess) {
     body = (
@@ -205,17 +222,8 @@ export default function SafetyStrip(props: SafetyStripProps) {
         }
       />
     );
-  } else if (failed) {
-    body = (
-      <SectionError
-        blocking
-        message={t(
-          'safetyFailed',
-          "Allergies and alerts didn't load. Don't rely on this screen until they do. Try again.",
-        )}
-        onRetry={retryAll}
-      />
-    );
+  } else if (failed && !known) {
+    body = failure;
   } else if (loading) {
     // BUG-0087: the placeholder has the geometry of a typical strip (allergy row, critical-results line, flags line:
     // three 44 px rows), so the sections below do not jump when it paints. The slow note goes inside the first row.
@@ -269,6 +277,7 @@ export default function SafetyStrip(props: SafetyStripProps) {
 
     body = (
       <>
+        {failed ? failure : null}
         {newPatient ? (
           <SafetyRow
             level="info"
@@ -391,17 +400,17 @@ export default function SafetyStrip(props: SafetyStripProps) {
             {announce}
           </div>
         ) : null}
-        {crit.length === 0 && acked.length === 0 ? (
+        {crit.length === 0 && acked.length === 0 && (criticalResults.error || !criticalResults.data) && !reloading ? null : crit.length === 0 && acked.length === 0 ? (
           // TASK-0036 #1: reassurance costs one line, not an alert-sized box
           <SafetyRow
-            level="success"
+            level={reloading ? 'neutral' : 'success'}
             title={
               <>
                 <h3 className={styles.visuallyHidden}>{t('criticalResults', 'Critical results')}</h3>
                 <span className={styles.okLine}>
-                  {t('noCriticalInWindow', 'No critical results in the last {{hours}} h.', {
+                  {reloading ? t('loading', 'Loading…') : <NoneText>{t('noCriticalInWindow', 'No critical results in the last {{hours}} h.', {
                     hours: props.criticalWindowHours ?? 72,
-                  })}
+                  })}</NoneText>}
                 </span>
               </>
             }
@@ -439,7 +448,11 @@ export default function SafetyStrip(props: SafetyStripProps) {
                       })}
                     </span>
                   ) : null}
-                  {ackReady ? (
+                  {ackReady && o.obsIds.every((id) => ended(id)) ? (
+                    <span className={styles.ackAction}>
+                      <RowWaitBadge wait="saved" />
+                    </span>
+                  ) : ackReady ? (
                     <span className={styles.ackAction}>
                       <Button
                         variant="secondary"
@@ -515,12 +528,12 @@ export default function SafetyStrip(props: SafetyStripProps) {
               ))}
             </ul>
           </Alert>
-        ) : props.keepFlagsRow ? (
+        ) : props.keepFlagsRow && !flags.error ? (
           <SafetyRow
             level="neutral"
             title={
               <span className={styles.okLine} data-testid="flags-none">
-                {t('noPatientFlags', 'No patient flags')}
+                <NoneText>{t('noPatientFlags', 'No patient flags')}</NoneText>
               </span>
             }
           />

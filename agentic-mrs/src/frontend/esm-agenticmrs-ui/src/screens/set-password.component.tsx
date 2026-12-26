@@ -96,11 +96,11 @@ function serverText(t: TFn, e: PasswordErrorKind): { text: string; field?: 'curr
     case 'signedOut':
       return { text: t('pwErrSignedOut', 'Your sign-in ended, so the password was not changed. Sign out, then sign in again with the temporary password.') };
     case 'forbidden':
-      return { text: t('pwErrForbidden', "Your account can't change its password here. Ask your system administrator.") };
+      return { text: t('pwErrForbidden', "Your account can't change its password here. Ask your clinic admin.") };
     case 'unreachable':
-      return { text: t('pwErrUnreachable', "Can't reach the server, so the password was not changed. Check the Wi-Fi or mobile data, then try again.") };
+      return { text: t('pwErrNotConfirmed', 'Not confirmed. The server did not answer, so the password may already be changed. Check the Wi-Fi or mobile data, then try again. If the temporary password is refused, sign out and sign in with the new one.') };
     default:
-      return { text: t('pwErrOther', "Password not changed. Try again. If it keeps failing, ask your system administrator.") };
+      return { text: t('pwErrOther', "Password not changed. Try again. If it keeps failing, ask your clinic admin.") };
   }
 }
 
@@ -212,6 +212,10 @@ export function SetPasswordView({ name, username, rules, online, onChange, onSig
         <Card style={{ display: 'grid', gap: 14 }}>
           {/* a hidden username lets password managers save the new password for the right account */}
           {username ? <input type="text" name="username" autoComplete="username" value={username} readOnly hidden /> : null}
+          {/* H23: above the boxes, so the keyboard does not cover it */}
+          <Button variant="ghost" size="sm" aria-pressed={show} onClick={() => setShow((s) => !s)} className={styles.pwShow}>
+            {show ? t('pwHide', 'Hide passwords') : t('pwShow', 'Show passwords')}
+          </Button>
           <Field
             ref={currentRef}
             label={t('pwCurrent', 'Temporary password')}
@@ -241,6 +245,27 @@ export function SetPasswordView({ name, username, rules, online, onChange, onSig
             onKeyDown={toNext(confirmRef)}
             error={problemText(t, shown.next) ?? (server?.field === 'next' ? server.text : undefined)}
           />
+          {/* H23: the rules sit right under the box they are about (were below all three, behind the keyboard) */}
+          <section aria-labelledby="amrs-pw-rules" className={styles.pwRules}>
+            <h2 id="amrs-pw-rules" className={kitStyles.label}>
+              {t('pwRulesTitle', 'Your new password needs')}
+            </h2>
+            <ul>
+              {checks.map((c) => (
+                <li key={c.key} data-met={c.met || undefined}>
+                  <span aria-hidden="true" className={styles.pwMark}>
+                    {c.met ? '✓' : '○'}
+                  </span>
+                  <span>{ruleText(t, c.key, rules)}</span>
+                  <span className={kitStyles.srOnly}>{c.met ? t('pwRuleMet', '(done)') : t('pwRuleNotMet', '(not yet)')}</span>
+                </li>
+              ))}
+              {rules.custom ? <li>{t('pwRuleCustom', "This server also has its own rule. If the password doesn't meet it, you'll be told.")}</li> : null}
+            </ul>
+            {!rules.known ? (
+              <p className={kitStyles.small}>{t('pwRulesUsual', "These are the usual rules. If this server asks for something else, it will say so when you save.")}</p>
+            ) : null}
+          </section>
           <Field
             ref={confirmRef}
             label={t('pwConfirm', 'Type the new password again')}
@@ -254,30 +279,7 @@ export function SetPasswordView({ name, username, rules, online, onChange, onSig
             enterKeyHint="done"
             error={problemText(t, shown.confirm)}
           />
-          <Button variant="ghost" size="sm" aria-pressed={show} onClick={() => setShow((s) => !s)} className={styles.pwShow}>
-            {show ? t('pwHide', 'Hide passwords') : t('pwShow', 'Show passwords')}
-          </Button>
         </Card>
-        <section aria-labelledby="amrs-pw-rules" className={styles.pwRules}>
-          <h2 id="amrs-pw-rules" className={kitStyles.label}>
-            {t('pwRulesTitle', 'Your new password needs')}
-          </h2>
-          <ul>
-            {checks.map((c) => (
-              <li key={c.key} data-met={c.met || undefined}>
-                <span aria-hidden="true" className={styles.pwMark}>
-                  {c.met ? '✓' : '○'}
-                </span>
-                <span>{ruleText(t, c.key, rules)}</span>
-                <span className={kitStyles.srOnly}>{c.met ? t('pwRuleMet', '(done)') : t('pwRuleNotMet', '(not yet)')}</span>
-              </li>
-            ))}
-            {rules.custom ? <li>{t('pwRuleCustom', "This server also has its own rule. If the password doesn't meet it, you'll be told.")}</li> : null}
-          </ul>
-          {!rules.known ? (
-            <p className={kitStyles.small}>{t('pwRulesUsual', "These are the usual rules. If this server asks for something else, it will say so when you save.")}</p>
-          ) : null}
-        </section>
         <div className={styles.loginActions}>
           <Button type="submit" variant="primary" size="lg" block disabled={busy || !online} aria-busy={busy || undefined}>
             {busy ? t('pwSaving', 'Saving…') : t('pwSave', 'Save new password')}

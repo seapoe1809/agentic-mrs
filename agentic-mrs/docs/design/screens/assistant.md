@@ -112,3 +112,9 @@ Kit `Sheet` (new `full` variant), `Button`, chip styles, `List` + `PatientRow`, 
 - SEC-0130: message + patient uuid in transit to ai-gateway.
 - SEC-0131: conversation in memory, cleared on sign-out.
 - SEC-0132: AI-drafted notes are not marked as AI-assisted in the record.
+
+## TASK-0089 (2026-12-25): allergies on a medicine card
+A draft order, renewal or dose change shows the shared allergy chip, never cut (the sheet covers the patient header): the
+list, or "Allergies didn't load", "Allergies not recorded" and the other states in words. Same request as the chart
+summary. No chip when the card already carries the gateway's allergy alert, or when the card is for another patient or
+screen. It blocks nothing (owner decision).

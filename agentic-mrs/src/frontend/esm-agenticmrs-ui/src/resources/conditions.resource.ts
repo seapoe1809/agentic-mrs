@@ -7,7 +7,9 @@
  */
 import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import useSWR from 'swr';
+import { ending } from './list-currency';
 import { openmrsFetch } from '../utils/server-text';
+import { readFresh, saveAndSettle } from '../utils/settle';
 import type { ConditionItem, ConditionSummary } from './patient-summary.resource';
 import { useTrackedSWR } from './use-tracked-swr';
 import { ownedBy, verifyCondition } from './verify.resource';
@@ -377,9 +379,30 @@ export function useConditionRecords(patientUuid: string) {
 }
 
 // SEC[P2|AUTHZ|SEC-0490]: resolving / reactivating / deleting a problem from the phone relies on the server's "Edit Conditions" privilege only (buttons are display only); a delete is a void with no reason asked and no audit beyond core — review with W-20 (audit) before production
+/**
+ * After a lost reply: core voids the old row on every edit and delete, so a voided (or gone) row = a write is there. What
+ * the last sent tap asked for is kept, so a second tap that asks for something else is never called saved.
+ */
+const asked = new Map<string, string>();
+const replaced = (conditionUuid: string, init: { method: string; headers?: Record<string, string>; body?: unknown }) => {
+  const wants = `${init.method}|${JSON.stringify(init.body ?? null)}`;
+  const old = (c: { voided?: boolean } | undefined) => !c || c.voided === true;
+  // BUG-0478: core voids this row, so nothing more can be done with it
+  return ending(conditionUuid, saveAndSettle({
+    key: `condition|${conditionUuid}`,
+    post: () => {
+      asked.set(conditionUuid, wants);
+      return openmrsFetch(`${restBaseUrl}/condition/${conditionUuid}`, init as Parameters<typeof openmrsFetch>[1]);
+    },
+    read: () => readFresh<{ voided?: boolean }>(`${restBaseUrl}/condition/${conditionUuid}?v=custom:(uuid,voided)`),
+    done: (c) => old(c) && asked.get(conditionUuid) === wants,
+    replaced: old,
+  }));
+};
+
 /** The ONE write of "Mark resolved" (endDate = the day it resolved) or "Mark active again" (no endDate). */
 export function setConditionStatus(conditionUuid: string, status: 'ACTIVE' | 'INACTIVE', endDate?: string) {
-  return openmrsFetch(`${restBaseUrl}/condition/${conditionUuid}`, {
+  return replaced(conditionUuid, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: status === 'INACTIVE' ? { clinicalStatus: 'INACTIVE', endDate } : { clinicalStatus: 'ACTIVE', endDate: null },
@@ -395,7 +418,7 @@ export function updateCondition(
   conditionUuid: string,
   patch: { onsetDate: string | null; status: 'ACTIVE' | 'INACTIVE' },
 ) {
-  return openmrsFetch(`${restBaseUrl}/condition/${conditionUuid}`, {
+  return replaced(conditionUuid, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: {
@@ -408,5 +431,5 @@ export function updateCondition(
 
 /** The ONE write of the Delete confirm (the server voids the condition). */
 export function deleteCondition(conditionUuid: string) {
-  return openmrsFetch(`${restBaseUrl}/condition/${conditionUuid}`, { method: 'DELETE' });
+  return replaced(conditionUuid, { method: 'DELETE' });
 }

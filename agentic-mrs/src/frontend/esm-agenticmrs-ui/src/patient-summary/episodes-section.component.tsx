@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useState } from 'react';
+import { useNone } from '../hooks/useNone';
 import { useTranslation } from '../utils/i18n';
 import { AlertBadge } from '../components/alert.component';
 import { EmptyNote, Section, SectionError, SectionNoAccess, SectionSkeleton } from '../components/section.component';
@@ -62,6 +63,7 @@ export default function EpisodesSection({
   onManage?: () => void;
 }) {
   const { t } = useTranslation();
+  const none = useNone(); // BUG-0496
   const [showPast, setShowPast] = useState(false);
   const list = episodes.data;
   const open = (list ?? []).filter((e) => e.open);
@@ -78,7 +80,7 @@ export default function EpisodesSection({
     const when = e.open
       ? t('sinceDate', 'Since {{date}}', { date: formatDisplayDate(e.start) })
       : t('fromTo', '{{from}} to {{to}}', { from: formatDisplayDate(e.start), to: formatDisplayDate(e.end) });
-    return [when, groups ? (what.length ? what.join(' · ') : t('nothingRecordedYet', 'Nothing recorded yet')) : ''].filter(Boolean).join(' · ');
+    return [when, groups ? (what.length ? what.join(' · ') : none.say(t('nothingRecordedYet', 'Nothing recorded yet'))) : ''].filter(Boolean).join(' · ');
   };
   const row = (e: Episode) => (
     <ListRow

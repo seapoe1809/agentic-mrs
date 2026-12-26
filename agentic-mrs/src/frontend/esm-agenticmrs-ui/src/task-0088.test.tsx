@@ -287,7 +287,8 @@ describe('Add staff member sheet', () => {
     await user.click(screen.getByRole('button', { name: 'Add staff member' }));
     const alert = await screen.findByRole('alert', { name: /may already be here/i });
     expect(within(alert).getByText(/TEST-DR-0001/)).toBeInTheDocument();
-    expect(within(alert).getByText(/Inactive/)).toBeInTheDocument();
+    expect(within(alert).getByText(/Deactivated/)).toBeInTheDocument();
+    expect(within(alert).getByText('They were deactivated. You may only need to reactivate them.')).toBeInTheDocument();
     expect(onAdded).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Add anyway' }));
     await waitFor(() => expect(onAdded).toHaveBeenCalled());
@@ -338,7 +339,7 @@ describe('Add staff member sheet', () => {
     const { onAdded } = renderSheet(api);
     const user = await fillRequired();
     await user.click(screen.getByRole('button', { name: 'Add staff member' }));
-    expect(await screen.findAllByText("Didn't save. Check the connection and try again.")).not.toHaveLength(0);
+    expect(await screen.findAllByText(/^Not confirmed\. The server did not answer, so they may already be added/)).not.toHaveLength(0); // BUG-0475 item 3
     await user.click(screen.getByRole('button', { name: 'Add staff member' }));
     await waitFor(() => expect(onAdded).toHaveBeenCalled());
     expect(api.add.mock.calls[1][0].uuid).toBe(api.add.mock.calls[0][0].uuid);

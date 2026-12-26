@@ -77,7 +77,8 @@ it('BUG-0001: Save note -> ONE encounter POST, then the patient lists are revali
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(`/patient/${P1}/notes`));
   // TASK-0039 #9: the appointment search (a POST read for "This visit" follow-up) is not a write
   expect(order.filter((x) => !x.includes('/appointments/search'))).toEqual(['POST /ws/rest/v1/encounter', 'revalidate']);
-  expect(revalidateSpy).toHaveBeenCalledWith(P1);
+  // BUG-0415: with which cached lists the note has made out of date (emptied, so the next list never shows them as current)
+  expect(revalidateSpy).toHaveBeenCalledWith(P1, { outdated: expect.any(Function), stillValid: expect.any(Function) });
 });
 
 it('TASK-0023: AI draft + ticked diagnosis: nothing written before Save; then note first, condition second', async () => {
@@ -95,4 +96,28 @@ it('TASK-0023: AI draft + ticked diagnosis: nothing written before Save; then no
   expect(writes()).toEqual(['POST /ws/rest/v1/encounter', 'POST /ws/rest/v1/condition', 'revalidate']);
   const condition = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/condition'))![1].body;
   expect(condition).toMatchObject({ condition: { coded: 'c-ace' }, patient: P1, clinicalStatus: 'ACTIVE' });
+});
+
+it('BUG-0448: the link to the open episode never answers: the saved note does not wait for it', async () => {
+  const cfg = testConfig();
+  (useConfig as jest.Mock).mockReturnValue({ ...cfg, patientChart: { ...cfg.patientChart, episodeProgramUuid: 'prog-ep', episodeEncounterPath: '/agenticmrs/episodeencounter' } });
+  const before = fetchMock.getMockImplementation()!;
+  let linked = 0;
+  fetchMock.mockImplementation((url: string, init?: { method?: string }) => {
+    if (init?.method === 'POST' && url.includes('/episodeencounter')) {
+      linked += 1;
+      return new Promise(() => undefined);
+    }
+    if (url.includes('/programenrollment')) {
+      return Promise.resolve({ data: { results: [{ uuid: 'ep-1', program: { uuid: 'prog-ep', display: 'Episode' }, dateEnrolled: '2026-12-01T00:00:00.000+0000', dateCompleted: null }] } });
+    }
+    return before(url, init);
+  });
+  renderScreen();
+  await userEvent.type(await screen.findByLabelText('Assessment'), 'Hyperkalaemia');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save note' })).toBeEnabled());
+  await userEvent.click(screen.getByRole('button', { name: 'Save note' }));
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(`/patient/${P1}/notes`));
+  await waitFor(() => expect(screen.getByTestId('location')).not.toHaveTextContent('/new'));
+  expect(linked).toBe(1);
 });

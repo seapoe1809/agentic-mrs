@@ -123,3 +123,33 @@ O3's component decorator gives each module its own cache, so the global `mutate`
 | Growth frame | same | Children only (decided before the code loads, from birth date and sex). The frame is the section's own loading state (Growth head, Chart button, two skeleton lines); the code is fetched from step 2. Below medicines and vitals, so never above the fold. |
 | Med review sheet | `chart/med-review-strip.component.tsx` | The stamp / Review button in the Medicines head stays in the summary (0 taps, words not colour); the sheet loads on the first Review tap (full-sheet frame, Cancel + Save review disabled). |
 | Today "Appointments today" | `screens/today.component.tsx` | Fetched with Today's first render (not in the app's first chunk); its frame is the section's loading state; failed = "Appointments didn't load. Try again." with Try again. Not shown at all when the appointments module is missing (404), as before. |
+
+## Double taps on sheets (BUG-0461)
+
+When a sheet or the menu drawer opens or closes, taps are ignored for 450 ms, wherever they land (`src/kit/tap-shield.ts`). So the
+second tap of a double tap never reaches the tab bar, a row or the next sheet's button. Keys and screen readers are not affected.
+Nothing to do in a screen: every kit `Sheet` and `Drawer` has it. Don't build a sheet outside the kit.
+
+## Colleague search (Messages, BUG-0463)
+
+First page (100) before typing. If there are more: "Only the first {n} colleagues are listed. To find anyone else, type at least 2
+letters of a name or an ID." From 2 letters the server searches names and IDs. "No colleague matches." only after the server answered.
+Roles are searched on the first page only, and the picker says so. If the first page is everybody, nothing is asked while typing.
+
+## Saves and messages (BUG-0450, 0451)
+- Run every save through `useSaveSpot` (a sheet over many rows: `useSheetSave`). Use `spot.leave` for each navigate or close after the save, and `spot.toast` for its messages. A source check in `bug-0449-0451.test.tsx` fails when a screen leaves without it.
+- Edits, deletes and "end" writes without a client uuid go through `saveAndSettle` with a `key`.
+- Toasts sit low, above the sheet's buttons or the tab bar and dock (`components/toast-place.component.tsx`). No message may cover a patient's name.
+
+**Rules checked in `bug-0475-0496.test.tsx`:**
+- A sheet's left button is `LeaveButton`. It is never off while saving.
+- Export a sheet through `perOpening`. Give `item` (the record's uuid) when one sheet serves many rows, and the same `item` in `useSaveSpot`.
+- A write that ends or removes a record goes through `ending(uuid, write)`; its buttons ask `useEnded(list.readAt)`.
+- Say "none" only through `EmptyLine`, `EmptyNote`, `NoneText` or `useNone().say`, and a count that can be 0 through `useNone().count`.
+
+**Sheets while saving (BUG-0475).** Never `onClose={busy ? undefined : ...}`: a sheet closes at any time. Escape also works when the tapped
+button has gone off and the focus is back on the page (top sheet only).
+
+**Two-step saves (order template edit, discharge and bed).** The first step is confirmed before the second is sent. The second has a time limit
+and is read back. If it is left over: say what is saved and what is not, keep saying it where the record is listed, and offer one tap that does only
+the missing step (it looks first). Numbers in the menu and on tiles go through `currentCount(list, n)`: no number from a list that is not current.

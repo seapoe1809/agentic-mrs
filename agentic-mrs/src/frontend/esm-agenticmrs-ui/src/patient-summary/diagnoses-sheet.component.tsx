@@ -6,6 +6,8 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { perOpening } from '../hooks/per-opening';
+import { LeaveButton } from '../components/leave-button.component';
 import { useTranslation } from '../utils/i18n';
 import { Alert } from '../components/alert.component';
 import { SectionError } from '../components/section.component';
@@ -233,7 +235,7 @@ function DiagnosisRow({
   );
 }
 
-export default function DiagnosesSheet({ open, onClose, online, existingNames, useSearch, onSave }: DiagnosesSheetProps) {
+function DiagnosesSheetBody({ open, onClose, online, existingNames, useSearch, onSave }: DiagnosesSheetProps) {
   const { t } = useTranslation();
   const next = useRef(1);
   const [rows, setRows] = useState<Array<Row>>([blankRow(0)]);
@@ -318,9 +320,9 @@ export default function DiagnosesSheet({ open, onClose, online, existingNames, u
       title={t('addDiagnoses', 'Add diagnoses')}
       footer={
         <>
-          <Button onClick={guard.requestClose} disabled={saving}>
+          <LeaveButton saving={saving} onLeave={guard.requestClose}>
             {t('cancel', 'Cancel')}
-          </Button>
+          </LeaveButton>
           <Button variant="primary" onClick={save} disabled={saving || !online}>
             {saving ? t('saving', 'Saving…') : count > 1 ? t('saveNDiagnoses', 'Save {{count}} diagnoses', { defaultValue_one: 'Save {{count}} diagnosis', count }) : t('save', 'Save')}
           </Button>
@@ -348,6 +350,7 @@ export default function DiagnosesSheet({ open, onClose, online, existingNames, u
         {!online ? <OfflineNote text={t('offlineDiagnoses', 'Offline. Connect to save diagnoses.')} /> : null}
         {partial ? <Alert level="success" role="status" title={t('diagnosesPartlySaved', '{{count}} saved. The ones below were not saved.', { count: partial })} /> : null}
         <SaveErrorAlert
+            safeAgain
           error={error}
           forbidden={t('noDiagnosisAccess', "You don't have access to record diagnoses. Ask your clinic admin if you need it.")}
           failed={t('diagnosesNotSaved', 'Not saved. Your entries are kept. Try again.')}
@@ -358,3 +361,7 @@ export default function DiagnosesSheet({ open, onClose, online, existingNames, u
     </>
   );
 }
+
+/** BUG-0475: every opening is its own sheet, so a late answer never reaches the next one. */
+const DiagnosesSheet = perOpening(DiagnosesSheetBody, (p) => ({ open: p.open }));
+export default DiagnosesSheet;

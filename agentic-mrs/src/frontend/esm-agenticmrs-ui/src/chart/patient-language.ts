@@ -6,6 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useState } from 'react';
+import { formatAmount } from '../utils/amount';
 
 // TASK-0044 #7: patient copies (take-home Rx, visit / discharge summary "For you" part) in English or Hindi, normal or
 // large print. Everything a patient reads is built from the order's coded fields through fixed phrase tables (no AI,
@@ -150,7 +151,7 @@ const HI_QTY_UNIT: Record<string, [string, string]> = {
 export function hindiQuantity(n: number, unitEnglish: string): string {
   const u = unitEnglish.trim().toLowerCase().replace(/\(s\)$/, '');
   const pair = HI_QTY_UNIT[u] ?? HI_QTY_UNIT[u.replace(/s$/, '')] ?? HI_QTY_UNIT[u.replace(/es$/, '')];
-  const shown = Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
+  const shown = formatAmount(n);
   return pair ? `${shown} ${n === 1 ? pair[0] : pair[1]}` : `${shown} ${unitEnglish.toLowerCase()}`;
 }
 

@@ -139,18 +139,10 @@ export function useClientUuid(resetKey?: string, seed?: string): [string, () => 
  */
 export function useSaveOutcomeCopy() {
   const { t } = useTranslation();
-  return useMemo(
-    () => ({
-      /** `conflict`: nothing was resent; the next tap is a new save with a new uuid. */
-      conflict: t(
-        'saveConflict',
-        'Not saved. The server could not confirm this save, so it was not sent again. Check the chart, then tap Save to try once more.',
-      ),
-      /**
-       * Toast after a save. `saved`: the screen's usual text. `already-saved`: the first try had reached the server;
-       * if the form was edited after that try, only the FIRST version is on the server: say so (the caller opens it).
-       */
-      announce: (
+  return useMemo(() => {
+    const announceWith =
+      (toast: (text: string, level?: 'success' | 'warning' | 'info', ms?: number) => unknown) =>
+      (
         outcome: 'saved' | 'already-saved',
         edited: boolean,
         savedText: string,
@@ -159,11 +151,11 @@ export function useSaveOutcomeCopy() {
       ) => {
         const under = opts?.filedUnder;
         if (outcome === 'saved') {
-          showToast(savedText);
+          toast(savedText);
         } else if (under !== undefined) {
           // BUG-0150: the first try was made by another user (before "Sign in again"): the record is theirs
           const name = { name: under, interpolation: { escapeValue: false } };
-          showToast(
+          toast(
             edited
               ? under
                 ? t('firstVersionSavedUnder', 'The first version was saved under {{name}}, who was signed in then. Your later changes were not saved. Check it and add the changes if needed.', name)
@@ -175,9 +167,9 @@ export function useSaveOutcomeCopy() {
             8000,
           );
         } else if (!edited) {
-          showToast(opts?.firstTryText ?? t('savedFirstTry', 'Saved. It reached the server the first time.'));
+          toast(opts?.firstTryText ?? t('savedFirstTry', 'Saved. It reached the server the first time.'));
         } else {
-          showToast(
+          toast(
             t(
               'firstVersionSaved',
               'The first version was saved. Your later changes were not saved. Check it and add the changes if needed.',
@@ -186,9 +178,22 @@ export function useSaveOutcomeCopy() {
             8000,
           );
         }
-      },
-    }),
-    [t],
+      };
+    return {
+      /** `conflict`: nothing was resent; the next tap is a new save with a new uuid. */
+      conflict: t(
+        'saveConflict',
+        'Not saved. The server could not confirm this save, so it was not sent again. Check the chart, then tap Save to try once more.',
+      ),
+      /**
+       * Toast after a save. `saved`: the screen's usual text. `already-saved`: the first try had reached the server;
+       * if the form was edited after that try, only the FIRST version is on the server: say so (the caller opens it).
+       */
+      announce: announceWith((...a) => showToast(...a)),
+      /** BUG-0450: the same, said through a save's own spot (hooks/useSaveSpot): names the patient when the user has left. */
+      on: (spot: { toast: Parameters<typeof announceWith>[0] }) => ({ announce: announceWith((...a) => spot.toast(...a)) }),
+    };
+  }, [t],
   );
 }
 

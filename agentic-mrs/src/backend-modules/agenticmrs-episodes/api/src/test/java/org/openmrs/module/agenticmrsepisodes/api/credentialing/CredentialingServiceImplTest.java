@@ -1080,6 +1080,10 @@ public class CredentialingServiceImplTest {
 		// a history row for the extraction
 		List<CredentialHistory> h = service.getHistory("document", d.getUuid());
 		assertEquals("extraction", h.get(h.size() - 1).getAction());
+		// TASK-0089: the history row names the engine and model; the document's own JSON is as before
+		String now = h.get(h.size() - 1).getNewValue();
+		assertTrue(now, now.startsWith("{\"engine\":\"medgemma\",\"model\":\"medgemma-2\",\"fields\":"));
+		assertTrue(j, j.startsWith("{\"fields\":"));
 	}
 
 	@Test

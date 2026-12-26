@@ -6,7 +6,7 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import { useCallback, useState } from 'react';
-import useSWRInfinite from 'swr/infinite';
+import { useCurrentSWRInfinite } from './list-currency';
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
 import { wsPath } from './paging';
@@ -85,13 +85,14 @@ export interface VisitPages {
   loadMore: () => void;
   retry: () => void;
   savedAt?: Date;
+  updating?: boolean;
 }
 
 /** Visits newest first (active first), one REST page at a time through links[rel=next]. */
 export function usePatientVisits(patientUuid: string, pageSize = 10): VisitPages {
   const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
   const first = `${restBaseUrl}/visit?patient=${patientUuid}&includeInactive=true&limit=${pageSize}&v=${VISIT_REP}`;
-  const { data, error, isLoading, isValidating, size, setSize, mutate } = useSWRInfinite<RestPage<RestVisit>, Error>(
+  const { data, error, isLoading, isValidating, size, setSize, mutate, updating } = useCurrentSWRInfinite<RestPage<RestVisit>, Error>(
     (index, prev: RestPage<RestVisit> | null) => {
       if (!patientUuid) {
         return null;
@@ -127,6 +128,7 @@ export function usePatientVisits(patientUuid: string, pageSize = 10): VisitPages
     loadMore,
     retry,
     savedAt,
+    updating,
   };
 }
 

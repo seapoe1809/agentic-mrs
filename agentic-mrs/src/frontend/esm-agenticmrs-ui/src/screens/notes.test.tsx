@@ -129,7 +129,7 @@ describe('Notes list', () => {
   it('shows notes with the patient bar (Notes current) and a Write note action', async () => {
     render();
     expect(screen.getByText('Cough for 3 days.')).toBeInTheDocument();
-    expect(screen.getByText('Allergies: Penicillin')).toBeInTheDocument();
+    expect(screen.getByText('Allergies: Penicillin (severe)')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Notes' })).toHaveAttribute('aria-current', 'page');
     await userEvent.click(screen.getByRole('button', { name: 'Write note' }));
     expect(screen.getByTestId('location')).toHaveTextContent(`/patient/${P1}/notes/new`);
@@ -206,7 +206,7 @@ describe('Note compose', () => {
   it('save failed: text kept, error says what to do; 403 says who to ask', async () => {
     const onSave = jest
       .fn()
-      .mockRejectedValueOnce(new Error('500'))
+      .mockRejectedValueOnce({ response: { status: 500 } }) // BUG-0451: an answer of the server; no answer = "Not confirmed"
       .mockRejectedValueOnce({ response: { status: 403 } });
     setup({ onSave, draft: 'Keep me.' });
     await userEvent.click(screen.getByRole('button', { name: 'Save note' }));

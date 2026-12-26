@@ -7,9 +7,11 @@
  */
 import { useCallback } from 'react';
 import dayjs from 'dayjs';
-import useSWR, { type ScopedMutator, useSWRConfig } from 'swr';
+import useSWR from 'swr';
+import { useCurrentSWR } from './list-currency';
 import { fhirBaseUrl, restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch, useSession } from '../utils/server-text';
+import { readFresh, saveAndSettle } from '../utils/settle';
 import { httpStatus, serverErrorCodes, serverMessage } from '../utils/errors';
 import type { SessionUserLike } from '../assistant/privileges';
 import { canLookUpUserNames } from './user-names.resource';
@@ -17,6 +19,7 @@ import { PATIENT_LITE_REP, type QueueEntryRow, mapQueueEntry } from './today.res
 import type { FhirObservation } from './fhir-types';
 import { PAGE_SIZE, type PagedResult, fetchFhirPages, usePagedSWR } from './paging';
 import { useTrackedSWR } from './use-tracked-swr';
+import { useRevalidate } from './revalidate';
 import { withinWindow } from '../utils/client-uuid';
 
 // Queue check-in and status changes (W-10, connections C-084/C-085), the same queue module REST calls as
@@ -298,7 +301,16 @@ const postEnd = (entryUuid: string, endedAt: Date) =>
  * `startedAt` = the entry's start as listed. If the server still says the end is before the start (BUG-0041: the
  * list was stale), read the stored start once and retry once with an end 1 s after it.
  */
-export async function endQueueEntry(entryUuid: string, now: Date = new Date(), startedAt?: string) {
+export function endQueueEntry(entryUuid: string, now: Date = new Date(), startedAt?: string) {
+  return saveAndSettle({
+    key: `queue-end|${entryUuid}`,
+    post: () => endEntry(entryUuid, now, startedAt),
+    read: () => readFresh<{ endedAt?: string | null }>(`${restBaseUrl}/queue-entry/${entryUuid}?v=custom:(uuid,endedAt)`),
+    done: (e) => Boolean(e?.endedAt),
+  });
+}
+
+async function endEntry(entryUuid: string, now: Date, startedAt?: string) {
   try {
     return await postEnd(entryUuid, endTimeFor(now, startedAt));
   } catch (e) {
@@ -316,8 +328,8 @@ export function isQueueKey(key: unknown): boolean {
 }
 
 export function useRefreshQueue() {
-  const { mutate } = useSWRConfig();
-  return useCallback(() => (mutate as ScopedMutator)((key) => isQueueKey(key)), [mutate]);
+  const revalidate = useRevalidate(); // BUG-0415: in the background, nothing to await
+  return useCallback(() => revalidate(isQueueKey), [revalidate]);
 }
 
 // ======================= TASK-0041 Lane B: day flow (nurse loop, doctor loop, queue rows) =======================
@@ -496,7 +508,7 @@ export function useQueueVitals(
   const codes = Object.keys(conceptToKey);
   const since = dayjs(now).startOf('day').toDate();
   const key = uuids.length && codes.length ? ['amrs-queue-vitals', uuids.join(','), codes.join(','), since.toISOString()] : null;
-  return useSWR<Record<string, QueueVitalsFact>>(
+  return useCurrentSWR<Record<string, QueueVitalsFact>>(
     key,
     async () => {
       const items: Array<FhirObservation & { subject?: { reference?: string } }> = [];

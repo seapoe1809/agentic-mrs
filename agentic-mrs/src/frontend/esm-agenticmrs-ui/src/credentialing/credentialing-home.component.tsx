@@ -16,29 +16,34 @@ import { ChipFilter, Field, List, ListRow, SkeletonList } from '../kit/collectio
 import AppShell from '../shell/app-shell.component';
 import { ChevronIcon, PlusIcon } from '../shell/icons.component';
 import type { TrackedResult } from '../resources/use-tracked-swr';
-import { useRevalidate } from '../resources/revalidate';
 import {
   type AddStaffReply,
   type AlertsReply,
   type ProviderRow,
   canManageCredentials,
   canViewCredentials,
-  providersInactiveUrl,
-  providersUrl,
   useAddStaffSupport,
   useCredAlerts,
   useCredProviders,
+  useStaffAdded,
   useStaffPersonas,
 } from '../resources/credentialing.resource';
 import { AddStaffSheet, NewLoginSheet, addStaffApi } from './add-staff.component';
 import { useOrderingSupport } from '../resources/ordering-status.resource';
-import { Chip, alertLevelChip, alertSentence, credStatusChip, dateText, dueWords, useCredT } from './shared.component';
+import { Chip, overdueAppsWords, alertLevelChip, alertSentence, dateText, dueWords, staffStatusChip, useCredT } from './shared.component';
 import styles from './credentialing.scss';
+
+/** H11: the record a renewal alert is about (router state of the staff page). */
+export interface OpenRecord {
+  kind: 'credential' | 'application';
+  uuid: string;
+}
 
 export interface CredentialingHomeViewProps {
   alerts: TrackedResult<AlertsReply>;
   providers: TrackedResult<Array<ProviderRow>>;
-  onOpen: (providerUuid: string) => void;
+  /** `record` (H11): from a renewal alert, the record to open on that person's page. */
+  onOpen: (providerUuid: string, record?: OpenRecord) => void;
   /**
    * TASK-0085 (episodes >= 1.9.1): `providers` includes deactivated staff (includeInactive). Shows the Active / Inactive
    * filter and the ordering state chips. Absent = as before.
@@ -76,9 +81,13 @@ export function CredentialingHomeView({ alerts, providers, onOpen, orderingOn = 
   }, [providers.data, q, orderingOn, which]);
 
   const counts = a?.counts;
+  // H10: the server counts overdue applications under `expired`; said apart here (the totals and levels stay the server's)
+  const overdueApps = (a?.results ?? []).filter((x) => x.kind === 'application' && x.level === 'expired').length;
+  const expired = Math.max(0, (counts?.expired ?? 0) - overdueApps);
   const countLine = counts
     ? [
-        counts.expired ? t('credCountExpired', '{{n}} expired', { n: counts.expired }) : null,
+        expired ? t('credCountExpired', '{{n}} expired', { n: expired }) : null,
+        overdueApps ? overdueAppsWords(overdueApps, tt) : null,
         counts.d30 ? t('credCount30', '{{n}} within 30 days', { n: counts.d30 }) : null,
         counts.d60 ? t('credCount60', '{{n}} within 60 days', { n: counts.d60 }) : null,
         counts.d90 ? t('credCount90', '{{n}} within 90 days', { n: counts.d90 }) : null,
@@ -103,7 +112,7 @@ export function CredentialingHomeView({ alerts, providers, onOpen, orderingOn = 
       <Section id="cred-alerts" title={t('credDueForRenewal', 'Due for renewal')} count={counts?.total} bare>
         {alerts.error ? (
           <SectionError message={t('credAlertsFailed', "Renewal alerts didn't load. Try again.")} onRetry={alerts.retry} error={alerts.error} />
-        ) : !a ? (
+        ) : !a || (alerts.behind && a.results.length === 0) ? (
           <SkeletonList rows={2} label={t('credAlertsLoading', 'Loading renewal alerts')} />
         ) : a.results.length === 0 ? (
           <EmptyNote>{t('credNoAlerts', 'Nothing expires in the next 90 days.')}</EmptyNote>
@@ -112,7 +121,7 @@ export function CredentialingHomeView({ alerts, providers, onOpen, orderingOn = 
             {countLine ? <p className={kitStyles.small}>{countLine}.</p> : null}
             <List label={t('credDueForRenewal', 'Due for renewal')}>
               {a.results.map((x) => {
-                const chip = alertLevelChip(x.level, tt);
+                const chip = alertLevelChip(x.level, tt, x.kind);
                 return (
                   <ListRow
                     key={`${x.kind}-${x.record.uuid}`}
@@ -120,7 +129,7 @@ export function CredentialingHomeView({ alerts, providers, onOpen, orderingOn = 
                     subtitle={[x.record.number, dateText(x.dueOn)].filter(Boolean).join(' · ')}
                     extra={chip ? <Chip level={chip.level} text={chip.text} /> : undefined}
                     end={<ChevronIcon />}
-                    onClick={() => onOpen(x.provider.uuid)}
+                    onClick={() => onOpen(x.provider.uuid, { kind: x.kind, uuid: x.record.uuid })}
                   />
                 );
               })}
@@ -144,8 +153,8 @@ export function CredentialingHomeView({ alerts, providers, onOpen, orderingOn = 
           <ChipFilter<'active' | 'inactive'>
             label={t('credStaffFilter', 'Show staff')}
             options={[
-              { key: 'active', label: t('credFilterActive', 'Active') },
-              { key: 'inactive', label: t('credFilterInactive', 'Inactive') },
+              { key: 'active', label: t('credWorkingHere', 'Working here') },
+              { key: 'inactive', label: t('credOrderingDeactivated', 'Deactivated') },
             ]}
             value={which}
             onChange={setWhich}
@@ -159,8 +168,10 @@ export function CredentialingHomeView({ alerts, providers, onOpen, orderingOn = 
           <EmptyNote>
             {onAddStaff
               ? t('credNoStaffAdd', 'No staff yet. Tap Add staff member to add the first one.')
-              : t('credNoStaff', 'No staff yet. Staff come from the provider list: ask your system administrator to add them.')}
+              : t('credNoStaff', 'No staff yet. Staff come from the provider list: ask your clinic admin to add them.')}
           </EmptyNote>
+        ) : shown.length === 0 && providers.behind ? (
+          <SkeletonList rows={2} label={t('credStaffLoading', 'Loading staff')} />
         ) : shown.length === 0 && !q.trim() && which === 'inactive' ? (
           <EmptyNote>{t('credNoInactive', 'No deactivated staff. Deactivate someone from their page when they stop working here.')}</EmptyNote>
         ) : shown.length === 0 ? (
@@ -168,15 +179,16 @@ export function CredentialingHomeView({ alerts, providers, onOpen, orderingOn = 
         ) : (
           <List label={t('credStaff', 'Staff')} className={styles.staffList}>
             {shown.map((p) => {
-              const st = credStatusChip(p.status, tt);
-              const due = alertLevelChip(p.alertLevel, tt);
+              const st = staffStatusChip(p.status, tt);
+              const dueKind = p.nextDue?.kind === 'application' ? 'application' : 'credential';
+              const due = alertLevelChip(p.alertLevel, tt, dueKind);
               const ord =
                 orderingOn && p.ordering?.state === 'deactivated'
                   ? t('credOrderingDeactivated', 'Deactivated')
                   : orderingOn && p.ordering?.state === 'not_credentialed'
-                    ? t('credOrderingNotCredentialed', 'Not credentialed')
+                    ? t('credOrderingOff', 'Ordering off')
                     : null;
-              const next = p.nextDue ? `${p.nextDue.label ?? ''} · ${dueWords(p.nextDue.daysLeft, p.nextDue.kind === 'application' ? 'application' : 'credential', tt)}` : null;
+              const next = p.nextDue ? `${p.nextDue.label ?? ''} · ${dueWords(p.nextDue.daysLeft, dueKind, tt)}` : null;
               return (
                 <ListRow
                   key={p.provider.uuid}
@@ -187,7 +199,7 @@ export function CredentialingHomeView({ alerts, providers, onOpen, orderingOn = 
                     <span className={styles.chips}>
                       {ord ? <Chip level="critical" text={ord} /> : null}
                       <Chip level={st.level} text={st.text} />
-                      {due && p.status !== 'expired' ? <Chip level={due.level} text={due.text} /> : null}
+                      {due && (p.status !== 'expired' || dueKind === 'application') ? <Chip level={due.level} text={due.text} /> : null}
                     </span>
                   }
                   end={<ChevronIcon />}
@@ -208,7 +220,7 @@ export function CredentialingNoAccess() {
   return (
     <AppShell title={t('credentialing', 'Credentialing')} back={{ label: t('settings', 'Settings'), to: -1, fallback: '/settings' }}>
       <Alert level="neutral" title={t('notForYourRole', 'Not available for your role.')}>
-        {t('credNoAccessNote', 'Credentialing is for staff administrators. Ask your system administrator if you need it.')}
+        {t('credNoAccessNote', 'Credentialing is for staff administrators. Ask your clinic admin if you need it.')}
       </Alert>
     </AppShell>
   );
@@ -230,8 +242,8 @@ export default function CredentialingHomeScreen() {
   // the one-time password lives ONLY here, until Done (never in the URL, router state, storage or SWR)
   const [added, setAdded] = useState<AddStaffReply | null>(null);
   const navigate = useNavigate();
-  // BUG-0387 (as BUG-0001): the provider-bound mutate; the global one from 'swr' misses O3's SWR cache
-  const revalidate = useRevalidate();
+  // BUG-0462: the new person is on the list at once, also while the list is slow to reload
+  const staffAdded = useStaffAdded();
   if (!allowed) {
     return <CredentialingNoAccess />;
   }
@@ -240,7 +252,7 @@ export default function CredentialingHomeScreen() {
       <CredentialingHomeView
         alerts={alerts}
         providers={providers}
-        onOpen={(u) => navigate(`/settings/credentialing/${u}`)}
+        onOpen={(u, record) => navigate(`/settings/credentialing/${u}`, record ? { state: { openRecord: record } } : undefined)}
         orderingOn={orderingOn}
         onAddStaff={canAdd ? () => setAdding(true) : undefined}
       />
@@ -251,7 +263,12 @@ export default function CredentialingHomeScreen() {
         api={addStaffApi}
         onAdded={(r) => {
           setAdded(r);
-          revalidate((k) => k === providersUrl || k === providersInactiveUrl);
+          staffAdded(r);
+        }}
+        onAddedLater={staffAdded}
+        onOpenPerson={(uuid) => {
+          setAdding(false);
+          navigate(`/settings/credentialing/${uuid}`);
         }}
       />
       {added ? (
@@ -259,9 +276,10 @@ export default function CredentialingHomeScreen() {
           reply={added}
           onDone={() => {
             const uuid = added.provider.uuid;
+            const persona = added.account.persona;
             setAdded(null);
             setAdding(false);
-            navigate(`/settings/credentialing/${uuid}`, { state: { added: true } });
+            navigate(`/settings/credentialing/${uuid}`, { state: { added: true, persona } });
           }}
         />
       ) : null}

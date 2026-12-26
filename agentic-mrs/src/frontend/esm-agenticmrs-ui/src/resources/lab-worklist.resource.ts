@@ -5,10 +5,13 @@
  * under the terms of the Healthcare Disclaimer in the LICENSE file.
  * Copyright (C) AgenticMRS contributors.
  */
+import { ending } from './list-currency';
+import { SECOND_STEP_MS, within } from '../utils/within';
 import { saveOnce } from '../utils/client-uuid';
 import { ownedBy, verifyObs } from './verify.resource';
 import { restBaseUrl } from '@openmrs/esm-framework';
 import { openmrsFetch } from '../utils/server-text';
+import { readFresh, saveAndSettle } from '../utils/settle';
 import { PAGE_SIZE, type PagedResult, usePagedSWR } from './paging';
 import { useTrackedSWR } from './use-tracked-swr';
 import { usernameFallback } from './user-names.resource';
@@ -358,10 +361,16 @@ const post = (url: string, body: unknown) =>
 
 // SEC[P2|AUTHZ|SEC-0488]: lab start / decline / results entry rely on the server's "Edit Orders" / "Add Observations" privileges only; no lab-technician role check, no second-person verification, no e-signature; results are FINAL at once — review against the lab persona and W-19 before production
 export function setLabStatus(orderUuid: string, status: 'IN_PROGRESS' | 'DECLINED' | 'COMPLETED', comment?: string) {
-  return post(`${restBaseUrl}/order/${orderUuid}/fulfillerdetails/`, {
-    fulfillerStatus: status,
-    ...(comment?.trim() ? { fulfillerComment: comment.trim() } : {}),
-  });
+  return ending(orderUuid, saveAndSettle({
+    key: `lab-status|${orderUuid}`,
+    post: () =>
+      post(`${restBaseUrl}/order/${orderUuid}/fulfillerdetails/`, {
+        fulfillerStatus: status,
+        ...(comment?.trim() ? { fulfillerComment: comment.trim() } : {}),
+      }),
+    read: () => readFresh<{ fulfillerStatus?: string | null }>(`${restBaseUrl}/order/${orderUuid}?v=custom:(uuid,fulfillerStatus)`),
+    done: (o) => o?.fulfillerStatus === status,
+  }));
 }
 
 // ---------------- critical values at the bench (TASK-0042 #2) ----------------
@@ -642,9 +651,9 @@ export async function saveLabResults(req: LabRequest, def: LabTestDefinition, va
   if (!req.encounterUuid) {
     throw new Error('order has no encounter');
   }
-  await post(`${restBaseUrl}/encounter/${req.encounterUuid}`, buildLabResultsPayload(def, values, req.uuid, obsUuid));
+  await ending(req.uuid, post(`${restBaseUrl}/encounter/${req.encounterUuid}`, buildLabResultsPayload(def, values, req.uuid, obsUuid))); // BUG-0478: not entered twice from the old row
   try {
-    await setLabStatus(req.uuid, 'COMPLETED');
+    await within(setLabStatus(req.uuid, 'COMPLETED'), SECOND_STEP_MS); // BUG-0448: the results are saved already
   } catch (e) {
     throw new LabStatusNotSaved(e);
   }

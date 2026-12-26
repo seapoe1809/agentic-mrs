@@ -6,6 +6,13 @@
  * Copyright (C) AgenticMRS contributors.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { NotConfirmed } from '../components/not-confirmed.component';
+import { isNotConfirmed } from '../utils/settle';
+import { ownedBy, verifyEncounter } from '../resources/verify.resource';
+import { saveOnceAndRenew } from '../utils/client-uuid';
+import { useClientUuid, useSaveOutcomeCopy } from '../hooks/useClientUuid';
+import { useSaveSpot } from '../hooks/useSaveSpot';
+import { formatAmount } from '../utils/amount';
 import { restBaseUrl, useConfig } from '@openmrs/esm-framework';
 import { useTranslation } from '../utils/i18n';
 import { useSession } from '../utils/server-text';
@@ -13,7 +20,7 @@ import { useOnline } from '../hooks/useOnline';
 import { useLeaveGuard } from '../hooks/useLeaveGuard';
 import { useReviewMedicines } from '../resources/med-review.resource';
 import { dischargeNoteText, saveDischargeNote, useLatestDischarge } from '../resources/discharge-note.resource';
-import { useRevalidatePatient } from '../resources/revalidate';
+import { ALLERGIES_STAY, useRevalidatePatient } from '../resources/revalidate';
 import { formatClinicalDateTime } from '../utils/format';
 import type { AgenticConfig } from '../config-schema';
 import { EmptyNote, SectionError } from '../components/section.component';
@@ -24,6 +31,9 @@ import { Sheet, showToast } from '../kit/overlays.component';
 import { useTrackedSWR } from '../resources/use-tracked-swr';
 import { type RawEncounterProvider, onePersonInRole } from '../resources/encounter-people';
 import { parseNoteText } from '../resources/clinical-note.resource';
+import { MAR } from '../resources/mar.resource';
+import { normaliseCriticalNotification } from '../resources/lab-worklist.resource';
+import { type AdtConfig, EMR_CONFIG_REP, mapEmrConfig } from '../resources/ward.resource';
 import { usePatientAppointments } from '../resources/appointments.resource';
 import { startOfTomorrow } from '../resources/clinical-note.resource';
 import { formatDisplayDate } from '../utils/format';
@@ -61,6 +71,9 @@ export interface SummaryValue {
   flag?: Flag;
   /** BUG-0056: the concept's unit, shown after the value ("118 µmol/L"). */
   unit?: string;
+  /** BUG-0409: only when the same test was done more than once in the visit: when (ISO), and which test (concept). */
+  at?: string;
+  repeatOf?: string;
 }
 
 export interface VisitSummaryDoc {
@@ -89,15 +102,20 @@ export interface VisitSummaryDoc {
 }
 
 interface RawObs {
+  uuid?: string;
   voided?: boolean;
   display?: string;
-  concept?: { uuid?: string; display?: string; units?: string | null };
+  obsDatetime?: string;
+  concept?: { uuid?: string; display?: string; units?: string | null; conceptClass?: { uuid?: string } | null; datatype?: { uuid?: string } | null };
   value?: unknown;
   interpretation?: string | null;
+  order?: { uuid?: string } | null;
+  groupMembers?: Array<RawObs> | null;
 }
 interface RawEnc {
   uuid: string;
   voided?: boolean;
+  encounterDatetime?: string;
   encounterType?: { uuid?: string; display?: string };
   encounterProviders?: Array<RawEncounterProvider>;
   diagnoses?: Array<{ display?: string; voided?: boolean; rank?: number; certainty?: string }>;
@@ -112,8 +130,10 @@ export interface RawSummaryVisit {
   encounters?: Array<RawEnc>;
 }
 
+const OBS_FIELDS = 'uuid,voided,display,obsDatetime,concept:(uuid,display,units,conceptClass:(uuid),datatype:(uuid)),value,interpretation,order:(uuid)';
 export const VISIT_SUMMARY_REP =
-  'custom:(uuid,startDatetime,stopDatetime,location:(display),encounters:(uuid,voided,encounterType:(uuid,display),encounterProviders:(voided,encounterRole:(uuid),provider:(uuid,display)),diagnoses:(display,voided,rank,certainty),orders:(uuid,display,voided,action,orderType:(display),concept:(display),orderer:(uuid,display),instructions),obs:(voided,display,concept:(uuid,display,units),value,interpretation)))';
+  'custom:(uuid,startDatetime,stopDatetime,location:(display),encounters:(uuid,voided,encounterDatetime,encounterType:(uuid,display),encounterProviders:(voided,encounterRole:(uuid),provider:(uuid,display)),diagnoses:(display,voided,rank,certainty),orders:(uuid,display,voided,action,orderType:(display),concept:(display),orderer:(uuid,display),instructions),' +
+  `obs:(${OBS_FIELDS},groupMembers:(${OBS_FIELDS},groupMembers:(${OBS_FIELDS})))))`;
 
 /** Worst flag first (BUG-0056: one blood pressure line carries the worse of systolic / diastolic). */
 const FLAG_RANK: Array<Flag> = ['critical-high', 'critical-low', 'high', 'low', 'abnormal', 'normal'];
@@ -176,6 +196,68 @@ function obsValue(o: RawObs): string {
   return d.includes(':') ? d.slice(d.indexOf(':') + 1).trim() : d;
 }
 
+/**
+ * BUG-0409: a result's value: text trimmed (line breaks kept), a stored date in words. An entry with no value of its own
+ * has only the server's "Name: null" to show: nothing to print.
+ */
+function resultValue(o: RawObs): string {
+  const type = o.concept?.datatype?.uuid;
+  if (typeof o.value === 'string') {
+    const d = type === DATATYPE_DATE || type === DATATYPE_DATETIME ? dayjs(o.value) : undefined;
+    return d?.isValid() ? d.format(type === DATATYPE_DATE ? 'D MMM YYYY' : WHEN) : o.value.replace(/\r\n?/g, '\n').trim();
+  }
+  // a result is shown as stored: 0.004 must never read 0 (vitals keep their 2 decimals)
+  const shown = typeof o.value === 'number' ? formatAmount(o.value) : obsValue(o);
+  return (o.value === null || o.value === undefined) && shown === 'null' ? '' : shown;
+}
+
+// ---------------- BUG-0409: which entries are results ----------------
+
+/** Fixed uuids of OpenMRS core metadata (the same on every server): never the class name, which can be translated. */
+const CLASS = (s: string) => `8d49${s}-c2cc-11de-8d13-0010c6dffd0f`;
+/** Test, LabSet. */
+const LAB_CLASSES = new Set([CLASS('07b2'), CLASS('2026')]);
+/** Question, Finding, Symptom, Symptom/Finding, Diagnosis: what forms, notes and consults are written on. */
+const FORM_CLASSES = new Set([CLASS('1e50'), CLASS('1a9a'), CLASS('2954'), CLASS('2b2a'), CLASS('18b0')]);
+const DATATYPE_COMPLEX = '8d4a6242-c2cc-11de-8d13-0010c6dffd0f';
+const DATATYPE_DATE = '8d4a505e-c2cc-11de-8d13-0010c6dffd0f';
+const DATATYPE_DATETIME = '8d4a5af4-c2cc-11de-8d13-0010c6dffd0f';
+
+/** Surely a result: a lab test or lab set, or an entry saved on an order. */
+const isLab = (o: RawObs) => LAB_CLASSES.has(o.concept?.conceptClass?.uuid ?? '') || Boolean(o.order?.uuid);
+const members = (o: RawObs) => (o.groupMembers ?? []).filter((m) => !m.voided);
+const holdsLab = (o: RawObs): boolean => members(o).some((m) => isLab(m) || holdsLab(m));
+
+/**
+ * The result entries of one encounter, a result set replaced by its members.
+ * - `leaveOut`: concepts that are never results (a group goes with its members).
+ * - Text (and a stored file) on a form-type concept is a note, not a result, unless it is on an order, in a lab set or in
+ *   the lab results encounter. Anything else stays, with its name: too much on the paper is safer than a lost result.
+ * - `labOnly` (a note's own encounter): only what is surely a result.
+ */
+function resultEntries(list: Array<RawObs>, o: { leaveOut: Set<string>; labEncounter: boolean; labOnly: boolean }, inLab = false): Array<RawObs> {
+  return list.flatMap((x) => {
+    const group = members(x);
+    // left out, removed, or a set whose members were all removed
+    if (x.voided || o.leaveOut.has(x.concept?.uuid ?? '') || (x.groupMembers?.length && !group.length)) {
+      return [];
+    }
+    const lab = inLab || isLab(x);
+    const form = FORM_CLASSES.has(x.concept?.conceptClass?.uuid ?? '');
+    if (group.length && (lab || o.labEncounter || !form || holdsLab(x))) {
+      const inside = resultEntries(group, o, lab);
+      if (inside.length || o.labOnly || group.every((m) => o.leaveOut.has(m.concept?.uuid ?? ''))) {
+        return inside;
+      }
+    }
+    if (!lab && o.labOnly) {
+      return [];
+    }
+    const noteLike = typeof x.value === 'string' || x.concept?.datatype?.uuid === DATATYPE_COMPLEX;
+    return form && noteLike && !lab && !o.labEncounter ? [] : [x];
+  });
+}
+
 export function mapVisitSummary(
   v: RawSummaryVisit,
   cfg: {
@@ -189,26 +271,75 @@ export function mapVisitSummary(
     /** BUG-0056: knowledgebase short lab names (concept uuid -> "HbA1c"); else the concept name without a bracketed unit. */
     labNames?: Record<string, string>;
     bloodPressure?: { systolic?: string; diastolic?: string; name: string };
+    /**
+     * BUG-0404: concepts whose entries are not test results (`notResultConcepts`). By uuid only: never by name, value or
+     * encounter type, so a result filed in an admission encounter, or one whose name reads like an admission, stays.
+     */
+    notResultConceptUuids?: Array<string | undefined>;
+    /** BUG-0409: the encounter type of typed lab results (config results.encounterTypeUuid). */
+    labEncounterTypeUuid?: string;
   },
 ): VisitSummaryDoc {
   const encs = (v.encounters ?? []).filter((e) => !e.voided);
   const isVitals = (e: RawEnc) => /vital/i.test(e.encounterType?.display ?? '');
   const isNote = (e: RawEnc) => (cfg.noteEncounterTypeUuid && e.encounterType?.uuid === cfg.noteEncounterTypeUuid) || /note/i.test(e.encounterType?.display ?? '');
   const skip = new Set([cfg.noteConceptUuid, ...(cfg.sectionConceptUuids ?? [])].filter(Boolean) as Array<string>);
-  const values = (list: Array<RawEnc>) =>
+  const notResult = new Set((cfg.notResultConceptUuids ?? []).filter(Boolean) as Array<string>);
+  const toValue = (o: RawObs) => ({
+    name: labShortName(o.concept!.display!, o.concept?.uuid, cfg.labNames),
+    value: obsValue(o),
+    ...(o.concept?.uuid ? { conceptUuid: o.concept.uuid } : {}),
+    ...(typeof o.value === 'number' && o.concept?.units ? { unit: o.concept.units } : {}),
+    ...(o.interpretation && FLAG[o.interpretation]
+      ? { flag: cfg.bmiConceptUuid && o.concept?.uuid === cfg.bmiConceptUuid ? notCritical(FLAG[o.interpretation]) : FLAG[o.interpretation] }
+      : {}),
+  });
+  // vitals: one value per name, no text (unchanged by BUG-0409)
+  const vitalValues = (list: Array<RawEnc>) =>
     list
       .flatMap((e) => e.obs ?? [])
       .filter((o) => !o.voided && !skip.has(o.concept?.uuid ?? '') && o.concept?.display && typeof o.value !== 'string')
-      .map((o) => ({
-        name: labShortName(o.concept!.display!, o.concept?.uuid, cfg.labNames),
-        value: obsValue(o),
-        ...(o.concept?.uuid ? { conceptUuid: o.concept.uuid } : {}),
-        ...(typeof o.value === 'number' && o.concept?.units ? { unit: o.concept.units } : {}),
-        ...(o.interpretation && FLAG[o.interpretation]
-          ? { flag: cfg.bmiConceptUuid && o.concept?.uuid === cfg.bmiConceptUuid ? notCritical(FLAG[o.interpretation]) : FLAG[o.interpretation] }
-          : {}),
-      }))
+      .map(toValue)
       .filter((x, i, all) => x.value && all.findIndex((y) => y.name === x.name) === i);
+  /**
+   * BUG-0409: every result of the visit. Tests stay in the order they are first met; one test (by concept, never by name)
+   * done more than once: each value with its time, newest first, equal times both shown.
+   */
+  const resultValues = (list: Array<RawEnc>): Array<SummaryValue> => {
+    const seen = new Set<string>();
+    const tests = new Map<string, Array<{ v: ReturnType<typeof toValue>; full: string; at?: string }>>();
+    for (const e of list) {
+      const entries = resultEntries(e.obs ?? [], {
+        leaveOut: new Set([...skip, ...notResult]),
+        labEncounter: Boolean(cfg.labEncounterTypeUuid) && e.encounterType?.uuid === cfg.labEncounterTypeUuid,
+        labOnly: isNote(e),
+      });
+      for (const o of entries) {
+        if (!o.concept?.display || (o.uuid && seen.has(o.uuid))) {
+          continue;
+        }
+        if (o.uuid) {
+          seen.add(o.uuid);
+        }
+        const v = { ...toValue(o), value: resultValue(o) };
+        if (v.value) {
+          const key = o.concept.uuid ?? `name:${o.concept.display}`;
+          tests.set(key, [...(tests.get(key) ?? []), { v, full: o.concept.display, at: o.obsDatetime ?? e.encounterDatetime }]);
+        }
+      }
+    }
+    // two different tests with one short name: their full names, so they never read as one test done twice
+    const shared = (key: string, name: string) => [...tests].some(([k, rows]) => k !== key && rows[0].v.name === name);
+    const time = (at?: string) => (at && dayjs(at).isValid() ? dayjs(at).valueOf() : -Infinity);
+    return [...tests].flatMap(([key, rows]) =>
+      rows
+        .map((r) => {
+          const { conceptUuid: _c, ...v } = shared(key, r.v.name) ? { ...r.v, name: r.full } : r.v;
+          return rows.length > 1 ? { ...v, repeatOf: key, ...(r.at ? { at: r.at } : {}) } : v;
+        })
+        .sort((a, b) => ('repeatOf' in a && 'repeatOf' in b && time(a.at) !== time(b.at) ? time(b.at) - time(a.at) : 0)),
+    );
+  };
   const strip = (list: Array<SummaryValue & { conceptUuid?: string }>): Array<SummaryValue> => list.map(({ conceptUuid: _c, ...v }) => v);
   const orders = encs.flatMap((e) => (e.orders ?? []).filter((o) => !o.voided));
   const drug = (o: (typeof orders)[number]) => /drug/i.test(o.orderType?.display ?? '');
@@ -248,8 +379,8 @@ export function mapVisitSummary(
       .map((d) => ({ name: d.display!, primary: d.rank === 1, confirmed: d.certainty === 'CONFIRMED' }))
       .filter((d, i, all) => all.findIndex((x) => x.name === d.name) === i)
       .sort((a, b) => Number(b.primary) - Number(a.primary)),
-    vitals: strip(joinBloodPressure(values(encs.filter(isVitals)), cfg.bloodPressure)),
-    results: strip(values(encs.filter((e) => !isVitals(e) && !isNote(e)))),
+    vitals: strip(joinBloodPressure(vitalValues(encs.filter(isVitals)), cfg.bloodPressure)),
+    results: resultValues(encs.filter((e) => !isVitals(e))),
     started: names(orders.filter((o) => drug(o) && (o.action === 'NEW' || o.action === 'RENEW'))),
     changed: names(orders.filter((o) => drug(o) && o.action === 'REVISE')),
     stopped: names(orders.filter((o) => drug(o) && o.action === 'DISCONTINUE')),
@@ -265,19 +396,41 @@ function notCritical(f: Flag): Flag {
   return f === 'critical-high' ? 'high' : f === 'critical-low' ? 'low' : f;
 }
 
+/**
+ * BUG-0404: what the app or the ward writes as obs that is not a test result: the admission / transfer request (the
+ * server's own disposition concepts, GET emrapi/configuration), a recorded medicine dose, and "the critical result was
+ * told to".
+ */
+export function notResultConcepts(adt: AdtConfig | undefined, criticalNotification: unknown): Array<string | undefined> {
+  return [
+    adt?.dispositionSet,
+    adt?.dispositionConcept,
+    adt?.admissionLocationConcept,
+    adt?.transferLocationConcept,
+    MAR.group,
+    normaliseCriticalNotification(criticalNotification)?.groupConcept,
+  ];
+}
+
+/** `settled`: the disposition concepts are known, or can't be read (then nothing is left out by them). */
 export function useVisitSummaryDoc(visitUuid: string | undefined) {
   const config = useConfig<AgenticConfig>();
   const { t } = useTranslation();
+  // same key as the ward screens (useAdtConfig), so an open ward does not ask twice
+  const adt = useTrackedSWR<Parameters<typeof mapEmrConfig>[0], AdtConfig>(visitUuid ? `${restBaseUrl}/emrapi/configuration?v=${EMR_CONFIG_REP}` : null, mapEmrConfig);
   const cfg = {
+    notResultConceptUuids: notResultConcepts(adt.data, config?.criticalNotification),
     labNames: config?.labDisplayNames,
     bloodPressure: { systolic: config?.vitals?.systolicBloodPressure, diastolic: config?.vitals?.diastolicBloodPressure, name: t('vsBloodPressure', 'Blood pressure') },
+    labEncounterTypeUuid: config?.results?.encounterTypeUuid,
     noteEncounterTypeUuid: config?.visitNote?.encounterTypeUuid,
     noteConceptUuid: config?.visitNote?.noteConceptUuid,
     clinicianRoleUuids: [config?.visitNote?.encounterRoleUuid, config?.orders?.encounterRoleUuid],
     bmiConceptUuid: config?.vitals?.bmi,
     sectionConceptUuids: Object.values((config?.visitNote as { sectionConcepts?: Record<string, string> } | undefined)?.sectionConcepts ?? {}).filter(Boolean),
   };
-  return useTrackedSWR<RawSummaryVisit, VisitSummaryDoc>(visitUuid ? `${restBaseUrl}/visit/${visitUuid}?v=${VISIT_SUMMARY_REP}` : null, (raw) => mapVisitSummary(raw, cfg));
+  const doc = useTrackedSWR<RawSummaryVisit, VisitSummaryDoc>(visitUuid ? `${restBaseUrl}/visit/${visitUuid}?v=${VISIT_SUMMARY_REP}` : null, (raw) => mapVisitSummary(raw, cfg));
+  return { ...doc, settled: !visitUuid || Boolean(adt.data || adt.error) };
 }
 
 export type SummaryWords = Record<
@@ -339,8 +492,15 @@ export interface PatientPartOptions {
 
 const capFirst = (x: string) => (x ? x[0].toUpperCase() + x.slice(1) : x);
 
-/** "HbA1c 7.4, high" (flag in words: never colour only). */
-export const valueLine = (v: SummaryValue, w: Record<Flag, string>) => `${v.name} ${formatValueDisplayUnit(v.value, v.unit)}${v.flag && v.flag !== 'normal' ? `, ${w[v.flag]}` : ''}`;
+/** The time on a paper: always the full date (copy guide 5), never "Today". */
+const WHEN = 'D MMM YYYY HH:mm';
+const flagged = (v: SummaryValue) => Boolean(v.flag && v.flag !== 'normal');
+
+/** "HbA1c 7.4, high" (flag in words: never colour only); a repeated test ends with its time: "(24 Dec 2026 08:10)". */
+export const valueLine = (v: SummaryValue, w: Record<Flag, string>, lang?: PatientLang) => {
+  const at = v.at && dayjs(v.at).isValid() ? ` (${dayjs(v.at).format(lang === 'hi' ? 'DD/MM/YYYY HH:mm' : WHEN)})` : '';
+  return `${v.name} ${formatValueDisplayUnit(v.value, v.unit)}${flagged(v) ? `, ${w[v.flag!]}` : ''}${at}`;
+};
 
 /** The plain-words part for the patient (short sentences, everyday words). */
 export function patientLines(
@@ -351,7 +511,8 @@ export function patientLines(
   opts: PatientPartOptions = {},
 ): Array<string> {
   const fill = (s: string, vars: Record<string, string>) => s.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? '');
-  const flagged = doc.results.filter((r) => r.flag && r.flag !== 'normal');
+  // BUG-0409: a repeated test with any flag is given whole, so an old high value never stands without the newer one
+  const toKnow = doc.results.filter((r) => flagged(r) || (r.repeatOf && doc.results.some((x) => x.repeatOf === r.repeatOf && flagged(x))));
   // TASK-0044 #5: generic first ("Furosemide (Lasix 20mg)"), no terminology tags
   const med = (n: string) => plainName(doc.generic?.[n] ? `${capFirst(doc.generic[n])} (${n})` : n);
   const meds = (list: Array<string>) => list.map(med).join(', ');
@@ -370,7 +531,7 @@ export function patientLines(
     doc.changed.length ? fill(w.changedMeds, { list: meds(doc.changed) }) : '',
     doc.stopped.length ? fill(w.stoppedMeds, { list: meds(doc.stopped) }) : '',
     doc.tests.length ? fill(w.tests, { list: doc.tests.map(plainName).join(', ') }) : '',
-    flagged.length ? fill(w.yourResults, { list: flagged.map((r) => valueLine(r, w)).join('; ') }) : '',
+    toKnow.length ? fill(w.yourResults, { list: toKnow.map((r) => valueLine(r, w, opts.lang).replace(/\s*\n\s*/g, ' ')).join('; ') }) : '',
     h.nextVisit ? fill(w.comeBack, { date: h.nextVisit }) : '',
     opts.child ? w.comeSoonerChild : w.comeSooner,
   ].filter(Boolean);
@@ -435,12 +596,13 @@ export function visitSummaryHtml(
   const list = (k: string, items: Array<string>) => (items.length ? `<p class="p"><b>${esc(k)}:</b> ${esc(items.join(', '))}</p>` : '');
   const sec = (k: string, body: string) => (body ? `<h2>${esc(k)}</h2>${body}` : '');
   const vals = (items: Array<SummaryValue>) => (items.length ? `<ul>${items.map((v) => `<li>${esc(valueLine(v, w))}</li>`).join('')}</ul>` : `<p class="p">${esc(w.none)}</p>`);
+  const results = vals(doc.results).replace('<ul>', '<ul class="r">'); // text results keep their line breaks
   const title = opts.discharge ? pw.dischargeTitle : pw.title;
   return `<!doctype html><html lang="${la.lang}"><head><meta charset="utf-8"><title>${esc(title)} - ${esc(h.patientName)}</title><style>
 @page{size:A4;margin:14mm}body{font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;color:#000;background:#fff;margin:0}
 h1{font-size:20px;margin:8px 0 4px}h2{font-size:16px;margin:12px 0 4px}header{border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:10px}
 .c{font-weight:700;font-size:16px;margin:0}.p{margin:3px 0}.m{margin:0;font-size:13px}.a{border:2px solid #000;padding:6px 8px;margin:8px 0;font-weight:700}
-.y{border:1px solid #000;padding:8px 10px;margin:8px 0}.y p{margin:4px 0;font-size:16px}ul{margin:2px 0 2px 18px;padding:0}
+.y{border:1px solid #000;padding:8px 10px;margin:8px 0}.y p{margin:4px 0;font-size:16px}ul{margin:2px 0 2px 18px;padding:0}li,.y p{overflow-wrap:anywhere}.r li{white-space:pre-line}
 .s{margin-top:32px;border-top:1px solid #000;width:60%;padding-top:4px}footer{margin-top:14px;font-size:12px}${la.extraCss}
 </style></head><body><header>${h.clinic ? `<p class="c">${esc(h.clinic)}</p>` : ''}${pr?.name ? `<p class="p"><b>${esc(pr.name)}</b>${pr.qualification ? `, ${esc(pr.qualification)}` : ''}</p>${pr.registration ? `<p class="m">${esc(w.regNo)}: ${esc(pr.registration)}${pr.authority ? ` (${esc(pr.authority)})` : ''}</p>` : ''}` : ''}
 <h1>${esc(title)}</h1><p class="p"><b>${esc(h.patientName)}</b>${h.patientId ? ` · ${esc(h.patientId)}` : ''}${h.ageSex ? ` · ${esc(h.ageSex)}` : ''}</p><p class="p">${esc(w.date)}: ${esc(opts.discharge ? `${opts.discharge.admitted} – ${opts.discharge.discharged}` : formatDisplayDate(doc.start))}${doc.location ? ` · ${esc(doc.location)}` : ''}</p></header>
@@ -451,7 +613,7 @@ h1{font-size:20px;margin:8px 0 4px}h2{font-size:16px;margin:12px 0 4px}header{bo
 <h2>${esc(w.forClinician)}</h2>
 ${list(w.diagnoses, doc.diagnoses.map((d) => [d.name, d.primary ? w.primary : '', d.confirmed ? '' : w.provisional].filter(Boolean).join(', ')))}
 ${opts.discharge?.course?.trim() ? sec(w.course, `<p class="p">${esc(opts.discharge.course.trim()).replace(/\n/g, '<br>')}</p>`) : ''}
-${sec(w.vitals, vals(doc.vitals))}${sec(w.results, vals(doc.results))}
+${sec(w.vitals, vals(doc.vitals))}${sec(w.results, results)}
 ${opts.discharge?.homeMeds?.length ? sec(w.homeMeds, `<ul>${opts.discharge.homeMeds.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>`) : ''}
 ${doc.started.length || doc.changed.length || doc.stopped.length ? sec(w.medicines, `${list(w.started, doc.started)}${list(w.changed, doc.changed)}${list(w.stopped, doc.stopped)}`) : ''}
 ${list(w.testsOrdered, doc.tests)}${doc.plan ? sec(w.plan, `<p class="p">${esc(doc.plan).replace(/\n/g, '<br>')}</p>`) : ''}
@@ -539,6 +701,7 @@ export function VisitSummarySheet({
   routed?: boolean;
 }) {
   const { t } = useTranslation();
+  const atSpot = useSaveSpot(patientUuid); // BUG-0450
   const w = useSummaryWords();
   // TASK-0044 #7: language + large print of the patient part (this page load only)
   const [popts, setPopts] = usePatientPrintOptions();
@@ -580,7 +743,10 @@ export function VisitSummarySheet({
     }
   }, [open, saved.data]);
   const [saving, setSaving] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
+  // BUG-0449: this note had no client uuid either: a second tap after a lost reply stored a second summary
+  const [noteUuid, renewNote, noteIds] = useClientUuid(`${patientUuid}|${visitUuid}`);
+  const outcome = useSaveOutcomeCopy();
+  const [saveFailed, setSaveFailed] = useState<false | 'unknown' | 'failed'>(false);
   const [justSaved, setJustSaved] = useState<string | null>(null);
   const savedCourse = justSaved ?? saved.data?.course ?? '';
   const busy = useRef(false);
@@ -614,26 +780,38 @@ export function VisitSummarySheet({
     setSaving(true);
     setSaveFailed(false);
     try {
-      await saveDischargeNote({
-        patientUuid,
-        visitUuid: visitUuid!,
-        cfg: config.visitNote,
-        text: dischargeNoteText({
-          course,
-          homeMedicines: homeMeds,
-          diagnoses: doc.data.diagnoses.map((d) => d.name),
-          admitted: discharge.admitted,
-          discharged: discharge.discharged,
+      await atSpot({ what: t('leftDischargeNote', 'Discharge summary'), record: `/patient/${encodeURIComponent(patientUuid)}/notes`, typed: course }, async (spot) => {
+      const edited = noteIds.editedSinceFirstTry(course.trim());
+      const res = await saveOnceAndRenew(renewNote, {
+        uuid: noteUuid,
+        post: () => saveDischargeNote({
+          patientUuid,
+          visitUuid: visitUuid!,
+          cfg: config.visitNote,
+          text: dischargeNoteText({
+            course,
+            homeMedicines: homeMeds,
+            diagnoses: doc.data.diagnoses.map((d) => d.name),
+            admitted: discharge.admitted,
+            discharged: discharge.discharged,
+          }),
+          locationUuid: session?.sessionLocation?.uuid,
+          providerUuid: session?.currentProvider?.uuid,
+          uuid: noteUuid,
+          obsUuid: noteIds.child,
         }),
-        locationUuid: session?.sessionLocation?.uuid,
-        providerUuid: session?.currentProvider?.uuid,
+        verify: verifyEncounter,
+        sameRecord: ownedBy(patientUuid),
       });
-      setJustSaved(course.trim());
+      if (!(res.outcome === 'already-saved' && edited)) {
+        setJustSaved(course.trim());
+      }
       saved.retry();
-      await revalidate(patientUuid);
-      showToast(t('vsDischargeSaved', 'Discharge summary saved to the chart.'));
-    } catch {
-      setSaveFailed(true);
+      revalidate(patientUuid, ALLERGIES_STAY);
+      outcome.on(spot).announce(res.outcome, edited, t('vsDischargeSaved', 'Discharge summary saved to the chart.'));
+      });
+    } catch (e) {
+      setSaveFailed(isNotConfirmed(e) ? 'unknown' : 'failed');
     } finally {
       busy.current = false;
       setSaving(false);
@@ -654,7 +832,7 @@ export function VisitSummarySheet({
       ...(me && me !== pr[0]?.name ? { printedBy: { name: me, date: base.date } } : {}),
     };
   }, [base, doc.data, records.data, clinicianUuid, next]);
-  const ready = Boolean(doc.data) && !records.isLoading && (!isDischarge || (!home.isLoading && !rx.isLoading));
+  const ready = Boolean(doc.data) && doc.settled && !records.isLoading && (!isDischarge || (!home.isLoading && !rx.isLoading));
   const dis = discharge ? { ...discharge, homeMeds } : undefined;
   const print = () =>
     doc.data &&
@@ -710,7 +888,7 @@ export function VisitSummarySheet({
         <div className={styles.rx} data-testid="visit-summary">
           {doc.error ? (
             <SectionError message={t('vsFailed', "The visit didn't load. Try again.")} onRetry={doc.retry} error={doc.error} />
-          ) : !d ? (
+          ) : !d || !doc.settled ? (
             <SkeletonList rows={3} label={t('vsLoading', 'Loading the visit')} />
           ) : (
             <>
@@ -723,7 +901,7 @@ export function VisitSummarySheet({
                   {allergyLine(header, pw)}
                 </p>
                 {patientLines(d, header, pw, dis, partOpts).map((l) => (
-                  <p key={l} className={styles.rxInstruction} lang={popts.lang} style={popts.large ? { fontSize: '1.25em' } : undefined}>
+                  <p key={l} className={styles.rxInstruction} lang={popts.lang} style={{ overflowWrap: 'anywhere', ...(popts.large ? { fontSize: '1.25em' } : {}) }}>
                     {l}
                   </p>
                 ))}
@@ -747,7 +925,8 @@ export function VisitSummarySheet({
                         ? t('vsDischargeNotSaved', 'Not saved to the chart yet. Printing does not save it.')
                         : ''}
                   </p>
-                  {saveFailed ? <p className={kitStyles.small} role="alert">{t('vsDischargeSaveFailed', 'Not saved. Check your connection and try again.')}</p> : null}
+                  {saveFailed === 'unknown' ? <NotConfirmed safeAgain /> : null}
+                  {saveFailed === 'failed' ? <p className={kitStyles.small} role="alert">{t('vsDischargeSaveFailed', 'Not saved. Check your connection and try again.')}</p> : null}
                   {!online ? <p className={kitStyles.small}>{t('vsDischargeOffline', 'Offline. Connect to save to the chart.')}</p> : null}
                   <Button variant="secondary" onClick={saveToChart} disabled={!canSave} data-testid="discharge-save">
                     {saving ? t('saving', 'Saving…') : t('vsDischargeSave', 'Save to chart')}
@@ -780,7 +959,7 @@ export function VisitSummarySheet({
                 <p className={kitStyles.small}>
                   <b>{w.vitals}:</b> {d.vitals.length ? d.vitals.map((v) => valueLine(v, w)).join(' · ') : w.none}
                 </p>
-                <p className={kitStyles.small}>
+                <p className={kitStyles.small} style={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>
                   <b>{w.results}:</b> {d.results.length ? d.results.map((v) => valueLine(v, w)).join(' · ') : w.none}
                 </p>
                 {d.started.length ? (

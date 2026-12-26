@@ -11,7 +11,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>org.agenticmrs.module</groupId>
   <artifactId>agenticmrsepisodes</artifactId>
-  <version>1.9.5</version>
+  <version>1.9.8</version>
   <packaging>pom</packaging>
   <name>AgenticMRS Episodes</name>
   <description>Episode of care to encounter links (TASK-0031), critical-result acknowledgement (TASK-0039) order acknowledgement (TASK-0065) pending orders / cosign (TASK-0070) the mid-level supervising doctor (TASK-0071), internal consults (TASK-0072) and the medication administration record (TASK-0074, TASK-0075), staff credentialing (TASK-0077, ADR 0019), ADR 0009</description>

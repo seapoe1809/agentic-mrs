@@ -466,7 +466,7 @@ describe('TASK-0072 Request a consult', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'General medicine' }));
     await userEvent.type(screen.getByLabelText('Question (required)'), 'Chest pain review');
     await userEvent.click(screen.getByRole('button', { name: 'Send consult request' }));
-    expect(await screen.findByText(/Not sent. The server did not respond/)).toBeInTheDocument();
+    expect(await screen.findByText(/may already be saved/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Send consult request' }));
     await waitFor(() => expect(toast).toHaveBeenCalled());
     const sent = posts(calls, /\/consult$/).map((c) => (c.body as { uuid: string }).uuid);
@@ -587,7 +587,7 @@ describe('TASK-0072 Answer: the visit-note composer, then POST /answer {encounte
   const visitList = (url: string) =>
     url.includes('/visit?patient=') ? { results: [{ uuid: 'v-1', visitType: { display: 'OPD' }, startDatetime: '2026-12-19T08:00:00.000+0000' }] } : undefined;
 
-  function server(answer: 'ok' | 'fail') {
+  function server(answer: 'ok' | 'fail' | 'hang') {
     return serve((url, init) => {
       const method = init?.method ?? 'GET';
       if (url === servicesUrl(undefined)) {
@@ -600,7 +600,7 @@ describe('TASK-0072 Answer: the visit-note composer, then POST /answer {encounte
         return { uuid: (init!.body as { uuid: string }).uuid };
       }
       if (method === 'POST' && url === `${BASE}/${C}/answer`) {
-        return answer === 'ok' ? rep({ status: 'CLOSED', allowedActions: [] }) : net();
+        return answer === 'ok' ? rep({ status: 'CLOSED', allowedActions: [] }) : answer === 'hang' ? new Promise(() => undefined) : net();
       }
       return visitList(url);
     });
@@ -645,7 +645,19 @@ describe('TASK-0072 Answer: the visit-note composer, then POST /answer {encounte
     expect(await screen.findByText('consult screen')).toBeInTheDocument();
     const encUuid = (posts(calls, /\/encounter$/)[0].body as { uuid: string }).uuid;
     expect(unlinkedAnswer(C)).toBe(encUuid);
-    expect(toast).toHaveBeenCalledWith('Note saved. The consult was not marked answered yet: open it and tap Mark answered.', 'warning', 8000);
+    expect(toast).toHaveBeenCalledWith('Note saved. The consult is not confirmed as answered yet: open it, and tap Mark answered if it is still offered.', 'warning', 8000);
+  });
+
+  it('BUG-0448: /answer never answers: the saved note does not wait for it longer than the limit', async () => {
+    signIn([RESP, ...NOTE]);
+    const calls = server('hang');
+    open();
+    await userEvent.type(await screen.findByLabelText('Assessment'), 'Answer text');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save and answer' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Save and answer' }));
+    expect(await screen.findByText('consult screen', undefined, { timeout: 6000 })).toBeInTheDocument();
+    expect(posts(calls, /\/encounter$/)).toHaveLength(1);
+    expect(toast).toHaveBeenCalledWith('Note saved. The consult is not confirmed as answered yet: open it, and tap Mark answered if it is still offered.', 'warning', 8000);
   });
 
   it('?consult= for another patient: a clear stop, Save is off', async () => {
